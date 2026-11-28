@@ -225,6 +225,7 @@ class CustomFoldPartSpec:
     transverse_length: float
     thickness: float
     features: tuple[FeatureLike, ...] = ()
+    physical_owner_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -591,6 +592,16 @@ class ResolvedManufacturingPart:
     y_profile: tuple[Mapping[str, object], ...] = ()
     placement: str = "offset"
     offset: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    # Optional Engine-resolved physical world solid; never re-fold/re-place it.
+    formed_world_triangles: tuple | None = None
+    mounting_faces: tuple = ()
+
+    @property
+    def formed_world_dimensions(self) -> tuple[float, ...]:
+        """Measure the already-formed physical world envelope; no refolding."""
+        from .assembly_geometry_primitives import triangle_bounds
+        bounds = triangle_bounds(self.formed_world_triangles)
+        return tuple(hi - lo for lo, hi in bounds) if bounds else ()
 
 
 @dataclass(frozen=True)

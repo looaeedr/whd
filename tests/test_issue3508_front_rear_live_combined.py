@@ -1,7 +1,7 @@
 import os
 import tkinter as tk
 from dataclasses import replace
-from tkinter import filedialog
+from tkinter import filedialog, messagebox
 
 import ezdxf
 import pytest
@@ -37,6 +37,8 @@ def test_front_and_rear_share_true_main_window_without_crossing_sources(tmp_path
     original_fingerprints = _fingerprints(out)
 
     root = tk.Tk()
+    errors = []
+    root.report_callback_exception = lambda *args: errors.append(args[1])
     def rear_edit(win, bounds):
         for key, value in zip(("left", "bottom", "right", "top"), bounds):
             win.rear_opening_fields[key].set(str(value))
@@ -44,76 +46,105 @@ def test_front_and_rear_share_true_main_window_without_crossing_sources(tmp_path
     try:
         host = gui.Phase6PrimaryApplication(root)
         root.update()
+        toplevels = tuple(c for c in root.winfo_children() if isinstance(c, tk.Toplevel))
         monkeypatch.setattr(filedialog, "askopenfilename", lambda **kw: str(source))
         host.fold_designer_app.project_file_menu.invoke(0)
         root.update()
-        win = host.wire_pull_window
-        assert win.window.winfo_viewable()
+        designer = host.fold_designer_app
+        controller = host.project_controller
+        workspace = designer.designer_workspace
+        win = designer._wire_pull_source_controls
+        assert win.frame.winfo_viewable()
+        assert win.controller is controller
+        assert tuple(c for c in root.winfo_children() if isinstance(c, tk.Toplevel)) == toplevels
         assert win.controller.committed_snapshot() == snapshot
-        win.view3d_button.invoke()
-        root.update()
-        front = win.physical.part("lid").mounting_faces[0]
+        front = designer._phase6_committed_source_result.geometry.part("lid").mounting_faces[0]
+        win.axis.view_init(elev=20, azim=35, vertical_axis='y')
+        win.axis.figure.canvas.draw()
         _choose(root, win, 1)
-        assert win._mesh_selected_cover_face == ("lid", "outer")
+        assert win._mesh_selected_face == ("lid", "outer")
         win._mesh_cancel_face_button.invoke()
         _click_face(root, win, front)
         assert win._mesh_face_selector.current() == 1
         win._mesh_confirm_face_button.invoke()
         assert win.controller.committed_snapshot() == snapshot
 
-        win.rear_opening_enabled.set(True)
+        win.rear_button.invoke()
+        assert win.rear_opening_enabled.get()
         rear_edit(win, (970, 150, 1030, 210))
-        win.confirm()
+        win.confirm_button.invoke()
         root.update()
-        assert win._mesh_window is None and win._confirmed_cover_face is None
+        assert win._confirmed_face == ('box_body', 'rear')
+        assert win._mesh_face_selector.current() == 2
+        assert designer._phase6_committed_source_result.geometry == controller.resolve_committed_source_geometry().geometry
         assert api.wire_pull_rear_opening_bounds(win.proposal) == pytest.approx((970, 150, 1030, 210))
 
         win.fields["width"].set("637")
         replacement = (400, 150, 500, 210)
         rear_edit(win, replacement)
-        assert win.preview(), win.status.get()
+        win.preview_button.invoke()
+        assert win._preview is not None, win.status.get()
         assert not win.proposal.conflicts
-        win.confirm()
+        assert controller.committed_snapshot() != win._preview[1]
+        assert designer._phase6_committed_source_result == win._preview[2]
+        win.confirm_button.invoke()
         root.update()
         assert win.proposal.spec.width == 637
         assert api.wire_pull_rear_opening_bounds(win.proposal) == pytest.approx(replacement)
         assert dict(win.proposal.manual)["box_body"][:2] == (hole, mark)
+        geometry = controller.resolve_committed_source_geometry().geometry
+        assert designer._phase6_committed_source_result.geometry == geometry
+        assert tuple(designer.final_scene_view.last_cutting_mesh) == tuple(t for p in geometry.parts for t in p.formed_world_triangles)
+        from tests.test_issue3508_primary_source_workspace import _menu_choice
+        import fold_designer_bridge as bridge
+        _menu_choice(designer.part_choice_menu, '箱身')
+        root.update()
+        assert bridge._phase6_corner_data_unfold_projection(designer).render_data == geometry.part('box_body').render_data
+        _menu_choice(designer.part_choice_menu, '組合體')
+        root.update()
         confirmed = win.controller.committed_snapshot()
         win.fields["width"].set("700")
         rear_edit(win, (415, 150, 515, 210))
-        assert win.preview(), win.status.get()
-        win.cancel()
+        win.preview_button.invoke()
+        assert win._preview is not None, win.status.get()
+        win.cancel_button.invoke()
         root.update()
         assert win.controller.committed_snapshot() == confirmed
+        assert designer._phase6_committed_source_result.geometry == controller.resolve_committed_source_geometry().geometry
         assert api.wire_pull_rear_opening_bounds(win.proposal) == pytest.approx(replacement)
 
         target = tmp_path / "after.p6fold"
         monkeypatch.setattr(filedialog, "asksaveasfilename", lambda **kw: str(target))
-        win.save(save_as=True)
-        assert win.status.get().startswith("已儲存專案")
-        assert read_project(target)["snapshot"] == confirmed
-        win.window.destroy()
+        designer.project_file_menu.invoke(2)
         root.update()
+        assert read_project(target)["snapshot"] == confirmed
         monkeypatch.setattr(filedialog, "askopenfilename", lambda **kw: str(target))
         host.fold_designer_app.project_file_menu.invoke(0)
         root.update()
-        loaded = host.wire_pull_window
-        assert loaded.window.winfo_viewable()
+        loaded = designer._wire_pull_source_controls
+        assert loaded is win and loaded.frame.winfo_viewable()
+        assert host.project_controller is controller and host.fold_designer_app is designer
+        assert designer.designer_workspace is workspace
+        assert tuple(c for c in root.winfo_children() if isinstance(c, tk.Toplevel)) == toplevels
         assert loaded.controller.committed_snapshot() == confirmed
         assert api.wire_pull_rear_opening_bounds(loaded.proposal) == pytest.approx(replacement)
         assert dict(loaded.proposal.manual)["box_body"][:2] == (hole, mark)
-        loaded.view3d_button.invoke()
-        root.update()
-        assert tuple(loaded._mesh_face_selector["values"]) == ("未選取", "前面（既有外蓋）")
-        assert loaded._mesh_selected_cover_face is None
+        assert api.wire_pull_selectable_face_ids(loaded._geometry) == (('lid', 'outer'), ('box_body', 'rear'))
+        assert len(loaded._mesh_face_selector['values']) == 3
+        assert loaded._mesh_selected_face == ('box_body', 'rear')
+        assert loaded._mesh_face_selector.current() == 2
         _choose(root, loaded, 1)
-        assert loaded._mesh_selected_cover_face == ("lid", "outer")
+        assert loaded._mesh_selected_face == ("lid", "outer")
         assert loaded.controller.committed_snapshot() == confirmed
 
         monkeypatch.setattr(filedialog, "askdirectory", lambda **kw: str(out))
-        loaded.export_dxf()
-        assert loaded.status.get() == "WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED"
+        messages = []
+        monkeypatch.setattr(messagebox, 'showerror', lambda *a, **kw: messages.append(a))
+        designer.output_export_button.invoke()
+        assert messages[-1][1] == "WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED"
         assert _fingerprints(out) == original_fingerprints
         assert read_project(target)["snapshot"] == confirmed
+        assert not errors, errors
+        print("NATIVE EDIT/CONFIRM/CANCEL/SAVE/OPEN: SAME CONTROLLER AND WORKSPACE; DXF SHA/mtime", original_fingerprints)
     finally:
         root.destroy()

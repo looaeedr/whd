@@ -87,70 +87,87 @@ def test_front_face_list_3d_cancel_and_p1_source_unchanged(tmp_path, monkeypatch
     try:
         host = gui.Phase6PrimaryApplication(root)
         root.update()
+        toplevels = tuple(c for c in root.winfo_children() if isinstance(c, tk.Toplevel))
         monkeypatch.setattr(filedialog, 'askopenfilename', lambda **kw: str(project))
         host.fold_designer_app.project_file_menu.invoke(0)
         root.update()
-        win = host.wire_pull_window
-        assert win.window.winfo_viewable()
+        designer = host.fold_designer_app
+        win = designer._wire_pull_source_controls
+        assert win.frame.winfo_viewable()
+        assert tuple(c for c in root.winfo_children() if isinstance(c, tk.Toplevel)) == toplevels
+        assert win.controller is host.project_controller
         assert win.proposal == proposal
         assert win.controller.committed_snapshot() == snapshot
-        old_source = win._source()
-        old_witness = win._saved_export
-        old_part = win.part_var.get()
-        old_group = win.group_var.get()
-        old_member = win.member_var.get()
-        win.view3d_button.invoke()
-        root.update()
-        assert win.physical == topology
-        assert len(win.axis.collections) == 4
-        old_artists = tuple(win.axis.collections)
-        old_artist = old_artists[-1]
+        old_source = tuple(var.get() for var in win.fields.values())
+        old_result = designer._phase6_committed_source_result
+        old_part = designer.designer_workspace.active_part
+        win.axis.view_init(elev=20, azim=35, vertical_axis='y')
+        win.axis.figure.canvas.draw()
+        assert len(designer.final_scene_view._hole_pick_artists) == 4
+        old_artists = tuple(artist for artist, key in designer.final_scene_view._hole_pick_artists)
+        old_artist = next(artist for artist, key in designer.final_scene_view._hole_pick_artists if key == 'lid')
         base_color = old_artist.get_facecolor()[0].copy()
-        assert tuple(win._mesh_face_selector['values']) == ('未選取', '前面（既有外蓋）')
-        assert win._mesh_selected_cover_face is None
+        assert tuple(win._mesh_face_selector['values']) == (
+            '未選取', '前面（lid/outer）', '後面（box_body/rear）',
+        )
+        assert win._mesh_selected_face is None
         assert win._mesh_face_selector.current() == 0
         # List -> existing physical lid artist, not a newly rendered plate.
         _choose(root, win, 1)
-        assert win._mesh_selected_cover_face == (front.part_key, front.face_id)
-        assert win.axis.collections[-1] is old_artist
+        assert win._mesh_selected_face == (front.part_key, front.face_id)
+        assert next(artist for artist, key in designer.final_scene_view._hole_pick_artists if key == "lid") is old_artist
         assert tuple(old_artist.get_facecolor()[0]) == pytest.approx(to_rgba('#e8ad42'))
         win._mesh_cancel_face_button.invoke()
         root.update()
-        assert win._mesh_selected_cover_face is None
+        assert win._mesh_selected_face is None
         assert win._mesh_face_selector.current() == 0
         assert tuple(old_artist.get_facecolor()[0]) == pytest.approx(tuple(base_color))
         # Real click -> list. Confirm updates only the session's selection;
         # cancelling a later deselection returns to the previous front choice.
         _click_face(root, win, front)
-        assert win._mesh_selected_cover_face == ('lid', 'outer')
+        assert win._mesh_selected_face == ('lid', 'outer')
         assert win._mesh_face_selector.current() == 1
         win._mesh_confirm_face_button.invoke()
         _choose(root, win, 0)
-        assert win._mesh_selected_cover_face is None
+        assert win._mesh_selected_face is None
         win._mesh_cancel_face_button.invoke()
         root.update()
-        assert win._mesh_selected_cover_face == ('lid', 'outer')
+        assert win._mesh_selected_face == ('lid', 'outer')
         assert win._mesh_face_selector.current() == 1
-        # A back-facing box_body hit is not silently promoted to a front lid.
+        # A back view selects the exact Engine rear face and enters the existing
+        # rear-opening transaction; it is never inferred from the owner alone.
         _choose(root, win, 0)
         rear = next(f for f in topology.part('box_body').mounting_faces if f.face_id == 'rear')
         win.axis.view_init(elev=20, azim=215, vertical_axis='y')
         win.axis.figure.canvas.draw()
         _click_face(root, win, rear)
-        assert win._mesh_selected_cover_face is None
+        assert win._mesh_selected_face == ('box_body', 'rear')
+        assert win._mesh_face_selector.current() == 2
+        assert win.rear_opening_enabled.get()
+        _choose(root, win, 2)
+        assert win._mesh_selected_face == ('box_body', 'rear')
+        win._mesh_confirm_face_button.invoke()
+        _choose(root, win, 0)
+        win._mesh_cancel_face_button.invoke()
+        root.update()
+        assert win._mesh_selected_face == ('box_body', 'rear')
+        # A side view hit carries no selectable alias, so it cannot become rear.
+        side = next(f for f in topology.part('box_body').mounting_faces if f.face_id == 'left')
+        win.axis.view_init(elev=20, azim=120, vertical_axis='y')
+        win.axis.figure.canvas.draw()
+        _click_face(root, win, side)
+        assert win._mesh_selected_face is None
         assert win._mesh_face_selector.current() == 0
         win._mesh_cancel_face_button.invoke()
         root.update()
-        assert win._mesh_selected_cover_face == ('lid', 'outer')
+        assert win._mesh_selected_face == ('box_body', 'rear')
         # No source mutation or extra part, bend, hole, marking, export grant.
-        assert win._source() == old_source
+        assert tuple(var.get() for var in win.fields.values()) == old_source
         assert win.proposal == proposal and win.proposal.manual == proposal.manual
-        assert win.physical == topology
-        assert tuple(win.axis.collections) == old_artists
+        assert designer._phase6_committed_source_result is old_result
+        assert tuple(artist for artist, _ in designer.final_scene_view._hole_pick_artists) == old_artists
         assert win.controller.committed_snapshot() == snapshot
-        assert win._saved_export is old_witness
-        assert (win.part_var.get(), win.group_var.get(), win.member_var.get()) == (
-            old_part, old_group, old_member)
+        assert designer.designer_workspace.active_part == old_part
         assert project.read_bytes() == project_bytes
         assert read_project(project)['snapshot'] == snapshot
         assert api.inspect_wire_pull_saved_export(project, expected_snapshot=snapshot) == saved_source
@@ -163,15 +180,19 @@ def test_front_face_list_3d_cancel_and_p1_source_unchanged(tmp_path, monkeypatch
         print('AFTER DXF SHA256/mtime:', _fingerprints(out))
         # Close an unconfirmed view-only change; opening again restores baseline.
         _choose(root, win, 0)
-        win._close_mesh()
-        win.view3d_button.invoke()
+        # Leaving the assembly view abandons the unconfirmed selection.
+        from tests.test_issue3508_primary_source_workspace import _menu_choice
+        _menu_choice(designer.part_choice_menu, '箱身')
         root.update()
-        assert win._mesh_selected_cover_face == ('lid', 'outer')
+        _menu_choice(designer.part_choice_menu, '組合體')
+        root.update()
+        assert win._mesh_selected_face == ('box_body', 'rear')
         # Change the actual source: old view/selection is no longer applicable.
         win.fields['width'].set('638')
         root.update()
-        assert win._mesh_window is None
-        assert win._confirmed_cover_face is None
+        assert win._confirmed_face is None
+        assert win._mesh_selected_face is None
+        assert win._dirty
         assert win.controller.committed_snapshot() == snapshot
         assert _fingerprints(out) == old
     finally:

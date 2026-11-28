@@ -106,3 +106,49 @@ def restore_wire_pull_project_snapshot(snapshot):
 def normalize_wire_pull_project_snapshot(snapshot):
     proposal, _ = restore_wire_pull_project_snapshot(snapshot)
     return deepcopy(_source_snapshot(proposal.spec, proposal))
+
+
+def resolve_committed_manufacturing(request, snapshot):
+    """Normalize the confirmed P1 source into the existing common result.
+
+    No legacy PartSpec fallback, dimension defaults, placement or relief replay.
+    The saved-source export admission remains the existing P1 authority.
+    """
+    from ..project_feature_codec import _decode
+    from ..contracts import ResolvedManufacturingGeometry
+    from ..assembly_scene_part import AssemblyScenePart
+    from ..resolved_manufacturing_parts import materialize_resolved_manufacturing_parts
+    from ..final_scene_box_body_bend_lines import contract_fold_profile_rows
+    from ..manufacturing_contracts import (
+        ManufacturingResolveResult, ManufacturingDiagnosticsResult,
+        ManufacturingMutationResult, ManufacturingEffects, ManufacturingCacheReceipt,
+    )
+    from .wire_pull_holes import confirm_topology, REAR_OPENING
+    from .wire_pull_topology import PART_KEYS
+
+    if (request.cabinet_model and canonical_family_name(request.cabinet_model) != FAMILY
+            or request.parts or request.settings or request.box_dimensions
+            or request.corner_state or request.endcap_fw or request.endcap_bottom_wrap
+            or request.assembly_graph or request.operator_finished_dimensions is not None
+            or request.assembly_intent or request.allow_3d_fallback or request.relief_clearance
+            or (request.canonical_part_keys and request.canonical_part_keys != PART_KEYS)):
+        raise ValueError("WIRE_PULL_COMMON_REQUEST_SOURCE_CONFLICT")
+    proposal, _ = restore_wire_pull_project_snapshot(_decode(snapshot))
+    physical = confirm_topology(proposal.spec, proposal, manual=proposal.manual)
+    parts = materialize_resolved_manufacturing_parts(tuple(
+        AssemblyScenePart(
+            part_key=p.part_key, render_data=p.render_data,
+            x_profile=tuple(contract_fold_profile_rows(p.x_profile)),
+            y_profile=tuple(contract_fold_profile_rows(p.y_profile)),
+            formed_world_triangles=p.world_triangles,
+            mounting_faces=p.mounting_faces,
+        ) for p in physical.parts
+    ))
+    warnings = ("WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED",) if any(
+        f.source_type == REAR_OPENING for _, features in proposal.manual for f in features
+    ) else ()
+    return ManufacturingResolveResult(
+        ResolvedManufacturingGeometry(parts=parts, joints=physical.joints),
+        ManufacturingDiagnosticsResult(warnings=warnings),
+        ManufacturingMutationResult(), ManufacturingEffects(), ManufacturingCacheReceipt(),
+    )

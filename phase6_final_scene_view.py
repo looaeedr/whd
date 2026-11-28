@@ -311,6 +311,8 @@ class Phase6FinalSceneViewAdapter:
                 ),
                 placement=part.placement,
                 offset=part.offset,
+                formed_world_triangles=getattr(part, "formed_world_triangles", None),
+                mounting_faces=getattr(part, "mounting_faces", ()),
             )
             for part in resolved.parts if part.placement != "standalone"
         )

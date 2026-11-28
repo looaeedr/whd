@@ -122,18 +122,20 @@ class Phase6FinalSceneRenderer(Phase6FinalSceneRenderHelpersMixin):
                 or getattr(event, "inaxes", None) is not self.renderer.ax3d
                 or not callable(self._hole_double_click_handler)):
             return None
+        part_key = self.pick_visible_part(event)
+        if part_key is not None:
+            self._hole_double_click_handler(part_key)
+        return part_key
+
+    def pick_visible_part(self, event):
+        """Pick only the existing visible FinalScene artists."""
+        if getattr(event, "inaxes", None) is not self.renderer.ax3d:
+            return None
         hits = []
         for index, (artist, part_key) in enumerate(self._hole_pick_artists):
-            if not artist.get_visible() or artist.axes is not self.renderer.ax3d:
-                continue
-            contains, _ = artist.contains(event)
-            if contains:
+            if artist.get_visible() and artist.axes is self.renderer.ax3d and artist.contains(event)[0]:
                 hits.append((artist.get_zorder(), index, part_key))
-        if not hits:
-            return None
-        part_key = max(hits)[2]
-        self._hole_double_click_handler(part_key)
-        return part_key
+        return max(hits)[2] if hits else None
 
     def render(self, request: FinalSceneViewRequest | None):
         # Never keep the pick IDs from a prior rendered Bay / visibility state.
@@ -157,6 +159,12 @@ class Phase6FinalSceneRenderer(Phase6FinalSceneRenderHelpersMixin):
             else frozenset(str(key) for key in tuple(visible_piece_raw or ()))
         )
         if assembly_parts:
+            # The shared resolved-world contract carries physical display skins,
+            # not legacy UV relief/probe maps. No false zero-interference result.
+            if any(getattr(p, "formed_world_triangles", None) is not None for p in assembly_parts):
+                if (getattr(render_data, "show_interference", False)
+                        or getattr(render_data, "ignore_fixed_corner_relief", False)):
+                    raise ValueError("RESOLVED_FORMED_WORLD_JOINT_UV_REQUIRED")
             self._remove_original_bend_surfaces()
             for line in list(getattr(self.renderer.ax3d, "lines", ())):
                 try:
@@ -201,6 +209,22 @@ class Phase6FinalSceneRenderer(Phase6FinalSceneRenderHelpersMixin):
                 part_key = str(getattr(part, "part_key", ""))
                 part_visible = visible_part_keys is None or part_key in visible_part_keys
                 part_data = part.render_data
+                # A source-complete physical result already owns the world solid.
+                # Do not run the legacy profile mapper or apply T a second time.
+                formed_world = getattr(part, "formed_world_triangles", None)
+                if formed_world is not None:
+                    if not formed_world:
+                        raise ValueError("RESOLVED_FORMED_WORLD_MESH_EMPTY")
+                    if part_visible:
+                        face, _edge = self._COLORS.get(part_key, ("#64748b", "#334155"))
+                        poly = gridless_mesh_collection(
+                            formed_world, facecolor=face, opacity=float(request.alpha_bend),
+                        )
+                        ax.add_collection3d(poly)
+                        self._hole_pick_artists.append((poly, part_key))
+                        triangles.extend(formed_world)
+                        materials.append(part_data.material)
+                    continue
                 if part_visible:
                     physical_dimension_lines.extend(
                         _phase6_assembly_physical_dimension_lines(part, thickness=request.thickness)

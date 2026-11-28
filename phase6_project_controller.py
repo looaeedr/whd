@@ -133,6 +133,20 @@ class Phase6ProjectController:
         committed = self._session.load_project(path, snapshot)
         return committed, proposal, renders
 
+    def resolve_committed_source_geometry(self):
+        """Resolve a source-complete committed project through the common API.
+
+        No draft or UI fields participate in this read-only projection.
+        Legacy workspaces still supply their established part-input request.
+        """
+        from ae_engine.manufacturing_contracts import ManufacturingResolveRequest
+        snapshot = self.committed_snapshot()
+        if snapshot is None:
+            raise ValueError("MANUFACTURING_COMMITTED_SOURCE_REQUIRED")
+        return manufacturing_api.resolve_manufacturing_request(
+            ManufacturingResolveRequest(input_snapshot=snapshot),
+        )
+
     @staticmethod
     def build_designer_payload(
         *,

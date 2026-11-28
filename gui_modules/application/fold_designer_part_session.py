@@ -38,6 +38,8 @@ class Phase6PartSessionOwner:
         app = self.app
 
         bridge = __import__('fold_designer_bridge')
+        if getattr(app, "_phase6_committed_source_result", None) is not None:
+            return
         if app.designer_workspace.switching:
             return
         key = app.designer_workspace.active_part
@@ -194,6 +196,12 @@ class Phase6PartSessionOwner:
         navigation = bridge._phase6_workspace_navigation(app)
         if not navigation.has_part(key):
             return
+        if getattr(app, "_phase6_committed_source_result", None) is not None:
+            navigation.set_active_part(key)
+            navigation.set_selected_part(key)
+            # Existing Corner Data is the native read-only 2D/relief view.
+            bridge._phase6_show_corner_data(app)
+            return bridge._phase6_select_corner_data_part(app, key)
         from gui_modules.application.custom_part_controls import build_custom_part_editor
         custom = getattr(app.designer_workspace, "custom_part", lambda _: None)(key)
         custom_frame = getattr(app, "_custom_part_editor", None)

@@ -234,12 +234,13 @@ def _export_selected_resolved_parts(self, folder, flags, *, owner_guard_sink=Non
     active_mode = normalize_quantity_snapshot(mode_source)["active_mode"]
     chosen = getattr(self, "receiving_dxf_group_mode_var", None)
     group_mode = chosen.get() if chosen is not None else None
-    manufacturing_api.plan_scoped_base_plate_normal_output(mode_source, flags, group_mode)
     source_guard = _current_authoritative_export_guard(designer, mode_source, host=self)
     marking_source = mode_source
     if workspace is not None:
         from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
-        marking_source = current_workspace_marking_source(designer) or mode_source
+        marking_source = current_workspace_marking_source(designer, host=self) or mode_source
+    group_mode = manufacturing_api.normalize_saved_c_selected_export_mode(marking_source, flags, group_mode)
+    manufacturing_api.plan_scoped_base_plate_normal_output(mode_source, flags, group_mode)
     if workspace is not None and active_mode == "quantity":
         owner_keys = manufacturing_api.require_existing_normal_owner_marking_route(
             marking_source, flags, ordinary=True,
@@ -253,7 +254,7 @@ def _export_selected_resolved_parts(self, folder, flags, *, owner_guard_sink=Non
             source_guard()
             if owner_session_guard is not None:
                 owner_session_guard()
-            return current_workspace_marking_source(designer), geometry
+            return current_workspace_marking_source(designer, host=self), geometry
         from phase6_manufacturing_adapter import (
             build_manufacturing_request, build_scene_payload_for_app,
             operator_finished_dimensions_for_app,
@@ -373,7 +374,7 @@ def _export_selected_resolved_parts(self, folder, flags, *, owner_guard_sink=Non
         source_guard()
         if owner_session_guard is not None:
             owner_session_guard()
-        snapshot = current_workspace_marking_source(designer)
+        snapshot = current_workspace_marking_source(designer, host=self)
         if not snapshot:
             raise ValueError("ROOT_MARKING_PROJECT_SOURCE_REQUIRED")
         return snapshot, geometry
@@ -855,8 +856,100 @@ def _selected_dxf_live_operator_sources(self):
     }
 
 
+def _export_primary_wire_pull_saved_dxf(self, designer, source):
+    """Route Primary's saved wire-pull source to its existing Engine writer."""
+    controller = getattr(self, "project_controller", None)
+    controls = getattr(designer, "_wire_pull_source_controls", None)
+    parent = getattr(self, "root", None)
+
+    try:
+        if controller is None or controls is None:
+            raise ValueError("WIRE_PULL_PRIMARY_SAVED_SOURCE_REQUIRED")
+        if getattr(controls, "_dirty", False) or getattr(controls, "_preview", None) is not None:
+            raise ValueError("WIRE_PULL_PRIMARY_UNSAVED_EDIT")
+        project_path = getattr(controller, "project_path", None)
+        snapshot = controller.committed_snapshot()
+        if not project_path or snapshot is None:
+            raise ValueError("WIRE_PULL_PRIMARY_SAVED_PROJECT_REQUIRED")
+        controls._require_current_source()
+        if (self.fold_designer_app is not designer
+                or getattr(designer, "_phase6_committed_source_result", None) is not source
+                or getattr(designer, "_phase6_input_snapshot", None) != snapshot):
+            raise ValueError("WIRE_PULL_PRIMARY_PROJECT_SWITCHED")
+        project_path = os.path.abspath(os.fspath(project_path))
+        committed_snapshot = deepcopy(snapshot)
+        receipt = manufacturing_api.inspect_wire_pull_saved_export(
+            project_path, expected_snapshot=committed_snapshot,
+        )
+        if receipt.manufacturing_blocker is not None:
+            raise ValueError(receipt.manufacturing_blocker)
+    except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
+        messagebox.showerror("正式 DXF 出圖來源不可用", str(exc), parent=parent)
+        return None
+
+    epoch = controller.project_load_epoch
+    workspace = getattr(designer, "designer_workspace", None)
+
+    def assert_current_main_source():
+        if (getattr(self, "project_controller", None) is not controller
+                or getattr(self, "fold_designer_app", None) is not designer
+                or getattr(designer, "designer_workspace", None) is not workspace
+                or getattr(designer, "_wire_pull_source_controls", None) is not controls
+                or controller.project_load_epoch != epoch
+                or not controller.project_path
+                or os.path.abspath(os.fspath(controller.project_path)) != project_path
+                or controller.committed_snapshot() != committed_snapshot
+                or getattr(designer, "_phase6_committed_source_result", None) is not source
+                or getattr(designer, "_phase6_input_snapshot", None) != committed_snapshot):
+            raise ValueError("WIRE_PULL_PRIMARY_PROJECT_SWITCHED")
+        if getattr(controls, "_dirty", False) or getattr(controls, "_preview", None) is not None:
+            raise ValueError("WIRE_PULL_PRIMARY_UNSAVED_EDIT")
+        controls._require_current_source()
+
+    folder = filedialog.askdirectory(
+        parent=parent, title="選擇正式 DXF 輸出資料夾（四片整組）",
+    )
+    if not folder:
+        return None
+
+    def save(overwrite):
+        assert_current_main_source()
+        return manufacturing_api.save_wire_pull_saved_project_dxf(
+            project_path, folder,
+            expected_source_sha256=receipt.source_sha256,
+            overwrite=overwrite,
+            pre_commit_guard=assert_current_main_source,
+        )
+
+    try:
+        try:
+            outputs = save(False)
+        except FileExistsError:
+            if not messagebox.askyesno(
+                "覆寫既有正式 DXF",
+                "輸出資料夾已有同名 DXF，是否覆寫四片整組？",
+                default="no", parent=parent,
+            ):
+                return None
+            outputs = save(True)
+    except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
+        messagebox.showerror("正式 DXF 出圖失敗", str(exc), parent=parent)
+        return None
+
+    messagebox.showinfo(
+        "正式 DXF 出圖完成",
+        f"已輸出四片：{', '.join(outputs)}\n資料夾：{folder}",
+        parent=parent,
+    )
+    return outputs
+
+
 def export_selected_dxf(self):
     """Batch export selected existing parts through authoritative manufacturing APIs."""
+    designer = getattr(self, "fold_designer_app", None)
+    source = getattr(designer, "_phase6_committed_source_result", None)
+    if source is not None:
+        return _export_primary_wire_pull_saved_dxf(self, designer, source)
     # Run before file dialogs or staging; neither a CHECK preview nor an
     # old four-CornerType FinalScene may silently publish as V manufacture.
     try:
@@ -920,8 +1013,14 @@ def export_selected_dxf(self):
         scoped_mark_source = reader() if callable(reader) else None
     try:
         group = getattr(self, "receiving_dxf_group_mode_var", None)
+        group_mode = group.get() if group is not None else None
+        if group_mode == manufacturing_api.SAVED_C_PHYSICAL_EXPORT_MODE and designer is not None:
+            from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
+            group_mode = manufacturing_api.normalize_saved_c_selected_export_mode(
+                current_workspace_marking_source(designer, host=self), flags, group_mode,
+            )
         manufacturing_api.plan_scoped_base_plate_normal_output(
-            scoped_mark_source or {}, flags, group.get() if group is not None else None,
+            scoped_mark_source or {}, flags, group_mode,
         )
     except ValueError as exc:
         messagebox.showerror("底板無法輸出", str(exc))
@@ -948,7 +1047,7 @@ def export_selected_dxf(self):
     if designer is not None and getattr(designer, "designer_workspace", None) is not None:
         from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
         try:
-            marking_source = current_workspace_marking_source(designer)
+            marking_source = current_workspace_marking_source(designer, host=self)
             if manufacturing_api.require_existing_normal_owner_marking_route(marking_source, flags, ordinary=True):
                 owner_session_guard = final_publish_guard
         except ValueError as exc:

@@ -527,6 +527,18 @@ def _apply_phase6_project_snapshot(self, snapshot):
         snapshot.setdefault("active_part", workspace.get("active_part"))
         snapshot.setdefault("part_profiles", workspace.get("part_profiles", {}))
 
+    # Restore the same Registry-backed source as the manufacturing payload
+    # before either existing workspace can publish or save manual corners.
+    # An explicit saved part selection is not a missing legacy source.
+    manual_corners = getattr(self, "manual_corner_state", None)
+    if (manual_corners is not None
+            and not manufacturing_api.receiving_family_supports_back_panel_mode(snapshot)):
+        # Receiving saved-Bay marking requires the file's explicit endcap
+        # corner source. Registry defaults may render legacy previews, but
+        # must not become a saved-source receipt just by opening the file.
+        snapshot["corner_state"] = manufacturing_api.project_operator_saved_project_corner_source(
+            snapshot, manual_corners.keys(),
+        )
     # Existing Phase6 snapshot restoration owns global dimensions/settings,
     # CornerType and fold profiles. Project-specific state below adds every
     # part's features and indicator workspace that the old snapshot omitted.
@@ -683,6 +695,8 @@ def _merge_live_receiving_candidate_libraries(self, snapshot):
 
 def _compose_phase6_project_snapshot_from_main_gui(self):
     """從目前主 GUI 狀態建立唯一 canonical committed snapshot。"""
+    if getattr(getattr(self, "fold_designer_app", None), "_phase6_committed_source_result", None) is not None:
+        return self.project_controller.committed_snapshot()
     snapshot = self._make_original_fold_designer_snapshot()
     snapshot.pop("_runtime_project_path", None)
     from .endcap_live_v_check_consumer import ATTR, KEY, validate_live_sources
@@ -841,7 +855,10 @@ def _apply_original_fold_designer_snapshot(self, snapshot):
         # adapters materialize the missing key as an explicit null, so null
         # remains a migration signal. An explicit empty list is corrupt and
         # is rejected below instead of reviving scalar geometry.
-        migration_source = dict(settings)
+        # Missing legacy scalar fields follow the already-restored Settings
+        # owner, just as a fresh Designer does. Explicit source fields below
+        # remain authoritative; this is not a repair of an invalid saved Fold.
+        migration_source = self.settings_service.snapshot().as_dict()
         for key in (
             "model", "w", "h", "d", "t", "fw",
             "zl1", "zl2", "zr1", "zr2", "z_comp",
@@ -949,7 +966,8 @@ def _store_fold_designer_workspace(self, workspace):
 
 def _apply_fold_designer_live_snapshot(self, payload):
     """Immediately merge Fold Designer state into the one canonical project state."""
-    if getattr(self, "_fold_designer_live_sync_guard", False):
+    if (getattr(self, "_fold_designer_live_sync_guard", False)
+            or getattr(getattr(self, "fold_designer_app", None), "_phase6_committed_source_result", None) is not None):
         return False
     payload = dict(payload or {})
     origin = str(payload.get("origin") or "")
@@ -1405,9 +1423,8 @@ def open_original_fold_designer(self, *, target_window=None):
     self.fold_designer_window = window
     self.fold_designer_app = designer
     if window is self.root and getattr(self, "_phase6_primary_workspace", False):
-        from gui_modules.application.wire_pull_window import open_wire_pull_window
-        shell = designer._phase6_workspace_shell_owner
-        shell.add_standard_wire_pull_entry(lambda: open_wire_pull_window(self))
+        from gui_modules.project_actions import select_primary_source_family
+        designer._phase6_source_family_callback = lambda model: select_primary_source_family(self, model)
     # Compare the first edit with the exact canonical state used to construct
     # this designer. Opening still emits no live revision or calculation.
     self._phase6_last_fold_designer_live_payload = deepcopy(getattr(designer, "_phase6_last_live_state", None))

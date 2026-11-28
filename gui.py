@@ -2182,6 +2182,8 @@ class Phase6ApplicationHost:
     _apply_multi_door_indicator_state = _phase6_project_export._apply_multi_door_indicator_state
 
     def open_part_hole_editor(self, part_key):
+        if getattr(getattr(self, "fold_designer_app", None), "_phase6_committed_source_result", None) is not None:
+            return None  # common source editing not yet wired; never use old Family editor
         return _open_part_hole_editor_impl(self, part_key)
 
     def _open_unified_hole_editor(self, *args, **kwargs):

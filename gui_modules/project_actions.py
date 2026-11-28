@@ -97,25 +97,37 @@ def load_phase6_project(self, path, *, open_designer=True):
         payload, committed = self.project_controller.load(path)
         from ae_engine import manufacturing_api
         if manufacturing_api.is_wire_pull_project_snapshot(committed):
-            from gui_modules.application.wire_pull_window import open_wire_pull_window
-            window = open_wire_pull_window(self, snapshot=committed, path=path)
-            return window if open_designer else payload
+            if not getattr(self, "_phase6_primary_workspace", False):
+                raise ValueError("WIRE_PULL_PRIMARY_WORKSPACE_REQUIRED")
+            _adopt_primary_source(self, committed, path)
+            return self.fold_designer_app if open_designer else payload
+        _leave_primary_source(self, capture=False)
         snapshot = self._apply_phase6_project_snapshot(committed)
         # A reused Designer's geometry cache is scoped to the *previous*
         # project. Only clear after the new canonical load succeeds.
         _discard_previous_project_designer_caches(previous_designer)
         if not open_designer:
-            return payload
-        designer = self.open_original_fold_designer()
+            # When the existing Main-host helper is used with Primary's root
+            # Designer already open, hydrate that live workspace in place.
+            # Legacy callers with a separate/no Designer retain the historical
+            # main-GUI-only behavior.
+            if not (
+                getattr(self, "_phase6_primary_workspace", False)
+                and previous_designer is not None
+                and getattr(previous_designer, "root", None) is self.root
+            ):
+                return payload
+            designer = previous_designer
+        else:
+            designer = self.open_original_fold_designer()
         from ae_engine import manufacturing_api
+        workspace = getattr(designer, "designer_workspace", None)
         if (designer is previous_designer
-                and manufacturing_api.receiving_family_supports_back_panel_mode(snapshot)):
-            # An already-open Designer must replace its previous project's
-            # receiving mode; a NEW Designer has already consumed the
-            # committed main-GUI snapshot. Forcing _apply_mode_snapshot on
-            # fresh legacy projects recalculates invalid old NFB depth source
-            # too early and incorrectly BLOCKS opening an editable project.
-            # Keep invalid manufacturing source unapproved, but loadable.
+                and callable(getattr(workspace, "replace_receiving_snapshot", None))):
+            # Reuse the existing workspace owner for every saved project, not
+            # just Receiving or Quantity with physical markings. The host has
+            # already restored the validated project Settings, so seed that
+            # same state before the Designer can publish its old settings.
             import fold_designer_bridge as bridge
             from gui_modules.application.fold_designer_composition_receiving import _apply_mode_snapshot
             previous_guard = designer._phase6_baseline_guard
@@ -125,26 +137,21 @@ def load_phase6_project(self, path, *, open_designer=True):
                 designer._phase6_baseline_last_model = snapshot["model"]
             finally:
                 designer._phase6_baseline_guard = previous_guard
-            _apply_mode_snapshot(bridge._phase6_composition(designer), vars(bridge), snapshot)
+            project_settings = self.settings_service.snapshot().as_dict()
+            # Transport the same legacy Settings fallbacks used by the host
+            # load. Explicit saved root values still take precedence.
+            snapshot = {**project_settings, **snapshot}
+            # The host's existing legacy migration has already resolved the
+            # Box Fold. Reuse that canonical profile rather than rebuilding a
+            # partial legacy payload with missing scalar Fold inputs.
+            if snapshot.get("box_body_profile") is None:
+                snapshot = {**snapshot, "box_body_profile": self.workspace_controller.box_body_profile()}
+            _apply_mode_snapshot(
+                bridge._phase6_composition(designer), vars(bridge), snapshot,
+                project_settings=project_settings,
+            )
             designer._refresh_part_buttons()
             designer._phase6_current_project_path = str(Path(path))
-        elif designer is previous_designer and designer is not None:
-            workspace = getattr(designer, "designer_workspace", None)
-            read_workspace = getattr(workspace, "snapshot", None)
-            has_version_marks = callable(read_workspace) and any(
-                manufacturing_api.workspace_contains_quantity_physical_markings(state)
-                for state in (snapshot, read_workspace())
-            )
-            if has_version_marks:
-                # Reusing the native Designer must not keep the previous file's
-                # quantity workspace. Hydrate the existing owner in place, using
-                # the same Engine-normalized data as a fresh Designer.
-                from copy import deepcopy
-                designer.designer_workspace.replace_receiving_snapshot(snapshot)
-                designer._phase6_input_snapshot.clear()
-                designer._phase6_input_snapshot.update(deepcopy(snapshot))
-                designer._refresh_part_buttons()
-                designer._phase6_current_project_path = str(Path(path))
 
         # #1503 real Windows saved v3: the authoritative project's original
         # Receiving BasePlate mapping is persisted in .p6fold but the newly
@@ -173,3 +180,163 @@ def load_phase6_project(self, path, *, open_designer=True):
         if active in getattr(designer, "available_parts", ()):
             designer.activate_part(active)
         return designer
+
+
+def _source_view_result(host, snapshot):
+    from ae_engine import manufacturing_api as api
+    from ae_engine.manufacturing_contracts import ManufacturingResolveRequest
+    proposal, _ = api.restore_wire_pull_project_snapshot(snapshot)
+    result = api.resolve_manufacturing_request(ManufacturingResolveRequest(input_snapshot=snapshot))
+    spec = proposal.spec
+    return result, (spec.width, spec.height, spec.depth, spec.thickness)
+
+
+def _set_source_widgets(designer, disabled):
+    """Suspend legacy editing controls for a resolved-source-only view.
+
+    The ordinary model selector, part navigator, File and common renderer stay
+    in place. Restore exact widget states on the next explicit family switch.
+    """
+    if not disabled:
+        for widget, state in getattr(designer, "_phase6_source_disabled_widgets", ()):
+            if widget.winfo_exists():
+                widget.state(("disabled",) if state else ("!disabled",))
+        designer._phase6_source_disabled_widgets = ()
+        return
+    if getattr(designer, "_phase6_source_disabled_widgets", ()):
+        return
+    saved = []
+    def disable(widget):
+        if widget is None or widget is designer.baseline_model_combo:
+            return
+        if callable(getattr(widget, "state", None)):
+            saved.append((widget, widget.instate(("disabled",))))
+            widget.state(("disabled",))
+        for child in widget.winfo_children():
+            disable(child)
+    for name in ("left_global_controls", "part_action_row", "parameter_lock_button",
+                 "reset_initial_button", "relief_registry_button", "input_content_host",
+                 "settings_center", "assembly_diagnostics_frame"):
+        disable(getattr(designer, name, None))
+    designer._phase6_source_disabled_widgets = tuple(saved)
+
+
+def _adopt_primary_source(host, snapshot, path):
+    from copy import deepcopy
+    from ae_engine import manufacturing_api as api
+    import fold_designer_bridge as bridge
+    designer = host.fold_designer_app
+    # Resolve/validate BEFORE replacing the one project session or view.
+    result, dimensions = _source_view_result(host, snapshot)
+    if getattr(designer, "_phase6_committed_source_result", None) is None:
+        # These are transient old editor buffers, not a second project/session.
+        # They are restored only upon explicitly leaving this read-only view.
+        designer._phase6_parked_editor = (
+            deepcopy(designer._phase6_input_snapshot),
+            designer.designer_workspace.snapshot(),
+            designer._phase6_baseline_last_model,
+        )
+    pending = getattr(designer, "_job", None)
+    if pending is not None:
+        designer.root.after_cancel(pending)
+        designer._job = None
+    committed, _, _ = host.project_controller.load_wire_pull_preview(path, snapshot=snapshot)
+    designer._phase6_committed_source_result = result
+    designer._phase6_committed_source_dimensions = dimensions
+    designer._phase6_current_project_path = host.project_controller.project_path
+    designer._phase6_input_snapshot.clear()
+    designer._phase6_input_snapshot.update(deepcopy(committed))
+    keys = tuple(part.part_key for part in result.geometry.parts)
+    # Same workspace/navigation object; only its view projection changes.
+    designer.designer_workspace.replace_receiving_snapshot({
+        "model": committed["model"], "existing_parts": keys, "active_part": keys[0],
+    })
+    designer._phase6_baseline_guard = True
+    try:
+        designer.baseline_model_var.set(committed["model"])
+        designer._phase6_baseline_last_model = committed["model"]
+    finally:
+        designer._phase6_baseline_guard = False
+    _discard_previous_project_designer_caches(designer)
+    designer._phase6_3d_display_mode = "assembly"
+    designer._refresh_part_buttons()
+    _set_source_widgets(designer, True)
+    from gui_modules.application.wire_pull_source_controls import WirePullSourceControls
+    editor = getattr(designer, "_wire_pull_source_controls", None)
+    if editor is None:
+        editor = designer._wire_pull_source_controls = WirePullSourceControls(host)
+    editor.restore(committed)
+    bridge._phase6_show_assembly(designer)
+    return designer
+
+
+def _leave_primary_source(host, *, capture):
+    designer = getattr(host, "fold_designer_app", None)
+    if getattr(designer, "_phase6_committed_source_result", None) is None:
+        return False
+    from copy import deepcopy
+    import fold_designer_bridge as bridge
+    source, workspace, old_model = designer._phase6_parked_editor
+    editor = getattr(designer, "_wire_pull_source_controls", None)
+    if editor is not None:
+        editor.close()
+        designer._wire_pull_source_controls = None
+    designer._phase6_committed_source_result = None
+    designer._phase6_committed_source_dimensions = None
+    designer._phase6_parked_editor = None
+    designer._phase6_input_snapshot.clear()
+    designer._phase6_input_snapshot.update(deepcopy(source))
+    designer.designer_workspace.replace_receiving_snapshot({**workspace, "model": old_model})
+    designer._phase6_baseline_guard = True
+    try:
+        designer.baseline_model_var.set(old_model)
+        designer._phase6_baseline_last_model = old_model
+    finally:
+        designer._phase6_baseline_guard = False
+    _set_source_widgets(designer, False)
+    _discard_previous_project_designer_caches(designer)
+    designer._phase6_3d_display_mode = "assembly"
+    if capture:
+        host.project_controller.set_project_path(None)
+        designer._phase6_current_project_path = None
+        host.project_controller.capture_committed(host._compose_phase6_project_snapshot_from_main_gui())
+    designer._refresh_part_buttons()
+    return True
+
+
+def select_primary_source_family(host, model):
+    """Intercept only source-backed model entry/exit at the existing selector."""
+    from ae_engine import WirePullBoxSpec, manufacturing_api as api
+    designer = host.fold_designer_app
+    active = getattr(designer, "_phase6_committed_source_result", None) is not None
+    if model != "拉線箱":
+        if not active:
+            return False
+        _leave_primary_source(host, capture=True)
+        # Let the existing legacy transition own the requested target family.
+        if model != designer.baseline_model_var.get():
+            # This is already inside the Tk variable trace. Do not rely on
+            # recursive trace delivery; the original callback continues.
+            designer.baseline_model_var.set(model)
+            return False
+        import fold_designer_bridge as bridge
+        bridge._phase6_show_assembly(designer)
+        return True
+    if active:
+        return True
+    previous_model = designer._phase6_baseline_last_model
+    try:
+        box = api.normalize_operator_live_box_dimensions(designer._phase6_box_whd)
+        t = api.normalize_operator_source_dimension(designer._settings_values["t"], field="t")
+        spec = WirePullBoxSpec(box["w"], box["h"], box["d"], t)
+        proposal = api.propose_wire_pull_holes(spec)
+        snapshot = api.build_wire_pull_project_snapshot(spec, proposal)
+        _adopt_primary_source(host, snapshot, None)
+    except (ValueError, TypeError) as exc:
+        designer._phase6_baseline_guard = True
+        try:
+            designer.baseline_model_var.set(previous_model)
+        finally:
+            designer._phase6_baseline_guard = False
+        messagebox.showerror("拉線箱來源未確認", str(exc), parent=host.root)
+    return True

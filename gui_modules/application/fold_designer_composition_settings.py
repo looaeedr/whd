@@ -906,8 +906,11 @@ def on_baseline_model_changed(self, namespace, *_args):
     required = lambda name: self._required(namespace, name)
     if getattr(app, "_phase6_baseline_guard", False):
         return None
-    app._phase6_corner_param_unlocked = {}
     new_model = str(app.baseline_model_var.get() or "").strip()
+    source_family = getattr(app, "_phase6_source_family_callback", None)
+    if callable(source_family) and source_family(new_model):
+        return None
+    app._phase6_corner_param_unlocked = {}
     old_model = str(
         getattr(app, "_phase6_baseline_last_model", "") or ""
     ).strip()

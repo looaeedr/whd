@@ -11,10 +11,11 @@ def open_workspace_sheet_editor(host, key, *, verified_only=False):
     if key not in workspace.available_parts:
         raise ValueError(f'板件已不存在：{key}')
 
-    def current_context():
+    def current_context(payload=None):
         piece = manufacturing_api.is_box_body_physical_piece_key(key)
         query_key = 'box_body' if piece else key
-        payload = build_scene_payload_for_app(app, query_key)
+        if payload is None:
+            payload = build_scene_payload_for_app(app, query_key)
         payload['features'] = ()  # baseline must not duplicate editable holes
         if piece:
             payload['physical_piece_features'] = {}
@@ -27,14 +28,33 @@ def open_workspace_sheet_editor(host, key, *, verified_only=False):
         )
 
     features = workspace.features_for(key)
-    snapshot = current_workspace_marking_source(app)
+    snapshot = current_workspace_marking_source(app, include_saved_c=False)
+    saved_c_owner = manufacturing_api.resolve_saved_c_marking_owner(snapshot, key)
+    marking_entry = None
+    if saved_c_owner is not None:
+        epoch = host.project_controller.project_load_epoch
+
+        def marking_entry(close_hole_editor):
+            _require_current_project(host, app, workspace, epoch)
+            return _open_saved_c_divider_marking_editor(
+                host, key, before_present=close_hole_editor, expected_owner=saved_c_owner,
+            )
     owner = manufacturing_api.resolve_workspace_physical_root_owner(snapshot, key)
     claim = owner is not None and manufacturing_api.read_workspace_marking_owner_record(snapshot, owner)
     legacy_marks = any(manufacturing_api.is_manual_mark(row) for row in features)
     if claim and legacy_marks:
         raise ValueError("ROOT_MARKING_SOURCE_STALE")
+    selected_payload = None
+    if verified_only and key == "door":
+        selected_payload = build_scene_payload_for_app(app, key)
+        if manufacturing_api.select_legacy_quantity_door_hole_source(
+            snapshot, selected_payload, key, features=features,
+        ):
+            # The ordinary Door editor reads its actual live Indicator controls.
+            # This route never supplies a saved marking or manufacturing receipt.
+            return None
     try:
-        payload, context = current_context()
+        payload, context = current_context(selected_payload)
     except manufacturing_api.PhysicalSheetGeometryError:
         # An old ordinary BasePlate may still have a hole-only editor without
         # a resolvable stock scene. Preserve access, never mask a saved mark.
@@ -104,10 +124,11 @@ def open_workspace_sheet_editor(host, key, *, verified_only=False):
     return _present_physical_sheet_editor(
         host, key, operator_part_label(key, snapshot=payload), context, features,
         opened, validate_before_confirm, sync_callback=commit,
+        open_marking_editor=marking_entry,
     )
 
 
-def current_workspace_marking_source(app):
+def current_workspace_marking_source(app, *, host=None, include_saved_c=True):
     """Transport selected workspace authority; GUI does not classify records."""
     from collections.abc import Mapping
     from ae_engine import manufacturing_api as api
@@ -137,6 +158,15 @@ def current_workspace_marking_source(app):
     if isinstance(workspace, dict):
         snapshot["workspace"] = {k: v for k, v in workspace.items()
                                  if k not in (api.ROOT_PHYSICAL_OCCUPANCY_KEY, api.ROOT_MARKING_STORE_KEY)}
+    if include_saved_c and api.needs_current_saved_c_marking_source(snapshot):
+        # Existing complete live-sync transport, not a fabricated saved cache.
+        # The Engine C source proof still compares both representations.
+        from fold_designer_bridge import _phase6_corner_transaction_payload
+        payload = _phase6_corner_transaction_payload(app)
+        snapshot = {**snapshot, **payload["settings"], **app._phase6_box_whd, **payload}
+        reader = getattr(getattr(host, "workspace_controller", None), "workspace_snapshot", None)
+        if callable(reader):
+            api.require_current_saved_c_marking_occupant(snapshot, reader())
     return snapshot
 
 
@@ -187,10 +217,90 @@ def _open_structural_sheet_marking_editor(host, key, payload, context, features)
     )
 
 
+def _open_saved_c_divider_marking_editor(host, key, *, before_present, expected_owner):
+    from ae_engine import manufacturing_api as api
+    from phase6_part_navigation import operator_part_label
+
+    app = host.fold_designer_app
+    workspace = app.designer_workspace
+    epoch = host.project_controller.project_load_epoch
+
+    def read_current():
+        _require_current_project(host, app, workspace, epoch)
+        if key not in workspace.available_parts:
+            raise ValueError("ROOT_MARKING_SELECTION_STALE")
+        geometry = app._phase6_resolve_manufacturing_geometry()
+        snapshot = current_workspace_marking_source(app, host=host)
+        if api.resolve_saved_c_marking_owner(snapshot, key) != expected_owner:
+            raise ValueError("ROOT_MARKING_OWNER_STALE")
+        return snapshot, api.open_selected_ordinary_marking_modal_source(snapshot, geometry, key)
+
+    snapshot, receipt = read_current()
+    draft = api.open_workspace_owner_marking_draft(snapshot, receipt)
+
+    def confirm(pending):
+        current, fresh = read_current()
+        accepted = api.validate_physical_sheet_marking_draft(receipt, pending)
+        update = api.prepare_workspace_owner_marking_commit(current, draft, fresh, accepted)
+        if workspace.commit_saved_c_divider_marking(update, read_current=read_current):
+            app._phase6_publish_live_state(force=True)
+            from fold_designer_bridge import _phase6_refresh_corner_data_unfold_view
+            app.root.after_idle(lambda: _phase6_refresh_corner_data_unfold_view(app))
+
+    before_present()
+    return _present_physical_sheet_editor(
+        host, key, operator_part_label(key, snapshot=snapshot), receipt.context,
+        draft.saved_marks, receipt, confirm,
+    )
+
+
+def _workspace_marking_geometry(host, key, *, features=None):
+    """Read the selected stock through the normal manufacturing source.
+
+    EndCap stock may be replayed by the verified assembly resolver even when
+    the single-part payload carries no committed relief polygons. Read the
+    same request/result as normal output, including prospective hole edits.
+    Do not publish or mutate the workspace while obtaining this receipt.
+    """
+    from ae_engine import manufacturing_api as api
+    from phase6_manufacturing_adapter import (
+        SelectedEndcapMarkingSceneSource, build_manufacturing_request,
+        build_scene_payload_for_app, operator_finished_dimensions_for_app,
+    )
+
+    app = host.fold_designer_app
+
+    def scene(part):
+        payload = build_scene_payload_for_app(app, part)
+        if part == key and features is not None:
+            payload["features"] = features
+        return payload
+
+    if api.plan_operator_manufacturing_part_source(key).needs_committed_relief:
+        request = build_manufacturing_request(
+            app, scene_payload_builder=SelectedEndcapMarkingSceneSource(key, scene),
+            render_data_provider=app._scene_query_callback,
+            part_spec_provider=app._part_spec_query_callback,
+            finished_dimensions_provider=lambda part=None: operator_finished_dimensions_for_app(app, part),
+        )
+        return api.resolve_manufacturing_request(request).geometry
+    render = host._query_fold_designer_render_data(key, scene(key))
+    return api.selected_normal_marking_inventory(key, render)
+
+
+def _workspace_marking_edit_context(host, key, context):
+    from ae_engine import manufacturing_api as api
+
+    if not api.plan_operator_manufacturing_part_source(key).needs_committed_relief:
+        return context
+    return api.resolve_selected_physical_sheet_editor_context(
+        _workspace_marking_geometry(host, key, features=()), key,
+    )
+
+
 def _open_owner_bound_workspace_marking_editor(host, key, *, editing_context, role_features):
     from ae_engine import manufacturing_api as api
     from phase6_part_navigation import operator_part_label
-    from phase6_manufacturing_adapter import build_scene_payload_for_app
 
     app = host.fold_designer_app
     workspace = app.designer_workspace
@@ -212,17 +322,14 @@ def _open_owner_bound_workspace_marking_editor(host, key, *, editing_context, ro
 
     def read_current(expected_owner=unset, next_holes=None):
         selected_snapshot(expected_owner)
-        payload = build_scene_payload_for_app(app, key)
-        if next_holes is not None:
-            payload["features"] = next_holes
-        render = host._query_fold_designer_render_data(key, payload)
-        geometry = api.selected_normal_marking_inventory(key, render)
+        geometry = _workspace_marking_geometry(host, key, features=next_holes)
         snapshot = selected_snapshot(expected_owner)
         if next_holes is not None:
             snapshot["part_features"] = {**snapshot.get("part_features", {}), key: next_holes}
         return snapshot, api.open_selected_ordinary_marking_modal_source(snapshot, geometry, key)
 
     snapshot, opened = read_current()
+    editing_context = _workspace_marking_edit_context(host, key, editing_context)
     draft = (api.open_workspace_owner_marking_draft(snapshot, opened)
              if opened.owner_id is not None else None)
     role_features = tuple(role_features)
@@ -293,7 +400,6 @@ def _open_owner_bound_workspace_marking_editor(host, key, *, editing_context, ro
 def _offer_legacy_quantity_marking_transfer(host, key):
     from tkinter import messagebox
     from ae_engine import manufacturing_api as api
-    from phase6_manufacturing_adapter import build_scene_payload_for_app
 
     app = host.fold_designer_app
     workspace = app.designer_workspace
@@ -301,9 +407,7 @@ def _offer_legacy_quantity_marking_transfer(host, key):
 
     def read():
         _require_current_project(host, app, workspace, epoch)
-        payload = build_scene_payload_for_app(app, key)
-        render = host._query_fold_designer_render_data(key, payload)
-        return current_workspace_marking_source(app), api.selected_normal_marking_inventory(key, render)
+        return current_workspace_marking_source(app), _workspace_marking_geometry(host, key)
 
     snapshot, geometry = read()
     opened = api.open_unassigned_quantity_marking_transfer(snapshot, geometry, key)
@@ -337,12 +441,11 @@ def _open_version_bound_workspace_marking_editor(host, key, editing_context, rol
         _require_current_project(host, app, workspace, project_epoch)
         if tuple(workspace.features_for(key)) != role_features:
             raise ValueError("ROOT_MARKING_ROLE_FEATURES_STALE")
-        payload = build_scene_payload_for_app(app, key)
-        render = host._query_fold_designer_render_data(key, payload)
-        return current_workspace_marking_source(app), api.selected_normal_marking_inventory(key, render)
+        return current_workspace_marking_source(app), _workspace_marking_geometry(host, key)
 
     snapshot, geometry = read_current()
     opened = api.open_quantity_physical_marking(snapshot, geometry, key)
+    editing_context = _workspace_marking_edit_context(host, key, editing_context)
     saved = () if opened.saved_record is None else opened.saved_record["features"]
 
     def confirm(pending):
@@ -395,7 +498,7 @@ def _open_version_bound_workspace_marking_editor(host, key, editing_context, rol
 
 def _present_physical_sheet_editor(
     host, key, title, context, features, draft, confirm, *, sync_callback=None, on_close=None,
-    solid_marking_only=False,
+    solid_marking_only=False, open_marking_editor=None,
 ):
     editor_features = list(features)
 
@@ -412,6 +515,7 @@ def _present_physical_sheet_editor(
         baseline_scene=context.render_data.scene, manual_marking_draft=draft,
         defer_workspace_sync=True, skip_cancel_sync=True,
         **({"solid_marking_only": True} if solid_marking_only else {}),
+        **({"open_marking_editor": open_marking_editor} if open_marking_editor is not None else {}),
     ) or getattr(host, "last_unified_hole_editor", None)
 
 
