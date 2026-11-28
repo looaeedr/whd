@@ -59,7 +59,7 @@ def test_selectable_family_save_reload_real_output_custom_bom(family, first_coun
     monkeypatch.setattr(messagebox, "showwarning", lambda *a, **kw: errors.append(a))
     try:
         main = gui.BoxCalculatorGUI(root)
-        assert set(main._baseline_model_choices()) == {"金庫型", "受電箱", "自訂"}
+        assert set(main._baseline_model_choices()) == {"金庫型", "受電箱", "自訂", "拉線箱"}
         main.baseline_var.set(family)
         root.update()
         app = main.open_original_fold_designer()
