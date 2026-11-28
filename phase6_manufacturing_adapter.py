@@ -71,6 +71,13 @@ def operator_finished_dimensions_for_app(
 ):
     """Gather live operator state; Engine owns finished-size precedence."""
     key = str(part_key or getattr(app, "active_part_key", "") or "")
+    source = getattr(app, "_phase6_committed_source_result", None)
+    if source is not None:
+        if key == "box_body":
+            return app._phase6_committed_source_dimensions[:3]
+        # The part view reports its existing resolved finished dimensions,
+        # never the preceding Family's live fold inputs.
+        return source.geometry.part(key).formed_world_dimensions
     head_policy = tail_policy = None
     if key == "box_body":
         head_policy = _corner_policy_for_app(app, "head")
@@ -650,6 +657,9 @@ def _cache_service_for_app(app: Any) -> ManufacturingCacheService:
 
 def resolve_for_app(app: Any) -> Any:
     """Single compatibility entry from app/Tk world into manufacturing."""
+    source = getattr(app, "_phase6_committed_source_result", None)
+    if source is not None:
+        return source.geometry
     render_provider = getattr(app, "_scene_query_callback", None)
     part_spec_provider = getattr(app, "_part_spec_query_callback", None)
     publish_live_state = getattr(app, "_phase6_publish_live_state", None)

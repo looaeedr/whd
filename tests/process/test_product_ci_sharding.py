@@ -673,3 +673,22 @@ def test_issue3414_release_selectors_are_collected_exactly_once():
     for count in (1, 3, 10, 18, 20):
         seen = Counter(path for i in range(count) for path in shard_paths(i, count))
         assert all(seen[path] == 1 for path in required)
+
+
+def test_issue3508_release_selectors_are_collected_exactly_once():
+    required = {
+        "tests/test_issue3508_front_rear_live_combined.py",
+        "tests/test_issue3508_rear_marking_corner.py",
+        "tests/test_issue3508_rear_opening.py",
+        "tests/test_issue3508_rear_opening_gui.py",
+        "tests/test_issue3508_wire_pull_front_face_selection.py",
+        "tests/test_issue3508_common_resolved_source.py",
+        "tests/test_issue3508_manual_hole_editor_source.py",
+        "tests/test_issue3508_primary_fixed_group_batch.py",
+        "tests/test_issue3508_primary_source_workspace.py",
+        "tests/test_issue3508_wire_pull_physical_face_selection_engine_api.py",
+        "tests/test_issue3511_primary_wire_pull_main_export.py",
+    }
+    for count in (1, 3, 10, 18, 20):
+        seen = Counter(path for i in range(count) for path in shard_paths(i, count))
+        assert all(seen[path] == 1 for path in required)

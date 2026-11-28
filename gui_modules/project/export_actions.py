@@ -856,8 +856,100 @@ def _selected_dxf_live_operator_sources(self):
     }
 
 
+def _export_primary_wire_pull_saved_dxf(self, designer, source):
+    """Route Primary's saved wire-pull source to its existing Engine writer."""
+    controller = getattr(self, "project_controller", None)
+    controls = getattr(designer, "_wire_pull_source_controls", None)
+    parent = getattr(self, "root", None)
+
+    try:
+        if controller is None or controls is None:
+            raise ValueError("WIRE_PULL_PRIMARY_SAVED_SOURCE_REQUIRED")
+        if getattr(controls, "_dirty", False) or getattr(controls, "_preview", None) is not None:
+            raise ValueError("WIRE_PULL_PRIMARY_UNSAVED_EDIT")
+        project_path = getattr(controller, "project_path", None)
+        snapshot = controller.committed_snapshot()
+        if not project_path or snapshot is None:
+            raise ValueError("WIRE_PULL_PRIMARY_SAVED_PROJECT_REQUIRED")
+        controls._require_current_source()
+        if (self.fold_designer_app is not designer
+                or getattr(designer, "_phase6_committed_source_result", None) is not source
+                or getattr(designer, "_phase6_input_snapshot", None) != snapshot):
+            raise ValueError("WIRE_PULL_PRIMARY_PROJECT_SWITCHED")
+        project_path = os.path.abspath(os.fspath(project_path))
+        committed_snapshot = deepcopy(snapshot)
+        receipt = manufacturing_api.inspect_wire_pull_saved_export(
+            project_path, expected_snapshot=committed_snapshot,
+        )
+        if receipt.manufacturing_blocker is not None:
+            raise ValueError(receipt.manufacturing_blocker)
+    except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
+        messagebox.showerror("正式 DXF 出圖來源不可用", str(exc), parent=parent)
+        return None
+
+    epoch = controller.project_load_epoch
+    workspace = getattr(designer, "designer_workspace", None)
+
+    def assert_current_main_source():
+        if (getattr(self, "project_controller", None) is not controller
+                or getattr(self, "fold_designer_app", None) is not designer
+                or getattr(designer, "designer_workspace", None) is not workspace
+                or getattr(designer, "_wire_pull_source_controls", None) is not controls
+                or controller.project_load_epoch != epoch
+                or not controller.project_path
+                or os.path.abspath(os.fspath(controller.project_path)) != project_path
+                or controller.committed_snapshot() != committed_snapshot
+                or getattr(designer, "_phase6_committed_source_result", None) is not source
+                or getattr(designer, "_phase6_input_snapshot", None) != committed_snapshot):
+            raise ValueError("WIRE_PULL_PRIMARY_PROJECT_SWITCHED")
+        if getattr(controls, "_dirty", False) or getattr(controls, "_preview", None) is not None:
+            raise ValueError("WIRE_PULL_PRIMARY_UNSAVED_EDIT")
+        controls._require_current_source()
+
+    folder = filedialog.askdirectory(
+        parent=parent, title="選擇正式 DXF 輸出資料夾（四片整組）",
+    )
+    if not folder:
+        return None
+
+    def save(overwrite):
+        assert_current_main_source()
+        return manufacturing_api.save_wire_pull_saved_project_dxf(
+            project_path, folder,
+            expected_source_sha256=receipt.source_sha256,
+            overwrite=overwrite,
+            pre_commit_guard=assert_current_main_source,
+        )
+
+    try:
+        try:
+            outputs = save(False)
+        except FileExistsError:
+            if not messagebox.askyesno(
+                "覆寫既有正式 DXF",
+                "輸出資料夾已有同名 DXF，是否覆寫四片整組？",
+                default="no", parent=parent,
+            ):
+                return None
+            outputs = save(True)
+    except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
+        messagebox.showerror("正式 DXF 出圖失敗", str(exc), parent=parent)
+        return None
+
+    messagebox.showinfo(
+        "正式 DXF 出圖完成",
+        f"已輸出四片：{', '.join(outputs)}\n資料夾：{folder}",
+        parent=parent,
+    )
+    return outputs
+
+
 def export_selected_dxf(self):
     """Batch export selected existing parts through authoritative manufacturing APIs."""
+    designer = getattr(self, "fold_designer_app", None)
+    source = getattr(designer, "_phase6_committed_source_result", None)
+    if source is not None:
+        return _export_primary_wire_pull_saved_dxf(self, designer, source)
     # Run before file dialogs or staging; neither a CHECK preview nor an
     # old four-CornerType FinalScene may silently publish as V manufacture.
     try:

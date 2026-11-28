@@ -187,6 +187,8 @@ def publish_live_state(self, namespace, *, force=False):
     """Own the live-sync plan -> callback -> application-state effect boundary."""
     app = self.app
     callback = getattr(app, "_live_sync_callback", None)
+    if getattr(app, "_phase6_committed_source_result", None) is not None:
+        return False
     if (
         not callable(callback)
         or getattr(app, "_phase6_live_sync_guard", False)
@@ -305,6 +307,8 @@ def refresh_status_bar(self, namespace):
 def reset_initial_values(self, namespace):
     """Route immutable factory defaults through the Settings coordinator."""
     app = self.app
+    if getattr(app, "_phase6_committed_source_result", None) is not None:
+        return None
     self.flush_pending_settings(namespace)
     coordinator = self.settings_coordinator(
         self.settings_application_ports(namespace)
@@ -848,6 +852,8 @@ def flush_pending_settings(self, namespace):
 def stage_setting_update(self, namespace, key, value):
     """Own Tk debounce timing while the Settings service owns pending state."""
     app = self.app
+    if getattr(app, "_phase6_committed_source_result", None) is not None:
+        return None
     service = self.settings_service()
     plan = service.stage_setting_update(
         key,

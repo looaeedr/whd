@@ -1716,7 +1716,12 @@ def build_joint_world_geometry(parts, finished_dimensions, sheet_thickness):
         fit_receiving_left_zl1_world_mid,
     )
 
-    by_key = {str(part.part_key): part for part in tuple(parts or ())}
+    # Source-complete world solids do not yet expose the common flat-UV skin
+    # map needed by the legacy joint solver. Never fabricate one by re-folding.
+    parts = tuple(parts or ())
+    if any(getattr(part, "formed_world_triangles", None) is not None for part in parts):
+        raise ValueError("RESOLVED_FORMED_WORLD_JOINT_UV_REQUIRED")
+    by_key = {str(part.part_key): part for part in parts}
     flat_material_by_part = {}
     mapped_skin_triangles_by_part = {}
     world_triangles_by_part = {}

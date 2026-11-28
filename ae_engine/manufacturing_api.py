@@ -446,6 +446,7 @@ from .contracts import (
     ManufacturingPolicy,
     PartExportResult,
     PartSpec,
+    WirePullBoxSpec,
 )
 # Hole Editor physical draft transformations use the original canonical owners.
 # The GUI stages returned immutable Features through its existing Session.
@@ -924,6 +925,41 @@ def resolve_standard_cabinet_topology(spec):
     return cabinet_family_policy.resolve_standard_cabinet_topology(spec)
 
 
+def wire_pull_selectable_face_ids(geometry):
+    """Return supported physical face IDs from the shared resolved scene."""
+    from .cabinet_types.wire_pull_face_selection import selectable_face_ids
+    return selectable_face_ids(geometry)
+
+
+def pick_wire_pull_selectable_face(geometry, ray_origin, ray_direction):
+    """Pick the nearest supported physical face in the shared Engine scene."""
+    from .cabinet_types.wire_pull_face_selection import pick_selectable_face
+    return pick_selectable_face(geometry, ray_origin, ray_direction)
+
+
+def set_wire_pull_rear_opening(proposal, *, flat_bounds):
+    """Explicit canonical flat (left, bottom, right, top) in mm; None cancels."""
+    from .cabinet_types.wire_pull_holes import set_rear_opening
+    return set_rear_opening(proposal, flat_bounds)
+
+
+def wire_pull_rear_opening_bounds(proposal):
+    """Return the Engine-owned canonical rear opening bounds, or None."""
+    from .cabinet_types.wire_pull_holes import rear_opening_bounds
+    return rear_opening_bounds(proposal)
+
+
+def propose_wire_pull_holes_with_rear_opening(
+    spec, options=None, *, flat_bounds, manual=(), overrides=(), additions=(), removed=(), sizes=()
+):
+    """Replace/clear the opening in Engine-owned source before proposal validation."""
+    from .cabinet_types.wire_pull_holes import HoleOptions, propose_with_rear_opening
+    return propose_with_rear_opening(
+        spec, HoleOptions() if options is None else options, flat_bounds=flat_bounds,
+        manual=manual, overrides=overrides, additions=additions, removed=removed, sizes=sizes,
+    )
+
+
 def wire_pull_default_hole_options():
     """Return the Engine-owned standard hole configuration for operator forms."""
     from .cabinet_types.wire_pull_holes import HoleOptions
@@ -987,6 +1023,18 @@ def confirm_wire_pull_holes(spec, proposal, *, manual=()):
     """Compatibility projection of confirmed topology; no manufacturing admission."""
     from .cabinet_types.wire_pull_holes import confirm
     return confirm(spec, proposal, manual=manual)
+
+
+def open_wire_pull_manual_hole_editor(snapshot, part_key):
+    """Read one confirmed standard wire-pull CUTTING editor source."""
+    from .cabinet_types.wire_pull_manual_hole_editor import open_editor
+    return open_editor(snapshot, part_key)
+
+
+def apply_wire_pull_manual_hole_editor(snapshot, part_key, opened, features):
+    """Validate a detached edit; return source only and grant no DXF permission."""
+    from .cabinet_types.wire_pull_manual_hole_editor import apply_editor
+    return apply_editor(snapshot, part_key, opened, features)
 
 
 def inspect_wire_pull_saved_export(project_path, *, expected_snapshot=None):

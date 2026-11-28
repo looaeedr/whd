@@ -16,3 +16,5 @@ class AssemblyScenePart:
     y_profile: tuple[Mapping[str, object], ...]
     placement: str = "offset"
     offset: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    formed_world_triangles: tuple | None = None
+    mounting_faces: tuple = ()

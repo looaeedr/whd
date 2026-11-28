@@ -695,6 +695,8 @@ def _merge_live_receiving_candidate_libraries(self, snapshot):
 
 def _compose_phase6_project_snapshot_from_main_gui(self):
     """從目前主 GUI 狀態建立唯一 canonical committed snapshot。"""
+    if getattr(getattr(self, "fold_designer_app", None), "_phase6_committed_source_result", None) is not None:
+        return self.project_controller.committed_snapshot()
     snapshot = self._make_original_fold_designer_snapshot()
     snapshot.pop("_runtime_project_path", None)
     from .endcap_live_v_check_consumer import ATTR, KEY, validate_live_sources
@@ -964,7 +966,8 @@ def _store_fold_designer_workspace(self, workspace):
 
 def _apply_fold_designer_live_snapshot(self, payload):
     """Immediately merge Fold Designer state into the one canonical project state."""
-    if getattr(self, "_fold_designer_live_sync_guard", False):
+    if (getattr(self, "_fold_designer_live_sync_guard", False)
+            or getattr(getattr(self, "fold_designer_app", None), "_phase6_committed_source_result", None) is not None):
         return False
     payload = dict(payload or {})
     origin = str(payload.get("origin") or "")
@@ -1420,9 +1423,8 @@ def open_original_fold_designer(self, *, target_window=None):
     self.fold_designer_window = window
     self.fold_designer_app = designer
     if window is self.root and getattr(self, "_phase6_primary_workspace", False):
-        from gui_modules.application.wire_pull_window import open_wire_pull_window
-        shell = designer._phase6_workspace_shell_owner
-        shell.add_standard_wire_pull_entry(lambda: open_wire_pull_window(self))
+        from gui_modules.project_actions import select_primary_source_family
+        designer._phase6_source_family_callback = lambda model: select_primary_source_family(self, model)
     # Compare the first edit with the exact canonical state used to construct
     # this designer. Opening still emits no live revision or calculation.
     self._phase6_last_fold_designer_live_payload = deepcopy(getattr(designer, "_phase6_last_live_state", None))

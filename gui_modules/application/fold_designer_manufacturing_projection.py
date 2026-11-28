@@ -219,6 +219,9 @@ def _query_fold_designer_render_data(self, part_key, payload):
         )
     """Return the same authoritative final geometry used by 2D consumers."""
     key = str(part_key or "")
+    source = getattr(getattr(self, "fold_designer_app", None), "_phase6_committed_source_result", None)
+    if source is not None:
+        return source.geometry.part(key).render_data
     source_plan = manufacturing_api.plan_operator_manufacturing_part_source(key)
     if source_plan.input_adapter == "indicator":
         payload = collect_indicator_box_input(payload)
@@ -354,6 +357,8 @@ def _door_part_spec_from_payload_context(
 
 def _fold_designer_part_spec_from_payload(self, part_key, payload):
     """Convert Fold Designer draft state to the canonical manufacturing request."""
+    if getattr(getattr(self, "fold_designer_app", None), "_phase6_committed_source_result", None) is not None:
+        raise ValueError("WIRE_PULL_LEGACY_PART_SPEC_FORBIDDEN")
     (
         data, key, w, h, d, t, fw, model, unknown, corner_state,
         features, face_features, door_cell, base_plate_cell,

@@ -39,7 +39,9 @@ def list_cabinet_model_choices(
             seen.add(name)
 
     for registration in registered_cabinet_types():
-        if not registration.implemented:
+        # A source-complete topology may enter the shared viewer without
+        # enabling its incompatible legacy PartSpec manufacturing path.
+        if not registration.implemented and registration.canonical_name != "拉線箱":
             continue
         name = str(registration.canonical_name or "").strip()
         # Vault cannot be offered as an empty formula fallback. Receiving can.

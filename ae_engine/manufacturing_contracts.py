@@ -287,6 +287,14 @@ class ManufacturingResolveRequest:
         object.__setattr__(self, "source_revision", str(self.source_revision or ""))
         object.__setattr__(self, "source_fingerprint", str(self.source_fingerprint or ""))
         object.__setattr__(self, "cache_key_fingerprint", str(self.cache_key_fingerprint or ""))
+        # P1 persisted Features use the canonical project codec, not a lossy
+        # generic dataclass thaw. Keep the source round-trip through this DTO.
+        from .cabinet_types.wire_pull_project import is_wire_pull_project_snapshot
+        if isinstance(self.input_snapshot, Mapping) and is_wire_pull_project_snapshot(self.input_snapshot):
+            from .project_feature_codec import _encode
+            source = self.input_snapshot
+            if not isinstance(source, FrozenMapping):
+                object.__setattr__(self, "input_snapshot", _encode(dict(source)))
         for name in (
             "input_snapshot",
             "settings",

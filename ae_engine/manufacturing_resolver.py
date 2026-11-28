@@ -107,6 +107,12 @@ def resolve(request):
     settings = thaw_manufacturing_value(request.settings)
     if not isinstance(snapshot, dict) or not isinstance(settings, dict):
         raise TypeError("manufacturing request snapshot/settings must thaw to mappings")
+    from .cabinet_types.wire_pull_project import is_wire_pull_project_snapshot
+    if is_wire_pull_project_snapshot(snapshot):
+        from .cabinet_types.wire_pull_project import resolve_committed_manufacturing
+        return resolve_committed_manufacturing(request, snapshot)
+    if canonical_family_name(request.cabinet_model) == "拉線箱":
+        raise ValueError("WIRE_PULL_PROJECT_SOURCE_REQUIRED")
     if canonical_family_name(snapshot) == "受電箱":
         from .receiving_nfb_manufacturing_transport import (
             restore_receiving_nfb_dto_selectors,

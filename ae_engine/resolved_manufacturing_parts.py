@@ -22,6 +22,8 @@ def materialize_resolved_manufacturing_parts(parts):
             y_profile=tuple(dict(seg) for seg in tuple(part.y_profile or ())),
             placement=part.placement,
             offset=tuple(part.offset),
+            formed_world_triangles=getattr(part, "formed_world_triangles", None),
+            mounting_faces=tuple(getattr(part, "mounting_faces", ())),
         )
         for part in parts
     )
