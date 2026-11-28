@@ -446,6 +446,7 @@ from .contracts import (
     ManufacturingPolicy,
     PartExportResult,
     PartSpec,
+    WirePullBoxSpec,
 )
 # Hole Editor physical draft transformations use the original canonical owners.
 # The GUI stages returned immutable Features through its existing Session.

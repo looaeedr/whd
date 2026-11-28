@@ -184,9 +184,8 @@ def load_phase6_project(self, path, *, open_designer=True):
 
 def _source_view_result(host, snapshot):
     from ae_engine import manufacturing_api as api
-    from ae_engine.manufacturing_contracts import ManufacturingResolveRequest
     proposal, _ = api.restore_wire_pull_project_snapshot(snapshot)
-    result = api.resolve_manufacturing_request(ManufacturingResolveRequest(input_snapshot=snapshot))
+    result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=snapshot))
     spec = proposal.spec
     return result, (spec.width, spec.height, spec.depth, spec.thickness)
 
@@ -306,7 +305,7 @@ def _leave_primary_source(host, *, capture):
 
 def select_primary_source_family(host, model):
     """Intercept only source-backed model entry/exit at the existing selector."""
-    from ae_engine import WirePullBoxSpec, manufacturing_api as api
+    from ae_engine import manufacturing_api as api
     designer = host.fold_designer_app
     active = getattr(designer, "_phase6_committed_source_result", None) is not None
     if model != "拉線箱":
@@ -328,7 +327,7 @@ def select_primary_source_family(host, model):
     try:
         box = api.normalize_operator_live_box_dimensions(designer._phase6_box_whd)
         t = api.normalize_operator_source_dimension(designer._settings_values["t"], field="t")
-        spec = WirePullBoxSpec(box["w"], box["h"], box["d"], t)
+        spec = api.WirePullBoxSpec(box["w"], box["h"], box["d"], t)
         proposal = api.propose_wire_pull_holes(spec)
         snapshot = api.build_wire_pull_project_snapshot(spec, proposal)
         _adopt_primary_source(host, snapshot, None)

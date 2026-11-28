@@ -9,7 +9,6 @@ import tkinter as tk
 from tkinter import ttk
 
 from ae_engine import manufacturing_api as api
-from ae_engine.manufacturing_contracts import ManufacturingResolveRequest
 
 
 _REAR_FACE = ('box_body', 'rear')
@@ -277,7 +276,7 @@ class WirePullSourceControls:
         if proposal.conflicts:
             raise ValueError('WIRE_PULL_HOLE_CONFLICT: ' + '; '.join(proposal.conflicts))
         snapshot = api.build_wire_pull_project_snapshot(spec, proposal)
-        result = api.resolve_manufacturing_request(ManufacturingResolveRequest(input_snapshot=snapshot))
+        result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=snapshot))
         return proposal, snapshot, result
 
     def _display(self, proposal, result, *, confirmed=False):
@@ -351,7 +350,7 @@ class WirePullSourceControls:
             snapshot = api.apply_wire_pull_manual_hole_editor(
                 self.controller.committed_snapshot(), key, opened, pending,
             )
-            result = api.resolve_manufacturing_request(ManufacturingResolveRequest(input_snapshot=snapshot))
+            result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=snapshot))
             self.controller.confirm_designer(snapshot)
             self._source_snapshot = deepcopy(snapshot)
             self._source_epoch = self.controller.project_load_epoch
@@ -371,7 +370,7 @@ class WirePullSourceControls:
 
     def cancel(self):
         snapshot = self.controller.committed_snapshot()
-        result = api.resolve_manufacturing_request(ManufacturingResolveRequest(input_snapshot=snapshot))
+        result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=snapshot))
         self.designer._phase6_committed_source_result = result
         self.restore(snapshot)
         self._display(self.proposal, result, confirmed=True)

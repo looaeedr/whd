@@ -139,12 +139,11 @@ class Phase6ProjectController:
         No draft or UI fields participate in this read-only projection.
         Legacy workspaces still supply their established part-input request.
         """
-        from ae_engine.manufacturing_contracts import ManufacturingResolveRequest
         snapshot = self.committed_snapshot()
         if snapshot is None:
             raise ValueError("MANUFACTURING_COMMITTED_SOURCE_REQUIRED")
         return manufacturing_api.resolve_manufacturing_request(
-            ManufacturingResolveRequest(input_snapshot=snapshot),
+            manufacturing_api.ManufacturingResolveRequest(input_snapshot=snapshot),
         )
 
     @staticmethod
