@@ -106,10 +106,15 @@ def test_front_face_list_3d_cancel_and_p1_source_unchanged(tmp_path, monkeypatch
         assert len(designer.final_scene_view._hole_pick_artists) == 4
         old_artists = tuple(artist for artist, key in designer.final_scene_view._hole_pick_artists)
         old_artist = next(artist for artist, key in designer.final_scene_view._hole_pick_artists if key == 'lid')
+        head_artist = next(artist for artist, key in designer.final_scene_view._hole_pick_artists if key == 'head')
+        tail_artist = next(artist for artist, key in designer.final_scene_view._hole_pick_artists if key == 'tail')
         base_color = old_artist.get_facecolor()[0].copy()
+        head_base_color = head_artist.get_facecolor()[0].copy()
+        tail_base_color = tail_artist.get_facecolor()[0].copy()
         assert tuple(win._mesh_face_selector['values']) == (
             '未選取', '前面（lid/outer）', '後面（box_body/rear）',
             '左側（box_body/left）', '右側（box_body/right）',
+            '封頭上面（head/outer）', '封尾下面（tail/outer）',
         )
         assert win._mesh_selected_face is None
         assert win._mesh_face_selector.current() == 0
@@ -123,6 +128,47 @@ def test_front_face_list_3d_cancel_and_p1_source_unchanged(tmp_path, monkeypatch
         assert win._mesh_selected_face is None
         assert win._mesh_face_selector.current() == 0
         assert tuple(old_artist.get_facecolor()[0]) == pytest.approx(tuple(base_color))
+        # List -> the existing top/head artist. Cancel restores the prior
+        # confirmed selection and neither cap toggles the rear-opening editor.
+        head = next(f for f in topology.part('head').mounting_faces if f.face_id == 'outer')
+        tail = next(f for f in topology.part('tail').mounting_faces if f.face_id == 'outer')
+        _choose(root, win, 5)
+        assert win._mesh_selected_face == ('head', 'outer')
+        assert win._mesh_face_selector.current() == 5
+        assert tuple(head_artist.get_facecolor()[0]) == pytest.approx(to_rgba('#e8ad42'))
+        assert not win.rear_opening_enabled.get()
+        win._mesh_cancel_face_button.invoke()
+        root.update()
+        assert win._mesh_selected_face is None
+        assert tuple(head_artist.get_facecolor()[0]) == pytest.approx(tuple(head_base_color))
+        # Real Main 3D clicks on both Engine outer skins update those same IDs.
+        win.axis.view_init(elev=65, azim=35, vertical_axis='y')
+        win.axis.figure.canvas.draw()
+        _click_face(root, win, head)
+        assert win._mesh_selected_face == ('head', 'outer')
+        assert win._mesh_face_selector.current() == 5
+        assert not win.rear_opening_enabled.get()
+        win._mesh_confirm_face_button.invoke()
+        _choose(root, win, 6)
+        win._mesh_cancel_face_button.invoke()
+        root.update()
+        assert win._mesh_selected_face == ('head', 'outer')
+        assert win._mesh_face_selector.current() == 5
+        assert tuple(head_artist.get_facecolor()[0]) == pytest.approx(to_rgba('#e8ad42'))
+        win.axis.view_init(elev=-65, azim=35, vertical_axis='y')
+        win.axis.figure.canvas.draw()
+        _click_face(root, win, tail)
+        assert win._mesh_selected_face == ('tail', 'outer')
+        assert win._mesh_face_selector.current() == 6
+        assert tuple(tail_artist.get_facecolor()[0]) == pytest.approx(to_rgba('#e8ad42'))
+        assert not win.rear_opening_enabled.get()
+        win._mesh_confirm_face_button.invoke()
+        _choose(root, win, 0)
+        win._mesh_cancel_face_button.invoke()
+        root.update()
+        assert win._mesh_selected_face == ('tail', 'outer')
+        assert win._mesh_face_selector.current() == 6
+        assert tuple(tail_artist.get_facecolor()[0]) == pytest.approx(to_rgba('#e8ad42'))
         # Real click -> list. Confirm updates only the session's selection;
         # cancelling a later deselection returns to the previous front choice.
         _click_face(root, win, front)

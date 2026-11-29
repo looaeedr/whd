@@ -132,10 +132,12 @@ def test_front_and_rear_share_true_main_window_without_crossing_sources(tmp_path
         assert api.wire_pull_selectable_face_ids(loaded._geometry) == (
             ('lid', 'outer'), ('box_body', 'rear'),
             ('box_body', 'left'), ('box_body', 'right'),
+            ('head', 'outer'), ('tail', 'outer'),
         )
         assert tuple(loaded._mesh_face_selector['values']) == (
             '未選取', '前面（lid/outer）', '後面（box_body/rear）',
             '左側（box_body/left）', '右側（box_body/right）',
+            '封頭上面（head/outer）', '封尾下面（tail/outer）',
         )
         assert loaded._mesh_selected_face == ('box_body', 'rear')
         assert loaded._mesh_face_selector.current() == 2

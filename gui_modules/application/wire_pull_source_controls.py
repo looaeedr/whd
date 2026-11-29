@@ -14,6 +14,8 @@ from ae_engine import manufacturing_api as api
 _REAR_FACE = ('box_body', 'rear')
 _FACE_LABELS = {
     ('lid', 'outer'): '前面（lid/outer）',
+    ('head', 'outer'): '封頭上面（head/outer）',
+    ('tail', 'outer'): '封尾下面（tail/outer）',
     _REAR_FACE: '後面（box_body/rear）',
     ('box_body', 'left'): '左側（box_body/left）',
     ('box_body', 'right'): '右側（box_body/right）',
@@ -573,7 +575,7 @@ class WirePullSourceControls:
         selected_part = value[0] if value is not None else None
         artists = {
             artist: key for artist, key in self.designer.final_scene_view._hole_pick_artists
-            if key in {'lid', 'box_body'}
+            if key in {'lid', 'head', 'tail', 'box_body'}
         }
         self._artist_colors = {
             artist: self._artist_colors.get(artist, artist.get_facecolor()[0].copy())

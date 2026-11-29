@@ -12,6 +12,8 @@ _SELECTABLE_IDENTITIES = (
     ("box_body", "rear"),
     ("box_body", "left"),
     ("box_body", "right"),
+    ("head", "outer"),
+    ("tail", "outer"),
 )
 _RAY_EPSILON = 1e-9
 _FACE_TOLERANCE_MM = 1e-5
