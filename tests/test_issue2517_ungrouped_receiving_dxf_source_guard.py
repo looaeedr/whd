@@ -22,7 +22,7 @@ def _head_only():
     )
 
 
-def test_headless_actual_two_bay_dxf_reopens_and_checks_source_twice(tmp_path):
+def test_headless_actual_two_bay_dxf_reopens_and_checks_source_through_publication(tmp_path):
     source = _source_with_missing_second_model()
     before = deepcopy(source)
     checks = []
@@ -34,7 +34,7 @@ def test_headless_actual_two_bay_dxf_reopens_and_checks_source_twice(tmp_path):
         output_dir=tmp_path / "fresh",
         pre_commit_guard=lambda: checks.append("same physical source"),
     )
-    assert checks == ["same physical source", "same physical source"]
+    assert checks == ["same physical source"] * 5  # includes atomic publication guards
     assert len(outputs) == 2
     assert all("head" in name for name in outputs)
     assert all(

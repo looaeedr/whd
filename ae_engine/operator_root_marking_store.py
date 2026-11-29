@@ -63,6 +63,14 @@ def _root_store(snapshot):
     )
 
 
+def _saved_root_marking_owner_ids(snapshot, *, owner_prefix):
+    """Read validated ledger identities before asking for a matching stock source."""
+    if not isinstance(snapshot, Mapping):
+        return frozenset()
+    return frozenset(owner for owner in _root_store(snapshot)["records"]
+                     if owner.startswith(owner_prefix))
+
+
 def project_operator_detached_root_marking_count(snapshot):
     """Count saved marks' former owners, not guessed part names or ink."""
     records = _root_store(snapshot)["records"]

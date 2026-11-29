@@ -278,3 +278,30 @@ def test_upper_legacy_and_feature_bearing_ordinary_holes_and_export(actual_sourc
             print(name,'ordinary editor and normal DXF',Counter(e.dxf.layer for e in doc.modelspace()))
     finally:
         root.destroy()
+
+
+@pytest.mark.parametrize("selector,prefix", (
+    (api.selected_saved_upper_panel_marking_keys, "inner-panel-owner:"),
+    (api.selected_saved_upper_top_frame_marking_keys, "inner-top-frame-owner:"),
+))
+def test_marking_selection_requires_relevant_ledger_before_parsing_historical_layout(
+    actual_sources, tmp_path, selector, prefix,
+):
+    source, _, geometry = actual_sources[0]
+    marked, receipt, _, _, _ = _persist(source, geometry, tmp_path / "marked.p6fold")
+    key = api.ROOT_MARKING_STORE_KEY
+    historical = {"model": "RECEIVING", "receiving_layout": {"sets": []}}
+    flags = {"door": True}
+    assert selector(historical, flags) == ()
+    old_record = marked[key]["records"][receipt.owner_id]
+    unrelated = "root-owner:" + "1" * 32
+    matching = prefix + receipt.owner_id.split(":")[1]
+    historical["workspace"] = {key: {"schema_version": 1, "records": {unrelated: old_record}}}
+    assert selector(historical, flags) == ()
+    historical["workspace"][key]["records"][matching] = old_record
+    with pytest.raises(ValueError, match="unsupported Receiving layout schema"):
+        selector(historical, flags)
+    # Invalid saved claims are not bypassed just because no owner can be decoded.
+    historical["workspace"][key]["records"] = {"unrecognized": old_record}
+    with pytest.raises(ValueError, match="ROOT_MARKING_STORE_RECORD_INVALID"):
+        selector(historical, flags)

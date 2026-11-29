@@ -129,8 +129,14 @@ def test_front_and_rear_share_true_main_window_without_crossing_sources(tmp_path
         assert loaded.controller.committed_snapshot() == confirmed
         assert api.wire_pull_rear_opening_bounds(loaded.proposal) == pytest.approx(replacement)
         assert dict(loaded.proposal.manual)["box_body"][:2] == (hole, mark)
-        assert api.wire_pull_selectable_face_ids(loaded._geometry) == (('lid', 'outer'), ('box_body', 'rear'))
-        assert len(loaded._mesh_face_selector['values']) == 3
+        assert api.wire_pull_selectable_face_ids(loaded._geometry) == (
+            ('lid', 'outer'), ('box_body', 'rear'),
+            ('box_body', 'left'), ('box_body', 'right'),
+        )
+        assert tuple(loaded._mesh_face_selector['values']) == (
+            '未選取', '前面（lid/outer）', '後面（box_body/rear）',
+            '左側（box_body/left）', '右側（box_body/right）',
+        )
         assert loaded._mesh_selected_face == ('box_body', 'rear')
         assert loaded._mesh_face_selector.current() == 2
         _choose(root, loaded, 1)

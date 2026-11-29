@@ -156,11 +156,14 @@ def require_current_saved_upper_panel_occupant(snapshot, current_workspace, *, e
 def selected_saved_upper_panel_marking_keys(snapshot, flags):
     """Preserve detached marks, reject unsupported active scope only if selected."""
     from .manufacturing_export_selection import receiving_export_part_selected
-    from .operator_root_marking_store import read_workspace_marking_owner_record
+    from .operator_root_marking_store import _saved_root_marking_owner_ids
     if not receiving_export_part_selected(UPPER_PANEL_KEY, flags):
         return ()
+    recorded = _saved_root_marking_owner_ids(snapshot, owner_prefix='inner-panel-owner:')
+    if not recorded:
+        return ()
     active = tuple(owner for owner in saved_upper_panel_marking_occupants(snapshot)
-                   if read_workspace_marking_owner_record(snapshot, owner) is not None)
+                   if owner in recorded)
     if not active:
         return ()
     if active != (resolve_saved_upper_panel_marking_owner(snapshot, UPPER_PANEL_KEY),):
