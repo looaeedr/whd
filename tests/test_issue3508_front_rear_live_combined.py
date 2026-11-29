@@ -75,7 +75,7 @@ def test_front_and_rear_share_true_main_window_without_crossing_sources(tmp_path
         win.confirm_button.invoke()
         root.update()
         assert win._confirmed_face == ('box_body', 'rear')
-        assert win._mesh_face_selector.current() == 2
+        assert win._mesh_face_selector.current() == 4
         assert designer._phase6_committed_source_result.geometry == controller.resolve_committed_source_geometry().geometry
         assert api.wire_pull_rear_opening_bounds(win.proposal) == pytest.approx((970, 150, 1030, 210))
 
@@ -130,15 +130,17 @@ def test_front_and_rear_share_true_main_window_without_crossing_sources(tmp_path
         assert api.wire_pull_rear_opening_bounds(loaded.proposal) == pytest.approx(replacement)
         assert dict(loaded.proposal.manual)["box_body"][:2] == (hole, mark)
         assert api.wire_pull_selectable_face_ids(loaded._geometry) == (
-            ('lid', 'outer'), ('box_body', 'rear'),
+            ('lid', 'outer'), ('head', 'outer'), ('tail', 'outer'),
+            ('box_body', 'rear'),
             ('box_body', 'left'), ('box_body', 'right'),
         )
         assert tuple(loaded._mesh_face_selector['values']) == (
-            '未選取', '前面（lid/outer）', '後面（box_body/rear）',
+            '未選取', '前面（lid/outer）', '封頭上面（head/outer）',
+            '封尾下面（tail/outer）', '後面（box_body/rear）',
             '左側（box_body/left）', '右側（box_body/right）',
         )
         assert loaded._mesh_selected_face == ('box_body', 'rear')
-        assert loaded._mesh_face_selector.current() == 2
+        assert loaded._mesh_face_selector.current() == 4
         _choose(root, loaded, 1)
         assert loaded._mesh_selected_face == ("lid", "outer")
         assert loaded.controller.committed_snapshot() == confirmed

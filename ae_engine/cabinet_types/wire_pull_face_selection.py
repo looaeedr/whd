@@ -9,6 +9,8 @@ from ..contracts import ResolvedManufacturingGeometry
 
 _SELECTABLE_IDENTITIES = (
     ("lid", "outer"),
+    ("head", "outer"),
+    ("tail", "outer"),
     ("box_body", "rear"),
     ("box_body", "left"),
     ("box_body", "right"),

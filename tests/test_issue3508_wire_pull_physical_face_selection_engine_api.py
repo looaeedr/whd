@@ -4,6 +4,14 @@ from ae_engine import WirePullBoxSpec, manufacturing_api as api
 from ae_engine.manufacturing_contracts import ManufacturingResolveRequest
 
 
+def _cross(left, right):
+    return (
+        left[1] * right[2] - left[2] * right[1],
+        left[2] * right[0] - left[0] * right[2],
+        left[0] * right[1] - left[1] * right[0],
+    )
+
+
 def _face_point(face, *, u_fraction=0.5, v_fraction=0.5):
     u0, v0, u1, v1 = face.flat_bounds
     return tuple(
@@ -21,7 +29,8 @@ def test_wire_pull_selection_returns_only_visible_physical_face_ids():
     ).geometry
     identities = api.wire_pull_selectable_face_ids(geometry)
     assert identities == (
-        ('lid', 'outer'), ('box_body', 'rear'),
+        ('lid', 'outer'), ('head', 'outer'), ('tail', 'outer'),
+        ('box_body', 'rear'),
         ('box_body', 'left'), ('box_body', 'right'),
     )
 
@@ -40,6 +49,50 @@ def test_wire_pull_selection_returns_only_visible_physical_face_ids():
         origin = tuple(value + 100 * direction for value, direction in zip(point, normal))
         direction = tuple(-value for value in normal)
         assert api.pick_wire_pull_selectable_face(geometry, origin, direction) == identity
+
+    # The head and tail IDs are the already-resolved outer skins at the top
+    # and bottom. The opposite skin and empty space do not become aliases.
+    head, tail = faces[('head', 'outer')], faces[('tail', 'outer')]
+    assert head.outward_normal == (0, 1, 0)
+    assert tail.outward_normal == (0, -1, 0)
+    assert head.world_origin[1] > 0 > tail.world_origin[1]
+    for face in (head, tail):
+        point = _face_point(face)
+        inward = tuple(value - 100 * normal for value, normal in zip(point, face.outward_normal))
+        assert api.pick_wire_pull_selectable_face(
+            geometry, inward, face.outward_normal,
+        ) is None
+    assert api.pick_wire_pull_selectable_face(
+        geometry, (10000., 10000., 10000.), (1., 0., 0.),
+    ) is None
+
+    # A real folded flange from each endcap is material but is not its
+    # canonical outer MountFace; it must not become an approximate alias.
+    for key, face in (('head', head), ('tail', tail)):
+        part = geometry.part(key)
+        triangle = next(
+            triangle for triangle in part.formed_world_triangles
+            if abs(sum(
+                (sum(vertex[i] for vertex in triangle) / 3 - face.world_origin[i])
+                * face.outward_normal[i]
+                for i in range(3)
+            )) > 1e-5
+        )
+        point = tuple(sum(vertex[i] for vertex in triangle) / 3 for i in range(3))
+        edge_a = tuple(triangle[1][i] - triangle[0][i] for i in range(3))
+        edge_b = tuple(triangle[2][i] - triangle[0][i] for i in range(3))
+        normal = _cross(edge_a, edge_b)
+        length = sum(value * value for value in normal) ** 0.5
+        normal = tuple(value / length for value in normal)
+        for sign in (1., -1.):
+            view = tuple(sign * value for value in normal)
+            origin = tuple(value + 100 * direction for value, direction in zip(point, view))
+            result = api.pick_wire_pull_selectable_face(
+                geometry, origin, tuple(-value for value in view),
+            )
+            if result is None:
+                break
+        assert result is None
 
     # The existing MountFace UV mapping remains authoritative right up to both
     # fold boundaries; the adjacent front returns do not become side aliases.
