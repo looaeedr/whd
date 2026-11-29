@@ -28,6 +28,13 @@ whd_schema: WHD_DOC_META_V1
 - 現有 `cancel-in-progress: true` 只取消**同一 PR 的舊 head**，不取消其他 PR；既有 `setup-python cache: pip` 與 Xvfb 安裝探測沿用，不另建快取系統。提交前盡量成批完成 RED→GREEN 減少被取消的完整回歸與重複環境建立。
 - CI RED 立即定位 failed node，留在同一 Issue／PR 做定向回修；CI GREEN 經 scope、exact SHA、base drift、mergeable 核對後直接安全合併遠端 `localX`、回讀與原 Issue 收尾，不把「等下一步指令」當停止理由。正式 `X` 只由當次 `/推推` 發布；本機 `Z:\localX` 是否同步、GUI/UAT 是否已做均按真實證據回報。
 
+## 工作暫存位置與清場硬閘門 `WORK_TEMP_ROOT_CLEANUP_HARD_GATE_V1`
+
+- **禁止將工作暫存檔或暫存資料夾直接建立在磁碟根目錄。** GPT、Dot、其他 AI 及其腳本／測試／工具一律適用（Windows 各磁碟根如 `C:\`、`D:\`、`Z:\`，以及 Linux/macOS 的 `/`）。施工、下載、解壓縮、測試、診斷、截圖、日誌及試產物應集中於已授權的工作區子目錄或系統暫存目錄內的當次獨立子目錄；使用前確認實際解析路徑，不得以相對路徑或工具預設輸出繞過。
+- **工作結束必須清場。** 成功、失敗、取消、阻塞或交接退出均須在可操作時清除本次自己建立、已不需要的暫存檔／目錄及測試產物；優先使用具自動清理的暫存目錄及 finally／等價清理機制。必要交付物或續作證據先移至合法保留位置，不得留下散落的暫存物；不得把清場延後交給使用者。
+- **只清本次自有暫存物，禁止誤刪。** 刪除前確認 exact path、歸屬及範圍，保護使用者檔案、正式交付物、Git 追蹤檔、未提交修改、其他任務及系統目錄；禁止掃描後批量清空磁碟根目錄、無差別 recursive delete 或 `git clean -fdx`。清理後回讀當次暫存位置確認已清場；無法確認或清理失敗時，明列未清項目、位置與原因，不得宣稱清場完成。
+- 本規則不授予 DC／RC／本機額外存取權、不建立新排程、清場收據或 CI；沿用既有授權與刪除安全規則。未實際建立暫存物者無須額外建立工作目錄或執行刪除。
+
 ## 日常施工來源硬閘門 `LOCALX_DEVELOPMENT_SOURCE_AUTHORITY_V1`
 
 - **唯一日常施工與治理修改基準是 GitHub `localX`**：啟動時明確取得 `ref=localX` 的最新 HEAD，讀同一 HEAD 的 `AGENTS.md`／CURRENT Skill／產品程式與規格。新工作分支從此 HEAD 建立，既有分支先核對與最新 `localX` 的差異；產品／治理 PR 的 base 預設 `localX`，通過 exact SHA CI 後合回 GitHub `localX`。
