@@ -15,6 +15,8 @@ _REAR_FACE = ('box_body', 'rear')
 _FACE_LABELS = {
     ('lid', 'outer'): '前面（lid/outer）',
     _REAR_FACE: '後面（box_body/rear）',
+    ('box_body', 'left'): '左側（box_body/left）',
+    ('box_body', 'right'): '右側（box_body/right）',
 }
 
 

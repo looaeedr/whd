@@ -4,15 +4,15 @@ from ae_engine import WirePullBoxSpec, manufacturing_api as api
 from ae_engine.manufacturing_contracts import ManufacturingResolveRequest
 
 
-def _face_point(face):
+def _face_point(face, *, u_fraction=0.5, v_fraction=0.5):
     u0, v0, u1, v1 = face.flat_bounds
     return tuple(
-        origin + ((u1 - u0) / 2) * u + ((v1 - v0) / 2) * v
+        origin + ((u1 - u0) * u_fraction) * u + ((v1 - v0) * v_fraction) * v
         for origin, u, v in zip(face.world_origin, face.u_direction, face.v_direction)
     )
 
 
-def test_wire_pull_selection_returns_only_visible_front_and_rear_face_ids():
+def test_wire_pull_selection_returns_only_visible_physical_face_ids():
     spec = WirePullBoxSpec(637, 411, 223, 3)
     proposal = api.propose_wire_pull_holes(spec)
     snapshot = api.build_wire_pull_project_snapshot(spec, proposal)
@@ -20,9 +20,14 @@ def test_wire_pull_selection_returns_only_visible_front_and_rear_face_ids():
         ManufacturingResolveRequest(input_snapshot=snapshot)
     ).geometry
     identities = api.wire_pull_selectable_face_ids(geometry)
-    assert identities == (('lid', 'outer'), ('box_body', 'rear'))
+    assert identities == (
+        ('lid', 'outer'), ('box_body', 'rear'),
+        ('box_body', 'left'), ('box_body', 'right'),
+    )
 
     topology = api.confirm_wire_pull_hole_topology(spec, proposal, manual=proposal.manual)
+    assert geometry.part('box_body').mounting_faces == topology.part('box_body').mounting_faces
+    assert geometry.part('box_body').formed_world_triangles == topology.part('box_body').world_triangles
     faces = {
         (face.part_key, face.face_id): face
         for part in topology.parts
@@ -36,6 +41,25 @@ def test_wire_pull_selection_returns_only_visible_front_and_rear_face_ids():
         direction = tuple(-value for value in normal)
         assert api.pick_wire_pull_selectable_face(geometry, origin, direction) == identity
 
+    # The existing MountFace UV mapping remains authoritative right up to both
+    # fold boundaries; the adjacent front returns do not become side aliases.
+    for face_id in ('left', 'right'):
+        face = faces[('box_body', face_id)]
+        for u_fraction in (0.01, 0.99):
+            point = _face_point(face, u_fraction=u_fraction)
+            origin = tuple(value + 100 * normal for value, normal in zip(point, face.outward_normal))
+            direction = tuple(-value for value in face.outward_normal)
+            assert api.pick_wire_pull_selectable_face(geometry, origin, direction) == ('box_body', face_id)
+
+        # From the front oblique view, the existing lid is nearer than the
+        # side point. Occlusion must preserve the visible front identity.
+        front_normal = faces[('lid', 'outer')].outward_normal
+        point = _face_point(face)
+        origin = tuple(point[i] + 400 * front_normal[i] - 400 * face.outward_normal[i]
+                       for i in range(3))
+        direction = tuple(point[i] - origin[i] for i in range(3))
+        assert api.pick_wire_pull_selectable_face(geometry, origin, direction) == ('lid', 'outer')
+
     # The back panel is physically behind the existing front cover. A ray from
     # the front through its projected centre must identify the cover first.
     rear = faces[('box_body', 'rear')]
@@ -45,9 +69,9 @@ def test_wire_pull_selection_returns_only_visible_front_and_rear_face_ids():
     toward_rear = tuple(value - origin for value, origin in zip(rear_point, front_side))
     assert api.pick_wire_pull_selectable_face(geometry, front_side, toward_rear) == ('lid', 'outer')
 
-    # A visible box-body side is not aliased to the rear face.
+    # A visible box-body side resolves to its exact physical face ID.
     side = faces[('box_body', 'left')]
     side_point = _face_point(side)
     side_origin = tuple(value + 100 * normal for value, normal in zip(side_point, side.outward_normal))
     side_direction = tuple(-value for value in side.outward_normal)
-    assert api.pick_wire_pull_selectable_face(geometry, side_origin, side_direction) is None
+    assert api.pick_wire_pull_selectable_face(geometry, side_origin, side_direction) == ('box_body', 'left')
