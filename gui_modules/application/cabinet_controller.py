@@ -290,6 +290,10 @@ def _apply_cabinet_family_for_current_model(self):
         box_profile = manufacturing_api.build_box_body_fold_profile(snap)
         workspace = self.workspace_controller.workspace_snapshot()
         workspace["receiving_layout"] = deepcopy(initial["receiving_layout"])
+        workspace["active_mode"] = initial["active_mode"]
+        workspace.pop("quantity", None)
+        workspace["receiving_quantity_box"] = None
+        self.workspace_controller.reset_receiving_mode_session()
         # A submitted default Bay without its matching physical CUTTING in
         # Workspace is only half initialized: first view looks empty, then a
         # later mode rollback suddenly inserts a new ProfileFeature. Commit
@@ -330,7 +334,22 @@ def on_baseline_changed(self):
         owner.invalidate("baseline")
     val = self.baseline_var.get()
     previous = str(getattr(self, "_baseline_last_value", "") or "").strip()
+    # A deliberate Main family switch retires prior loaded/committed Corner
+    # custody, even if the operator later returns to the same model label.
+    if str(val or "").strip() != previous and not getattr(self, "_fold_designer_baseline_commit_guard", False):
+        self._phase6_corner_family_generation = getattr(self, "_phase6_corner_family_generation", 0) + 1
     self._apply_cabinet_family_for_current_model()
+    if not getattr(self, "_fold_designer_baseline_commit_guard", False):
+        workspace = self.workspace_controller.workspace_snapshot()
+        mode_source = manufacturing_api.project_operator_family_exit_mode_source(
+            previous, val, workspace,
+        )
+        if mode_source is not None:
+            workspace.update(mode_source)
+            workspace["receiving_layout"] = None
+            workspace["receiving_quantity_box"] = None
+            self.workspace_controller.commit_workspace(workspace)
+            self.workspace_controller.reset_receiving_mode_session()
     if manufacturing_api.is_unknown_operator_model(val) and previous and not manufacturing_api.is_unknown_operator_model(previous):
         self._inherit_known_corner_state_into_custom()
     elif val and not manufacturing_api.is_unknown_operator_model(val) and val != previous:
@@ -349,7 +368,9 @@ def on_baseline_changed(self):
     designer = getattr(self, "fold_designer_app", None)
     if designer is not None and hasattr(designer, "apply_external_model"):
         try:
-            designer.apply_external_model(val)
+            if designer.apply_external_model(val):
+                from .fold_designer_snapshot_projection import corner_source_scope
+                designer._phase6_corner_source_scope = corner_source_scope(self)
         except tk.TclError:
             pass
     if getattr(self, "_fold_designer_baseline_commit_guard", False):

@@ -102,6 +102,8 @@ def load_phase6_project(self, path, *, open_designer=True):
             _adopt_primary_source(self, committed, path)
             return self.fold_designer_app if open_designer else payload
         _leave_primary_source(self, capture=False)
+        from gui_modules.application.fold_designer_snapshot_projection import corner_source_scope
+        self._phase6_committed_corner_scope = corner_source_scope(self)
         snapshot = self._apply_phase6_project_snapshot(committed)
         # A reused Designer's geometry cache is scoped to the *previous*
         # project. Only clear after the new canonical load succeeds.
@@ -150,6 +152,7 @@ def load_phase6_project(self, path, *, open_designer=True):
                 bridge._phase6_composition(designer), vars(bridge), snapshot,
                 project_settings=project_settings,
             )
+            designer._phase6_corner_source_scope = corner_source_scope(self)
             designer._refresh_part_buttons()
             designer._phase6_current_project_path = str(Path(path))
 

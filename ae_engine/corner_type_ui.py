@@ -355,6 +355,9 @@ def propose_operator_saved_manual_corner_snapshot(
                     "amount_t": raw.get("amount_t"),
                     "secondary_retain_t": raw.get("secondary_retain_t"),
                     "secondary_depth_t": raw.get("secondary_depth_t"),
+                    "slot_width": raw.get("slot_width"),
+                    "slot_straight_depth": raw.get("slot_straight_depth"),
+                    "slot_radius": raw.get("slot_radius"),
                 }
             else:
                 type_id = raw

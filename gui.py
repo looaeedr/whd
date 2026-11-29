@@ -1324,7 +1324,9 @@ class Phase6ApplicationHost:
                 manufacturing_api.project_operator_corner_pair_members(pair_key)[0]
             )
         self.refresh_corner_type_panel()
-        self._notify_fold_designer_corner_state()
+        self._notify_fold_designer_corner_state(
+            manufacturing_api.commit_corner_pair, part_key, pair_key, enabled=enabled,
+        )
         self._request_phase6_update("geometry")
 
     def set_manual_corner_type(self, type_id):
@@ -1361,7 +1363,9 @@ class Phase6ApplicationHost:
         )
         self._v_miter_radius_ba_trial_target = None
         self.refresh_corner_type_panel()
-        self._notify_fold_designer_corner_state()
+        self._notify_fold_designer_corner_state(
+            manufacturing_api.commit_corner_type, part_key, target_key, type_id=type_id,
+        )
         self._request_phase6_update("geometry")
 
     @staticmethod
@@ -1388,7 +1392,9 @@ class Phase6ApplicationHost:
             target_key, selection,
         )
         self.refresh_corner_type_panel()
-        self._notify_fold_designer_corner_state()
+        self._notify_fold_designer_corner_state(
+            manufacturing_api.commit_corner_mode, part_key, target_key, mode=mode,
+        )
         self._request_phase6_update("geometry")
 
     def on_manual_corner_parameter_changed(self, event=None):
@@ -1406,7 +1412,12 @@ class Phase6ApplicationHost:
             target_key, selection,
         )
         self.refresh_corner_type_panel()
-        self._notify_fold_designer_corner_state()
+        self._notify_fold_designer_corner_state(
+            manufacturing_api.commit_corner_parameters, part_key, target_key,
+            amount_t=selection.amount_t, cross_mode=selection.cross_mode,
+            direction=selection.direction, secondary_retain_t=selection.secondary_retain_t,
+            secondary_depth_t=selection.secondary_depth_t,
+        )
         self._request_phase6_update("geometry")
 
     def _refresh_manual_corner_parameter_rows(self, selection):
