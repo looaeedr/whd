@@ -981,6 +981,16 @@ def restore_wire_pull_project_snapshot(snapshot):
     return restore(snapshot)
 
 
+def edit_wire_pull_part_fold_source(snapshot, part_key, axis, operator_rows):
+    """Build a P1 candidate from the existing single-part Fold inputs.
+
+    The Engine maps only source-backed panel dimensions and keeps the current
+    orthogonal Joint, hole, feature and qualification authorities unchanged.
+    """
+    from .cabinet_types.wire_pull_project import edit_part_fold_source
+    return edit_part_fold_source(snapshot, part_key, axis, operator_rows)
+
+
 def make_wire_pull_hole_addition(group_id, kind, face_id, xy):
     """Construct an explicit group source; the existing proposal validates it."""
     from .cabinet_types.wire_pull_holes import HoleAddition

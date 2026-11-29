@@ -3271,6 +3271,9 @@ def _phase6_execute_update_intents(self, reasons):
     if getattr(self, "_phase6_committed_source_result", None) is not None:
         if self._phase6_3d_display_mode == "corner_data":
             return _phase6_refresh_corner_data_unfold_view(self)
+        source_controls = getattr(self, "_wire_pull_source_controls", None)
+        if source_controls is not None and getattr(source_controls, "_pending_part_fold_edit", None) is not None:
+            return source_controls.preview_part_fold_inputs()
         return _phase6_render_committed_view(self)
     return execute_fold_designer_update_reasons(
         self,

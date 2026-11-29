@@ -199,9 +199,18 @@ class Phase6PartSessionOwner:
         if getattr(app, "_phase6_committed_source_result", None) is not None:
             navigation.set_active_part(key)
             navigation.set_selected_part(key)
-            # Existing Corner Data is the native read-only 2D/relief view.
+            # P1 source-backed sheets keep the existing shared Fold editor and
+            # the same Engine-resolved physical part in 3D. Corner Data remains
+            # available through its explicit view, not as a substitute for
+            # the selected part's dimensions.
+            source_controls = getattr(app, "_wire_pull_source_controls", None)
+            if source_controls is not None:
+                return source_controls.activate_part(key)
             bridge._phase6_show_corner_data(app)
             return bridge._phase6_select_corner_data_part(app, key)
+        bend_ui = getattr(app, "bend_ui", None)
+        if callable(getattr(bend_ui, "set_wire_pull_part_mode", None)):
+            bend_ui.set_wire_pull_part_mode(False)
         from gui_modules.application.custom_part_controls import build_custom_part_editor
         custom = getattr(app.designer_workspace, "custom_part", lambda _: None)(key)
         custom_frame = getattr(app, "_custom_part_editor", None)

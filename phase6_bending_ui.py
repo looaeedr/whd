@@ -221,6 +221,38 @@ class Phase6BendingUI(original.BendingUI):
         # fixed fold values while preserving the same number of segments.
         self.rebuild_tabs()
 
+    def set_wire_pull_part_mode(self, enabled):
+        """Use the existing Fold rows for P1 dimensions, with fixed topology."""
+        self._phase6_wire_pull_part_mode = bool(enabled)
+        if enabled:
+            self.nb.state(("!disabled",))
+            for child in self.container.winfo_children():
+                if not isinstance(child, original.ttk.Button):
+                    continue
+                label = str(child.cget("text"))
+                if label.startswith(("⬆️ 新增前折", "⬇️ 新增後折")) or label == "刪除":
+                    child.state(("disabled",))
+                else:
+                    child.state(("!disabled",))
+            entries = {str(ctrl[name]) for ctrl in self.controls for name in ("len", "angle") if name in ctrl}
+            for child in self.container.winfo_children():
+                if (isinstance(child, original.ttk.Entry)
+                        and str(child.cget("textvariable")) in entries):
+                    child.state(("!disabled",))
+        else:
+            for child in self.container.winfo_children():
+                if isinstance(child, original.ttk.Button):
+                    child.state(("!disabled",))
+
+    def _wire_pull_source_editor(self):
+        owner = getattr(self.update_cb, "__self__", None)
+        editor = getattr(owner, "_wire_pull_source_controls", None)
+        if (editor is not None
+                and getattr(owner, "_phase6_committed_source_result", None) is not None
+                and getattr(self, "_phase6_wire_pull_part_mode", False)):
+            return editor
+        return None
+
 
     def _mark_workspace_dirty(self):
         owner = getattr(self.update_cb, "__self__", None)
@@ -230,6 +262,11 @@ class Phase6BendingUI(original.BendingUI):
     def apply_mirror(self, idx, key):
         if getattr(self, "_phase6_refreshing_controls", False):
             return
+        source_editor = self._wire_pull_source_editor()
+        if source_editor is not None:
+            source_editor.stage_part_fold_inputs(self.state.active_bend, self.controls)
+            self.update_cb()
+            return None
         # Strictly validate every live control before the Engine mirror plan
         # can update the operator's saved material Fold source.
         for ctrl in self.controls:
@@ -397,8 +434,14 @@ class Phase6BendingUI(original.BendingUI):
                 delete_widgets = self.container.grid_slaves(row=row, column=6)
                 if delete_widgets:
                     delete_widgets[0].configure(state="disabled")
+        if getattr(self, "_phase6_wire_pull_part_mode", False):
+            self.set_wire_pull_part_mode(True)
 
     def save(self):
+        source_editor = self._wire_pull_source_editor()
+        if source_editor is not None:
+            source_editor.stage_part_fold_inputs(self.state.active_bend, self.controls)
+            return None
         active_dict = self.get_active_dict()
         # Preview navigation may fall back to X. A physical Fold edit may not.
         active_key = manufacturing_api.require_operator_fold_editor_profile_target(

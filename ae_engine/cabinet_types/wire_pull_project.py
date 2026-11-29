@@ -3,8 +3,10 @@
 Persist confirmed operator inputs and stable owner witnesses, never FinalScene
 or mesh. All reconstruction uses the existing P1/P2 source owners.
 """
-from dataclasses import asdict, fields
+from dataclasses import asdict, fields, replace
 from copy import deepcopy
+from math import isclose, isfinite
+from collections.abc import Mapping
 
 from ..contracts import WirePullBoxSpec
 from .policy import canonical_family_name, resolve_standard_cabinet_topology
@@ -101,6 +103,169 @@ def restore_wire_pull_project_snapshot(snapshot):
     if raw['identity'] != canonical[KEY]['identity']:
         raise ValueError('WIRE_PULL_PROJECT_PHYSICAL_IDENTITY_CHANGED')
     return proposal, renders
+
+
+def edit_part_fold_source(snapshot, part_key, axis, operator_rows):
+    """Build a P1 source candidate from the existing single-part Fold editor.
+
+    The editor supplies outside dimensions in its established UI convention.
+    This Engine owner maps only source-backed dimensions into WirePullBoxSpec,
+    resolves the complete shared topology, and keeps the existing hole/joint
+    authorities in force. Fold angles and profile topology are fixed by the
+    current orthogonal P1 Joint source.
+    """
+    from ..operator_fold_editor import (
+        commit_operator_fold_editor_rows,
+        normalize_operator_fold_editor_control,
+        project_operator_fold_editor_angle,
+        project_operator_fold_editor_display_rows,
+    )
+    from .policy import resolve_standard_cabinet_topology
+    from .wire_pull_holes import propose
+
+    if type(part_key) is not str or part_key not in ("box_body", "head", "tail", "lid"):
+        raise ValueError("WIRE_PULL_PART_FOLD_SOURCE_REQUIRED")
+    if type(axis) is not str or axis not in ("X", "Y"):
+        raise ValueError("WIRE_PULL_PART_FOLD_AXIS_INVALID")
+    proposal, _ = restore_wire_pull_project_snapshot(snapshot)
+    spec = proposal.spec
+    topology = resolve_standard_cabinet_topology(spec)
+    part = topology.part(part_key)
+    source = tuple(getattr(part, axis.lower() + "_profile"))
+    old_rows = tuple({
+        "len": float(row.length),
+        **({"angle": float(row.angle)} if row.angle is not None else {}),
+        **({"core": row.core} if row.core is not None else {}),
+        **({"phase6_key": row.phase6_key} if row.phase6_key is not None else {}),
+    } for row in source)
+    try:
+        raw_rows = tuple(operator_rows)
+    except TypeError as exc:
+        raise ValueError("WIRE_PULL_PART_FOLD_ROWS_INVALID") from exc
+    if len(raw_rows) != len(old_rows) or any(not isinstance(row, Mapping) for row in raw_rows):
+        raise ValueError("WIRE_PULL_PART_FOLD_TOPOLOGY_UNSUPPORTED")
+
+    normalized = []
+    for old, raw in zip(old_rows, raw_rows):
+        if set(raw) - {"len", "angle"} or "len" not in raw:
+            raise ValueError("WIRE_PULL_PART_FOLD_ROWS_INVALID")
+        if ("angle" in raw) != ("angle" in old):
+            raise ValueError("WIRE_PULL_PART_FOLD_TOPOLOGY_UNSUPPORTED")
+        row = {"len": normalize_operator_fold_editor_control(raw["len"], field="len")}
+        if "angle" in raw:
+            angle = normalize_operator_fold_editor_control(raw["angle"], field="angle")
+            if project_operator_fold_editor_angle(angle) != old["angle"]:
+                raise ValueError("WIRE_PULL_PART_FOLD_ANGLE_UNSUPPORTED")
+            row["angle"] = angle
+        normalized.append(row)
+
+    display_rows = project_operator_fold_editor_display_rows(old_rows, spec.thickness)
+    changed_indexes = tuple(
+        index for index, (raw, display) in enumerate(zip(normalized, display_rows))
+        if raw["len"] != normalize_operator_fold_editor_control(display["len"], field="len")
+    )
+    if not changed_indexes:
+        return deepcopy(snapshot)
+
+    converted = commit_operator_fold_editor_rows(old_rows, normalized, spec.thickness)
+    requested_rows = [dict(row) for row in old_rows]
+    for index in changed_indexes:
+        requested_rows[index]["len"] = float(converted[index]["len"])
+        value = requested_rows[index]["len"]
+        if isinstance(value, bool) or not isfinite(value) or value <= 1e-6:
+            raise ValueError("WIRE_PULL_INVALID_DIMENSION: " + str(old_rows[index].get("phase6_key")))
+
+    # Each editable dimension has one existing source owner. Core spans that
+    # coincide with a Cabinet W/H/D are solved as a source delta and then
+    # checked against the rebuilt physical profile below. Returning/Frame
+    # material uses only the already persisted WirePullBoxSpec fields.
+    source_values = {}
+    source_deltas = {}
+
+    def assign_material(field, value):
+        previous = source_values.get(field)
+        if previous is not None and not isclose(previous, value, rel_tol=0.0, abs_tol=1e-6):
+            raise ValueError("WIRE_PULL_PART_DIMENSION_SOURCE_UNSUPPORTED")
+        source_values[field] = value
+
+    def assign_dimension(field, old_length, new_length):
+        delta = new_length - old_length
+        previous = source_deltas.get(field)
+        if previous is not None and not isclose(previous, delta, rel_tol=0.0, abs_tol=1e-6):
+            raise ValueError("WIRE_PULL_PART_DIMENSION_SOURCE_UNSUPPORTED")
+        source_deltas[field] = delta
+
+    def source_owner(row):
+        key = row.get("phase6_key")
+        if part_key == "box_body":
+            if axis == "X":
+                return {
+                    "front_left_return": ("material", "left_return_material_mm"),
+                    "left": ("dimension", "depth"),
+                    "rear": ("dimension", "width"),
+                    "right": ("dimension", "depth"),
+                    "front_right_return": ("material", "right_return_material_mm"),
+                }.get(key)
+            return {"height": ("dimension", "height")}.get(key)
+        if part_key in ("head", "tail"):
+            if axis == "X":
+                return {
+                    "yl1": ("material", part_key + "_left_material_mm"),
+                    "endcap_w_core": ("dimension", "width"),
+                    "yr1": ("material", part_key + "_right_material_mm"),
+                }.get(key)
+            if key == "endcap_d_core":
+                return ("dimension", "depth")
+            if key == "fw":
+                return ("return_pair", "left_return_material_mm")
+            if key == "ybottom1":
+                return ("material", part_key + "_bottom_material_mm")
+        if key in ("flat", "span"):
+            if part_key == "lid":
+                return ("dimension", "width" if axis == "X" else "height")
+            if part_key in ("head", "tail"):
+                return ("dimension", "width" if axis == "X" else "depth")
+        return None
+
+    for index in changed_indexes:
+        old, desired = old_rows[index], requested_rows[index]
+        owner = source_owner(old)
+        if owner is None:
+            raise ValueError("WIRE_PULL_PART_DIMENSION_SOURCE_UNSUPPORTED")
+        kind, field = owner
+        if kind == "material":
+            assign_material(field, desired["len"])
+        elif kind == "dimension":
+            assign_dimension(field, old["len"], desired["len"])
+        elif kind == "return_pair":
+            assign_material("left_return_material_mm", desired["len"])
+            assign_material("right_return_material_mm", desired["len"])
+
+    updates = dict(source_values)
+    for field, delta in source_deltas.items():
+        updates[field] = float(getattr(spec, field)) + delta
+    candidate_spec = replace(spec, **updates)
+    candidate_topology = resolve_standard_cabinet_topology(candidate_spec)
+    candidate_rows = tuple(getattr(candidate_topology.part(part_key), axis.lower() + "_profile"))
+    if len(candidate_rows) != len(requested_rows) or any(
+        candidate.phase6_key != desired.get("phase6_key")
+        or candidate.core != desired.get("core")
+        or candidate.angle != desired.get("angle")
+        or not isclose(candidate.length, desired["len"], rel_tol=0.0, abs_tol=1e-6)
+        for candidate, desired in zip(candidate_rows, requested_rows)
+    ):
+        raise ValueError("WIRE_PULL_PART_DIMENSION_SOURCE_UNSUPPORTED")
+
+    updated = propose(
+        candidate_spec, proposal.options, manual=proposal.manual,
+        overrides=proposal.overrides, additions=proposal.additions,
+        removed=proposal.removed, sizes=proposal.sizes,
+    )
+    if updated.conflicts:
+        raise ValueError("WIRE_PULL_HOLE_CONFLICT: " + "; ".join(updated.conflicts))
+    candidate_snapshot = _source_snapshot(candidate_spec, updated)
+    restore_wire_pull_project_snapshot(candidate_snapshot)
+    return candidate_snapshot
 
 
 def normalize_wire_pull_project_snapshot(snapshot):
