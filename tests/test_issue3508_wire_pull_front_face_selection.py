@@ -112,9 +112,9 @@ def test_front_face_list_3d_cancel_and_p1_source_unchanged(tmp_path, monkeypatch
         head_base_color = head_artist.get_facecolor()[0].copy()
         tail_base_color = tail_artist.get_facecolor()[0].copy()
         assert tuple(win._mesh_face_selector['values']) == (
-            '未選取', '前面（lid/outer）', '封頭上面（head/outer）',
-            '封尾下面（tail/outer）', '後面（box_body/rear）',
+            '未選取', '前面（lid/outer）', '後面（box_body/rear）',
             '左側（box_body/left）', '右側（box_body/right）',
+            '封頭上面（head/outer）', '封尾下面（tail/outer）',
         )
         assert win._mesh_selected_face is None
         assert win._mesh_face_selector.current() == 0
@@ -132,9 +132,9 @@ def test_front_face_list_3d_cancel_and_p1_source_unchanged(tmp_path, monkeypatch
         # confirmed selection and neither cap toggles the rear-opening editor.
         head = next(f for f in topology.part('head').mounting_faces if f.face_id == 'outer')
         tail = next(f for f in topology.part('tail').mounting_faces if f.face_id == 'outer')
-        _choose(root, win, 2)
+        _choose(root, win, 5)
         assert win._mesh_selected_face == ('head', 'outer')
-        assert win._mesh_face_selector.current() == 2
+        assert win._mesh_face_selector.current() == 5
         assert tuple(head_artist.get_facecolor()[0]) == pytest.approx(to_rgba('#e8ad42'))
         assert not win.rear_opening_enabled.get()
         win._mesh_cancel_face_button.invoke()
@@ -146,20 +146,20 @@ def test_front_face_list_3d_cancel_and_p1_source_unchanged(tmp_path, monkeypatch
         win.axis.figure.canvas.draw()
         _click_face(root, win, head)
         assert win._mesh_selected_face == ('head', 'outer')
-        assert win._mesh_face_selector.current() == 2
+        assert win._mesh_face_selector.current() == 5
         assert not win.rear_opening_enabled.get()
         win._mesh_confirm_face_button.invoke()
-        _choose(root, win, 3)
+        _choose(root, win, 6)
         win._mesh_cancel_face_button.invoke()
         root.update()
         assert win._mesh_selected_face == ('head', 'outer')
-        assert win._mesh_face_selector.current() == 2
+        assert win._mesh_face_selector.current() == 5
         assert tuple(head_artist.get_facecolor()[0]) == pytest.approx(to_rgba('#e8ad42'))
         win.axis.view_init(elev=-65, azim=35, vertical_axis='y')
         win.axis.figure.canvas.draw()
         _click_face(root, win, tail)
         assert win._mesh_selected_face == ('tail', 'outer')
-        assert win._mesh_face_selector.current() == 3
+        assert win._mesh_face_selector.current() == 6
         assert tuple(tail_artist.get_facecolor()[0]) == pytest.approx(to_rgba('#e8ad42'))
         assert not win.rear_opening_enabled.get()
         win._mesh_confirm_face_button.invoke()
@@ -167,7 +167,7 @@ def test_front_face_list_3d_cancel_and_p1_source_unchanged(tmp_path, monkeypatch
         win._mesh_cancel_face_button.invoke()
         root.update()
         assert win._mesh_selected_face == ('tail', 'outer')
-        assert win._mesh_face_selector.current() == 3
+        assert win._mesh_face_selector.current() == 6
         assert tuple(tail_artist.get_facecolor()[0]) == pytest.approx(to_rgba('#e8ad42'))
         # Real click -> list. Confirm updates only the session's selection;
         # cancelling a later deselection returns to the previous front choice.
@@ -185,9 +185,9 @@ def test_front_face_list_3d_cancel_and_p1_source_unchanged(tmp_path, monkeypatch
         # Neither side is a whole-box alias or a trigger for rear openings.
         assert not win.rear_opening_enabled.get()
         left = next(f for f in topology.part('box_body').mounting_faces if f.face_id == 'left')
-        _choose(root, win, 5)
+        _choose(root, win, 3)
         assert win._mesh_selected_face == ('box_body', 'left')
-        assert win._mesh_face_selector.current() == 5
+        assert win._mesh_face_selector.current() == 3
         win._mesh_confirm_face_button.invoke()
         _choose(root, win, 0)
         win._mesh_cancel_face_button.invoke()
@@ -199,14 +199,14 @@ def test_front_face_list_3d_cancel_and_p1_source_unchanged(tmp_path, monkeypatch
         win.axis.figure.canvas.draw()
         _click_face(root, win, left)
         assert win._mesh_selected_face == ('box_body', 'left')
-        assert win._mesh_face_selector.current() == 5
+        assert win._mesh_face_selector.current() == 3
         assert not win.rear_opening_enabled.get()
         right = next(f for f in topology.part('box_body').mounting_faces if f.face_id == 'right')
         win.axis.view_init(elev=20, azim=90, vertical_axis='y')
         win.axis.figure.canvas.draw()
         _click_face(root, win, right)
         assert win._mesh_selected_face == ('box_body', 'right')
-        assert win._mesh_face_selector.current() == 6
+        assert win._mesh_face_selector.current() == 4
         assert not win.rear_opening_enabled.get()
         win._mesh_confirm_face_button.invoke()
         _choose(root, win, 0)
@@ -222,9 +222,9 @@ def test_front_face_list_3d_cancel_and_p1_source_unchanged(tmp_path, monkeypatch
         win.axis.figure.canvas.draw()
         _click_face(root, win, rear)
         assert win._mesh_selected_face == ('box_body', 'rear')
-        assert win._mesh_face_selector.current() == 4
+        assert win._mesh_face_selector.current() == 2
         assert win.rear_opening_enabled.get()
-        _choose(root, win, 4)
+        _choose(root, win, 2)
         assert win._mesh_selected_face == ('box_body', 'rear')
         win._mesh_confirm_face_button.invoke()
         _choose(root, win, 0)

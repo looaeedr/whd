@@ -29,9 +29,9 @@ def test_wire_pull_selection_returns_only_visible_physical_face_ids():
     ).geometry
     identities = api.wire_pull_selectable_face_ids(geometry)
     assert identities == (
-        ('lid', 'outer'), ('head', 'outer'), ('tail', 'outer'),
-        ('box_body', 'rear'),
+        ('lid', 'outer'), ('box_body', 'rear'),
         ('box_body', 'left'), ('box_body', 'right'),
+        ('head', 'outer'), ('tail', 'outer'),
     )
 
     topology = api.confirm_wire_pull_hole_topology(spec, proposal, manual=proposal.manual)
