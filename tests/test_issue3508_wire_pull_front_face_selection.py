@@ -109,6 +109,7 @@ def test_front_face_list_3d_cancel_and_p1_source_unchanged(tmp_path, monkeypatch
         base_color = old_artist.get_facecolor()[0].copy()
         assert tuple(win._mesh_face_selector['values']) == (
             '未選取', '前面（lid/outer）', '後面（box_body/rear）',
+            '左側（box_body/left）', '右側（box_body/right）',
         )
         assert win._mesh_selected_face is None
         assert win._mesh_face_selector.current() == 0
@@ -134,6 +135,39 @@ def test_front_face_list_3d_cancel_and_p1_source_unchanged(tmp_path, monkeypatch
         root.update()
         assert win._mesh_selected_face == ('lid', 'outer')
         assert win._mesh_face_selector.current() == 1
+        # The list and real Primary 3D clicks share each exact Engine side ID.
+        # Neither side is a whole-box alias or a trigger for rear openings.
+        assert not win.rear_opening_enabled.get()
+        left = next(f for f in topology.part('box_body').mounting_faces if f.face_id == 'left')
+        _choose(root, win, 3)
+        assert win._mesh_selected_face == ('box_body', 'left')
+        assert win._mesh_face_selector.current() == 3
+        win._mesh_confirm_face_button.invoke()
+        _choose(root, win, 0)
+        win._mesh_cancel_face_button.invoke()
+        root.update()
+        assert win._mesh_selected_face == ('box_body', 'left')
+        assert not win.rear_opening_enabled.get()
+        _choose(root, win, 0)
+        win.axis.view_init(elev=20, azim=270, vertical_axis='y')
+        win.axis.figure.canvas.draw()
+        _click_face(root, win, left)
+        assert win._mesh_selected_face == ('box_body', 'left')
+        assert win._mesh_face_selector.current() == 3
+        assert not win.rear_opening_enabled.get()
+        right = next(f for f in topology.part('box_body').mounting_faces if f.face_id == 'right')
+        win.axis.view_init(elev=20, azim=90, vertical_axis='y')
+        win.axis.figure.canvas.draw()
+        _click_face(root, win, right)
+        assert win._mesh_selected_face == ('box_body', 'right')
+        assert win._mesh_face_selector.current() == 4
+        assert not win.rear_opening_enabled.get()
+        win._mesh_confirm_face_button.invoke()
+        _choose(root, win, 0)
+        win._mesh_cancel_face_button.invoke()
+        root.update()
+        assert win._mesh_selected_face == ('box_body', 'right')
+        _choose(root, win, 0)
         # A back view selects the exact Engine rear face and enters the existing
         # rear-opening transaction; it is never inferred from the owner alone.
         _choose(root, win, 0)
@@ -148,16 +182,6 @@ def test_front_face_list_3d_cancel_and_p1_source_unchanged(tmp_path, monkeypatch
         assert win._mesh_selected_face == ('box_body', 'rear')
         win._mesh_confirm_face_button.invoke()
         _choose(root, win, 0)
-        win._mesh_cancel_face_button.invoke()
-        root.update()
-        assert win._mesh_selected_face == ('box_body', 'rear')
-        # A side view hit carries no selectable alias, so it cannot become rear.
-        side = next(f for f in topology.part('box_body').mounting_faces if f.face_id == 'left')
-        win.axis.view_init(elev=20, azim=120, vertical_axis='y')
-        win.axis.figure.canvas.draw()
-        _click_face(root, win, side)
-        assert win._mesh_selected_face is None
-        assert win._mesh_face_selector.current() == 0
         win._mesh_cancel_face_button.invoke()
         root.update()
         assert win._mesh_selected_face == ('box_body', 'rear')
