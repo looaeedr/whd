@@ -693,6 +693,7 @@ def test_issue3508_release_selectors_are_collected_exactly_once():
         "tests/test_issue3508_primary_source_workspace.py",
         "tests/test_issue3508_wire_pull_physical_face_selection_engine_api.py",
         "tests/test_issue3511_primary_wire_pull_main_export.py",
+        "tests/test_issue3508_right_side_opening_main.py",
     }
     for count in (1, 3, 10, 18, 20):
         seen = Counter(path for i in range(count) for path in shard_paths(i, count))

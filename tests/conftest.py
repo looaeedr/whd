@@ -21,7 +21,7 @@ _TK_DISPLAY_ERROR_FRAGMENTS = (
     "no display name and no $DISPLAY environment variable",
     "couldn't connect to display",
 )
-_TK_DISPLAY_SKIP_REASON = "requires Tk display (DISPLAY is unset)"
+_TK_DISPLAY_SKIP_REASON = "requires Tk display; Linux headless runs need DISPLAY"
 _DISPLAY_REASON_TOKENS = ("display", "tk", "xvfb")
 
 
@@ -52,7 +52,7 @@ def _item_requires_display_for_taxonomy(item: pytest.Item) -> bool:
 def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line(
         "markers",
-        "requires_tk_display: test requires a real Tk display; skipped only when DISPLAY is absent",
+        "requires_tk_display: test requires native Tk; Linux headless runs skip when DISPLAY is absent",
     )
 
 
@@ -76,8 +76,8 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 
 
 def pytest_runtest_setup(item: pytest.Item) -> None:
-    """Explicit GUI tests skip before their body in a truly headless process."""
-    if os.environ.get("DISPLAY"):
+    """Skip only Linux GUI tests without X; Windows/macOS provide native Tk."""
+    if os.environ.get("DISPLAY") or not sys.platform.startswith("linux"):
         return
     if item.get_closest_marker("requires_tk_display") is not None:
         pytest.skip(_TK_DISPLAY_SKIP_REASON)
@@ -94,7 +94,8 @@ def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[object]):
     """
     outcome = yield
     report = outcome.get_result()
-    if os.environ.get("DISPLAY") or call.excinfo is None:
+    if (os.environ.get("DISPLAY") or not sys.platform.startswith("linux")
+            or call.excinfo is None):
         return
     if not _is_missing_display_tcl_error(call.excinfo.value):
         return
