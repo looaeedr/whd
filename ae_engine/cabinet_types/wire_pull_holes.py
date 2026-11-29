@@ -218,7 +218,9 @@ def _protected_ink(render):
 REAR_OPENING = "WIRE_PULL:box_body:rear:cover_opening"
 RIGHT_OPENING = "WIRE_PULL:box_body:right:side_opening"
 LEFT_OPENING = "WIRE_PULL:box_body:left:side_opening"
+HEAD_OPENING = "WIRE_PULL:head:outer:cover_opening"
 _UNSET_LEFT_OPENING_BOUNDS = object()
+_UNSET_HEAD_OPENING_BOUNDS = object()
 
 
 def _opening_profile(bounds, source_type, error_prefix):
@@ -249,6 +251,10 @@ def _right_profile(bounds):
 
 def _left_profile(bounds):
     return _opening_profile(bounds, LEFT_OPENING, "WIRE_PULL_LEFT_OPENING")
+
+
+def _head_profile(bounds):
+    return _opening_profile(bounds, HEAD_OPENING, "WIRE_PULL_HEAD_OPENING")
 
 
 def _set_body_opening(proposal, source_type, profile_factory, bounds):
@@ -354,6 +360,47 @@ def left_opening_bounds(proposal):
     )
 
 
+def set_head_opening(proposal, bounds):
+    """Replace the operator-entered CUTTING rectangle on head/outer."""
+    confirm(proposal.spec, proposal, manual=proposal.manual)
+    manual = dict(proposal.manual)
+    previous = manual.get("head", ())
+    retained = tuple(f for f in previous if f.source_type != HEAD_OPENING)
+    if bounds is None and retained == previous:
+        return proposal
+    if bounds is not None:
+        retained += (_head_profile(bounds),)
+    if retained:
+        manual["head"] = retained
+    else:
+        manual.pop("head", None)
+    fresh = propose(proposal.spec, proposal.options, manual=manual.items(),
+                    overrides=proposal.overrides, additions=proposal.additions,
+                    removed=proposal.removed, sizes=proposal.sizes)
+    confirm(proposal.spec, fresh, manual=fresh.manual)
+    return fresh
+
+
+def head_opening_bounds(proposal):
+    """Read the Engine-owned canonical head/outer opening bounds, or None."""
+    confirm(proposal.spec, proposal, manual=proposal.manual)
+    openings = tuple(f for f in dict(proposal.manual).get("head", ())
+                     if f.source_type == HEAD_OPENING)
+    if not openings:
+        return None
+    if len(openings) != 1 or not isinstance(openings[0], ProfileFeature):
+        raise ValueError("WIRE_PULL_HEAD_OPENING_PROFILE_INVALID")
+    feature = openings[0]
+    if len(feature.points) != 4:
+        raise ValueError("WIRE_PULL_HEAD_OPENING_PROFILE_INVALID")
+    x, y = feature.offset.x, feature.offset.y
+    corner = feature.points[2]
+    bounds = (x, y, x + corner.x, y + corner.y)
+    if feature != _head_profile(bounds):
+        raise ValueError("WIRE_PULL_HEAD_OPENING_PROFILE_INVALID")
+    return bounds
+
+
 def propose_with_rear_opening(spec, options=HoleOptions(), *, flat_bounds,
                               manual=(), overrides=(), additions=(), removed=(), sizes=()):
     """Atomically replace or clear the rear opening before validating a proposal."""
@@ -372,6 +419,7 @@ def propose_with_rear_opening(spec, options=HoleOptions(), *, flat_bounds,
 
 def propose_with_openings(spec, options=HoleOptions(), *, rear_bounds, right_bounds,
                           left_bounds=_UNSET_LEFT_OPENING_BOUNDS,
+                          head_bounds=_UNSET_HEAD_OPENING_BOUNDS,
                           manual=(), overrides=(), additions=(), removed=(), sizes=()):
     """Replace requested openings before validating one proposal.
 
@@ -382,6 +430,7 @@ def propose_with_openings(spec, options=HoleOptions(), *, rear_bounds, right_bou
     """
     manual_map = dict(manual)
     left_was_provided = left_bounds is not _UNSET_LEFT_OPENING_BOUNDS
+    head_was_provided = head_bounds is not _UNSET_HEAD_OPENING_BOUNDS
     retained = tuple(
         feature for feature in manual_map.get("box_body", ())
         if feature.source_type not in (REAR_OPENING, RIGHT_OPENING)
@@ -397,6 +446,16 @@ def propose_with_openings(spec, options=HoleOptions(), *, rear_bounds, right_bou
         manual_map["box_body"] = retained
     else:
         manual_map.pop("box_body", None)
+    head_features = tuple(
+        feature for feature in manual_map.get("head", ())
+        if not head_was_provided or feature.source_type != HEAD_OPENING
+    )
+    if head_was_provided and head_bounds is not None:
+        head_features += (_head_profile(head_bounds),)
+    if head_features:
+        manual_map["head"] = head_features
+    else:
+        manual_map.pop("head", None)
     return propose(spec, options, manual=tuple(manual_map.items()), overrides=overrides,
                    additions=additions, removed=removed, sizes=sizes)
 
@@ -441,11 +500,26 @@ def _check_left_opening(part, features):
     )
 
 
+def _check_head_opening(part, features):
+    _check_owned_opening(
+        part, features, HEAD_OPENING, "head", "outer", _head_profile,
+        "WIRE_PULL_HEAD_OPENING",
+    )
+
+
 def _check_body_opening(part, features, source_type, face_id, profile_factory, error_prefix):
+    _check_owned_opening(
+        part, features, source_type, "box_body", face_id, profile_factory,
+        error_prefix,
+    )
+
+
+def _check_owned_opening(part, features, source_type, owner, face_id,
+                         profile_factory, error_prefix):
     openings = [f for f in features if f.source_type == source_type]
     if not openings:
         return
-    if len(openings) != 1 or part.part_key != "box_body":
+    if len(openings) != 1 or part.part_key != owner:
         raise ValueError(error_prefix + "_OWNER_INVALID")
     opening = openings[0]
     if not isinstance(opening, ProfileFeature) or len(opening.points) != 4:
@@ -621,6 +695,7 @@ def _build(spec, options, *, manual=(), overrides=(), additions=(), removed=(), 
         _check_rear_opening(part, manual_map.get(part.part_key, ()))
         _check_right_opening(part, manual_map.get(part.part_key, ()))
         _check_left_opening(part, manual_map.get(part.part_key, ()))
+        _check_head_opening(part, manual_map.get(part.part_key, ()))
         old=with_physical_sheet_features(part.part_key,part.render_data,manual_map.get(part.part_key,()))
         occupied[part.part_key]=[]
         protected=tuple(_protected_ink(old))

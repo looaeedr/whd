@@ -584,6 +584,9 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3414_upper_panel_copy_source.py": 6,
     "tests/test_issue3414_top_frame_owner.py": 8,
     "tests/test_issue3414_top_frame_marking.py": 10,
+    # #3508 head opening Engine/Main coverage; append on shard 17 without
+    # shifting any previously registered selector.
+    "tests/test_issue3508_head_opening_main.py": 17,
 }
 _ACCEPTANCE_OWNERS = _ISSUE2517_ACCEPTANCE_OWNERS | _ADDITIONAL_ACCEPTANCE_OWNERS
 PYTEST_PATHS += _ISSUE2517_ACCEPTANCE_PATHS + tuple(_ADDITIONAL_ACCEPTANCE_OWNERS)
