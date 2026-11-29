@@ -949,6 +949,30 @@ def wire_pull_rear_opening_bounds(proposal):
     return rear_opening_bounds(proposal)
 
 
+def set_wire_pull_right_opening(proposal, *, flat_bounds):
+    """Replace the operator-entered CUTTING rectangle on the actual right MountFace."""
+    from .cabinet_types.wire_pull_holes import set_right_opening
+    return set_right_opening(proposal, flat_bounds)
+
+
+def wire_pull_right_opening_bounds(proposal):
+    """Return the Engine-owned canonical right-side opening bounds, or None."""
+    from .cabinet_types.wire_pull_holes import right_opening_bounds
+    return right_opening_bounds(proposal)
+
+
+def set_wire_pull_left_opening(proposal, *, flat_bounds):
+    """Replace the operator-entered CUTTING rectangle on the actual left MountFace."""
+    from .cabinet_types.wire_pull_holes import set_left_opening
+    return set_left_opening(proposal, flat_bounds)
+
+
+def wire_pull_left_opening_bounds(proposal):
+    """Return the Engine-owned canonical left-side opening bounds, or None."""
+    from .cabinet_types.wire_pull_holes import left_opening_bounds
+    return left_opening_bounds(proposal)
+
+
 def propose_wire_pull_holes_with_rear_opening(
     spec, options=None, *, flat_bounds, manual=(), overrides=(), additions=(), removed=(), sizes=()
 ):
@@ -957,6 +981,36 @@ def propose_wire_pull_holes_with_rear_opening(
     return propose_with_rear_opening(
         spec, HoleOptions() if options is None else options, flat_bounds=flat_bounds,
         manual=manual, overrides=overrides, additions=additions, removed=removed, sizes=sizes,
+    )
+
+
+_UNSET_LEFT_OPENING_BOUNDS = object()
+
+
+def propose_wire_pull_holes_with_openings(
+    spec, options=None, *, rear_bounds, right_bounds,
+    left_bounds=_UNSET_LEFT_OPENING_BOUNDS,
+    manual=(), overrides=(), additions=(), removed=(), sizes=(),
+):
+    """Build one candidate from supported body opening sources.
+
+    Omitting ``left_bounds`` keeps an existing left source for validation;
+    pass None to clear it explicitly.
+    """
+    from .cabinet_types.wire_pull_holes import HoleOptions, propose_with_openings
+    kwargs = {
+        "rear_bounds": rear_bounds,
+        "right_bounds": right_bounds,
+        "manual": manual,
+        "overrides": overrides,
+        "additions": additions,
+        "removed": removed,
+        "sizes": sizes,
+    }
+    if left_bounds is not _UNSET_LEFT_OPENING_BOUNDS:
+        kwargs["left_bounds"] = left_bounds
+    return propose_with_openings(
+        spec, HoleOptions() if options is None else options, **kwargs,
     )
 
 
@@ -981,14 +1035,19 @@ def restore_wire_pull_project_snapshot(snapshot):
     return restore(snapshot)
 
 
-def edit_wire_pull_part_fold_source(snapshot, part_key, axis, operator_rows):
+def edit_wire_pull_part_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bounds=None):
     """Build a P1 candidate from the existing single-part Fold inputs.
 
     The Engine maps only source-backed panel dimensions and keeps the current
     orthogonal Joint, hole, feature and qualification authorities unchanged.
+    When provided, ``opening_bounds`` is ``(rear_bounds, right_bounds)`` or
+    ``(rear_bounds, right_bounds, left_bounds)``; each value may be None to
+    clear that opening before the final proposal.
     """
     from .cabinet_types.wire_pull_project import edit_part_fold_source
-    return edit_part_fold_source(snapshot, part_key, axis, operator_rows)
+    return edit_part_fold_source(
+        snapshot, part_key, axis, operator_rows, opening_bounds=opening_bounds,
+    )
 
 
 def make_wire_pull_hole_addition(group_id, kind, face_id, xy):
