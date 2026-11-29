@@ -1692,6 +1692,9 @@ class Phase6ApplicationHost:
         # Preserve an authored "false" instead of Python truthiness.
         enabled = manufacturing_api.normalize_operator_settings_boolean(var.get())
         self._set_receiving_inner_door_enabled(key, enabled)
+        # Commit the accepted presence edit before idle refresh can hide a
+        # removal/recreation of the physical upper panel. Engine owns identity.
+        _door_layout_host_adapter._commit_main_door_grid_edit(self)
         entry = dict(getattr(self, "door_layout_inner_door_offset_entries", {}) or {}).get(key)
         if entry is not None:
             try:

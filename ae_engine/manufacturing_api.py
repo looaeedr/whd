@@ -3617,6 +3617,7 @@ from .operator_manual_marking_copy import (
     list_saved_scoped_marking_copy_candidates, verify_saved_scoped_marking_copy,
     place_saved_scoped_marking_copy, supports_scoped_marking_copy,
     list_saved_endcap_marking_copy_candidates, select_saved_c_marking_copy_part,
+    select_saved_upper_panel_marking_copy_part,
     verify_saved_endcap_marking_copy,
     place_saved_endcap_marking_copy,
 )
@@ -3635,4 +3636,24 @@ from .receiving_saved_c_divider_source import (
     resolve_saved_c_marking_owner, needs_current_saved_c_marking_source,
     SAVED_C_PHYSICAL_EXPORT_MODE, supports_saved_c_physical_export_mode,
     normalize_saved_c_selected_export_mode, require_current_saved_c_marking_occupant,
+)
+
+from .receiving_upper_inner_panel_owner import (
+    ReceivingUpperInnerPanelOwnerReceipt, open_receiving_upper_inner_panel_owner_receipt,
+)
+from .receiving_inner_door_editor import (
+    require_saved_receiving_upper_panel_source, resolve_saved_receiving_upper_panel_source,
+)
+
+from .receiving_upper_inner_panel_owner import (
+    UPPER_PANEL_KEY, resolve_saved_upper_panel_marking_owner,
+    require_current_saved_upper_panel_occupant, selected_saved_upper_panel_marking_keys,
+)
+
+# #3414: independent upper top-frame identity and bounded stock proof.
+from .receiving_upper_inner_top_frame_owner import (
+    TOP_FRAME_KEY, ReceivingUpperTopFrameOwnerReceipt,
+    open_receiving_upper_top_frame_owner_receipt,
+    resolve_saved_upper_top_frame_marking_owner, require_current_saved_upper_top_frame_occupant,
+    selected_saved_upper_top_frame_marking_keys, require_saved_receiving_upper_top_frame_source,
 )

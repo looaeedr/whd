@@ -156,6 +156,19 @@ def require_custom_owner_receipt_stock(snapshot, receipt):
         raise ValueError("PHYSICAL_MARKING_NORMAL_OUTPUT_UNSUPPORTED")
     _require_custom_selected_stock(snapshot, receipt.part_key, receipt.owner_id,
                                    receipt.source, receipt.source_sha256)
+    from .receiving_upper_inner_panel_owner import UPPER_PANEL_KEY, resolve_saved_upper_panel_marking_owner
+    from .receiving_upper_inner_top_frame_owner import TOP_FRAME_KEY, resolve_saved_upper_top_frame_marking_owner
+    derived_owner = {UPPER_PANEL_KEY: resolve_saved_upper_panel_marking_owner, TOP_FRAME_KEY: resolve_saved_upper_top_frame_marking_owner}.get(receipt.part_key)
+    if derived_owner is not None:
+        from .operator_persisted_marking_candidate import require_ordinary_selected_marking_stock
+        if (receipt.owner_id != derived_owner(snapshot, receipt.part_key)
+                or not receipt.marking_only or receipt.output_capability != "verified_normal"):
+            raise ValueError("ROOT_MARKING_OWNER_STALE")
+        selected = require_ordinary_selected_marking_stock(
+            snapshot, selected_normal_marking_inventory(receipt.part_key, receipt.source._render), receipt.part_key,
+        )
+        if selected != receipt.source or _source_sha256(snapshot, selected, include_original_ink=True) != receipt.source_sha256:
+            raise ValueError("ROOT_MARKING_SOURCE_STALE")
 
 
 def _existing_normal_marking_draft(snapshot, key, render):
@@ -186,12 +199,32 @@ def _open_saved_c_marking_receipt(snapshot, geometry, key):
     )
 
 
+def _open_saved_upper_inner_marking_receipt(snapshot, geometry, key):
+    from .operator_persisted_marking_candidate import require_ordinary_selected_marking_stock, _verify_original
+    from .receiving_upper_inner_panel_owner import resolve_saved_upper_panel_marking_owner
+    from .receiving_upper_inner_top_frame_owner import TOP_FRAME_KEY, resolve_saved_upper_top_frame_marking_owner
+    resolver = resolve_saved_upper_top_frame_marking_owner if key == TOP_FRAME_KEY else resolve_saved_upper_panel_marking_owner
+    owner = resolver(snapshot, key)
+    if owner is None:
+        raise ValueError("PHYSICAL_MARKING_DURABLE_OWNER_REQUIRED")
+    selected = require_ordinary_selected_marking_stock(snapshot, geometry, key)
+    _verify_original(selected._render)
+    return SelectedPhysicalMarkingReceipt(
+        key, owner, selected, "verified_normal",
+        _source_sha256(snapshot, selected, include_original_ink=True), marking_only=True,
+    )
+
+
 def open_selected_owner_receipt(snapshot, geometry, key):
     if not isinstance(snapshot, Mapping):
         raise ValueError("PHYSICAL_MARKING_PROJECT_REQUIRED")
     from .receiving_saved_c_divider_source import is_c_divider_source_guard_key
     if is_c_divider_source_guard_key(key):
         return _open_saved_c_marking_receipt(snapshot, geometry, key)
+    from .receiving_upper_inner_panel_owner import UPPER_PANEL_KEY
+    from .receiving_upper_inner_top_frame_owner import TOP_FRAME_KEY
+    if key in (UPPER_PANEL_KEY, TOP_FRAME_KEY):
+        return _open_saved_upper_inner_marking_receipt(snapshot, geometry, key)
     owner = resolve_workspace_physical_root_owner(snapshot, key)
     if owner is None:
         raise ValueError("PHYSICAL_MARKING_DURABLE_OWNER_REQUIRED")
@@ -246,6 +279,10 @@ def open_selected_ordinary_marking_modal_source(snapshot, geometry, key):
     from .receiving_saved_c_divider_source import is_c_divider_source_guard_key
     if is_c_divider_source_guard_key(key):
         return _open_saved_c_marking_receipt(snapshot, geometry, key)
+    from .receiving_upper_inner_panel_owner import UPPER_PANEL_KEY
+    from .receiving_upper_inner_top_frame_owner import TOP_FRAME_KEY
+    if key in (UPPER_PANEL_KEY, TOP_FRAME_KEY):
+        return _open_saved_upper_inner_marking_receipt(snapshot, geometry, key)
     if not _ordinary_explicit_root_key(key, snapshot):
         raise ValueError("PHYSICAL_MARKING_NORMAL_OUTPUT_UNSUPPORTED")
     selected = require_ordinary_selected_marking_stock(snapshot, geometry, key)

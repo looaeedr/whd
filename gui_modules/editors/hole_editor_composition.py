@@ -342,9 +342,10 @@ def _build_sidebar_workspace_state(s):
         )
         s.manual_group_mirror.pack(side=d.tk.LEFT, padx=2)
         copy_bar = edit_bar
-        if d.manufacturing_api.supports_scoped_marking_copy(s.manual_marking_draft):
-            # Keep the scoped copy action reachable when the Windows font
-            # and circle controls use the entire first toolbar row.
+        if (d.manufacturing_api.supports_scoped_marking_copy(s.manual_marking_draft)
+                or s.part_key == d.manufacturing_api.UPPER_PANEL_KEY):
+            # Keep the copy action reachable when the existing tools fill
+            # the toolbar.
             copy_bar = d.tk.Frame(s.center, bg=host.COLOR_PANEL)
             copy_bar.pack(before=s.canvas, fill=d.tk.X, padx=4, pady=(0, 2))
         s.manual_mark_copy_button = d.tk.Button(
@@ -353,7 +354,8 @@ def _build_sidebar_workspace_state(s):
                   if d.manufacturing_api.supports_scoped_marking_copy(s.manual_marking_draft)
                   else "從另存專案複製群組"), bg="#3a3a44", fg="white",
         )
-        s.manual_mark_copy_button.pack(side=d.tk.LEFT, padx=3)
+        if s.part_key != d.manufacturing_api.TOP_FRAME_KEY:
+            s.manual_mark_copy_button.pack(side=d.tk.LEFT, padx=3)
         s.editor._manual_group_controls = (
             *s.manual_group_tools.values(), s.manual_group_apply_offset,
             s.manual_group_apply_size, s.manual_group_rotate,
@@ -1518,8 +1520,10 @@ def _install_manual_marking_actions(s):
     # A C editor already owns a verified durable receipt. Use the same full
     # current-source transport as its Confirm, never the raw divider preview.
     c_copy_target = api.resolve_saved_c_marking_owner(copy_opening_snapshot, s.part_key) is not None
+    upper_copy_owner = api.resolve_saved_upper_panel_marking_owner(copy_opening_snapshot, s.part_key)
+    derived_copy_target = c_copy_target or upper_copy_owner is not None
     ordinary_endcap_copy = (
-        (c_copy_target or api.supports_saved_ordinary_copy_part(copy_opening_snapshot, s.part_key))
+        (derived_copy_target or api.supports_saved_ordinary_copy_part(copy_opening_snapshot, s.part_key))
         and getattr(s.manual_marking_draft, "output_capability", None) == "verified_normal"
     )
 
@@ -1540,9 +1544,14 @@ def _install_manual_marking_actions(s):
             raise ValueError("MANUAL_COPY_TARGET_EDITOR_SESSION_STALE")
         if scoped_copy:
             return None, copy_app._phase6_input_snapshot
-        live = current_workspace_marking_source(copy_app, host=copy_host if c_copy_target else None)
+        live = current_workspace_marking_source(copy_app, host=copy_host if derived_copy_target else None)
         if ordinary_endcap_copy:
-            if c_copy_target:
+            if derived_copy_target:
+                if upper_copy_owner is not None:
+                    api.require_current_saved_upper_panel_occupant(
+                        live, copy_host.workspace_controller.workspace_snapshot(),
+                        expected_owner=upper_copy_owner,
+                    )
                 geometry = copy_app._phase6_resolve_manufacturing_geometry()
             else:
                 payload = build_scene_payload_for_app(copy_app, s.part_key)
@@ -1744,13 +1753,15 @@ def _install_manual_marking_actions(s):
             target_data = read_project(target_path)["snapshot"]
             if ordinary_endcap_copy:
                 source_label = simpledialog.askstring(
-                    "選擇來源板件", "輸入封頭、封尾、門板、底板或 C 水平中隔：", parent=s.editor,
+                    "選擇來源板件", "輸入封頭、封尾、門板、底板、C 水平中隔或上層內門面板：", parent=s.editor,
                 )
                 if source_label is None:
                     return False
                 source_role = {"封頭": "head", "封尾": "tail", "\u9580\u677f": "door", "\u5e95\u677f": "base_plate"}.get(source_label.strip())
                 if source_label.strip() == "C 水平中隔":
                     source_role = api.select_saved_c_marking_copy_part(source_data)
+                if source_label.strip() == "上層內門面板":
+                    source_role = api.select_saved_upper_panel_marking_copy_part(source_data)
                 if source_role is None:
                     raise ValueError("MANUAL_COPY_EXPLICIT_ORDINARY_SOURCE_REQUIRED")
                 source = dict(
@@ -1812,7 +1823,7 @@ def _install_manual_marking_actions(s):
                     target_project_sha256=target_sha, target_part_key=s.part_key,
                     target_version_id=copy_version,
                     resolve_saved_geometry=api.resolve_saved_ordinary_copy_geometry,
-                    **({"target_opened_receipt": s.manual_marking_draft} if c_copy_target else {}),
+                    **({"target_opened_receipt": s.manual_marking_draft} if derived_copy_target else {}),
                 ))
                 group, _ = api.verify_saved_endcap_marking_copy(**verified_copy_args(receipt))
             else:
@@ -1873,10 +1884,11 @@ def _install_manual_marking_actions(s):
     s.insert_btn.configure(command=hole_insert_mode)
     s.on_catalog_double_click = hole_catalog_double
 
-    if _has_group_mark_tools(s) or scoped_copy:
-        s.manual_mark_copy_button.configure(command=copy_from_other_saved_project)
-    if _has_group_mark_tools(s):
-        s.editor._manual_group_copy_from_saved = copy_from_other_saved_project
+    if s.part_key != api.TOP_FRAME_KEY:
+        if _has_group_mark_tools(s) or scoped_copy:
+            s.manual_mark_copy_button.configure(command=copy_from_other_saved_project)
+        if _has_group_mark_tools(s):
+            s.editor._manual_group_copy_from_saved = copy_from_other_saved_project
     select_mode()
     s.on_canvas_down = mark_down
     s.on_canvas_drag = safe_drag
@@ -2283,7 +2295,8 @@ def open_unified_hole_editor(
                 s.d.messagebox.showerror("打標失敗", str(exc))
 
         button = s.d.tk.Button(s.editor._hole_header_fullscreen.master,
-                               text="打標／複製打標", command=open_marking)
+                               text=("打標" if s.part_key in (s.d.manufacturing_api.UPPER_PANEL_KEY, s.d.manufacturing_api.TOP_FRAME_KEY)
+                                     else "打標／複製打標"), command=open_marking)
         button.pack(side=s.d.tk.LEFT)
         s.editor._saved_c_marking_open_button = button
     _install_manual_marking_actions(s)

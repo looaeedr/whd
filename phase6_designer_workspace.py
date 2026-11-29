@@ -138,6 +138,18 @@ class Phase6DesignerWorkspace:
             self.mark_dirty()
         return changed
 
+    def commit_saved_upper_panel_marking(self, update, *, read_current):
+        changed = self._shared_state.commit_saved_upper_panel_marking(update, read_current=read_current)
+        if changed:
+            self.mark_dirty()
+        return changed
+
+    def commit_saved_upper_top_frame_marking(self, update, *, read_current):
+        changed = self._shared_state.commit_saved_upper_top_frame_marking(update, read_current=read_current)
+        if changed:
+            self.mark_dirty()
+        return changed
+
     def commit_box_body_piece_marking(self, opened, marks, *, read_current):
         changed = self._shared_state.commit_box_body_piece_marking(
             opened, marks, read_current=read_current,

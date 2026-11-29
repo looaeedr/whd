@@ -578,6 +578,11 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3511_primary_wire_pull_main_export.py": 11,
     "tests/test_issue3508_primary_part_dimensions_and_angles.py": 13,
     "tests/test_issue3508_wire_pull_part_fold_inputs.py": 15,
+    "tests/test_issue3414_upper_panel_owner.py": 2,
+    "tests/test_issue3414_upper_panel_marking.py": 4,
+    "tests/test_issue3414_upper_panel_copy_source.py": 6,
+    "tests/test_issue3414_top_frame_owner.py": 8,
+    "tests/test_issue3414_top_frame_marking.py": 10,
 }
 _ACCEPTANCE_OWNERS = _ISSUE2517_ACCEPTANCE_OWNERS | _ADDITIONAL_ACCEPTANCE_OWNERS
 PYTEST_PATHS += _ISSUE2517_ACCEPTANCE_PATHS + tuple(_ADDITIONAL_ACCEPTANCE_OWNERS)

@@ -215,6 +215,20 @@ def _current_authoritative_export_guard(
     return verify
 
 
+def _require_selected_upper_panel_main_owner(host, snapshot, flags):
+    # Existing selection semantics and owner resolution stay in Engine.
+    for key in manufacturing_api.selected_saved_upper_panel_marking_keys(snapshot, flags):
+        manufacturing_api.require_current_saved_upper_panel_occupant(
+            snapshot, host.workspace_controller.workspace_snapshot(),
+            expected_owner=manufacturing_api.resolve_saved_upper_panel_marking_owner(snapshot, key),
+        )
+    for key in manufacturing_api.selected_saved_upper_top_frame_marking_keys(snapshot, flags):
+        manufacturing_api.require_current_saved_upper_top_frame_occupant(
+            snapshot, host.workspace_controller.workspace_snapshot(),
+            expected_owner=manufacturing_api.resolve_saved_upper_top_frame_marking_owner(snapshot, key),
+        )
+
+
 def _export_selected_resolved_parts(self, folder, flags, *, owner_guard_sink=None, owner_session_guard=None):
     manufacturing_api.require_no_operator_v_miter_gui_check_for_export({
         "v_miter_gui_check_corners": getattr(self, "v_miter_gui_check_corners", {}),
@@ -239,6 +253,7 @@ def _export_selected_resolved_parts(self, folder, flags, *, owner_guard_sink=Non
     if workspace is not None:
         from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
         marking_source = current_workspace_marking_source(designer, host=self) or mode_source
+    _require_selected_upper_panel_main_owner(self, marking_source, flags)
     group_mode = manufacturing_api.normalize_saved_c_selected_export_mode(marking_source, flags, group_mode)
     manufacturing_api.plan_scoped_base_plate_normal_output(mode_source, flags, group_mode)
     if workspace is not None and active_mode == "quantity":
@@ -377,6 +392,7 @@ def _export_selected_resolved_parts(self, folder, flags, *, owner_guard_sink=Non
         snapshot = current_workspace_marking_source(designer, host=self)
         if not snapshot:
             raise ValueError("ROOT_MARKING_PROJECT_SOURCE_REQUIRED")
+        _require_selected_upper_panel_main_owner(self, snapshot, flags)
         return snapshot, geometry
 
     outputs = manufacturing_api.save_selected_resolved_manufacturing_dxf(
@@ -1048,6 +1064,7 @@ def export_selected_dxf(self):
         from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
         try:
             marking_source = current_workspace_marking_source(designer, host=self)
+            _require_selected_upper_panel_main_owner(self, marking_source, flags)
             if manufacturing_api.require_existing_normal_owner_marking_route(marking_source, flags, ordinary=True):
                 owner_session_guard = final_publish_guard
         except ValueError as exc:

@@ -59,6 +59,13 @@ def _resolve_bound_saved_marking_geometry(saved, key, resolve_saved_geometry, ve
         is_c_divider_source_guard_key, resolve_saved_receiving_c_divider_source,
     )
 
+    from .receiving_upper_inner_panel_owner import UPPER_PANEL_KEY
+    if key == UPPER_PANEL_KEY:
+        if version_id is not None:
+            raise ValueError("MANUAL_COPY_QUANTITY_VERSION_UNAVAILABLE")
+        from .receiving_inner_door_editor import resolve_saved_receiving_upper_panel_source
+        _, geometry = resolve_saved_receiving_upper_panel_source(saved, key)
+        return geometry
     if is_c_divider_source_guard_key(key):
         if version_id is not None:
             raise ValueError("MANUAL_COPY_QUANTITY_VERSION_UNAVAILABLE")
@@ -131,8 +138,9 @@ def _open_ordinary_saved_copy_source(
     record. This helper grants no publication or placement capability.
     """
     from .receiving_saved_c_divider_source import is_c_divider_source_guard_key
+    from .receiving_upper_inner_panel_owner import UPPER_PANEL_KEY
     if (not is_c_divider_source_guard_key(source_part_key)
-            and source_part_key not in ("head", "tail", "door", "base_plate")):
+            and source_part_key not in ("head", "tail", "door", "base_plate", UPPER_PANEL_KEY)):
         raise ValueError("MANUAL_COPY_EXPLICIT_ORDINARY_SOURCE_REQUIRED")
     path, raw = _file_identity(source_project_path, source_project_sha256, "SOURCE")
     saved = _bound_project_snapshot(raw, source_snapshot, "SOURCE")
@@ -416,8 +424,10 @@ def _open_ordinary_saved_copy_target(
     from .receiving_saved_c_divider_source import is_c_divider_source_guard_key
     from .operator_selected_marking_receipt import SelectedPhysicalMarkingReceipt
 
-    c_target = is_c_divider_source_guard_key(target_part_key)
-    if not c_target and target_part_key not in ("head", "tail", "door", "base_plate"):
+    from .receiving_upper_inner_panel_owner import UPPER_PANEL_KEY
+
+    derived_target = is_c_divider_source_guard_key(target_part_key) or target_part_key == UPPER_PANEL_KEY
+    if not derived_target and target_part_key not in ("head", "tail", "door", "base_plate"):
         raise ValueError("MANUAL_COPY_EXPLICIT_ORDINARY_TARGET_REQUIRED")
     path, raw = _file_identity(target_project_path, target_project_sha256, "TARGET")
     saved = _bound_project_snapshot(raw, target_snapshot, "TARGET")
@@ -425,11 +435,11 @@ def _open_ordinary_saved_copy_target(
         saved, target_part_key, resolve_saved_geometry, target_version_id,
     )
     saved_receipt, saved_marks = _read_ordinary_copy_owner(
-        saved, target_saved_geometry, target_part_key, target_version_id, allow_unowned=not c_target,
+        saved, target_saved_geometry, target_part_key, target_version_id, allow_unowned=not derived_target,
     )
     live_receipt, live_marks = _read_ordinary_copy_owner(
         target_live_snapshot, target_live_geometry, target_part_key, target_version_id,
-        require_selected=True, allow_unowned=not c_target,
+        require_selected=True, allow_unowned=not derived_target,
     )
     if saved_receipt.owner_id != live_receipt.owner_id:
         raise ValueError("MANUAL_COPY_TARGET_LIVE_OWNER_CHANGED")
@@ -437,9 +447,9 @@ def _open_ordinary_saved_copy_target(
         raise ValueError("MANUAL_COPY_TARGET_SAVED_PHYSICAL_SOURCE_CHANGED")
     if saved_marks != live_marks:
         raise ValueError("MANUAL_COPY_TARGET_EDITOR_SESSION_STALE")
-    if c_target:
-        # A rebound file/snapshot must not revive an editor for a retired C
-        # occupant, even if its replacement has exactly the same stock seal.
+    if derived_target:
+        # A rebound file/snapshot must not revive a retired physical occupant,
+        # even if its replacement has exactly the same stock seal.
         opened = target_opened_receipt
         if (not isinstance(opened, SelectedPhysicalMarkingReceipt)
                 or opened.part_key != target_part_key or not opened.owner_id
@@ -482,8 +492,19 @@ def select_saved_c_marking_copy_part(snapshot):
     return matches[0]
 
 
+def select_saved_upper_panel_marking_copy_part(snapshot):
+    """Resolve the explicit upper donor; never infer it from a shared role."""
+    from .receiving_upper_inner_panel_owner import UPPER_PANEL_KEY, resolve_saved_upper_panel_marking_owner
+    from .operator_root_marking_store import read_workspace_marking_owner_record
+
+    owner = resolve_saved_upper_panel_marking_owner(snapshot, UPPER_PANEL_KEY)
+    if owner is None or read_workspace_marking_owner_record(snapshot, owner) is None:
+        raise ValueError("MANUAL_COPY_UPPER_SOURCE_OWNER_UNRESOLVED")
+    return UPPER_PANEL_KEY
+
+
 def _saved_copy_selection_key(mark, source_file, receipt, digest):
-    """Bind C's selection to the exact file revision, occupant and stock.
+    """Bind derived-sheet selections to the exact file revision, occupant and stock.
 
     Equal geometry or re-authored identical ink on a replacement occupant
     must never make the old selection valid. Ordinary donors retain their
@@ -491,11 +512,13 @@ def _saved_copy_selection_key(mark, source_file, receipt, digest):
     """
     key = _ordinary_saved_copy_key(mark)
     from .receiving_saved_c_divider_source import is_c_divider_source_guard_key
-    if key is None or not is_c_divider_source_guard_key(receipt.part_key):
+    from .receiving_upper_inner_panel_owner import UPPER_PANEL_KEY
+    upper = receipt.part_key == UPPER_PANEL_KEY
+    if key is None or not (upper or is_c_divider_source_guard_key(receipt.part_key)):
         return key
     payload = json.dumps((source_file, digest, receipt.part_key, receipt.owner_id,
                           receipt.source_sha256, key), separators=(",", ":"))
-    return "c-copy:" + sha256(payload.encode("utf-8")).hexdigest()
+    return ("upper-panel-copy:" if upper else "c-copy:") + sha256(payload.encode("utf-8")).hexdigest()
 
 
 def _require_c_copy_ordinary_part(key, version_id, snapshots, error):
@@ -531,12 +554,24 @@ def _require_c_copy_ordinary_target(target):
 def _verify_ordinary_saved_copy_sources(*, source_group_id, source, target):
 
     from .receiving_saved_c_divider_source import is_c_divider_source_guard_key
+    from .receiving_upper_inner_panel_owner import UPPER_PANEL_KEY
+    if source["source_part_key"] == UPPER_PANEL_KEY:
+        _require_c_copy_ordinary_part(
+            target["target_part_key"], target.get("target_version_id"),
+            (target["target_snapshot"], target["target_live_snapshot"]),
+            "MANUAL_COPY_UPPER_ORDINARY_TARGET_REQUIRED",
+        )
     if is_c_divider_source_guard_key(source["source_part_key"]):
         _require_c_copy_ordinary_target(target)
     if is_c_divider_source_guard_key(target["target_part_key"]):
         _require_c_copy_ordinary_part(
             source["source_part_key"], source.get("source_version_id"),
             (source["source_snapshot"],), "MANUAL_COPY_C_ORDINARY_SOURCE_REQUIRED",
+        )
+    if target["target_part_key"] == UPPER_PANEL_KEY:
+        _require_c_copy_ordinary_part(
+            source["source_part_key"], source.get("source_version_id"),
+            (source["source_snapshot"],), "MANUAL_COPY_UPPER_ORDINARY_SOURCE_REQUIRED",
         )
     source_file, source_receipt, source_marks = _open_ordinary_saved_copy_source(**source)
     target_file, target_receipt = _open_ordinary_saved_copy_target(**target)
@@ -576,6 +611,8 @@ def _verify_ordinary_saved_copy_sources(*, source_group_id, source, target):
                                             source["source_project_sha256"]) == source_group_id]
     if len(matches) != 1:
         raise ValueError("MANUAL_COPY_SOURCE_GROUP_AMBIGUOUS")
+    if target["target_part_key"] == UPPER_PANEL_KEY and is_manual_round_mark(matches[0]):
+        raise ValueError("MANUAL_COPY_UPPER_LINE_OR_GROUP_REQUIRED")
     return matches[0], target_receipt
 
 
