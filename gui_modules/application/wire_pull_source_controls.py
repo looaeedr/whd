@@ -139,6 +139,7 @@ class WirePullSourceControls:
         self._mesh_confirm_face_button.pack(side='left')
         self._mesh_cancel_face_button.pack(side='left')
         self._mesh_selected_face = self._confirmed_face = None
+        self._edited_opening_face = None
         self._face_selection_opening_draft = None
         self._geometry = None
         self._identities = ()
@@ -160,13 +161,14 @@ class WirePullSourceControls:
             for name, var in self.fields.items()
         ]
         self._traces.extend(
-            (var, var.trace_add('write', lambda *_args: self._changed(None)))
-            for var in (
-                self.rear_opening_enabled, *self.rear_opening_fields.values(),
-                self.right_opening_enabled, *self.right_opening_fields.values(),
-                self.left_opening_enabled, *self.left_opening_fields.values(),
-                self.head_opening_enabled, *self.head_opening_fields.values(),
+            (var, var.trace_add('write', lambda *_args, face=face: self._changed(opening_face=face)))
+            for face, enabled, fields in (
+                (_REAR_FACE, self.rear_opening_enabled, self.rear_opening_fields),
+                (_RIGHT_FACE, self.right_opening_enabled, self.right_opening_fields),
+                (_LEFT_FACE, self.left_opening_enabled, self.left_opening_fields),
+                (_HEAD_FACE, self.head_opening_enabled, self.head_opening_fields),
             )
+            for var in (enabled, *fields.values())
         )
 
     @property
@@ -183,9 +185,10 @@ class WirePullSourceControls:
             var.set(value)
         self.frame.destroy()
 
-    def _changed(self, field=None):
+    def _changed(self, field=None, *, opening_face=None):
         if self._loading:
             return
+        self._edited_opening_face = opening_face
         if field in self.fields:
             self._dirty_fields.add(field)
         self._dirty = True
@@ -251,6 +254,7 @@ class WirePullSourceControls:
         finally:
             self._loading = False
         self._show_bounds(self.proposal.spec)
+        self._edited_opening_face = None
         self._preview = None
         self._pending_part_fold_edit = None
         self._face_selection_opening_draft = None
@@ -528,18 +532,26 @@ class WirePullSourceControls:
         self._pending_part_fold_edit = None
         return self._bind_active_part_profiles(key)
 
-    def _display(self, proposal, result, *, confirmed=False, render=True):
+    def _display(self, proposal, result, *, confirmed=False, render=True,
+                 keep_selected_opening=False):
         import fold_designer_bridge as bridge
         self.proposal = proposal
         spec = proposal.spec
         self.designer._phase6_committed_source_result = result
         self.designer._phase6_committed_source_dimensions = (spec.width, spec.height, spec.depth, spec.thickness)
+        opening_faces = tuple(face for face, bounds in (
+            (_LEFT_FACE, api.wire_pull_left_opening_bounds(proposal)),
+            (_RIGHT_FACE, api.wire_pull_right_opening_bounds(proposal)),
+            (_REAR_FACE, api.wire_pull_rear_opening_bounds(proposal)),
+            (_HEAD_FACE, api.wire_pull_head_opening_bounds(proposal)),
+        ) if bounds is not None)
+        # During an edit keep the active opening, rather than jumping to an
+        # older opening on another face. Restore and removal retain the fallback.
+        requested = self._mesh_selected_face or self._edited_opening_face
         selected = (
-            _LEFT_FACE if api.wire_pull_left_opening_bounds(proposal) is not None
-            else _RIGHT_FACE if api.wire_pull_right_opening_bounds(proposal) is not None
-            else _REAR_FACE if api.wire_pull_rear_opening_bounds(proposal) is not None
-            else _HEAD_FACE if api.wire_pull_head_opening_bounds(proposal) is not None
-            else None
+            requested
+            if keep_selected_opening and requested in opening_faces
+            else next(iter(opening_faces), None)
         )
         self._mesh_selected_face = selected
         self._confirmed_face = selected if confirmed else None
@@ -559,7 +571,8 @@ class WirePullSourceControls:
             self._dirty = False
             self._sync_dimension_fields(candidate[0].spec)
             single_part = self.designer._phase6_3d_display_mode == 'single'
-            self._display(candidate[0], candidate[2], render=not single_part)
+            self._display(candidate[0], candidate[2], render=not single_part,
+                          keep_selected_opening=True)
             self._refresh_fixed_group_list(candidate[0])
             key = self.designer.designer_workspace.active_part
             if single_part and key:
@@ -678,6 +691,8 @@ class WirePullSourceControls:
                 activate_left=False, activate_head=False):
         if value is not None and value not in self._identities:
             return
+        if activate_rear or activate_right or activate_left or activate_head:
+            self._edited_opening_face = None
         previous = self._mesh_selected_face
         if (previous != value and self._face_selection_opening_draft == previous):
             self._discard_blank_face_opening(previous)
@@ -763,6 +778,7 @@ class WirePullSourceControls:
         self._face_selection_opening_draft = None
 
     def _cancel_face(self):
+        self._edited_opening_face = None
         selected = self._mesh_selected_face
         if selected == self._face_selection_opening_draft:
             self._discard_blank_face_opening(selected)

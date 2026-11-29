@@ -223,3 +223,81 @@ def test_main_head_opening_cancel_confirm_save_open_and_export_gate(tmp_path, mo
         assert _fingerprints(old_dxfs) == previous
     finally:
         root.destroy()
+
+
+@pytest.mark.requires_tk_display
+@pytest.mark.skipif(
+    sys.platform.startswith("linux") and not os.environ.get("DISPLAY"),
+    reason="requires native Tk on Windows or an X display on Linux",
+)
+def test_preview_and_confirm_hold_operator_head_selection(tmp_path, monkeypatch):
+    import gui
+    import numpy as np
+    from matplotlib.colors import to_rgba
+    from phase6_project_file import read_project
+
+    HEAD = ("head", "outer")
+    spec = WirePullBoxSpec(637, 411, 223, 3)
+    right = (900, 35, 950, 135)
+    proposal = api.set_wire_pull_right_opening(api.propose_wire_pull_holes(spec), flat_bounds=right)
+    snapshot = api.build_wire_pull_project_snapshot(spec, proposal)
+    src = write_project(tmp_path / "right-only.p6fold", {"schema": PROJECT_SCHEMA, "snapshot": snapshot})
+    dest = tmp_path / "both.p6fold"
+    root = tk.Tk()
+    callback_errors = []
+    root.report_callback_exception = lambda *args: callback_errors.append(args[1])
+    try:
+        host = gui.Phase6PrimaryApplication(root)
+        root.update()
+        designer, controller = host.fold_designer_app, host.project_controller
+        def open_path(path):
+            monkeypatch.setattr(filedialog, "askopenfilename", lambda **_kw: str(path))
+            designer.project_file_menu.invoke(0)
+            root.update()
+        def select(controls, face):
+            controls._mesh_face_selector.current(controls._identities.index(face) + 1)
+            controls._mesh_face_selector.event_generate("<<ComboboxSelected>>")
+            root.update()
+        def read_selection(controls):
+            idx = controls._mesh_face_selector.current()
+            highlighted = sorted(key for artist, key in designer.final_scene_view._hole_pick_artists
+                                 if key in {"box_body", "head"} and any(
+                                     np.allclose(x, to_rgba("#e8ad42")) for x in artist._facecolor3d))
+            return (controls._mesh_selected_face, controls._identities[idx - 1] if idx > 0 else None, highlighted)
+        open_path(src)
+        controls = designer._wire_pull_source_controls
+        head = designer._phase6_committed_source_result.geometry.part("head")
+        face = next(f for f in head.mounting_faces if f.face_id == "outer")
+        bounds = _interior_operator_bounds(head, face)
+        select(controls, HEAD)
+        initial = read_selection(controls)
+        for key, value in zip(("left", "bottom", "right", "top"), bounds):
+            controls.head_opening_fields[key].set(str(value))
+        controls.preview_button.invoke()
+        root.update()
+        preview = read_selection(controls)
+        assert controller.committed_snapshot() == snapshot
+        controls.confirm_button.invoke()
+        root.update()
+        confirmed = read_selection(controls)
+        monkeypatch.setattr(filedialog, "asksaveasfilename", lambda **_kw: str(dest))
+        designer.project_file_menu.invoke(2)
+        root.update()
+        saved = api.restore_wire_pull_project_snapshot(read_project(dest)["snapshot"])[0]
+        assert api.wire_pull_head_opening_bounds(saved) == pytest.approx(bounds)
+        assert api.wire_pull_right_opening_bounds(saved) == right
+        open_path(dest)
+        controls = designer._wire_pull_source_controls
+        assert api.wire_pull_head_opening_bounds(controls.proposal) == pytest.approx(bounds)
+        select(controls, HEAD)
+        controls.head_opening_enabled.set(False)
+        controls.confirm_button.invoke()
+        root.update()
+        cleared = api.restore_wire_pull_project_snapshot(controller.committed_snapshot())[0]
+        assert api.wire_pull_head_opening_bounds(cleared) is None
+        assert api.wire_pull_right_opening_bounds(cleared) == right
+        assert not callback_errors, callback_errors
+        print("SELECTION", initial, preview, confirmed, "SAVE_REOPEN_AND_CLEAR_PASS", flush=True)
+        assert initial == preview == confirmed == (HEAD, HEAD, ["head"])
+    finally:
+        root.destroy()
