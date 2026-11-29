@@ -931,6 +931,12 @@ def wire_pull_selectable_face_ids(geometry):
     return selectable_face_ids(geometry)
 
 
+def wire_pull_body_outer_face_triangle_indices(geometry, identity):
+    """Project a selected body exterior as indices of existing Engine triangles."""
+    from .cabinet_types.wire_pull_face_selection import body_outer_face_triangle_indices
+    return body_outer_face_triangle_indices(geometry, identity)
+
+
 def pick_wire_pull_selectable_face(geometry, ray_origin, ray_direction):
     """Pick the nearest supported physical face in the shared Engine scene."""
     from .cabinet_types.wire_pull_face_selection import pick_selectable_face
@@ -973,6 +979,18 @@ def wire_pull_left_opening_bounds(proposal):
     return left_opening_bounds(proposal)
 
 
+def set_wire_pull_head_opening(proposal, *, flat_bounds):
+    """Replace the operator-entered CUTTING rectangle on canonical head/outer."""
+    from .cabinet_types.wire_pull_holes import set_head_opening
+    return set_head_opening(proposal, flat_bounds)
+
+
+def wire_pull_head_opening_bounds(proposal):
+    """Return the Engine-owned canonical head/outer opening bounds, or None."""
+    from .cabinet_types.wire_pull_holes import head_opening_bounds
+    return head_opening_bounds(proposal)
+
+
 def propose_wire_pull_holes_with_rear_opening(
     spec, options=None, *, flat_bounds, manual=(), overrides=(), additions=(), removed=(), sizes=()
 ):
@@ -985,17 +1003,19 @@ def propose_wire_pull_holes_with_rear_opening(
 
 
 _UNSET_LEFT_OPENING_BOUNDS = object()
+_UNSET_HEAD_OPENING_BOUNDS = object()
 
 
 def propose_wire_pull_holes_with_openings(
     spec, options=None, *, rear_bounds, right_bounds,
     left_bounds=_UNSET_LEFT_OPENING_BOUNDS,
+    head_bounds=_UNSET_HEAD_OPENING_BOUNDS,
     manual=(), overrides=(), additions=(), removed=(), sizes=(),
 ):
-    """Build one candidate from supported body opening sources.
+    """Build one candidate from supported body and head opening sources.
 
-    Omitting ``left_bounds`` keeps an existing left source for validation;
-    pass None to clear it explicitly.
+    Omitting ``left_bounds`` or ``head_bounds`` keeps that existing source for
+    validation; pass None to clear the corresponding source explicitly.
     """
     from .cabinet_types.wire_pull_holes import HoleOptions, propose_with_openings
     kwargs = {
@@ -1009,6 +1029,8 @@ def propose_wire_pull_holes_with_openings(
     }
     if left_bounds is not _UNSET_LEFT_OPENING_BOUNDS:
         kwargs["left_bounds"] = left_bounds
+    if head_bounds is not _UNSET_HEAD_OPENING_BOUNDS:
+        kwargs["head_bounds"] = head_bounds
     return propose_with_openings(
         spec, HoleOptions() if options is None else options, **kwargs,
     )
@@ -1040,9 +1062,10 @@ def edit_wire_pull_part_fold_source(snapshot, part_key, axis, operator_rows, *, 
 
     The Engine maps only source-backed panel dimensions and keeps the current
     orthogonal Joint, hole, feature and qualification authorities unchanged.
-    When provided, ``opening_bounds`` is ``(rear_bounds, right_bounds)`` or
-    ``(rear_bounds, right_bounds, left_bounds)``; each value may be None to
-    clear that opening before the final proposal.
+    When provided, ``opening_bounds`` may include
+    ``(rear_bounds, right_bounds, left_bounds, head_bounds)``; each value may
+    be None to clear that opening before the final proposal. Shorter existing
+    tuples remain supported.
     """
     from .cabinet_types.wire_pull_project import edit_part_fold_source
     return edit_part_fold_source(

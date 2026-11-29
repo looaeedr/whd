@@ -851,3 +851,210 @@ def test_main_cancel_blank_right_face_draft_then_create_rear_only_opening(tmp_pa
         print("MAIN REAR-ONLY PREVIEW", "right canceled", "rear", REAR_BOUNDS)
     finally:
         root.destroy()
+
+
+@pytest.mark.requires_tk_display
+@pytest.mark.skipif(
+    sys.platform.startswith('linux') and not os.environ.get('DISPLAY'),
+    reason='requires native Tk on Windows or an X display on Linux',
+)
+def test_main_highlights_only_selected_body_outer_skin_with_right_opening(tmp_path, monkeypatch):
+    """Color only the existing selected exterior triangles, not the entire sheet."""
+    import gui
+    import numpy as np
+    from matplotlib.colors import to_rgba
+    from shapely.geometry import Polygon, box
+    from shapely.ops import unary_union
+    from mpl_toolkits.mplot3d import proj3d
+    from tests.test_issue3508_wire_pull_front_face_selection import _choose, _click_face
+
+    spec, plain, plain_snapshot, plain_path, _manual = _source(tmp_path)
+    plain_geo = api.resolve_manufacturing_request(
+        api.ManufacturingResolveRequest(input_snapshot=plain_snapshot)).geometry
+    opening = _operator_bounds(_right_face(plain_geo))
+    proposal = api.set_wire_pull_right_opening(plain, flat_bounds=opening)
+    snapshot = api.build_wire_pull_project_snapshot(spec, proposal)
+    path = write_project(tmp_path / 'right-confirmed.p6fold', {
+        'schema': PROJECT_SCHEMA, 'snapshot': snapshot,
+    })
+    out = tmp_path / 'four-existing-dxfs'
+    out.mkdir()
+    fingerprints = _seed_existing_p1_dxfs(plain_path, out)
+    geometry = api.resolve_manufacturing_request(
+        api.ManufacturingResolveRequest(input_snapshot=snapshot)).geometry
+    body = geometry.part('box_body')
+    triangles = np.asarray(body.formed_world_triangles, dtype=float)
+    faces = {f.face_id: f for f in body.mounting_faces}
+
+    # Compare actual oriented outer triangles. Miters extend beyond nominal UV.
+    def exterior_mask(mesh, face):
+        normal = np.asarray(face.outward_normal)
+        signed = (mesh - np.asarray(face.world_origin)) @ normal
+        winding = np.cross(mesh[:, 1] - mesh[:, 0], mesh[:, 2] - mesh[:, 0]) @ normal
+        return (np.abs(signed).max(axis=1) < 1e-5) & (winding > 0)
+
+    masks = {name: exterior_mask(triangles, faces[name]) for name in ('rear', 'left', 'right')}
+    assert all(mask.any() for mask in masks.values())
+    assert np.max(sum(masks.values())) == 1
+    right = faces['right']
+    def right_material(mesh, face):
+        selected = mesh[exterior_mask(mesh, face)]
+        delta = selected - np.asarray(face.world_origin)
+        uv = np.stack((delta @ np.asarray(face.u_direction) + face.flat_bounds[0],
+                       delta @ np.asarray(face.v_direction) + face.flat_bounds[1]), axis=-1)
+        return unary_union([Polygon(vertices) for vertices in uv])
+    old_material = right_material(np.asarray(plain_geo.part('box_body').formed_world_triangles), _right_face(plain_geo))
+    new_material = right_material(triangles, right)
+    opening_region = box(*opening)
+    assert new_material.intersection(opening_region).area == pytest.approx(0., abs=1e-6)
+    assert old_material.difference(new_material).symmetric_difference(opening_region).area == pytest.approx(0., abs=1e-6)
+    print('RIGHT SKIN OPENING AREA', opening_region.area, 'mm2; outer triangles',
+          {name: int(mask.sum()) for name, mask in masks.items()}, 'total', len(triangles))
+
+    from mpl_toolkits.mplot3d.art3d import Poly3DCollection
+    vertices = {}
+    original_set_verts = Poly3DCollection.set_verts
+
+    def capture_verts(artist, verts, *args, **kwargs):
+        if len(verts):
+            vertices[artist] = np.asarray(verts).copy()
+        return original_set_verts(artist, verts, *args, **kwargs)
+
+    monkeypatch.setattr(Poly3DCollection, 'set_verts', capture_verts)
+
+    root = tk.Tk()
+    errors, messages, pickers = [], [], []
+    root.report_callback_exception = lambda *_args: errors.append(_args[1])
+    monkeypatch.setattr(messagebox, 'showerror', lambda *args, **_kw: messages.append(args))
+    try:
+        host = gui.Phase6PrimaryApplication(root)
+        root.update()
+        designer, controller = host.fold_designer_app, host.project_controller
+        windows = tuple(c for c in root.winfo_children() if isinstance(c, tk.Toplevel))
+        monkeypatch.setattr(filedialog, 'askopenfilename', lambda **_kw: str(path))
+        designer.project_file_menu.invoke(0)
+        root.update()
+        controls = designer._wire_pull_source_controls
+        assert controller.committed_snapshot() == snapshot
+        assert controls._mesh_selected_face == ('box_body', 'right')
+        artists = {key: artist for artist, key in designer.final_scene_view._hole_pick_artists}
+        body_artist = artists['box_body']
+        collections = tuple(controls.axis.collections)
+        assert set(artists) == {'box_body', 'head', 'tail', 'lid'}
+        # get_facecolor() is depth-sorted; _facecolor3d retains mesh order.
+        def colors(artist, count):
+            raw = np.asarray(artist._facecolor3d)
+            assert len(raw) in (1, count)
+            return np.broadcast_to(raw, (count, 4)) if len(raw) == 1 else raw
+        assert np.allclose(vertices[body_artist], triangles)
+        yellow = np.asarray(to_rgba('#e8ad42'))
+        _choose(root, controls, 0)
+        base = colors(body_artist, len(triangles)).copy()
+        assert not np.any(np.all(np.isclose(base, yellow), axis=1))
+        other_base = {k: np.asarray(a._facecolor3d).copy() for k, a in artists.items() if k != 'box_body'}
+        def assert_skin(name):
+            actual = colors(body_artist, len(triangles))
+            mask = np.all(np.isclose(actual, yellow), axis=1)
+            expected = masks[name] if name else np.zeros(len(triangles), dtype=bool)
+            print('MAIN HIGHLIGHT', name, 'actual', int(mask.sum()), 'expected', int(expected.sum()), flush=True)
+            assert np.array_equal(mask, expected), 'selected body face painted unrelated triangles'
+            assert np.allclose(actual[~expected], base[~expected])
+            assert tuple(controls.axis.collections) == collections
+            assert np.allclose(vertices[body_artist], triangles)
+            assert all(np.allclose(artists[k]._facecolor3d, c) for k, c in other_base.items())
+            assert controller.committed_snapshot() == snapshot
+
+        # Direct list-to-list switching, without intermediate deselection.
+        for name, index in [('left', 3), ('right', 4), ('rear', 2), ('left', 3)]:
+            _choose(root, controls, index)
+            assert controls._mesh_selected_face == ('box_body', name)
+            assert_skin(name)
+        _choose(root, controls, 0)
+        assert_skin(None)
+
+        for name, index, azim in [('left', 3, 270), ('right', 4, 90), ('rear', 2, 180)]:
+            _choose(root, controls, index)
+            assert controls._mesh_selected_face == ('box_body', name)
+            assert_skin(name)
+            controls.axis.view_init(elev=0, azim=azim, vertical_axis='y')
+            controls.axis.figure.canvas.draw()
+            _choose(root, controls, 0)
+            _click_face(root, controls, faces[name])
+            assert controls._mesh_selected_face == ('box_body', name)
+            assert controls._mesh_face_selector.current() == index
+            assert_skin(name)
+            face = faces[name]
+            u0, v0, u1, v1 = face.flat_bounds
+            point = np.asarray(face.world_origin) + (u1-u0)/2*np.asarray(face.u_direction) + (v1-v0)/2*np.asarray(face.v_direction)
+            normal = np.asarray(face.outward_normal)
+            assert api.pick_wire_pull_selectable_face(geometry, point+100*normal, -normal) == ('box_body', name)
+            assert api.pick_wire_pull_selectable_face(geometry, point-10*normal, normal) is None
+            controls.axis.view_init(elev=0, azim=azim+180, vertical_axis='y')
+            controls.axis.figure.canvas.draw()
+            _click_face(root, controls, face)
+            assert controls._mesh_selected_face != ('box_body', name)
+            actual = colors(body_artist, len(triangles))
+            assert not np.any(np.all(np.isclose(actual[masks[name]], yellow), axis=1))
+            _choose(root, controls, 0)
+            assert_skin(None)
+
+        # Through the true right cut there must not be a right-skin hit.
+        controls.axis.view_init(elev=0, azim=90, vertical_axis='y')
+        controls.axis.figure.canvas.draw()
+        u, v = (opening[0]+opening[2])/2, (opening[1]+opening[3])/2
+        p = np.asarray(right.world_origin) + (u-right.flat_bounds[0])*np.asarray(right.u_direction) + (v-right.flat_bounds[1])*np.asarray(right.v_direction)
+        x, y, _ = proj3d.proj_transform(*p, controls.axis.get_proj())
+        x, y = controls.axis.transData.transform((x, y))
+        widget = controls.axis.figure.canvas.get_tk_widget()
+        x, y = round(x), widget.winfo_height()-round(y)
+        widget.event_generate('<ButtonPress-1>', x=x, y=y)
+        widget.event_generate('<ButtonRelease-1>', x=x, y=y)
+        root.update()
+        assert controls._mesh_selected_face != ('box_body', 'right')
+        assert not np.any(np.all(np.isclose(colors(body_artist, len(triangles))[masks['right']], yellow), axis=1))
+        _choose(root, controls, 0)
+        controls._mesh_confirm_face_button.invoke()
+        _choose(root, controls, 4)
+        assert_skin('right')
+        controls._mesh_cancel_face_button.invoke()
+        root.update()
+        assert_skin(None)
+        _choose(root, controls, 4)
+        controls._mesh_confirm_face_button.invoke()
+        _choose(root, controls, 0)
+        controls._mesh_cancel_face_button.invoke()
+        root.update()
+        assert_skin('right')
+        _choose(root, controls, 0)
+        for k, index in [('lid', 1), ('head', 5), ('tail', 6)]:
+            _choose(root, controls, index)
+            assert np.allclose(artists[k]._facecolor3d, yellow)
+            assert np.allclose(colors(body_artist, len(triangles)), base)
+            _choose(root, controls, 0)
+            assert np.allclose(artists[k]._facecolor3d, other_base[k])
+        controls.cancel_button.invoke()
+        root.update()
+        saved = tmp_path / 'selection-only.p6fold'
+        monkeypatch.setattr(filedialog, 'asksaveasfilename', lambda **_kw: str(saved))
+        designer.project_file_menu.invoke(2)
+        root.update()
+        assert read_project(saved)['snapshot'] == snapshot
+        monkeypatch.setattr(filedialog, 'askopenfilename', lambda **_kw: str(saved))
+        designer.project_file_menu.invoke(0)
+        root.update()
+        assert host.project_controller is controller
+        assert controller.committed_snapshot() == snapshot
+        controls = designer._wire_pull_source_controls
+        assert controls._mesh_selected_face == ('box_body', 'right')
+        reopened_artist = next(a for a, k in designer.final_scene_view._hole_pick_artists if k == 'box_body')
+        assert np.array_equal(np.all(np.isclose(colors(reopened_artist, len(triangles)), yellow), axis=1), masks['right'])
+        monkeypatch.setattr(filedialog, 'askdirectory', lambda **kw: pickers.append(kw) or str(out))
+        designer.output_export_button.invoke()
+        root.update()
+        assert messages and messages[-1][1] == RIGHT_EXPORT_BLOCKER
+        assert not pickers and not errors, errors
+        assert _fingerprints(out) == fingerprints
+        assert tuple(c for c in root.winfo_children() if isinstance(c, tk.Toplevel)) == windows
+        print('SAVED SNAPSHOT unchanged; DXF BLOCKER', messages[-1][1], 'four DXF fingerprints', fingerprints)
+    finally:
+        root.destroy()

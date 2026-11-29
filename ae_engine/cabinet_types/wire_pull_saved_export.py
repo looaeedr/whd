@@ -175,13 +175,15 @@ def _verify_standard_solid_contact(physical, t):
 
 
 def _validate_physical(proposal, renders):
-    from .wire_pull_holes import REAR_OPENING, RIGHT_OPENING, LEFT_OPENING
+    from .wire_pull_holes import REAR_OPENING, RIGHT_OPENING, LEFT_OPENING, HEAD_OPENING
     if any(f.source_type == REAR_OPENING for _, features in proposal.manual for f in features):
         raise ValueError("WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED")
     if any(f.source_type == RIGHT_OPENING for _, features in proposal.manual for f in features):
         raise ValueError("WIRE_PULL_RIGHT_SIDE_OPENING_UNVERIFIED")
     if any(f.source_type == LEFT_OPENING for _, features in proposal.manual for f in features):
         raise ValueError("WIRE_PULL_LEFT_SIDE_OPENING_UNVERIFIED")
+    if any(f.source_type == HEAD_OPENING for _, features in proposal.manual for f in features):
+        raise ValueError("WIRE_PULL_HEAD_COVER_JOINT_UNVERIFIED")
     spec = proposal.spec
     blocker = _endcap_blocker(spec)
     if blocker is not None:
