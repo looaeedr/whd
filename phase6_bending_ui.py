@@ -245,11 +245,12 @@ class Phase6BendingUI(original.BendingUI):
                     child.state(("!disabled",))
 
     def _wire_pull_source_editor(self):
-        owner = getattr(self.update_cb, "__self__", None)
+        if not getattr(self, "_phase6_wire_pull_part_mode", False):
+            return None
+        owner = getattr(getattr(self, "update_cb", None), "__self__", None)
         editor = getattr(owner, "_wire_pull_source_controls", None)
         if (editor is not None
-                and getattr(owner, "_phase6_committed_source_result", None) is not None
-                and getattr(self, "_phase6_wire_pull_part_mode", False)):
+                and getattr(owner, "_phase6_committed_source_result", None) is not None):
             return editor
         return None
 
@@ -262,7 +263,7 @@ class Phase6BendingUI(original.BendingUI):
     def apply_mirror(self, idx, key):
         if getattr(self, "_phase6_refreshing_controls", False):
             return
-        source_editor = self._wire_pull_source_editor()
+        source_editor = Phase6BendingUI._wire_pull_source_editor(self)
         if source_editor is not None:
             source_editor.stage_part_fold_inputs(self.state.active_bend, self.controls)
             self.update_cb()
@@ -438,7 +439,7 @@ class Phase6BendingUI(original.BendingUI):
             self.set_wire_pull_part_mode(True)
 
     def save(self):
-        source_editor = self._wire_pull_source_editor()
+        source_editor = Phase6BendingUI._wire_pull_source_editor(self)
         if source_editor is not None:
             source_editor.stage_part_fold_inputs(self.state.active_bend, self.controls)
             return None

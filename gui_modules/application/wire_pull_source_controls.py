@@ -341,6 +341,16 @@ class WirePullSourceControls:
         self._dirty = True
 
     def _bind_active_part_profiles(self, key, result=None):
+        # Mounting legacy settings can seed W/H/D/T entries. This is a view
+        # update, not an operator edit: retain the current face and draft.
+        was_loading = self._loading
+        self._loading = True
+        try:
+            return self._project_active_part_profiles(key, result)
+        finally:
+            self._loading = was_loading
+
+    def _project_active_part_profiles(self, key, result):
         if key not in ('box_body', 'head', 'tail', 'lid'):
             return False
         result = result or (self._preview[2] if self._preview is not None
@@ -376,8 +386,8 @@ class WirePullSourceControls:
         navigation = bridge._phase6_workspace_navigation(app)
         navigation.set_active_part(key)
         navigation.set_selected_part(key)
+        bridge._phase6_select_corner_data_part(app, key, refresh_view=False)
         dimension_values = {name: var.get() for name, var in self.fields.items()}
-        dirty_fields = set(self._dirty_fields)
         bridge._phase6_hide_corner_data_canvas(app)
         bridge._phase6_mount_shared_content(app, 'single')
         bridge._navigation_view_project_active_part_selector(
@@ -394,18 +404,15 @@ class WirePullSourceControls:
         # The legacy Settings renderer can seed its parked cabinet defaults
         # while arranging the shared single-part area. Keep the P1 W/H/D/T
         # fields on the current Engine source instead of accepting that seed.
-        self._loading = True
-        try:
-            for name, value in dimension_values.items():
-                if self.fields[name].get() != value:
-                    self.fields[name].set(value)
-        finally:
-            self._loading = False
-        self._dirty_fields = dirty_fields
+        for name, value in dimension_values.items():
+            if self.fields[name].get() != value:
+                self.fields[name].set(value)
         bridge._phase6_render_committed_view(app)
         return True
 
     def activate_part(self, key):
+        if self.designer._phase6_3d_display_mode == 'assembly':
+            self._cancel_face()
         self._pending_part_fold_edit = None
         return self._bind_active_part_profiles(key)
 
@@ -468,7 +475,7 @@ class WirePullSourceControls:
         self._dirty = False
         self._confirmed_face = self._mesh_selected_face
         key = self.designer.designer_workspace.active_part
-        if key:
+        if key and self.designer._phase6_3d_display_mode == 'single':
             self._bind_active_part_profiles(key, result)
         self.status.set('已確認設定。')
         return True
@@ -532,7 +539,7 @@ class WirePullSourceControls:
         self.restore(snapshot)
         single_part = self.designer._phase6_3d_display_mode == 'single'
         self._display(self.proposal, result, confirmed=True, render=not single_part)
-        if key:
+        if single_part and key:
             self._bind_active_part_profiles(key, result)
 
     def sync_selection(self):
