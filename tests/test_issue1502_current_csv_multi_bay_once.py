@@ -194,3 +194,100 @@ def test_original_main_operator_action_not_extra_dxf_button():
     assert "save_selected_resolved_manufacturing_dxf" in source
     assert "save_verified_receiving_csv_selected_sheets" not in source
     assert "save_verified_receiving_csv_selected_sheets" in manufacturing_source
+
+
+@pytest.mark.parametrize("source_kind", ["current-csv", "primary-two-bay"])
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_public_multibay_nfb_guard_rolls_back_after_first_real_publication(
+    tmp_path, monkeypatch, overwrite, source_kind,
+):
+    """A live Bay witness must survive the final physical DXF transaction."""
+    import os
+    from hashlib import sha256
+    from ae_engine import manufacturing_api as api
+    from tests.test_issue3414_scoped_marking_proto import _real_source
+
+    source = _real_source() if source_kind == "primary-two-bay" else _multi()
+    root = tmp_path / "output"
+    root.mkdir()
+    resolve, _ = _provider(source)
+    scenes = {(0, bi): resolve(0, bi) for bi in range(2)}
+    provider = lambda si, bi: scenes[si, bi]
+    flags = ({"base_plate": True} if source_kind == "primary-two-bay"
+             else _flags(box_body=False, head=False, door=True, base_plate=True))
+    # First prove the same exact source can produce real physical NFB sheets.
+    initial = api.export_current_receiving_multibay_dxf(
+        source, physical_bay_geometry_provider=provider,
+        flags=flags, output_dir=root,
+    )
+    names = {Path(path).name for path in initial.values()}
+    assert len(names) == len(initial) and len(names) > 1
+    if source_kind == "primary-two-bay":
+        assert len(names) == 2
+    else:
+        assert sum("inner_door" in name and "panel" in name for name in names) == 2
+    assert sum("base_plate" in name and "fixing_plate" not in name for name in names) == 2
+    for name in names:
+        path = root / name
+        doc = ezdxf.readfile(path)
+        assert doc.units == 4 and not doc.audit().errors
+        if source_kind == "primary-two-bay":
+            assert sum(e.dxf.layer == "CUTTING" for e in doc.modelspace()) == 13
+            assert sum(e.dxf.layer == "BEND" for e in doc.modelspace()) == 2
+        # A distinct old timestamp makes an accidental rewrite observable.
+        os.utime(path, ns=(1_600_000_000_000_000_000, 1_600_000_000_000_000_000))
+    if not overwrite:
+        # Retain the genuinely manufactured control files outside the fresh batch.
+        root = tmp_path / "fresh-output"
+
+    def files_witness():
+        return {p.name: (sha256(p.read_bytes()).hexdigest(), p.stat().st_mtime_ns)
+                for p in root.iterdir()} if root.exists() else {}
+
+    before = files_witness()
+    original = deepcopy(source)
+    published = []
+    real_replace = os.replace
+
+    def guard():
+        if source != original:
+            raise ValueError("NFB_LIVE_WORLD_X_CHANGED")
+
+    def replace_after_first_publication(src, dst, *args, **kwargs):
+        real_replace(src, dst, *args, **kwargs)
+        if (Path(src).parent.name.startswith(".whd-multibay-csv-")
+                and Path(dst).parent == root):
+            # Observe a genuinely published, readable DXF before changing X.
+            doc = ezdxf.readfile(dst)
+            assert doc.units == 4 and not doc.audit().errors
+            published.append(Path(dst).name)
+            if len(published) == 1:
+                source["receiving_layout"]["sets"][0]["bays"][1][
+                    "nfb_config"]["holes"][0]["manual_x_mm"] += 1.
+
+    monkeypatch.setattr(os, "replace", replace_after_first_publication)
+    with pytest.raises(ValueError, match="NFB_LIVE_WORLD_X_CHANGED"):
+        api.export_current_receiving_multibay_dxf(
+            source, physical_bay_geometry_provider=provider,
+            flags=flags, output_dir=root, overwrite=overwrite,
+            pre_commit_guard=guard,
+        )
+    assert published and set(published) <= names
+    assert "bay_1__" in published[0]
+    assert files_witness() == before
+    if source_kind == "primary-two-bay":
+        # The changed X must be an effective manufacturing input, not a
+        # cosmetic flag: freshly resolve both Bays through the same provider
+        # and compare against the real retained baseline files.
+        changed_provider, _ = _provider(source)
+        for bi in (0, 1):
+            old_path = next(Path(path) for path in initial.values()
+                            if f"bay_{bi + 1}__base_plate.dxf" in path)
+            current = next(part.render_data for part in changed_provider(0, bi).parts
+                           if part.part_key == "base_plate")
+            receipt = api.verify_saved_part_render_data_dxf(current, old_path)
+            assert receipt.ok is (bi == 0)
+            print(f"changed source Bay {bi + 1}: old DXF receipt={receipt.ok}, "
+                  f"issues={[issue.category for issue in receipt.issues]}")
+    print(f"{source_kind} overwrite={overwrite}: actual published={published}, "
+          f"before={before}, after={files_witness()}")

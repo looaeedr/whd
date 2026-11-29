@@ -662,5 +662,5 @@ def export_current_receiving_multibay_dxf(
             pre_commit_guard()
         return _atomic_commit_staged_dxfs(
             staged,root,overwrite=overwrite,
-            pre_commit_guard=scoped_guard if scoped_marks else None,
+            pre_commit_guard=scoped_guard,
         )
