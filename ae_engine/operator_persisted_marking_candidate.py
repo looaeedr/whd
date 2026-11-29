@@ -75,6 +75,18 @@ def require_ordinary_selected_marking_stock(snapshot, geometry, part_key):
     from .receiving_saved_c_divider_source import is_c_divider_source_guard_key
     if canonical_family_name(snapshot) == "受電箱" and is_c_divider_source_guard_key(part_key):
         api.require_saved_receiving_c_divider_source(snapshot, geometry, part_key)
+    from .receiving_upper_inner_panel_owner import UPPER_PANEL_KEY, resolve_saved_upper_panel_marking_owner
+    if part_key == UPPER_PANEL_KEY:
+        if resolve_saved_upper_panel_marking_owner(snapshot, part_key) is None:
+            raise ValueError("PHYSICAL_MARKING_DURABLE_OWNER_REQUIRED")
+        owner = api.open_receiving_upper_inner_panel_owner_receipt(snapshot, part_key, set_index=0, bay_index=0)
+        api.require_saved_receiving_upper_panel_source(snapshot, geometry, part_key, expected_owner=owner)
+    from .receiving_upper_inner_top_frame_owner import TOP_FRAME_KEY, resolve_saved_upper_top_frame_marking_owner
+    if part_key == TOP_FRAME_KEY:
+        if resolve_saved_upper_top_frame_marking_owner(snapshot, part_key) is None:
+            raise ValueError("PHYSICAL_MARKING_DURABLE_OWNER_REQUIRED")
+        owner = api.open_receiving_upper_top_frame_owner_receipt(snapshot, part_key, set_index=0, bay_index=0)
+        api.require_saved_receiving_upper_top_frame_source(snapshot, geometry, part_key, expected_owner=owner)
     return selected
 
 

@@ -18,6 +18,16 @@ from .receiving_horizontal_divider_owner import (
     normalize_horizontal_divider_occupancy, transition_horizontal_divider_occupancy,
 )
 
+from .receiving_upper_inner_panel_owner import (
+    UPPER_PANEL_OCCUPANCY, initialize_upper_inner_panel_occupancy,
+    normalize_upper_inner_panel_occupancy, transition_upper_inner_panel_occupancy,
+)
+
+from .receiving_upper_inner_top_frame_owner import (
+    TOP_FRAME_OCCUPANCY, initialize_upper_top_frame_occupancy,
+    normalize_upper_top_frame_occupancy, transition_upper_top_frame_occupancy,
+)
+
 RECEIVING_LAYOUT_SCHEMA = "receiving-layout-v1"
 RECEIVING_RUNTIME_SELECTION_KEY = "_receiving_runtime_selection"
 _BASE_PLATE_OWNER = "base_plate_owner_id"
@@ -135,6 +145,8 @@ def new_receiving_layout(*, width: object, height: object, depth: object,
         bay["door_state"] = {key: deepcopy(door_state[key]) for key in RECEIVING_DOOR_STATE_KEYS if key in door_state}
     if new_physical_board:
         initialize_horizontal_divider_occupancy(bay)
+        initialize_upper_inner_panel_occupancy(bay)
+        initialize_upper_top_frame_occupancy(bay)
     return result
 
 
@@ -284,6 +296,8 @@ def normalize_receiving_layout(layout: Mapping[str, object] | None) -> dict[str,
     seen_ids: set[str] = set()
     seen_base_plate_owners: set[str] = set()
     seen_divider_owners: set[str] = set()
+    seen_upper_panel_owners: set[str] = set()
+    seen_top_frame_owners: set[str] = set()
     sets: list[dict[str, object]] = []
     for set_index, raw_set in enumerate(raw_sets, start=1):
         if not isinstance(raw_set, Mapping):
@@ -338,6 +352,8 @@ def normalize_receiving_layout(layout: Mapping[str, object] | None) -> dict[str,
                     raise ValueError("每連門分割必須為物件")
                 bay["door_state"] = {key: deepcopy(raw_bay["door_state"][key]) for key in RECEIVING_DOOR_STATE_KEYS if key in raw_bay["door_state"]}
             normalize_horizontal_divider_occupancy(raw_bay, bay, seen_divider_owners)
+            normalize_upper_inner_panel_occupancy(raw_bay, bay, seen_upper_panel_owners)
+            normalize_upper_top_frame_occupancy(raw_bay, bay, seen_top_frame_owners)
             from .receiving_nfb_persistence import normalize_nfb_saved_fields
             bay.update(normalize_nfb_saved_fields(raw_bay))
             bays.append(bay)
@@ -645,6 +661,10 @@ def resize_receiving_bays(layout: Mapping[str, object], *, set_index: int, bay_c
         _assign_new_base_plate_owner(normalized, new_bay)
         if HORIZONTAL_DIVIDER_OCCUPANCY in previous_bay:
             initialize_horizontal_divider_occupancy(new_bay)
+        if UPPER_PANEL_OCCUPANCY in previous_bay:
+            initialize_upper_inner_panel_occupancy(new_bay)
+        if TOP_FRAME_OCCUPANCY in previous_bay:
+            initialize_upper_top_frame_occupancy(new_bay)
         previous_joint = joints[-1] if joints else None
         joints.append(
             _new_joint(
@@ -685,6 +705,10 @@ def append_receiving_set(layout: Mapping[str, object]) -> dict[str, object]:
     _assign_new_base_plate_owner(normalized, new_bay)
     if HORIZONTAL_DIVIDER_OCCUPANCY in template:
         initialize_horizontal_divider_occupancy(new_bay)
+    if UPPER_PANEL_OCCUPANCY in template:
+        initialize_upper_inner_panel_occupancy(new_bay)
+    if TOP_FRAME_OCCUPANCY in template:
+        initialize_upper_top_frame_occupancy(new_bay)
     normalized["sets"].append({
         "stable_id": f"receiving:set:{set_number}", "bays": [new_bay], "joints": [],
     })
@@ -808,6 +832,12 @@ def update_receiving_bay(layout: Mapping[str, object], *, set_index: int, bay_in
         from .receiving_nfb_persistence import reconfirm_copied_nfb_config
         bay["nfb_config"] = reconfirm_copied_nfb_config(bay["nfb_config"])
     transition_horizontal_divider_occupancy(
+        bays[bay_index], bay, allocate=_allocate_divider_owner,
+    )
+    transition_upper_inner_panel_occupancy(
+        bays[bay_index], bay, allocate=_allocate_divider_owner,
+    )
+    transition_upper_top_frame_occupancy(
         bays[bay_index], bay, allocate=_allocate_divider_owner,
     )
     bays[bay_index] = bay
@@ -1362,6 +1392,8 @@ def apply_receiving_bay_dimensions(layout, set_index, bay_indices, *, width, hei
                 updated_bay["nfb_config"]
             )
         transition_horizontal_divider_occupancy(current, updated_bay)
+        transition_upper_inner_panel_occupancy(current, updated_bay)
+        transition_upper_top_frame_occupancy(current, updated_bay)
         candidate["sets"][index]["bays"][bay_index] = updated_bay
         dirty.append(str(current["stable_id"]))
     if not dirty:

@@ -171,6 +171,29 @@ def open_inner_door_hole_editor(
             parent_modal.grab_set()
             parent_modal.lift()
 
+    marking_entry = None
+    # Ordinary hole editing stays independent of saved marking proof. Only
+    # explicit physical (not NFB candidate/settings) entry can open marking.
+    if settings_mode is None and physical_snapshot is None and getattr(host, "project_controller", None) is not None:
+        from .physical_part_hole_editor import (
+            current_workspace_marking_source, open_saved_upper_panel_marking_editor, _require_current_project,
+        )
+        owner = manufacturing_api.resolve_saved_upper_panel_marking_owner(
+            current_workspace_marking_source(app, include_saved_c=False), part_key,
+        )
+        if owner is not None:
+            epoch = host.project_controller.project_load_epoch
+
+            def marking_entry(close_hole_editor):
+                _require_current_project(host, app, workspace, epoch)
+                current_editor = getattr(host, "last_unified_hole_editor", None)
+                if manufacturing_api.receiving_inner_door_nfb_confirm_required(
+                        getattr(current_editor, "_receiving_staged_config", None), features):
+                    raise ValueError("請先完成或取消 NFB 編輯，再開啟打標。")
+                return open_saved_upper_panel_marking_editor(
+                    host, part_key, before_present=close_hole_editor, expected_owner=owner,
+                )
+
     title = "內門門板：" + str(panel.inner_door_id)
     window = host._open_unified_hole_editor(
         part_key, title, surface, structural.width, structural.height,
@@ -190,6 +213,7 @@ def open_inner_door_hole_editor(
         door_thickness=float(panel.thickness),
         baseline_scene=render.scene,
         baseline_status_text="金庫型門板共用折彎／截角；內門孔位獨立",
+        **({"open_marking_editor": marking_entry} if marking_entry is not None else {}),
     )
     editor = window or getattr(host, "last_unified_hole_editor", None)
     if settings_mode is not None:
