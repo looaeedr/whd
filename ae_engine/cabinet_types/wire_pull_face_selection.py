@@ -7,7 +7,12 @@ from numbers import Real
 from ..contracts import ResolvedManufacturingGeometry
 
 
-_SELECTABLE_IDENTITIES = (("lid", "outer"), ("box_body", "rear"))
+_SELECTABLE_IDENTITIES = (
+    ("lid", "outer"),
+    ("box_body", "rear"),
+    ("box_body", "left"),
+    ("box_body", "right"),
+)
 _RAY_EPSILON = 1e-9
 _FACE_TOLERANCE_MM = 1e-5
 
