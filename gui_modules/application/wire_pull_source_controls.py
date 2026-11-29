@@ -96,6 +96,8 @@ class WirePullSourceControls:
         self._press = None
         self._loading = False
         self._preview = None
+        self._pending_part_fold_edit = None
+        self._dirty_fields = set()
         self._dirty = False
         self._draft_removed = ()
         self._source_snapshot = None
@@ -103,8 +105,14 @@ class WirePullSourceControls:
         canvas = self.axis.figure.canvas
         self._connections = [canvas.mpl_connect('button_press_event', self._on_press),
                              canvas.mpl_connect('button_release_event', self._on_release)]
-        self._traces = [(var, var.trace_add('write', self._changed)) for var in
-                        (*self.fields.values(), self.rear_opening_enabled, *self.rear_opening_fields.values())]
+        self._traces = [
+            (var, var.trace_add('write', lambda *_args, field=name: self._changed(field)))
+            for name, var in self.fields.items()
+        ]
+        self._traces.extend(
+            (var, var.trace_add('write', lambda *_args: self._changed(None)))
+            for var in (self.rear_opening_enabled, *self.rear_opening_fields.values())
+        )
 
     @property
     def axis(self):
@@ -120,15 +128,12 @@ class WirePullSourceControls:
             var.set(value)
         self.frame.destroy()
 
-    def _changed(self, *_):
+    def _changed(self, field=None):
         if self._loading:
             return
+        if field in self.fields:
+            self._dirty_fields.add(field)
         self._dirty = True
-        had_preview = self._preview is not None
-        self._preview = None
-        if had_preview:
-            # Do not leave a stale preview on screen after input changes.
-            self._display(self._committed_proposal, self._committed_result)
         self._confirmed_face = None
         self._select(None)
         self.status.set('設定已變更，請重新預覽／確認。')
@@ -162,6 +167,8 @@ class WirePullSourceControls:
             self._loading = False
         self._show_bounds(self.proposal.spec)
         self._preview = None
+        self._pending_part_fold_edit = None
+        self._dirty_fields.clear()
         self._dirty = False
         self._mesh_selected_face = self._confirmed_face = _REAR_FACE if bounds is not None else None
         self._select(self._mesh_selected_face)
@@ -259,8 +266,21 @@ class WirePullSourceControls:
 
     def _candidate(self):
         self._require_current_source()
-        base, _ = api.restore_wire_pull_project_snapshot(self.controller.committed_snapshot())
-        spec = replace(base.spec, **{name: float(var.get()) for name, var in self.fields.items()})
+        source_snapshot = (
+            self._preview[1] if self._preview is not None
+            else self.controller.committed_snapshot()
+        )
+        pending = self._pending_part_fold_edit
+        if pending is not None:
+            part_key, axis, rows = pending
+            source_snapshot = api.edit_wire_pull_part_fold_source(
+                source_snapshot, part_key, axis, rows,
+            )
+        base, _ = api.restore_wire_pull_project_snapshot(source_snapshot)
+        source_values = {
+            name: float(self.fields[name].get()) for name in self._dirty_fields
+        }
+        spec = replace(base.spec, **source_values) if source_values else base.spec
         self._show_bounds(spec)
         bounds = None
         if self.rear_opening_enabled.get():
@@ -279,7 +299,124 @@ class WirePullSourceControls:
         result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=snapshot))
         return proposal, snapshot, result
 
-    def _display(self, proposal, result, *, confirmed=False):
+    def _sync_dimension_fields(self, spec):
+        self._loading = True
+        try:
+            for name, var in self.fields.items():
+                value = str(float(getattr(spec, name)))
+                if var.get() != value:
+                    var.set(value)
+        finally:
+            self._loading = False
+
+    @staticmethod
+    def _profile_rows(part, axis):
+        result = []
+        for segment in getattr(part, axis.lower() + '_profile'):
+            if isinstance(segment, dict):
+                row = deepcopy(segment)
+                row['len'] = float(row['len'])
+            else:
+                row = {'len': float(segment.length)}
+                if segment.angle is not None:
+                    row['angle'] = float(segment.angle)
+                if segment.core is not None:
+                    row['core'] = segment.core
+                if segment.phase6_key is not None:
+                    row['phase6_key'] = segment.phase6_key
+                if segment.formed_length is not None:
+                    row['formed_length'] = float(segment.formed_length)
+            result.append(row)
+        return result
+
+    def stage_part_fold_inputs(self, axis, controls):
+        key = str(self.designer.designer_workspace.active_part or '')
+        rows = []
+        for control in controls:
+            row = {'len': control['len'].get()}
+            if 'angle' in control:
+                row['angle'] = control['angle'].get()
+            rows.append(row)
+        self._pending_part_fold_edit = (key, str(axis), tuple(rows))
+        self._dirty = True
+
+    def _bind_active_part_profiles(self, key, result=None):
+        # Mounting legacy settings can seed W/H/D/T entries. This is a view
+        # update, not an operator edit: retain the current face and draft.
+        was_loading = self._loading
+        self._loading = True
+        try:
+            return self._project_active_part_profiles(key, result)
+        finally:
+            self._loading = was_loading
+
+    def _project_active_part_profiles(self, key, result):
+        if key not in ('box_body', 'head', 'tail', 'lid'):
+            return False
+        result = result or (self._preview[2] if self._preview is not None
+                            else self.designer._phase6_committed_source_result)
+        geometry = getattr(result, 'geometry', None)
+        if geometry is None:
+            return False
+        import fold_designer_bridge as bridge
+
+        app = self.designer
+        workspace = app.designer_workspace
+        part = geometry.part(key)
+        profiles = {axis: self._profile_rows(part, axis) for axis in ('X', 'Y')}
+        if not any(profiles.values()):
+            return False
+        app.state.profiles['X'] = bridge.clone_profile(profiles['X'])
+        app.state.profiles['Y'] = bridge.clone_profile(profiles['Y'])
+        tabs = [axis for axis in ('X', 'Y') if profiles[axis]]
+        app.state.phase6_fold_ui_profiles = None
+        app.state.phase6_fold_ui_vault_key = None
+        app.state.phase6_fold_ui_tabs = tabs
+        app.state.struct_mode = 'standard'
+        app.state.active_bend = tabs[0]
+        app.state.enable_y = bool(profiles['Y'])
+        app.state.phase6_thickness = float(app._phase6_committed_source_dimensions[3])
+        if app.v_ey.get() != app.state.enable_y:
+            app.v_ey.set(app.state.enable_y)
+        if app.v_mode.get() != 'standard':
+            app.v_mode.set('standard')
+        app.bend_ui.activate_standard_part_controls(app.v_mode)
+        app.bend_ui.set_wire_pull_part_mode(True)
+        app._phase6_3d_display_mode = 'single'
+        navigation = bridge._phase6_workspace_navigation(app)
+        navigation.set_active_part(key)
+        navigation.set_selected_part(key)
+        bridge._phase6_select_corner_data_part(app, key, refresh_view=False)
+        dimension_values = {name: var.get() for name, var in self.fields.items()}
+        bridge._phase6_hide_corner_data_canvas(app)
+        bridge._phase6_mount_shared_content(app, 'single')
+        bridge._navigation_view_project_active_part_selector(
+            app, key=key, label=bridge._phase6_part_label(key), removable=False,
+            refresh_part_button_states=getattr(app, '_refresh_part_button_states', None),
+        )
+        bridge._navigation_view_finalize_single_part_layout(
+            app, settings_context=key,
+            render_settings_context=lambda context: bridge._phase6_render_settings_context(app, context),
+            pack_right_panel=lambda widget: bridge._phase6_pack_right_panel_above_canvas(app, widget),
+            render_active_drawing_edge_controls=lambda: bridge._phase6_render_active_drawing_edge_controls(app),
+            tk_both=bridge.original.tk.BOTH,
+        )
+        # The legacy Settings renderer can seed its parked cabinet defaults
+        # while arranging the shared single-part area. Keep the P1 W/H/D/T
+        # fields on the current Engine source instead of accepting that seed.
+        for name, value in dimension_values.items():
+            if self.fields[name].get() != value:
+                self.fields[name].set(value)
+        bridge._phase6_render_committed_view(app)
+        return True
+
+    def activate_part(self, key):
+        if self.designer._phase6_3d_display_mode == 'assembly':
+            self._cancel_face()
+        self._pending_part_fold_edit = None
+        return self._bind_active_part_profiles(key)
+
+    def _display(self, proposal, result, *, confirmed=False, render=True):
         import fold_designer_bridge as bridge
         self.proposal = proposal
         spec = proposal.spec
@@ -289,20 +426,37 @@ class WirePullSourceControls:
         self._mesh_selected_face = selected
         self._confirmed_face = selected if confirmed else None
         self._select(selected)
-        bridge._phase6_show_assembly(self.designer)
+        if render:
+            if getattr(self.designer, '_phase6_3d_display_mode', 'assembly') == 'single':
+                bridge._phase6_render_committed_view(self.designer)
+            else:
+                bridge._phase6_show_assembly(self.designer)
 
     def preview(self):
         try:
             candidate = self._candidate()
             self._preview = candidate
-            self._display(candidate[0], candidate[2])
+            self._pending_part_fold_edit = None
+            self._dirty_fields.clear()
+            self._dirty = False
+            self._sync_dimension_fields(candidate[0].spec)
+            single_part = self.designer._phase6_3d_display_mode == 'single'
+            self._display(candidate[0], candidate[2], render=not single_part)
             self._refresh_fixed_group_list(candidate[0])
+            key = self.designer.designer_workspace.active_part
+            if single_part and key:
+                self._bind_active_part_profiles(key, candidate[2])
             self.status.set('Engine 預覽；未確認，不寫入專案。')
             return True
         except (ValueError, TypeError, OverflowError) as exc:
-            self._preview = None
             self.status.set(str(exc))
             return False
+
+    def preview_part_fold_inputs(self):
+        if self._pending_part_fold_edit is None:
+            import fold_designer_bridge as bridge
+            return bridge._phase6_render_committed_view(self.designer)
+        return self.preview()
 
     def confirm(self):
         if not self.preview():
@@ -316,8 +470,13 @@ class WirePullSourceControls:
         self.designer._phase6_input_snapshot.update(deepcopy(snapshot))
         self._committed_proposal, self._committed_result = proposal, result
         self._preview = None
+        self._pending_part_fold_edit = None
+        self._dirty_fields.clear()
         self._dirty = False
         self._confirmed_face = self._mesh_selected_face
+        key = self.designer.designer_workspace.active_part
+        if key and self.designer._phase6_3d_display_mode == 'single':
+            self._bind_active_part_profiles(key, result)
         self.status.set('已確認設定。')
         return True
 
@@ -369,11 +528,19 @@ class WirePullSourceControls:
         )
 
     def cancel(self):
+        key = self.designer.designer_workspace.active_part
+        self._preview = None
+        self._pending_part_fold_edit = None
+        self._dirty_fields.clear()
+        self._dirty = False
         snapshot = self.controller.committed_snapshot()
         result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=snapshot))
         self.designer._phase6_committed_source_result = result
         self.restore(snapshot)
-        self._display(self.proposal, result, confirmed=True)
+        single_part = self.designer._phase6_3d_display_mode == 'single'
+        self._display(self.proposal, result, confirmed=True, render=not single_part)
+        if single_part and key:
+            self._bind_active_part_profiles(key, result)
 
     def sync_selection(self):
         result = self.designer._phase6_committed_source_result

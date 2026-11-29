@@ -283,6 +283,9 @@ def _leave_primary_source(host, *, capture):
     designer._phase6_committed_source_result = None
     designer._phase6_committed_source_dimensions = None
     designer._phase6_parked_editor = None
+    bend_ui = getattr(designer, "bend_ui", None)
+    if callable(getattr(bend_ui, "set_wire_pull_part_mode", None)):
+        bend_ui.set_wire_pull_part_mode(False)
     designer._phase6_input_snapshot.clear()
     designer._phase6_input_snapshot.update(deepcopy(source))
     designer.designer_workspace.replace_receiving_snapshot({**workspace, "model": old_model})

@@ -84,18 +84,27 @@ def test_primary_native_open_source_workspace(tmp_path, monkeypatch):
         assert tuple(designer.final_scene_view.last_cutting_mesh) == tuple(t for p in geometry.parts for t in p.formed_world_triangles)
         assert tuple(key for _, key in designer.final_scene_view._hole_pick_artists) == tuple(p.part_key for p in geometry.parts)
         print('ASSEMBLY', len(designer.final_scene_view.last_cutting_mesh), 'triangles', len(geometry.joints), 'joints')
-        # Select each sheet using original part menu and corner-data canvas.
+        # Select each sheet using the original shared Fold inputs and the same
+        # Engine-resolved physical part in the live 3D view.
         for key,label in [('box_body','箱身'),('head','封頭'),('tail','封尾'),('lid','前蓋')]:
             _menu_choice(designer.part_choice_menu,label)
             root.update()
             assert not errors, errors
             assert workspace.active_part == key
-            assert designer.corner_data_canvas.winfo_viewable()
-            assert designer.corner_data_canvas.find_all()
-            assert '截角尺寸' in designer.corner_data_info_var.get()
             import fold_designer_bridge as bridge
-            assert bridge._phase6_corner_data_unfold_projection(designer).render_data == geometry.part(key).render_data
-            print('PART',key,'canvas',len(designer.corner_data_canvas.find_all()),'info',designer.corner_data_info_var.get())
+            assert designer._phase6_3d_display_mode == 'single'
+            assert bridge._phase6_final_scene_view_request(designer).render_data.visible_part_keys == (key,)
+            for axis in ('X', 'Y'):
+                expected_rows = tuple(
+                    (row['phase6_key'], row['len'], row.get('angle'))
+                    for row in getattr(geometry.part(key), axis.lower() + '_profile')
+                )
+                actual_rows = tuple(
+                    (row['phase6_key'], row['len'], row.get('angle'))
+                    for row in designer.bend_ui.get_active_dict().get(axis, ())
+                )
+                assert actual_rows == expected_rows
+            print('PART',key,'Fold rows bound to Engine profile')
         _menu_choice(designer.part_choice_menu,'組合體')
         root.update()
         assert not errors, errors
