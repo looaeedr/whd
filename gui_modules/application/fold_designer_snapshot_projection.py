@@ -2,6 +2,7 @@
 
 Projection only: authoritative state remains owned by the existing controllers/services.
 """
+from collections.abc import Mapping
 from copy import deepcopy
 import tkinter as tk
 
@@ -40,6 +41,61 @@ def _read_snapshot_numeric_control(
         return float(raw)
     except (TypeError, ValueError, OverflowError):
         return float(fallback)
+
+
+def corner_source_scope(host):
+    """Runtime custody only: a project load or native family switch retires old sources."""
+    return (
+        getattr(getattr(host, "project_controller", None), "project_load_epoch", 0),
+        getattr(host, "_phase6_corner_family_generation", 0),
+    )
+
+
+def committed_operator_corner_snapshot(host, scope):
+    if getattr(host, "_phase6_committed_corner_scope", None) != scope:
+        return None
+    read = getattr(getattr(host, "project_controller", None), "committed_snapshot", None)
+    return read() if callable(read) else None
+
+
+def current_operator_corner_source(host, model):
+    """Use the current Designer or committed Project, never its loaded baseline.
+
+    Main's typed Family draft remains the input when there is no live source
+    in the current scope.  Only the public Engine resolves missing saved rows.
+    """
+    scope = corner_source_scope(host)
+    designer = getattr(host, "fold_designer_app", None)
+    window = getattr(host, "fold_designer_window", None)
+    live = False
+    if designer is not None and window is not None:
+        try:
+            live = (window.winfo_exists()
+                    and getattr(designer, "_phase6_corner_source_scope", None) == scope
+                    and (getattr(designer, "_phase6_input_snapshot", {}) or {}).get("model") == model)
+        except tk.TclError:
+            pass
+    state = getattr(designer, "_phase6_corner_state", None) if live else None
+    if isinstance(state, Mapping) and state:
+        pairs = getattr(designer, "_phase6_corner_pair_same", None) or {}
+    else:
+        designer = None
+        committed = committed_operator_corner_snapshot(host, scope)
+        if (isinstance(committed, Mapping) and committed.get("model") == model
+                and isinstance(committed.get("corner_state"), Mapping)):
+            state = committed["corner_state"]
+            pairs = committed.get("corner_pair_same") or {}
+        else:
+            state = host._serialize_manual_corner_state()
+            pairs = host.manual_corner_pair_same
+    return (
+        manufacturing_api.project_operator_saved_project_corner_source(
+            {"model": model, "corner_state": state},
+            tuple((getattr(host, "manual_corner_state", {}) or {}).keys()),
+        ),
+        deepcopy(dict(pairs or {})),
+        designer,
+    )
 
 
 def _snapshot_base_state(self):
@@ -174,18 +230,19 @@ def _snapshot_base_state(self):
             snapshot["v_miter_gui_check_corners"],
         )
     )
-    snapshot["corner_state"] = self._serialize_manual_corner_state()
-    snapshot["corner_pair_same"] = deepcopy(self.manual_corner_pair_same)
+    designer = getattr(self, "fold_designer_app", None)
     baseline_models = self._baseline_model_choices()
     corner_catalog = manufacturing_api.project_operator_corner_selection_catalog(
         snapshot["model"], baseline_models,
     )
+    corners, pairs, _ = current_operator_corner_source(self, snapshot["model"])
+    snapshot["corner_state"] = corners
+    snapshot["corner_pair_same"] = pairs
     snapshot["corner_editable"] = corner_catalog.editable
     snapshot["corner_type_labels"] = dict(corner_catalog.labels)
     snapshot["baseline_models"] = baseline_models
     snapshot["baseline_unknown_value"] = corner_catalog.custom_model_name
     snapshot["factory_defaults"] = project_fold_designer_factory_snapshot()
-    designer = getattr(self, "fold_designer_app", None)
     stored = (
         getattr(designer, "_phase6_input_snapshot", None)
         or getattr(self, "_phase6_input_snapshot", None)

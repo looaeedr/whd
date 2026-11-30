@@ -140,6 +140,7 @@ from .endcap_factory_fold import (
 )
 from .cabinet_family_model_transition import (
     FamilyModelTransition, FamilyModelPlan, plan_cabinet_family_model_transition,
+    project_operator_family_exit_mode_source,
     OperatorExternalModelPlan, plan_operator_external_model_change,
 )
 from .cabinet_model_choices import (

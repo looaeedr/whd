@@ -373,6 +373,7 @@ def family_model_transition(
     available_parts: tuple[object, ...] | list[object] = (),
     current_structure: Mapping[str, object] | None = None,
     previous_non_receiving_structure: Mapping[str, object] | None = None,
+    workspace_mode_source: Mapping[str, object] | None = None,
 ) -> FamilyModelPlan:
     return manufacturing_api.plan_cabinet_family_model_transition(
         new_model, old_model,
@@ -383,6 +384,7 @@ def family_model_transition(
         assembly_type=assembly_type, fixed_corner_state=fixed_corner_state,
         available_parts=available_parts, current_structure=current_structure,
         previous_non_receiving_structure=previous_non_receiving_structure,
+        workspace_mode_source=workspace_mode_source,
     )
 
 
