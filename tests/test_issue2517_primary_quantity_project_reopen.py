@@ -248,3 +248,148 @@ def test_primary_main_host_open_syncs_existing_root_quantity_and_stock(tmp_path,
         assert host.settings_service.snapshot()['draw_stock'] is True
     finally:
         root.destroy()
+
+# #3317: these source/revision guard cases follow the same canonical lane as
+# the real Main persistence test below. No separate CI workflow is required.
+from tests.test_issue3317_narrow_reselect_request import (
+    test_source_change_and_detached_reselection_seam,
+)
+from tests.test_issue3317_selected_raw_factory_source import (
+    test_selection_change_during_capture_rejected_before_engine,
+    test_workspace_replacement_during_capture_rejected_before_engine,
+)
+from tests.test_issue3317_tail_reselection_post_publication import (
+    test_publication_refreshes_recovery_at_new_revision_without_committing,
+    test_no_refresh_for_non_recovery_or_unchanged_state,
+    test_fresh_projection_preserves_guard_after_navigation_publication,
+)
+
+
+def test_issue3317_tail_same_v_reselection_true_main_save_reopen(tmp_path, monkeypatch):
+    """Same V, real Main and finite first bends survive Save As and reopen."""
+    from copy import deepcopy
+    from tkinter import filedialog, messagebox
+
+    path=tmp_path/"tail-same-v.p6fold"
+    errors=[]
+    monkeypatch.setattr(filedialog,"asksaveasfilename",lambda **kw:str(path))
+    monkeypatch.setattr(filedialog,"askopenfilename",lambda **kw:str(path))
+    monkeypatch.setattr(messagebox,"showerror",lambda *a,**kw:errors.append(a))
+    monkeypatch.setattr(messagebox,"showinfo",lambda *a,**kw:None)
+    key=api.TAIL_LOWER_V_FIRST_BENDS_KEY
+    choice=api.TAIL_LOWER_V_SNAPSHOT_KEY
+
+    def flush(d):
+        d.root.update_idletasks(); d.root.update()
+        d._phase6_update_scheduler.flush_now()
+        d.root.update_idletasks(); d.root.update()
+
+    def pick(menu,label):
+        labels=[menu.entrycget(i,"label") for i in range(menu.index("end")+1)]
+        menu.invoke(labels.index(label))
+
+    def switch(d,label,part):
+        pick(d.part_choice_menu,label); flush(d)
+        assert d.designer_workspace.active_part==part
+
+    def edit(d,length):
+        editor=d.bend_ui
+        editor.nb.select(editor.tabs.index("Y")); d.root.update()
+        editor.on_tab(None); editor.render()
+        rows=[dict(row) for row in editor.get_active_dict()["Y"]]
+        index=next(i for i,row in enumerate(rows) if row.get("phase6_key")=="ybottom1")
+        rows[index]["len"]=float(length)
+        shown=api.project_operator_fold_editor_display_rows(rows,d.state.phase6_thickness)
+        editor.controls[index]["len"].set(str(shown[index]["len"]))
+        editor.save()
+        switch(d,"封頭","head"); switch(d,"封尾","tail")
+
+    def page(d):
+        return d.settings_panel.page_cache["tail"]["extension_state"]
+
+    def unlock(d):
+        if not getattr(d,"_phase6_parameters_unlocked",False):
+            d.parameter_lock_button.invoke(); flush(d)
+        assert d.parameter_settings_window.winfo_viewable()
+
+    def choose_x(d, *, verify_guards=False):
+        for corner in ("bottom_left","bottom_right"):
+            menu=page(d)["tail_lower_v_first_"+corner+"_widget"]._phase6_menu
+            labels=[menu.entrycget(i,"label") for i in range(menu.index("end")+1)]
+            pick(menu,next(label for label in labels if label.startswith("側折線 X")))
+        confirm=page(d)["tail_lower_v_first_confirm_widget"]
+        if verify_guards:
+            old=deepcopy(d._phase6_input_snapshot[key])
+            profile=d.state.profiles
+            d.state.profiles=deepcopy(profile)
+            try:
+                confirm.invoke()
+                assert d._phase6_input_snapshot[key]==old
+                assert "SOURCE_CHANGED_REOPEN_PREVIEW" in d.settings_status_var.get()
+            finally:
+                d.state.profiles=profile
+            original_resolve=api.resolve_manufacturing_request
+            seen=[]
+            def change_during_resolve(request):
+                result=original_resolve(request)
+                seen.append(True)
+                d.state.profiles=deepcopy(profile)
+                return result
+            with monkeypatch.context() as mp:
+                mp.setattr(api,"resolve_manufacturing_request",change_during_resolve)
+                try:
+                    confirm.invoke()
+                    assert seen==[True]
+                    assert d._phase6_input_snapshot[key]==old
+                    assert "SOURCE_CHANGED_REOPEN_PREVIEW" in d.settings_status_var.get()
+                finally:
+                    d.state.profiles=profile
+        confirm.invoke(); flush(d)
+
+    def check(d):
+        def windows():
+            return {w for w in d.root.winfo_children()
+                    if isinstance(w,tk.Toplevel) and "CHECK_NOT_CNC" in w.title()}
+        before=deepcopy(d._phase6_input_snapshot); old=windows()
+        page(d)["tail_d4_check_widget"].invoke(); flush(d)
+        assert d._phase6_input_snapshot==before
+        return windows()-old
+
+    root=tk.Tk()
+    try:
+        host=Phase6PrimaryApplication(root); d=host.fold_designer_app
+        pick(d.baseline_model_combo._phase6_menu,"金庫型")
+        for variable,number in ((host.w_var,400),(host.d_var,250),(host.h_var,600),(host.t_var,2)):
+            variable.set(str(number))
+        d.activate_part("tail"); flush(d); edit(d,48); unlock(d)
+        pick(page(d)["tail_lower_v_choice_widget"]._phase6_menu,"V 型"); flush(d); choose_x(d)
+        old=deepcopy(d._phase6_input_snapshot[key])
+        assert old["bottom_left"]["x"]==[[15.,49.],[15.,290.]]
+        edit(d,52)
+        assert d._phase6_input_snapshot[key]==old and d._phase6_input_snapshot[choice]=="v90"
+        choose_x(d,verify_guards=True)
+        saved=deepcopy(d._phase6_input_snapshot[key])
+        assert saved["bottom_left"]["x"]==[[15.,53.],[15.,294.]]
+        assert saved["bottom_right"]["x"]==[[407.,53.],[407.,294.]]
+        assert saved["bottom_left"]["first"]==saved["bottom_right"]["first"]=="x"
+        assert d._phase6_input_snapshot[choice]=="v90"
+        assert host.save_phase6_project_as() is not None and path.exists()
+        assert read_project(path)["snapshot"][key]==saved
+        digest=hashlib.sha256(path.read_bytes()).hexdigest()
+    finally:
+        root.destroy()
+
+    reopened=tk.Tk()
+    try:
+        host=Phase6PrimaryApplication(reopened)
+        assert host.open_phase6_project() is not None
+        d=host.fold_designer_app; flush(d); switch(d,"封尾","tail"); unlock(d)
+        assert d._phase6_input_snapshot[key]==saved and d._phase6_input_snapshot[choice]=="v90"
+        opened=check(d)
+        assert len(opened)==1,d.settings_status_var.get()
+        assert hashlib.sha256(path.read_bytes()).hexdigest()==digest
+        assert not errors,errors
+        for window in opened:
+            window.destroy()
+    finally:
+        reopened.destroy()
