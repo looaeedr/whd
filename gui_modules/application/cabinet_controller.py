@@ -339,8 +339,11 @@ def on_baseline_changed(self):
     if str(val or "").strip() != previous and not getattr(self, "_fold_designer_baseline_commit_guard", False):
         self._phase6_corner_family_generation = getattr(self, "_phase6_corner_family_generation", 0) + 1
     self._apply_cabinet_family_for_current_model()
-    if not getattr(self, "_fold_designer_baseline_commit_guard", False):
-        workspace = self.workspace_controller.workspace_snapshot()
+    workspace_controller = getattr(self, "workspace_controller", None)
+    workspace_snapshot = getattr(workspace_controller, "workspace_snapshot", None)
+    if (not getattr(self, "_fold_designer_baseline_commit_guard", False)
+            and callable(workspace_snapshot)):
+        workspace = workspace_snapshot()
         mode_source = manufacturing_api.project_operator_family_exit_mode_source(
             previous, val, workspace,
         )
@@ -348,8 +351,8 @@ def on_baseline_changed(self):
             workspace.update(mode_source)
             workspace["receiving_layout"] = None
             workspace["receiving_quantity_box"] = None
-            self.workspace_controller.commit_workspace(workspace)
-            self.workspace_controller.reset_receiving_mode_session()
+            workspace_controller.commit_workspace(workspace)
+            workspace_controller.reset_receiving_mode_session()
     if manufacturing_api.is_unknown_operator_model(val) and previous and not manufacturing_api.is_unknown_operator_model(previous):
         self._inherit_known_corner_state_into_custom()
     elif val and not manufacturing_api.is_unknown_operator_model(val) and val != previous:

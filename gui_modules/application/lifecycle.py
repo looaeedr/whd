@@ -387,14 +387,12 @@ def _notify_fold_designer_corner_state(self, operation, part_key, target_key, **
     if getattr(self, "_fold_designer_live_sync_guard", False):
         return
     from .fold_designer_snapshot_projection import (
-        corner_source_scope, current_operator_corner_source,
+        committed_operator_corner_snapshot, corner_source_scope, current_operator_corner_source,
     )
     model = self.baseline_var.get().strip()
     state, pairs, designer = current_operator_corner_source(self, model)
     scope = corner_source_scope(self)
-    committed = None
-    if getattr(self, "_phase6_committed_corner_scope", None) == scope:
-        committed = self.project_controller.committed_snapshot()
+    committed = committed_operator_corner_snapshot(self, scope)
     if designer is None and not (isinstance(committed, Mapping) and committed.get("model") == model):
         # Fresh Main already committed the typed edit; there is no older
         # project/Designer source to reconcile.

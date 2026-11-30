@@ -46,9 +46,16 @@ def _read_snapshot_numeric_control(
 def corner_source_scope(host):
     """Runtime custody only: a project load or native family switch retires old sources."""
     return (
-        getattr(host.project_controller, "project_load_epoch", 0),
+        getattr(getattr(host, "project_controller", None), "project_load_epoch", 0),
         getattr(host, "_phase6_corner_family_generation", 0),
     )
+
+
+def committed_operator_corner_snapshot(host, scope):
+    if getattr(host, "_phase6_committed_corner_scope", None) != scope:
+        return None
+    read = getattr(getattr(host, "project_controller", None), "committed_snapshot", None)
+    return read() if callable(read) else None
 
 
 def current_operator_corner_source(host, model):
@@ -73,9 +80,7 @@ def current_operator_corner_source(host, model):
         pairs = getattr(designer, "_phase6_corner_pair_same", None) or {}
     else:
         designer = None
-        committed = None
-        if getattr(host, "_phase6_committed_corner_scope", None) == scope:
-            committed = host.project_controller.committed_snapshot()
+        committed = committed_operator_corner_snapshot(host, scope)
         if (isinstance(committed, Mapping) and committed.get("model") == model
                 and isinstance(committed.get("corner_state"), Mapping)):
             state = committed["corner_state"]

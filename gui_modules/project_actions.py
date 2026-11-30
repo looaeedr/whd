@@ -148,11 +148,19 @@ def load_phase6_project(self, path, *, open_designer=True):
             # partial legacy payload with missing scalar Fold inputs.
             if snapshot.get("box_body_profile") is None:
                 snapshot = {**snapshot, "box_body_profile": self.workspace_controller.box_body_profile()}
-            _apply_mode_snapshot(
-                bridge._phase6_composition(designer), vars(bridge), snapshot,
-                project_settings=project_settings,
-            )
+            # The hydration call publishes its validated live state before
+            # returning. Rebind this same Designer to the new load epoch
+            # before that publication, not after it has already been rejected.
+            previous_scope = getattr(designer, "_phase6_corner_source_scope", None)
             designer._phase6_corner_source_scope = corner_source_scope(self)
+            try:
+                _apply_mode_snapshot(
+                    bridge._phase6_composition(designer), vars(bridge), snapshot,
+                    project_settings=project_settings,
+                )
+            except Exception:
+                designer._phase6_corner_source_scope = previous_scope
+                raise
             designer._refresh_part_buttons()
             designer._phase6_current_project_path = str(Path(path))
 
