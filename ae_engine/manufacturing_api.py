@@ -992,6 +992,18 @@ def wire_pull_head_opening_bounds(proposal):
     return head_opening_bounds(proposal)
 
 
+def set_wire_pull_tail_opening(proposal, *, flat_bounds):
+    """Replace the operator-entered CUTTING rectangle on canonical tail/outer."""
+    from .cabinet_types.wire_pull_holes import set_tail_opening
+    return set_tail_opening(proposal, flat_bounds)
+
+
+def wire_pull_tail_opening_bounds(proposal):
+    """Return the Engine-owned canonical tail/outer opening bounds, or None."""
+    from .cabinet_types.wire_pull_holes import tail_opening_bounds
+    return tail_opening_bounds(proposal)
+
+
 def propose_wire_pull_holes_with_rear_opening(
     spec, options=None, *, flat_bounds, manual=(), overrides=(), additions=(), removed=(), sizes=()
 ):
@@ -1005,17 +1017,19 @@ def propose_wire_pull_holes_with_rear_opening(
 
 _UNSET_LEFT_OPENING_BOUNDS = object()
 _UNSET_HEAD_OPENING_BOUNDS = object()
+_UNSET_TAIL_OPENING_BOUNDS = object()
 
 
 def propose_wire_pull_holes_with_openings(
     spec, options=None, *, rear_bounds, right_bounds,
     left_bounds=_UNSET_LEFT_OPENING_BOUNDS,
     head_bounds=_UNSET_HEAD_OPENING_BOUNDS,
+    tail_bounds=_UNSET_TAIL_OPENING_BOUNDS,
     manual=(), overrides=(), additions=(), removed=(), sizes=(),
 ):
-    """Build one candidate from supported body and head opening sources.
+    """Build one candidate from supported body and endcap opening sources.
 
-    Omitting ``left_bounds`` or ``head_bounds`` keeps that existing source for
+    Omitting ``left_bounds``, ``head_bounds`` or ``tail_bounds`` keeps that source for
     validation; pass None to clear the corresponding source explicitly.
     """
     from .cabinet_types.wire_pull_holes import HoleOptions, propose_with_openings
@@ -1032,6 +1046,8 @@ def propose_wire_pull_holes_with_openings(
         kwargs["left_bounds"] = left_bounds
     if head_bounds is not _UNSET_HEAD_OPENING_BOUNDS:
         kwargs["head_bounds"] = head_bounds
+    if tail_bounds is not _UNSET_TAIL_OPENING_BOUNDS:
+        kwargs["tail_bounds"] = tail_bounds
     return propose_with_openings(
         spec, HoleOptions() if options is None else options, **kwargs,
     )
@@ -1064,7 +1080,7 @@ def edit_wire_pull_part_fold_source(snapshot, part_key, axis, operator_rows, *, 
     The Engine maps only source-backed panel dimensions and keeps the current
     orthogonal Joint, hole, feature and qualification authorities unchanged.
     When provided, ``opening_bounds`` may include
-    ``(rear_bounds, right_bounds, left_bounds, head_bounds)``; each value may
+    ``(rear_bounds, right_bounds, left_bounds, head_bounds, tail_bounds)``; each value may
     be None to clear that opening before the final proposal. Shorter existing
     tuples remain supported.
     """

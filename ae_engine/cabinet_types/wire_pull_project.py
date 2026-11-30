@@ -125,7 +125,7 @@ def edit_part_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bo
 
     if opening_bounds is not None:
         if (not isinstance(opening_bounds, (tuple, list))
-                or len(opening_bounds) not in (2, 3, 4)):
+                or len(opening_bounds) not in (2, 3, 4, 5)):
             raise ValueError("WIRE_PULL_PART_FOLD_OPENING_SOURCE_INVALID")
         opening_bounds = tuple(opening_bounds)
 
@@ -274,11 +274,12 @@ def edit_part_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bo
             "rear_bounds": rear_bounds,
             "right_bounds": right_bounds,
         }
-        if len(opening_bounds) == 3:
+        if len(opening_bounds) >= 3:
             opening_sources["left_bounds"] = opening_bounds[2]
-        elif len(opening_bounds) == 4:
-            opening_sources["left_bounds"] = opening_bounds[2]
+        if len(opening_bounds) >= 4:
             opening_sources["head_bounds"] = opening_bounds[3]
+        if len(opening_bounds) == 5:
+            opening_sources["tail_bounds"] = opening_bounds[4]
         updated = propose_with_openings(
             candidate_spec, proposal.options,
             **opening_sources,
@@ -313,7 +314,7 @@ def resolve_committed_manufacturing(request, snapshot):
         ManufacturingMutationResult, ManufacturingEffects, ManufacturingCacheReceipt,
     )
     from .wire_pull_holes import (
-        confirm_topology, REAR_OPENING, RIGHT_OPENING, LEFT_OPENING, HEAD_OPENING,
+        confirm_topology, REAR_OPENING, RIGHT_OPENING, LEFT_OPENING, HEAD_OPENING, TAIL_OPENING,
     )
     from .wire_pull_topology import PART_KEYS
 
@@ -341,6 +342,7 @@ def resolve_committed_manufacturing(request, snapshot):
             (RIGHT_OPENING, "WIRE_PULL_RIGHT_SIDE_OPENING_UNVERIFIED"),
             (LEFT_OPENING, "WIRE_PULL_LEFT_SIDE_OPENING_UNVERIFIED"),
             (HEAD_OPENING, "WIRE_PULL_HEAD_COVER_JOINT_UNVERIFIED"),
+            (TAIL_OPENING, "WIRE_PULL_TAIL_COVER_JOINT_UNVERIFIED"),
         ) if any(f.source_type == source_type for _, features in proposal.manual for f in features)
     )
     return ManufacturingResolveResult(
