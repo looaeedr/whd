@@ -156,6 +156,7 @@ class WirePullSourceControls:
         self._mesh_selected_face = self._confirmed_face = None
         self._edited_opening_face = None
         self._face_selection_opening_draft = None
+        self._writing_face_selection_draft = False
         self._geometry = None
         self._identities = ()
         self._artist_colors = {}
@@ -208,8 +209,12 @@ class WirePullSourceControls:
         if field in self.fields:
             self._dirty_fields.add(field)
         self._dirty = True
-        self._confirmed_face = None
-        self._select(None)
+        # Opening a blank face-selection draft (or discarding it) is not
+        # an operator edit of the confirmed face. Keep that selection for
+        # Cancel; real dimension/opening edits still invalidate it.
+        if not self._writing_face_selection_draft:
+            self._confirmed_face = None
+            self._select(None)
         self.status.set('設定已變更，請重新預覽／確認。')
 
     def _show_bounds(self, spec):
@@ -734,27 +739,27 @@ class WirePullSourceControls:
             # its bounds and all manufacturing validation still come from the
             # operator inputs and the existing public Engine proposal API.
             self._face_selection_opening_draft = value
-            self.rear_opening_enabled.set(True)
+            self._write_face_selection_draft(self.rear_opening_enabled, True)
         if activate_right and value == _RIGHT_FACE and not self.right_opening_enabled.get():
             # Right-side entry remains an operator-authored CUTTING source;
             # the Engine validates it against its actual right MountFace.
             self._face_selection_opening_draft = value
-            self.right_opening_enabled.set(True)
+            self._write_face_selection_draft(self.right_opening_enabled, True)
         if activate_left and value == _LEFT_FACE and not self.left_opening_enabled.get():
             # Left-side bounds and material validation come from the same
             # public Engine proposal path as the other physical openings.
             self._face_selection_opening_draft = value
-            self.left_opening_enabled.set(True)
+            self._write_face_selection_draft(self.left_opening_enabled, True)
         if activate_head and value == _HEAD_FACE and not self.head_opening_enabled.get():
             # Head bounds come from the actual Engine outer MountFace; the
             # dedicated source remains unqualified until a joint is verified.
             self._face_selection_opening_draft = value
-            self.head_opening_enabled.set(True)
+            self._write_face_selection_draft(self.head_opening_enabled, True)
         if activate_tail and value == _TAIL_FACE and not self.tail_opening_enabled.get():
             # Tail bounds come from the actual Engine outer MountFace; the
             # dedicated source remains unqualified until a joint is verified.
             self._face_selection_opening_draft = value
-            self.tail_opening_enabled.set(True)
+            self._write_face_selection_draft(self.tail_opening_enabled, True)
         self._mesh_selected_face = value
         current = 0 if value is None else self._identities.index(value) + 1
         if self._mesh_face_selector['values']:
@@ -810,7 +815,16 @@ class WirePullSourceControls:
         else:
             return
         if enabled.get() and all(not var.get().strip() for var in fields.values()):
-            enabled.set(False)
+            self._write_face_selection_draft(enabled, False)
+
+    def _write_face_selection_draft(self, enabled, value):
+        """Update a selection-owned blank checkbox without losing Cancel's target."""
+        previous = self._writing_face_selection_draft
+        self._writing_face_selection_draft = True
+        try:
+            enabled.set(value)
+        finally:
+            self._writing_face_selection_draft = previous
 
     def _confirm_face(self):
         self._confirmed_face = self._mesh_selected_face
