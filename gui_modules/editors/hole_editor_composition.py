@@ -344,7 +344,7 @@ def _build_sidebar_workspace_state(s):
         copy_bar = edit_bar
         if (d.manufacturing_api.supports_scoped_marking_copy(s.manual_marking_draft)
                 or s.part_key in {d.manufacturing_api.UPPER_PANEL_KEY, "door"}
-                or d.manufacturing_api.supports_saved_left_side_frame_copy_target(s.manual_marking_draft)):
+                or d.manufacturing_api.supports_saved_upper_side_frame_copy_target(s.manual_marking_draft)):
             # Keep the copy action reachable when the existing tools fill
             # the toolbar.
             copy_bar = d.tk.Frame(s.center, bg=host.COLOR_PANEL)
@@ -357,7 +357,7 @@ def _build_sidebar_workspace_state(s):
         )
         if (s.part_key != d.manufacturing_api.TOP_FRAME_KEY
                 and (not d.manufacturing_api.is_upper_side_frame_marking_key(s.part_key)
-                     or d.manufacturing_api.supports_saved_left_side_frame_copy_target(s.manual_marking_draft))):
+                     or d.manufacturing_api.supports_saved_upper_side_frame_copy_target(s.manual_marking_draft))):
             s.manual_mark_copy_button.pack(side=d.tk.LEFT, padx=3)
         s.editor._manual_group_controls = (
             *s.manual_group_tools.values(), s.manual_group_apply_offset,
@@ -1524,9 +1524,9 @@ def _install_manual_marking_actions(s):
     # current-source transport as its Confirm, never the raw divider preview.
     c_copy_target = api.resolve_saved_c_marking_owner(copy_opening_snapshot, s.part_key) is not None
     upper_copy_owner = api.resolve_saved_upper_panel_marking_owner(copy_opening_snapshot, s.part_key)
-    left_copy_owner = (s.manual_marking_draft.owner_id
-                       if api.supports_saved_left_side_frame_copy_target(s.manual_marking_draft) else None)
-    derived_copy_target = c_copy_target or upper_copy_owner is not None or left_copy_owner is not None
+    side_copy_owner = (s.manual_marking_draft.owner_id
+                       if api.supports_saved_upper_side_frame_copy_target(s.manual_marking_draft) else None)
+    derived_copy_target = c_copy_target or upper_copy_owner is not None or side_copy_owner is not None
     ordinary_endcap_copy = (
         (derived_copy_target or api.supports_saved_ordinary_copy_part(copy_opening_snapshot, s.part_key))
         and getattr(s.manual_marking_draft, "output_capability", None) == "verified_normal"
@@ -1557,10 +1557,10 @@ def _install_manual_marking_actions(s):
                         live, copy_host.workspace_controller.workspace_snapshot(),
                         expected_owner=upper_copy_owner,
                     )
-                if left_copy_owner is not None:
+                if side_copy_owner is not None:
                     api.require_current_saved_upper_side_frame_occupant(
                         live, copy_host.workspace_controller.workspace_snapshot(),
-                        part_key=s.part_key, expected_owner=left_copy_owner,
+                        part_key=s.part_key, expected_owner=side_copy_owner,
                     )
                 geometry = copy_app._phase6_resolve_manufacturing_geometry()
             else:
@@ -1927,7 +1927,7 @@ def _install_manual_marking_actions(s):
     s.on_catalog_double_click = hole_catalog_double
 
     if (s.part_key != api.TOP_FRAME_KEY
-            and (not api.is_upper_side_frame_marking_key(s.part_key) or left_copy_owner is not None)):
+            and (not api.is_upper_side_frame_marking_key(s.part_key) or side_copy_owner is not None)):
         if _has_group_mark_tools(s) or scoped_copy:
             s.manual_mark_copy_button.configure(command=copy_from_other_saved_project)
         if _has_group_mark_tools(s):

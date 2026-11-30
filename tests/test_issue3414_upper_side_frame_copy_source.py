@@ -369,7 +369,7 @@ def test_native_right_donor_distinguishes_left_owner_and_preserves_stock(
         def draw_side(side, length):
             editor, state = open_marking_editor(KEYS[side])
             assert state.manual_marking_draft.output_capability == "verified_normal"
-            assert bool(state.manual_mark_copy_button.winfo_ismapped()) == (side == "left")
+            assert state.manual_mark_copy_button.winfo_ismapped()
             point = state.manual_marking_draft.context.render_data.material.representative_point()
             state.manual_mark_length.set(str(length))
             state.manual_mark_angle.set("0")

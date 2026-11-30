@@ -67,8 +67,8 @@ def test_side_native_main_mark_save_open_and_atomic_guard(actual_sources, tmp_pa
             place = w._manual_marking_place
             state = dict(zip(place.__code__.co_freevars, (c.cell_contents for c in place.__closure__)))['s']
             assert state.manual_marking_draft.part_key == key
-            assert hasattr(w, '_manual_group_copy_from_saved') == (key == KEYS['left'])
-            assert bool(state.manual_mark_copy_button.winfo_ismapped()) == (key == KEYS['left'])
+            assert hasattr(w, '_manual_group_copy_from_saved')
+            assert state.manual_mark_copy_button.winfo_ismapped()
             return w, state
         def marks(state):
             return tuple(f for f in state.live_context.feature_list if api.is_manual_mark(f))
@@ -351,14 +351,24 @@ def test_side_native_main_display_refresh_and_owner_retirement(actual_sources, t
 
 @pytest.mark.parametrize("donor_part, donor_label", [("door", "門板"), ("base_plate", "底板")])
 def test_native_ordinary_to_left_side_frame_copy(tmp_path, monkeypatch, donor_part, donor_label):
-    """Existing saved-copy editor, left-only destination and real selected DXFs."""
+    _native_ordinary_to_side_frame_copy(tmp_path, monkeypatch, donor_part, donor_label, "left", "line")
+
+
+@pytest.mark.parametrize("donor_part, donor_label, shape", [("door", "門板", "line"), ("base_plate", "底板", "group")])
+def test_native_ordinary_to_right_side_frame_copy(tmp_path, monkeypatch, donor_part, donor_label, shape):
+    _native_ordinary_to_side_frame_copy(tmp_path, monkeypatch, donor_part, donor_label, "right", shape)
+
+
+def _native_ordinary_to_side_frame_copy(tmp_path, monkeypatch, donor_part, donor_label, side, shape):
+    """Existing saved-copy editor, explicit destination and real selected DXFs."""
     from hashlib import sha256
     from tkinter import simpledialog
     from gui import Phase6PrimaryApplication
     from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
     from gui_modules.application.door_layout_host_adapter import _commit_main_door_grid_edit
 
-    key = KEYS['left']
+    key = KEYS[side]
+    other_side = 'right' if side == 'left' else 'left'
     errors = _dialogs(monkeypatch)
     root = tk.Tk()
     root.geometry('1400x900+0+0')
@@ -406,9 +416,14 @@ def test_native_ordinary_to_left_side_frame_copy(tmp_path, monkeypatch, donor_pa
         load(donor_input)
         save('ordinary')
         window, state = editor(donor_part)
-        state.manual_mark_length.set('5')
         state.manual_mark_angle.set('0')
-        window._manual_marking_controls[0].invoke()
+        if shape == 'line':
+            state.manual_mark_length.set('5')
+            window._manual_marking_controls[0].invoke()
+        else:
+            state.manual_group_arm_x.set('5')
+            state.manual_group_arm_y.set('4')
+            state.manual_group_tools['l'].invoke()
         click(state)
         mark, = tuple(f for f in state.live_context.feature_list if api.is_manual_mark(f))
         _actual_editor_confirm(window)
@@ -428,11 +443,11 @@ def test_native_ordinary_to_left_side_frame_copy(tmp_path, monkeypatch, donor_pa
         before = api.save_selected_resolved_manufacturing_dxf(
             s, g, {'door': True}, tmp_path / 'before', read_current_owner_source=current,
         )
-        check(before[key], 'left', 0)
+        check(before[key], side, 0)
         old = _bytes(tmp_path / 'before')
         window, state = editor(key)
         opened = state.manual_marking_draft
-        assert state.manual_mark_copy_button.winfo_ismapped(), 'verified left side frame copy control hidden'
+        assert state.manual_mark_copy_button.winfo_ismapped(), f'verified {side} side frame copy control hidden'
         monkeypatch.setattr(filedialog, 'askopenfilename', lambda **kw: str(donor))
         monkeypatch.setattr(simpledialog, 'askstring', lambda *a, **kw: donor_label)
 
@@ -446,8 +461,15 @@ def test_native_ordinary_to_left_side_frame_copy(tmp_path, monkeypatch, donor_pa
         place(state)
         copied, = tuple(f for f in state.live_context.feature_list if api.is_manual_mark(f))
         assert copied != mark
-        assert (copied.points[1].x - copied.points[0].x, copied.points[1].y - copied.points[0].y) == pytest.approx(
-            (mark.points[1].x - mark.points[0].x, mark.points[1].y - mark.points[0].y))
+        if shape == 'line':
+            assert (copied.points[1].x - copied.points[0].x, copied.points[1].y - copied.points[0].y) == pytest.approx(
+                (mark.points[1].x - mark.points[0].x, mark.points[1].y - mark.points[0].y))
+        else:
+            assert api.is_manual_group(copied)
+            original_params, copied_params = api.group_parameters(mark), api.group_parameters(copied)
+            assert original_params.pop('group_id') != copied_params.pop('group_id')
+            assert original_params == copied_params
+            assert mark.layered_profiles == copied.layered_profiles
         donor.write_bytes(donor_bytes + b'\n')
         _actual_editor_confirm(window)
         root.update()
@@ -467,18 +489,23 @@ def test_native_ordinary_to_left_side_frame_copy(tmp_path, monkeypatch, donor_pa
         after = api.save_selected_resolved_manufacturing_dxf(
             s, g, {'door': True}, tmp_path / 'after', read_current_owner_source=current,
         )
-        check(after[key], 'left', 1)
+        check(after[key], side, 1 if shape == 'line' else len(copied.layered_profiles))
         assert set(before) == set(after)
         for part in before:
             assert _raw(before[part], {'CUTTING', 'BEND', 'BLIND_HOLE'}) == _raw(after[part], {'CUTTING', 'BEND', 'BLIND_HOLE'})
             if part != key:
                 assert _raw(before[part], {'MARKING'}) == _raw(after[part], {'MARKING'})
-        entity, = _raw(after[key], {'MARKING'})
-        actual = sorted(tuple(row[:2]) for row in entity[2])
-        expected = sorted((p.x, p.y) for p in copied.points)
-        assert len(actual) == len(expected) == 2
-        for a, b in zip(actual, expected):
-            assert a == pytest.approx(b)
+        ink = _raw(after[key], {'MARKING'})
+        actual = sorted(tuple(sorted(tuple(row[:2]) for row in entity[2])) for entity in ink)
+        assert all(entity[0] == 'LWPOLYLINE' and len(entity[2]) == 2 for entity in ink)
+        expected = ([tuple(sorted((p.x, p.y) for p in copied.points))] if shape == 'line' else
+                    sorted(tuple(sorted((copied.offset.x + p.x, copied.offset.y + p.y) for p in points))
+                           for layer, points, closed in copied.layered_profiles))
+        assert len(actual) == len(expected) == (1 if shape == 'line' else 2)
+        for actual_segment, expected_segment in zip(actual, expected):
+            assert len(actual_segment) == len(expected_segment) == 2
+            for a, b in zip(actual_segment, expected_segment):
+                assert a == pytest.approx(b)
         assert _bytes(tmp_path / 'before') == old and donor.read_bytes() == donor_bytes
         print('selected DXF', key, actual, 'all other stock and ink unchanged', flush=True)
 
@@ -490,7 +517,7 @@ def test_native_ordinary_to_left_side_frame_copy(tmp_path, monkeypatch, donor_pa
         assert len(tuple(f for f in state.live_context.feature_list if api.is_manual_mark(f))) == 2
         original = deepcopy(host.receiving_inner_doors)
         removed = deepcopy(original)
-        removed[0]['included_frame_sides'].remove('left')
+        removed[0]['included_frame_sides'].remove(side)
         for rows in (removed, original):
             host.receiving_inner_doors = rows
             _commit_main_door_grid_edit(host)
@@ -511,7 +538,7 @@ def test_native_ordinary_to_left_side_frame_copy(tmp_path, monkeypatch, donor_pa
         s, g = current()
         fresh = api.open_selected_ordinary_marking_modal_source(s, g, key)
         assert fresh.owner_id != opened.owner_id and fresh.source_sha256 == opened.source_sha256
-        assert api.resolve_saved_upper_side_frame_occupant(rs, KEYS['right']) == api.resolve_saved_upper_side_frame_occupant(fs, KEYS['right'])
+        assert api.resolve_saved_upper_side_frame_occupant(rs, KEYS[other_side]) == api.resolve_saved_upper_side_frame_occupant(fs, KEYS[other_side])
         assert not api.open_workspace_owner_marking_draft(s, fresh).saved_marks
         source = dict(source_snapshot=ds, source_project_path=donor,
                       source_project_sha256=sha256(donor_bytes).hexdigest(), source_part_key=donor_part,
@@ -526,7 +553,7 @@ def test_native_ordinary_to_left_side_frame_copy(tmp_path, monkeypatch, donor_pa
                                                target={**binding, 'target_opened_receipt': opened})
         api.verify_saved_endcap_marking_copy(source_group_id=choice, source=source,
                                            target={**binding, 'target_opened_receipt': fresh})
-        # The new lane does not admit the right frame, another donor kind,
+        # A receipt for this side cannot authorize the other side, another donor kind,
         # a versioned donor, or unverified destination stock.
         for bad_source in ({**source, 'source_part_key': 'head'},
                            {**source, 'source_part_key': 'custom:17'},
@@ -534,9 +561,9 @@ def test_native_ordinary_to_left_side_frame_copy(tmp_path, monkeypatch, donor_pa
             with pytest.raises(ValueError):
                 api.verify_saved_endcap_marking_copy(source_group_id=choice, source=bad_source,
                                                      target={**binding, 'target_opened_receipt': fresh})
-        with pytest.raises(ValueError, match='MANUAL_COPY_EXPLICIT_ORDINARY_TARGET_REQUIRED'):
+        with pytest.raises(ValueError, match='MANUAL_COPY_TARGET_EDITOR_SESSION_STALE'):
             api.verify_saved_endcap_marking_copy(source_group_id=choice, source=source,
-                                               target={**binding, 'target_part_key': KEYS['right'], 'target_opened_receipt': fresh})
+                                               target={**binding, 'target_part_key': KEYS[other_side], 'target_opened_receipt': fresh})
         multi = deepcopy(s)
         multi['receiving_layout'] = api.resize_receiving_operator_topology_with_removed_ids(
             multi['receiving_layout'], set_index=0, bay_count=2)[0]
