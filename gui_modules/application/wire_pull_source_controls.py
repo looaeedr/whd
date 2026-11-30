@@ -15,6 +15,7 @@ _REAR_FACE = ('box_body', 'rear')
 _RIGHT_FACE = ('box_body', 'right')
 _LEFT_FACE = ('box_body', 'left')
 _HEAD_FACE = ('head', 'outer')
+_TAIL_FACE = ('tail', 'outer')
 _FACE_LABELS = {
     ('lid', 'outer'): '前面（lid/outer）',
     ('head', 'outer'): '封頭上面（head/outer）',
@@ -96,6 +97,20 @@ class WirePullSourceControls:
             var = self.head_opening_fields[key] = tk.StringVar(self.frame)
             ttk.Entry(head, textvariable=var, width=6).pack(side='left')
         ttk.Label(self.frame, textvariable=self.head_face_bounds).pack(anchor='w')
+        self.tail_opening_enabled = tk.BooleanVar(self.frame)
+        self.tail_face_bounds = tk.StringVar(self.frame)
+        self.tail_opening_fields = {}
+        tail = ttk.Frame(self.frame)
+        tail.pack(fill='x')
+        self.tail_opening_button = ttk.Checkbutton(
+            tail, text='封尾下面開口', variable=self.tail_opening_enabled,
+        )
+        self.tail_opening_button.pack(side='left')
+        for key, label in zip(('left', 'bottom', 'right', 'top'), ('U左','V下','U右','V上')):
+            ttk.Label(tail, text=label).pack(side='left')
+            var = self.tail_opening_fields[key] = tk.StringVar(self.frame)
+            ttk.Entry(tail, textvariable=var, width=6).pack(side='left')
+        ttk.Label(self.frame, textvariable=self.tail_face_bounds).pack(anchor='w')
         bar = ttk.Frame(self.frame)
         bar.pack(fill='x')
         self.preview_button = ttk.Button(bar, text='預覽開口／尺寸', command=self.preview)
@@ -141,6 +156,7 @@ class WirePullSourceControls:
         self._mesh_selected_face = self._confirmed_face = None
         self._edited_opening_face = None
         self._face_selection_opening_draft = None
+        self._writing_face_selection_draft = False
         self._geometry = None
         self._identities = ()
         self._artist_colors = {}
@@ -167,6 +183,7 @@ class WirePullSourceControls:
                 (_RIGHT_FACE, self.right_opening_enabled, self.right_opening_fields),
                 (_LEFT_FACE, self.left_opening_enabled, self.left_opening_fields),
                 (_HEAD_FACE, self.head_opening_enabled, self.head_opening_fields),
+                (_TAIL_FACE, self.tail_opening_enabled, self.tail_opening_fields),
             )
             for var in (enabled, *fields.values())
         )
@@ -192,8 +209,12 @@ class WirePullSourceControls:
         if field in self.fields:
             self._dirty_fields.add(field)
         self._dirty = True
-        self._confirmed_face = None
-        self._select(None)
+        # Opening a blank face-selection draft (or discarding it) is not
+        # an operator edit of the confirmed face. Keep that selection for
+        # Cancel; real dimension/opening edits still invalidate it.
+        if not self._writing_face_selection_draft:
+            self._confirmed_face = None
+            self._select(None)
         self.status.set('設定已變更，請重新預覽／確認。')
 
     def _show_bounds(self, spec):
@@ -201,11 +222,13 @@ class WirePullSourceControls:
             topology = api.resolve_standard_cabinet_topology(spec)
             body = topology.part('box_body')
             head = topology.part('head')
+            tail = topology.part('tail')
         except (ValueError, TypeError, StopIteration):
             self.rear_face_bounds.set('尺寸有效後顯示 Engine 後側面範圍')
             self.right_face_bounds.set('尺寸有效後顯示 Engine 右側面範圍')
             self.left_face_bounds.set('尺寸有效後顯示 Engine 左側面範圍')
             self.head_face_bounds.set('尺寸有效後顯示 Engine head/outer 範圍')
+            self.tail_face_bounds.set('尺寸有效後顯示 Engine tail/outer 範圍')
             return
         for part, face_id, label, variable, fallback in (
             (body, 'rear', 'rear', self.rear_face_bounds, '尺寸有效後顯示 Engine 後側面範圍'),
@@ -213,6 +236,8 @@ class WirePullSourceControls:
             (body, 'left', 'left', self.left_face_bounds, '尺寸有效後顯示 Engine 左側面範圍'),
             (head, 'outer', 'head/outer', self.head_face_bounds,
              '尺寸有效後顯示 Engine head/outer 範圍'),
+            (tail, 'outer', 'tail/outer', self.tail_face_bounds,
+             '尺寸有效後顯示 Engine tail/outer 範圍'),
         ):
             faces = tuple(face for face in part.mounting_faces if face.face_id == face_id)
             if len(faces) != 1:
@@ -239,10 +264,12 @@ class WirePullSourceControls:
             right_bounds = api.wire_pull_right_opening_bounds(self.proposal)
             left_bounds = api.wire_pull_left_opening_bounds(self.proposal)
             head_bounds = api.wire_pull_head_opening_bounds(self.proposal)
+            tail_bounds = api.wire_pull_tail_opening_bounds(self.proposal)
             self.rear_opening_enabled.set(bounds is not None)
             self.right_opening_enabled.set(right_bounds is not None)
             self.left_opening_enabled.set(left_bounds is not None)
             self.head_opening_enabled.set(head_bounds is not None)
+            self.tail_opening_enabled.set(tail_bounds is not None)
             for var, value in zip(self.rear_opening_fields.values(), bounds or ('',)*4):
                 var.set(str(value))
             for var, value in zip(self.right_opening_fields.values(), right_bounds or ('',)*4):
@@ -250,6 +277,8 @@ class WirePullSourceControls:
             for var, value in zip(self.left_opening_fields.values(), left_bounds or ('',)*4):
                 var.set(str(value))
             for var, value in zip(self.head_opening_fields.values(), head_bounds or ('',)*4):
+                var.set(str(value))
+            for var, value in zip(self.tail_opening_fields.values(), tail_bounds or ('',)*4):
                 var.set(str(value))
         finally:
             self._loading = False
@@ -264,6 +293,7 @@ class WirePullSourceControls:
             _RIGHT_FACE if right_bounds is not None
             else _REAR_FACE if bounds is not None
             else _HEAD_FACE if head_bounds is not None
+            else _TAIL_FACE if tail_bounds is not None
             else None
         )
         self._mesh_selected_face = self._confirmed_face = selected
@@ -386,6 +416,12 @@ class WirePullSourceControls:
             if not all(values):
                 raise ValueError('WIRE_PULL_HEAD_OPENING_BOUNDS_REQUIRED')
             head_bounds = tuple(float(value) for value in values)
+        tail_bounds = None
+        if self.tail_opening_enabled.get():
+            values = tuple(var.get().strip() for var in self.tail_opening_fields.values())
+            if not all(values):
+                raise ValueError('WIRE_PULL_TAIL_OPENING_BOUNDS_REQUIRED')
+            tail_bounds = tuple(float(value) for value in values)
         source_snapshot = (
             self._preview[1] if self._preview is not None
             else self.controller.committed_snapshot()
@@ -395,7 +431,7 @@ class WirePullSourceControls:
             part_key, axis, rows = pending
             source_snapshot = api.edit_wire_pull_part_fold_source(
                 source_snapshot, part_key, axis, rows,
-                opening_bounds=(bounds, right_bounds, left_bounds, head_bounds),
+                opening_bounds=(bounds, right_bounds, left_bounds, head_bounds, tail_bounds),
             )
         base, _ = api.restore_wire_pull_project_snapshot(source_snapshot)
         source_values = {
@@ -405,7 +441,7 @@ class WirePullSourceControls:
         self._show_bounds(spec)
         proposal = api.propose_wire_pull_holes_with_openings(
             spec, base.options, rear_bounds=bounds, right_bounds=right_bounds,
-            left_bounds=left_bounds, head_bounds=head_bounds,
+            left_bounds=left_bounds, head_bounds=head_bounds, tail_bounds=tail_bounds,
             **{key: getattr(base, key) for key in ('manual', 'overrides', 'additions', 'sizes')},
             removed=self._draft_removed,
         )
@@ -544,6 +580,7 @@ class WirePullSourceControls:
             (_RIGHT_FACE, api.wire_pull_right_opening_bounds(proposal)),
             (_REAR_FACE, api.wire_pull_rear_opening_bounds(proposal)),
             (_HEAD_FACE, api.wire_pull_head_opening_bounds(proposal)),
+            (_TAIL_FACE, api.wire_pull_tail_opening_bounds(proposal)),
         ) if bounds is not None)
         # During an edit keep the active opening, rather than jumping to an
         # older opening on another face. Restore and removal retain the fallback.
@@ -688,10 +725,10 @@ class WirePullSourceControls:
         self._select(self._mesh_selected_face)
 
     def _select(self, value, *, activate_rear=False, activate_right=False,
-                activate_left=False, activate_head=False):
+                activate_left=False, activate_head=False, activate_tail=False):
         if value is not None and value not in self._identities:
             return
-        if activate_rear or activate_right or activate_left or activate_head:
+        if activate_rear or activate_right or activate_left or activate_head or activate_tail:
             self._edited_opening_face = None
         previous = self._mesh_selected_face
         if (previous != value and self._face_selection_opening_draft == previous):
@@ -702,22 +739,27 @@ class WirePullSourceControls:
             # its bounds and all manufacturing validation still come from the
             # operator inputs and the existing public Engine proposal API.
             self._face_selection_opening_draft = value
-            self.rear_opening_enabled.set(True)
+            self._write_face_selection_draft(self.rear_opening_enabled, True)
         if activate_right and value == _RIGHT_FACE and not self.right_opening_enabled.get():
             # Right-side entry remains an operator-authored CUTTING source;
             # the Engine validates it against its actual right MountFace.
             self._face_selection_opening_draft = value
-            self.right_opening_enabled.set(True)
+            self._write_face_selection_draft(self.right_opening_enabled, True)
         if activate_left and value == _LEFT_FACE and not self.left_opening_enabled.get():
             # Left-side bounds and material validation come from the same
             # public Engine proposal path as the other physical openings.
             self._face_selection_opening_draft = value
-            self.left_opening_enabled.set(True)
+            self._write_face_selection_draft(self.left_opening_enabled, True)
         if activate_head and value == _HEAD_FACE and not self.head_opening_enabled.get():
             # Head bounds come from the actual Engine outer MountFace; the
             # dedicated source remains unqualified until a joint is verified.
             self._face_selection_opening_draft = value
-            self.head_opening_enabled.set(True)
+            self._write_face_selection_draft(self.head_opening_enabled, True)
+        if activate_tail and value == _TAIL_FACE and not self.tail_opening_enabled.get():
+            # Tail bounds come from the actual Engine outer MountFace; the
+            # dedicated source remains unqualified until a joint is verified.
+            self._face_selection_opening_draft = value
+            self._write_face_selection_draft(self.tail_opening_enabled, True)
         self._mesh_selected_face = value
         current = 0 if value is None else self._identities.index(value) + 1
         if self._mesh_face_selector['values']:
@@ -756,7 +798,7 @@ class WirePullSourceControls:
         value = self._identities[index - 1] if 0 < index <= len(self._identities) else None
         self._select(
             value, activate_rear=True, activate_right=True, activate_left=True,
-            activate_head=True,
+            activate_head=True, activate_tail=True,
         )
 
     def _discard_blank_face_opening(self, face):
@@ -768,10 +810,21 @@ class WirePullSourceControls:
             enabled, fields = self.left_opening_enabled, self.left_opening_fields
         elif face == _HEAD_FACE:
             enabled, fields = self.head_opening_enabled, self.head_opening_fields
+        elif face == _TAIL_FACE:
+            enabled, fields = self.tail_opening_enabled, self.tail_opening_fields
         else:
             return
         if enabled.get() and all(not var.get().strip() for var in fields.values()):
-            enabled.set(False)
+            self._write_face_selection_draft(enabled, False)
+
+    def _write_face_selection_draft(self, enabled, value):
+        """Update a selection-owned blank checkbox without losing Cancel's target."""
+        previous = self._writing_face_selection_draft
+        self._writing_face_selection_draft = True
+        try:
+            enabled.set(value)
+        finally:
+            self._writing_face_selection_draft = previous
 
     def _confirm_face(self):
         self._confirmed_face = self._mesh_selected_face
@@ -810,7 +863,7 @@ class WirePullSourceControls:
             identity = None
         self._select(
             identity, activate_rear=True, activate_right=True, activate_left=True,
-            activate_head=True,
+            activate_head=True, activate_tail=True,
         )
         if identity == _REAR_FACE:
             self.status.set('已選取箱身後面；輸入開口 U/V 範圍後可預覽。')
@@ -820,3 +873,5 @@ class WirePullSourceControls:
             self.status.set('已選取箱身左側；輸入左側 CUTTING U/V 範圍後可預覽。')
         elif identity == _HEAD_FACE:
             self.status.set('已選取封頭上面；輸入 head/outer 開口 U/V 範圍後可預覽。')
+        elif identity == _TAIL_FACE:
+            self.status.set('已選取封尾下面；輸入 tail/outer 開口 U/V 範圍後可預覽。')
