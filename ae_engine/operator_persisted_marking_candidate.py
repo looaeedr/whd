@@ -87,6 +87,12 @@ def require_ordinary_selected_marking_stock(snapshot, geometry, part_key):
             raise ValueError("PHYSICAL_MARKING_DURABLE_OWNER_REQUIRED")
         owner = api.open_receiving_upper_top_frame_owner_receipt(snapshot, part_key, set_index=0, bay_index=0)
         api.require_saved_receiving_upper_top_frame_source(snapshot, geometry, part_key, expected_owner=owner)
+    from .receiving_upper_inner_side_frame_marking import is_upper_side_frame_marking_key
+    if is_upper_side_frame_marking_key(part_key):
+        if api.resolve_saved_upper_side_frame_occupant(snapshot, part_key) is None:
+            raise ValueError("PHYSICAL_MARKING_DURABLE_OWNER_REQUIRED")
+        owner = api.open_receiving_upper_side_frame_owner_receipt(snapshot, part_key, set_index=0, bay_index=0)
+        api.require_saved_receiving_upper_side_frame_source(snapshot, geometry, part_key, expected_owner=owner)
     return selected
 
 

@@ -28,6 +28,7 @@ def normalize_workspace_root_marking_store(raw):
                     or fullmatch(_DIVIDER_OWNER_PATTERN, owner)
                     or fullmatch(_UPPER_PANEL_OWNER_PATTERN, owner)
                     or fullmatch(r"inner-top-frame-owner:[a-f0-9]{12}4[a-f0-9]{3}[89ab][a-f0-9]{15}", owner)
+                    or fullmatch(r"inner-side-frame-owner:[a-f0-9]{12}4[a-f0-9]{3}[89ab][a-f0-9]{15}", owner)
                     or (raw["schema_version"] == _QUANTITY_SCHEMA and fullmatch(_QUANTITY_OWNER_PATTERN, owner)))
                 or not isinstance(record, Mapping) or set(record) != {"source_sha256", "features"}):
             raise ValueError("ROOT_MARKING_STORE_RECORD_INVALID")
@@ -49,10 +50,12 @@ def resolve_workspace_marking_owner(snapshot, part_key):
     from .receiving_saved_c_divider_source import resolve_saved_c_marking_owner
     from .receiving_upper_inner_panel_owner import resolve_saved_upper_panel_marking_owner
     from .receiving_upper_inner_top_frame_owner import resolve_saved_upper_top_frame_marking_owner
+    from .receiving_upper_inner_side_frame_owner import resolve_saved_upper_side_frame_occupant
     return (resolve_workspace_physical_root_owner(snapshot, part_key)
             or resolve_saved_c_marking_owner(snapshot, part_key)
             or resolve_saved_upper_panel_marking_owner(snapshot, part_key)
-            or resolve_saved_upper_top_frame_marking_owner(snapshot, part_key))
+            or resolve_saved_upper_top_frame_marking_owner(snapshot, part_key)
+            or resolve_saved_upper_side_frame_occupant(snapshot, part_key))
 
 
 def _root_store(snapshot):
@@ -93,6 +96,8 @@ def project_operator_detached_root_marking_count(snapshot):
     bound |= set(saved_upper_panel_marking_occupants(snapshot)) & records.keys()
     from .receiving_upper_inner_top_frame_owner import saved_upper_top_frame_marking_occupants
     bound |= set(saved_upper_top_frame_marking_occupants(snapshot)) & records.keys()
+    from .receiving_upper_inner_side_frame_marking import saved_upper_side_frame_marking_occupants
+    bound |= set(saved_upper_side_frame_marking_occupants(snapshot)) & records.keys()
     if any(key.startswith("quantity-owner:") for key in records):
         from .operator_quantity_marking_owner import resolve_quantity_physical_marking_owner
         for record_key in records.keys() - bound:
@@ -112,7 +117,7 @@ def project_operator_detached_root_marking_count(snapshot):
 
 def read_workspace_marking_owner_record(snapshot, owner_id):
     """Read prior records without reattaching legacy role features or migrating scoped marks."""
-    if isinstance(owner_id, str) and owner_id.startswith(("root-owner:", "divider-owner:", "inner-panel-owner:", "inner-top-frame-owner:")):
+    if isinstance(owner_id, str) and owner_id.startswith(("root-owner:", "divider-owner:", "inner-panel-owner:", "inner-top-frame-owner:", "inner-side-frame-owner:")):
         return _root_store(snapshot)["records"].get(owner_id)
     from .operator_scoped_base_plate_marks import normalize_scoped_base_plate_marks
     return deepcopy(normalize_scoped_base_plate_marks(snapshot).get(owner_id))
@@ -326,6 +331,8 @@ def selected_workspace_owner_marking_keys(snapshot, flags):
     ordinary += selected_saved_upper_panel_marking_keys(snapshot, flags)
     from .receiving_upper_inner_top_frame_owner import selected_saved_upper_top_frame_marking_keys
     ordinary += selected_saved_upper_top_frame_marking_keys(snapshot, flags)
+    from .receiving_upper_inner_side_frame_marking import selected_saved_upper_side_frame_marking_keys
+    ordinary += selected_saved_upper_side_frame_marking_keys(snapshot, flags)
     if not flags.get("box_body"):
         return ordinary
     from .box_body_structure_state import _SIDE_BACK_PIECES

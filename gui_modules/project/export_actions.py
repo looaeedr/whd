@@ -227,6 +227,11 @@ def _require_selected_upper_panel_main_owner(host, snapshot, flags):
             snapshot, host.workspace_controller.workspace_snapshot(),
             expected_owner=manufacturing_api.resolve_saved_upper_top_frame_marking_owner(snapshot, key),
         )
+    for key in manufacturing_api.selected_saved_upper_side_frame_marking_keys(snapshot, flags):
+        manufacturing_api.require_current_saved_upper_side_frame_occupant(
+            snapshot, host.workspace_controller.workspace_snapshot(), part_key=key,
+            expected_owner=manufacturing_api.resolve_saved_upper_side_frame_occupant(snapshot, key),
+        )
 
 
 def _export_selected_resolved_parts(self, folder, flags, *, owner_guard_sink=None, owner_session_guard=None):

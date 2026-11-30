@@ -1447,6 +1447,7 @@ def open_original_fold_designer(self, *, target_window=None):
                 pass
         raise
     designer._corner_data_view_render_callback = self._render_fold_designer_corner_data_view
+    designer._phase6_marking_view_workspace_reader = self.workspace_controller.workspace_snapshot
     self.fold_designer_window = window
     self.fold_designer_app = designer
     designer._phase6_corner_source_scope = corner_source_scope(self)

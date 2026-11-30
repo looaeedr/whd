@@ -27,6 +27,10 @@ from .receiving_upper_inner_top_frame_owner import (
     TOP_FRAME_OCCUPANCY, initialize_upper_top_frame_occupancy,
     normalize_upper_top_frame_occupancy, transition_upper_top_frame_occupancy,
 )
+from .receiving_upper_inner_side_frame_owner import (
+    OCCUPANCY as SIDE_FRAME_OCCUPANCY, initialize_upper_side_frame_occupancies,
+    normalize_upper_side_frame_occupancies, transition_upper_side_frame_occupancies,
+)
 
 RECEIVING_LAYOUT_SCHEMA = "receiving-layout-v1"
 RECEIVING_RUNTIME_SELECTION_KEY = "_receiving_runtime_selection"
@@ -147,6 +151,7 @@ def new_receiving_layout(*, width: object, height: object, depth: object,
         initialize_horizontal_divider_occupancy(bay)
         initialize_upper_inner_panel_occupancy(bay)
         initialize_upper_top_frame_occupancy(bay)
+        initialize_upper_side_frame_occupancies(bay)
     return result
 
 
@@ -298,6 +303,7 @@ def normalize_receiving_layout(layout: Mapping[str, object] | None) -> dict[str,
     seen_divider_owners: set[str] = set()
     seen_upper_panel_owners: set[str] = set()
     seen_top_frame_owners: set[str] = set()
+    seen_side_frame_owners: set[str] = set()
     sets: list[dict[str, object]] = []
     for set_index, raw_set in enumerate(raw_sets, start=1):
         if not isinstance(raw_set, Mapping):
@@ -354,6 +360,7 @@ def normalize_receiving_layout(layout: Mapping[str, object] | None) -> dict[str,
             normalize_horizontal_divider_occupancy(raw_bay, bay, seen_divider_owners)
             normalize_upper_inner_panel_occupancy(raw_bay, bay, seen_upper_panel_owners)
             normalize_upper_top_frame_occupancy(raw_bay, bay, seen_top_frame_owners)
+            normalize_upper_side_frame_occupancies(raw_bay, bay, seen_side_frame_owners)
             from .receiving_nfb_persistence import normalize_nfb_saved_fields
             bay.update(normalize_nfb_saved_fields(raw_bay))
             bays.append(bay)
@@ -665,6 +672,10 @@ def resize_receiving_bays(layout: Mapping[str, object], *, set_index: int, bay_c
             initialize_upper_inner_panel_occupancy(new_bay)
         if TOP_FRAME_OCCUPANCY in previous_bay:
             initialize_upper_top_frame_occupancy(new_bay)
+        initialize_upper_side_frame_occupancies(
+            new_bay, sides=tuple(side for side, field in SIDE_FRAME_OCCUPANCY.items()
+                                 if field in previous_bay),
+        )
         previous_joint = joints[-1] if joints else None
         joints.append(
             _new_joint(
@@ -709,6 +720,10 @@ def append_receiving_set(layout: Mapping[str, object]) -> dict[str, object]:
         initialize_upper_inner_panel_occupancy(new_bay)
     if TOP_FRAME_OCCUPANCY in template:
         initialize_upper_top_frame_occupancy(new_bay)
+    initialize_upper_side_frame_occupancies(
+        new_bay, sides=tuple(side for side, field in SIDE_FRAME_OCCUPANCY.items()
+                             if field in template),
+    )
     normalized["sets"].append({
         "stable_id": f"receiving:set:{set_number}", "bays": [new_bay], "joints": [],
     })
@@ -838,6 +853,9 @@ def update_receiving_bay(layout: Mapping[str, object], *, set_index: int, bay_in
         bays[bay_index], bay, allocate=_allocate_divider_owner,
     )
     transition_upper_top_frame_occupancy(
+        bays[bay_index], bay, allocate=_allocate_divider_owner,
+    )
+    transition_upper_side_frame_occupancies(
         bays[bay_index], bay, allocate=_allocate_divider_owner,
     )
     bays[bay_index] = bay
@@ -1394,6 +1412,7 @@ def apply_receiving_bay_dimensions(layout, set_index, bay_indices, *, width, hei
         transition_horizontal_divider_occupancy(current, updated_bay)
         transition_upper_inner_panel_occupancy(current, updated_bay)
         transition_upper_top_frame_occupancy(current, updated_bay)
+        transition_upper_side_frame_occupancies(current, updated_bay)
         candidate["sets"][index]["bays"][bay_index] = updated_bay
         dirty.append(str(current["stable_id"]))
     if not dirty:
