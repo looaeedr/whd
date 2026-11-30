@@ -55,7 +55,7 @@ from phase6_final_scene_contracts import (
 from phase6_final_scene_renderer import Phase6FinalSceneRenderer
 from phase6_corner_data_view_adapter import Phase6CornerDataViewAdapter
 from phase6_assembly_panel import Phase6AssemblyPanel
-from phase6_manufacturing_adapter import operator_finished_dimensions_for_app
+from phase6_manufacturing_adapter import operator_finished_dimensions_for_app, _relief_clearance
 from phase6_final_scene_view import Phase6FinalSceneViewAdapter
 from gui_modules.application.state_sync import Phase6DerivedCacheOwner
 from phase6_derived_part_projection import (
@@ -199,6 +199,13 @@ def publish_live_state(self, namespace, *, force=False):
     ):
         return False
 
+    # A display-only fallback must never advance the committed live source.
+    try:
+        _relief_clearance(app)
+    except ValueError as exc:
+        if hasattr(app, "settings_status_var"):
+            app.settings_status_var.set(f"即時同步失敗：{exc}")
+        return False
     state = self.corner_transaction_payload(namespace)
     input_snapshot = getattr(app, "_phase6_input_snapshot", {}) or {}
     host_relief_present = (
@@ -496,6 +503,7 @@ def serialize_assembly_relief_state(self, namespace):
         manufacturing_api.normalize_operator_settings_boolean(enabled_var.get())
         if enabled_var is not None else True
     )
+    clearance = _relief_clearance(app)
     solutions = dict(
         getattr(app, "_phase6_last_relief_solutions", {}) or {}
     )
@@ -523,7 +531,7 @@ def serialize_assembly_relief_state(self, namespace):
         source_signature=source_signature,
         prior_state=prior,
         fallback_enabled=fallback_enabled,
-        clearance=required("_phase6_assembly_relief_clearance")(app),
+        clearance=clearance,
     )
 
 def build_project_snapshot(self, namespace):

@@ -1165,6 +1165,10 @@ def _apply_mode_snapshot(self, namespace, source, *, require_committed=False, pr
     """Apply validated inputs through the existing workspace/profile owners."""
     from phase6_fold_profiles import build_box_body_profile, clone_profile
     app = self.app
+    if project_settings is not None:
+        saved_clearance = manufacturing_api.normalize_operator_relief_clearance(
+            (source.get("assembly_relief") or {}).get("clearance")
+        )
     scheduler = app._phase6_update_scheduler
     previous_defer_publish = getattr(app, "_phase6_defer_input_publish", False)
     app._phase6_defer_input_publish = True
@@ -1174,6 +1178,8 @@ def _apply_mode_snapshot(self, namespace, source, *, require_committed=False, pr
         navigation.replace_receiving_mode(source)
         app._phase6_input_snapshot.clear()
         app._phase6_input_snapshot.update(deepcopy(source))
+        if project_settings is not None:
+            app.assembly_relief_clearance_var.set(str(saved_clearance))
         self.settings_transactions().restore_common_context(source)
         # Receiving single/Set-Bay dimensions are project-local operator
         # inputs. Settings W/H/D are *default seeds*, not the working Bay
