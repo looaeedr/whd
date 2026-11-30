@@ -258,3 +258,173 @@ def test_custom_owner_survives_receiving_mode_roundtrip(tmp_path):
     assert _receipt(session.snapshot(), key).owner_id == ra.owner_id
     assert session.switch('quantity')
     assert _receipt(session.snapshot(), other).owner_id == rb.owner_id
+
+
+def test_custom17_saved_copy_source_lifecycle_and_existing_dxf(tmp_path):
+    """A CHECK-only saved ink donor is not a new manufacturing output route."""
+    from hashlib import sha256
+    from pathlib import Path
+    from ae_engine.sheetmetal_geometry import Vec2
+
+    def digest(path):
+        return sha256(path.read_bytes()).hexdigest()
+
+    def write(name, snapshot):
+        path = project.write_project(tmp_path / name, {
+            "schema": project.PROJECT_SCHEMA, "snapshot": snapshot,
+        })
+        return path, project.read_project(path)["snapshot"]
+
+    def make_marked():
+        w = Phase6DesignerWorkspace.from_snapshot({"model": "金庫型"})
+        for i in range(1, 17):
+            retired = w.add_custom_part(display_name="retired", fold_axis="X", transverse_length=300)
+            assert retired == f"custom:{i}" and w.remove_part(retired)
+        key = w.add_custom_part(display_name="加強板", fold_axis="X", transverse_length=300)
+        assert key == "custom:17"
+        return w, key
+
+    def mark_sheet(w, key):
+        snap = _snapshot(w)
+        receipt = _receipt(snap, key)
+        point = _stock(snap, key)[0].material.representative_point()
+        mark = receipt.create((), midpoint=Vec2(point.x, point.y), length=8, angle_deg=37)
+        opened = api.open_workspace_owner_marking_draft(snap, receipt)
+        update = api.prepare_workspace_owner_marking_commit(snap, opened, receipt, (mark,))
+        assert w.commit_owner_marking_update(
+            update, model=snap["model"], read_current_receipt=lambda: _receipt(_snapshot(w), key),
+            read_current_source=lambda: _snapshot(w),
+        )
+        return mark
+
+    w, key = make_marked()
+    original, _ = _stock(_snapshot(w), key)
+    old_dxf = tmp_path / "custom17-ordinary.dxf"
+    api.generate_part(api.custom_part_spec(_snapshot(w), key), old_dxf)
+    assert api.verify_saved_part_render_data_dxf(original, old_dxf).ok
+    assert not ezdxf.readfile(old_dxf).audit().errors
+    old = (digest(old_dxf), old_dxf.stat().st_mtime_ns)
+    mark = mark_sheet(w, key)
+    path, snap = write("donor.p6fold", _snapshot(w))
+
+    def no_substitute(*args):
+        pytest.fail("custom donor must replay its own saved catalog, not caller geometry")
+
+    def source(p, s, k=key):
+        return dict(source_snapshot=s, source_project_path=p, source_project_sha256=digest(p),
+                    source_part_key=k, resolve_saved_geometry=no_substitute)
+
+    original_source = source(path, snap)
+    choice, kind, _, _, length = api.list_saved_endcap_marking_copy_candidates(original_source)[0]
+    assert kind == "line" and length == pytest.approx(8)
+    assert _receipt(snap, key).output_capability == "check_only"
+    with pytest.raises(ValueError, match="PHYSICAL_MARKING_NORMAL_OUTPUT_UNSUPPORTED"):
+        api.save_confirmed_workspace_owner_marking_dxf(
+            key, old_dxf, read_current=lambda: (snap, _stock(snap, key)[1]), overwrite=True,
+        )
+
+    target_path = tmp_path / "target.p6fold"
+    target_path.write_bytes((Path(__file__).parent / "fixtures" / "vault_overlay_w400_t2_fw25.p6fold").read_bytes())
+    target_snap = project.read_project(target_path)["snapshot"]
+    target_geom = api.resolve_saved_ordinary_copy_geometry(target_snap, "door")
+    target = dict(target_snapshot=target_snap, target_project_path=target_path,
+                  target_project_sha256=digest(target_path), target_part_key="door",
+                  target_live_snapshot=target_snap, target_live_geometry=target_geom,
+                  resolve_saved_geometry=api.resolve_saved_ordinary_copy_geometry)
+    dest_receipt = api.open_selected_ordinary_marking_modal_source(target_snap, target_geom, "door")
+    point = dest_receipt.context.render_data.material.representative_point()
+    cloned = api.place_saved_endcap_marking_copy(
+        source_group_id=choice, source=original_source, target=target,
+        target_features=(), target_position=Vec2(point.x, point.y),
+    )
+    assert api.is_manual_straight_mark(cloned) and cloned.points != mark.points
+    assert (cloned.points[1].x - cloned.points[0].x) == pytest.approx(mark.points[1].x - mark.points[0].x)
+    assert (cloned.points[1].y - cloned.points[0].y) == pytest.approx(mark.points[1].y - mark.points[0].y)
+    # Original destination stock has its own normal manufacturing authority.
+    target_before = tmp_path / "door-before.dxf"
+    api.save_part_render_data_dxf(dest_receipt.source._render, target_before, verify_reopen=True)
+    before_target = (digest(target_before), target_before.stat().st_mtime_ns)
+    target_bytes = target_path.read_bytes()
+    # Confirm must re-read the source file, including a change after placement.
+    donor_bytes = path.read_bytes()
+    path.write_bytes(donor_bytes + b"\n")
+    with pytest.raises(ValueError, match="MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED"):
+        api.verify_saved_endcap_marking_copy(source_group_id=choice, source=original_source, target=target)
+    assert target_path.read_bytes() == target_bytes
+    assert (digest(target_before), target_before.stat().st_mtime_ns) == before_target
+    path.write_bytes(donor_bytes)
+    api.verify_saved_endcap_marking_copy(source_group_id=choice, source=original_source, target=target)
+    target_ws = Phase6DesignerWorkspace.from_snapshot(target_snap)
+    initial = api.prepare_workspace_initial_owner_marking_commit(
+        target_snap, dest_receipt, dest_receipt, (cloned,),
+    )
+    assert target_ws.commit_owner_marking_update(
+        initial, model=target_snap["model"], read_current_receipt=lambda: dest_receipt,
+    )
+    copied_path, copied_snap = write("copied-door.p6fold", {**target_snap, "workspace": target_ws.snapshot()})
+    copied_geom = api.resolve_saved_ordinary_copy_geometry(copied_snap, "door")
+    copied_receipt = api.open_selected_ordinary_marking_modal_source(copied_snap, copied_geom, "door")
+    assert api.open_workspace_owner_marking_draft(copied_snap, copied_receipt).saved_marks == (cloned,)
+    assert copied_receipt.source_sha256 == dest_receipt.source_sha256
+    target_after = tmp_path / "door-after.dxf"
+    api.save_confirmed_workspace_owner_marking_dxf(
+        "door", target_after, read_current=lambda: (copied_snap, copied_geom),
+    )
+    from tests.test_issue3414_saved_c_divider_marking import _raw
+    layers = {"CUTTING", "BEND", "BLIND_HOLE"}
+    assert _raw(target_before, layers) == _raw(target_after, layers)
+    before_ink, after_ink = _raw(target_before, {"MARKING"}), _raw(target_after, {"MARKING"})
+    assert len(after_ink) == len(before_ink) + 1
+    for dxf in (target_before, target_after):
+        doc = ezdxf.readfile(dxf)
+        assert doc.header["$INSUNITS"] == 4 and not doc.audit().errors
+    assert (digest(target_before), target_before.stat().st_mtime_ns) == before_target
+    print("TARGET_DXF_MARK_COUNT", len(before_ink), "->", len(after_ink), flush=True)
+    # Same donor geometry in a larger scope is not a single-source receipt.
+    for changes, error in (({"per_box_count": 2}, "MANUAL_COPY_CUSTOM_SINGLE_SOURCE_REQUIRED"),):
+        multi = Phase6DesignerWorkspace.from_snapshot(snap)
+        multi.update_custom_part(key, **changes)
+        mp, ms = write("multi.p6fold", _snapshot(multi))
+        with pytest.raises(ValueError, match=error):
+            api.list_saved_endcap_marking_copy_candidates(source(mp, ms))
+    with pytest.raises(ValueError, match="MANUAL_COPY_CUSTOM_SINGLE_SOURCE_REQUIRED"):
+        api.list_saved_endcap_marking_copy_candidates({**original_source, "source_version_id": "other"})
+    with pytest.raises(ValueError, match="MANUAL_COPY_CUSTOM_ORDINARY_TARGET_REQUIRED"):
+        api.verify_saved_endcap_marking_copy(source_group_id=choice, source=original_source,
+                                           target={**target, "target_part_key": "head"})
+    legacy = deepcopy(snap)
+    legacy["workspace"]["custom_parts"]["items"][key].pop("physical_owner_id")
+    lp, ls = write("legacy-donor.p6fold", legacy)
+    with pytest.raises(ValueError, match="PHYSICAL_MARKING_DURABLE_OWNER_REQUIRED"):
+        api.list_saved_endcap_marking_copy_candidates(source(lp, ls))
+    drift = Phase6DesignerWorkspace.from_snapshot(snap)
+    drift.update_custom_part(key, transverse_length=301)
+    dp, ds = write("changed-stock.p6fold", _snapshot(drift))
+    with pytest.raises(ValueError, match="ROOT_MARKING_SOURCE_STALE"):
+        api.list_saved_endcap_marking_copy_candidates(source(dp, ds))
+    with pytest.raises(ValueError, match="MANUAL_COPY_SOURCE_SAVED_SNAPSHOT_MISMATCH"):
+        api.list_saved_endcap_marking_copy_candidates({**original_source, "source_snapshot": ds})
+    saved_as, same = write("saved-as.p6fold", snap)
+    assert _receipt(same, key).owner_id == _receipt(snap, key).owner_id
+    alias = source(saved_as, same)
+    assert api.list_saved_endcap_marking_copy_groups(alias) != (choice,)
+    with pytest.raises(ValueError, match="MANUAL_COPY_SOURCE_GROUP_AMBIGUOUS"):
+        api.verify_saved_endcap_marking_copy(source_group_id=choice, source=alias, target=target)
+    other, other_key = make_marked()
+    assert mark_sheet(other, other_key) == mark
+    other_path, other_snap = write("other.p6fold", _snapshot(other))
+    assert _receipt(other_snap, key).source_sha256 == _receipt(snap, key).source_sha256
+    assert _receipt(other_snap, key).owner_id != _receipt(snap, key).owner_id
+    with pytest.raises(ValueError, match="MANUAL_COPY_SOURCE_GROUP_AMBIGUOUS"):
+        api.verify_saved_endcap_marking_copy(source_group_id=choice, source=source(other_path, other_snap), target=target)
+    assert w.remove_part(key)
+    new = w.add_custom_part(display_name="加強板", fold_axis="X", transverse_length=300)
+    assert new == "custom:18" and mark_sheet(w, new) == mark
+    _, replaced = write("donor.p6fold", _snapshot(w))
+    with pytest.raises(ValueError, match="MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED"):
+        api.list_saved_endcap_marking_copy_candidates(original_source)
+    with pytest.raises(ValueError, match="MANUAL_COPY_SOURCE_GROUP_AMBIGUOUS"):
+        api.verify_saved_endcap_marking_copy(source_group_id=choice, source=source(path, replaced, new), target=target)
+    assert (digest(old_dxf), old_dxf.stat().st_mtime_ns) == old
+    assert api.verify_saved_part_render_data_dxf(original, old_dxf).ok
+    print("CUSTOM17_COPY", choice, "=>", cloned.points, "old DXF", old, flush=True)
