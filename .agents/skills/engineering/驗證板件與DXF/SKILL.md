@@ -292,12 +292,10 @@ Validation 只能判斷上述 contract 是否符合；測試 expected、fixture�
 - Tk/GUI 測試若只在大包同 process 失敗、fresh process GREEN，先分類 test-order / lifecycle leakage；未證明 production 行為錯誤前不得修改 production 迎合污染狀態。
 
 
-## Receiving inner-door MARKING correction（2026-09-22）
+## Receiving inner-door MARKING verification
 
 <!-- ISSUE509_RECEIVING_FRAME_UPPER_HORIZONTAL_MARKING_V2 -->
-- **CURRENT product authority**：受電箱內門的 physical `top_frame / left_frame / right_frame` 各自在自己的 canonical `PartRenderData.scene` / FinalScene 擁有 **exactly one** `MARKING`，role = `UPPER_HORIZONTAL`。
-- 這三條線必須是各 frame 展開料上的**上方水平線**；2D、3D presentation（若顯示）、DXF 都只能消費同一 resolved FinalScene，禁止 renderer 另算或另畫。
-- **SUPERSEDED / REVOKED for this Receiving case**：舊 `RECEIVING_INNER_DOOR_VERTICAL_FRAME_TO_SHARED_DIVIDER_V1` 的 `SIDE_BOUNDARY_PAIR`、`SIDE_NEGATIVE / SIDE_POSITIVE`、以及「在 shared horizontal Divider 上總共四條 MARKING」不得再作 current acceptance oracle。
-- shared Divider 對此 V2 rule 不應殘留上述舊四條 side-boundary MARKING；若看到它們，視為 stale V1 regression。
-- MARKING enrichment 不得改變 CUTTING / BEND / holes / relief / Final Material；mark identity 由 stable physical IDs + policy/role 決定，project 不另存 derived XY。
-- 驗收至少檢查：三支 frame 各 1 條水平 MARKING、Divider 無 V1 side marks、actual DXF save→`ezdxf.readfile()` reopen 後 layer/type/方向一致、Save→Reload 重建後 stable mark IDs/geometry 等價。
+- **歷史規則（[#509](https://github.com/looaeedr/whd/issues/509)；已由 [#1050](https://github.com/looaeedr/whd/issues/1050)／合併 [#1071](https://github.com/looaeedr/whd/pull/1071) 取代）**：舊 Receiving 自動 Joint Placement 規則要求 physical `top_frame / left_frame / right_frame` 各有一條 `UPPER_HORIZONTAL` MARKING；這是歷史需求，不再作現行驗收標準。
+- **現行 Receiving Joint Placement 驗證（本 Skill 只負責驗證／驗收）**：依 #1050／#1071 的 V3 `RECEIVING_INNER_DOOR_MOTHER_PLATE_CONTACT_V3` 母板接觸來源驗證；不以 #509 舊三框自動線作現行 oracle。
+- **分開驗證 [#3414](https://github.com/looaeedr/whd/issues/3414) 操作員手動打標**：frame 上由操作員建立、歸屬所選實體板件 manual owner 的 MARKING 是獨立人工意圖，不是 V3 `joint_markings`，也不代表 #509 自動 Joint MARKING 回復；只依 #3414 的選取板件、owner／來源與輸出範圍驗證，不擴張正式加工資格。
+- MARKING enrichment 不得改變 CUTTING / BEND / holes / relief / Final Material；自動 Joint 與手動 owner 依各自來源辨識，不互相代替。

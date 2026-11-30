@@ -159,6 +159,10 @@ def require_custom_owner_receipt_stock(snapshot, receipt):
     from .receiving_upper_inner_panel_owner import UPPER_PANEL_KEY, resolve_saved_upper_panel_marking_owner
     from .receiving_upper_inner_top_frame_owner import TOP_FRAME_KEY, resolve_saved_upper_top_frame_marking_owner
     derived_owner = {UPPER_PANEL_KEY: resolve_saved_upper_panel_marking_owner, TOP_FRAME_KEY: resolve_saved_upper_top_frame_marking_owner}.get(receipt.part_key)
+    from .receiving_upper_inner_side_frame_marking import is_upper_side_frame_marking_key
+    from .receiving_upper_inner_side_frame_owner import resolve_saved_upper_side_frame_occupant
+    if is_upper_side_frame_marking_key(receipt.part_key):
+        derived_owner = resolve_saved_upper_side_frame_occupant
     if derived_owner is not None:
         from .operator_persisted_marking_candidate import require_ordinary_selected_marking_stock
         if (receipt.owner_id != derived_owner(snapshot, receipt.part_key)
@@ -204,6 +208,10 @@ def _open_saved_upper_inner_marking_receipt(snapshot, geometry, key):
     from .receiving_upper_inner_panel_owner import resolve_saved_upper_panel_marking_owner
     from .receiving_upper_inner_top_frame_owner import TOP_FRAME_KEY, resolve_saved_upper_top_frame_marking_owner
     resolver = resolve_saved_upper_top_frame_marking_owner if key == TOP_FRAME_KEY else resolve_saved_upper_panel_marking_owner
+    from .receiving_upper_inner_side_frame_marking import is_upper_side_frame_marking_key
+    from .receiving_upper_inner_side_frame_owner import resolve_saved_upper_side_frame_occupant
+    if is_upper_side_frame_marking_key(key):
+        resolver = resolve_saved_upper_side_frame_occupant
     owner = resolver(snapshot, key)
     if owner is None:
         raise ValueError("PHYSICAL_MARKING_DURABLE_OWNER_REQUIRED")
@@ -223,7 +231,8 @@ def open_selected_owner_receipt(snapshot, geometry, key):
         return _open_saved_c_marking_receipt(snapshot, geometry, key)
     from .receiving_upper_inner_panel_owner import UPPER_PANEL_KEY
     from .receiving_upper_inner_top_frame_owner import TOP_FRAME_KEY
-    if key in (UPPER_PANEL_KEY, TOP_FRAME_KEY):
+    from .receiving_upper_inner_side_frame_marking import is_upper_side_frame_marking_key
+    if key in (UPPER_PANEL_KEY, TOP_FRAME_KEY) or is_upper_side_frame_marking_key(key):
         return _open_saved_upper_inner_marking_receipt(snapshot, geometry, key)
     owner = resolve_workspace_physical_root_owner(snapshot, key)
     if owner is None:
@@ -281,7 +290,8 @@ def open_selected_ordinary_marking_modal_source(snapshot, geometry, key):
         return _open_saved_c_marking_receipt(snapshot, geometry, key)
     from .receiving_upper_inner_panel_owner import UPPER_PANEL_KEY
     from .receiving_upper_inner_top_frame_owner import TOP_FRAME_KEY
-    if key in (UPPER_PANEL_KEY, TOP_FRAME_KEY):
+    from .receiving_upper_inner_side_frame_marking import is_upper_side_frame_marking_key
+    if key in (UPPER_PANEL_KEY, TOP_FRAME_KEY) or is_upper_side_frame_marking_key(key):
         return _open_saved_upper_inner_marking_receipt(snapshot, geometry, key)
     if not _ordinary_explicit_root_key(key, snapshot):
         raise ValueError("PHYSICAL_MARKING_NORMAL_OUTPUT_UNSUPPORTED")

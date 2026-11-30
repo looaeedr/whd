@@ -437,6 +437,10 @@ class SharedWorkspaceState:
         from .receiving_upper_inner_top_frame_owner import resolve_saved_upper_top_frame_marking_owner
         return self._commit_saved_derived_marking(update, read_current=read_current, resolve_owner=resolve_saved_upper_top_frame_marking_owner)
 
+    def commit_saved_upper_side_frame_marking(self, update, *, read_current):
+        from .receiving_upper_inner_side_frame_owner import resolve_saved_upper_side_frame_occupant
+        return self._commit_saved_derived_marking(update, read_current=read_current, resolve_owner=resolve_saved_upper_side_frame_occupant)
+
     def _commit_saved_derived_marking(self, update, *, read_current, resolve_owner):
         """Reuse the shared ledger CAS with live Bay authority, not root presence."""
         from .operator_root_marking_store import (

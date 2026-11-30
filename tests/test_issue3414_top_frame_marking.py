@@ -269,7 +269,7 @@ def test_top_frame_factory_holes_and_unproved_sources(actual_sources, tmp_path):
     bay(legacy).pop('upper_inner_top_frame_occupancy')
     with pytest.raises(ValueError, match='PHYSICAL_MARKING_DURABLE_OWNER_REQUIRED'):
         api.open_selected_ordinary_marking_modal_source(legacy, geometry, KEY)
-    for key in ('inner_door:upper:left_frame', 'inner_door:upper:right_frame'):
+    for key in ('inner_door:lower:left_frame', 'inner_door:lower:right_frame'):
         with pytest.raises(ValueError, match='PHYSICAL_MARKING_NORMAL_OUTPUT_UNSUPPORTED'):
             api.open_selected_ordinary_marking_modal_source(source, geometry, key)
     resized = deepcopy(source)
@@ -278,4 +278,4 @@ def test_top_frame_factory_holes_and_unproved_sources(actual_sources, tmp_path):
     assert receipt(resized) == receipt(source)
     with pytest.raises(ValueError, match='ROOT_MARKING_SOURCE_STALE'):
         api.require_current_saved_upper_top_frame_occupant(source, resized, expected_owner=opened.owner_id)
-    print('factory CUTTING preserved; removed factory hole, unproved additional feature/NFB, legacy and side frames rejected; same-owner Bay resize rejected before Designer sync')
+    print('factory CUTTING preserved; removed factory hole, unproved additional feature/NFB, legacy and unsupported lower frames rejected; same-owner Bay resize rejected before Designer sync')

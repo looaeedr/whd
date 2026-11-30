@@ -343,7 +343,7 @@ def _build_sidebar_workspace_state(s):
         s.manual_group_mirror.pack(side=d.tk.LEFT, padx=2)
         copy_bar = edit_bar
         if (d.manufacturing_api.supports_scoped_marking_copy(s.manual_marking_draft)
-                or s.part_key == d.manufacturing_api.UPPER_PANEL_KEY):
+                or s.part_key in {d.manufacturing_api.UPPER_PANEL_KEY, "door"}):
             # Keep the copy action reachable when the existing tools fill
             # the toolbar.
             copy_bar = d.tk.Frame(s.center, bg=host.COLOR_PANEL)
@@ -354,7 +354,8 @@ def _build_sidebar_workspace_state(s):
                   if d.manufacturing_api.supports_scoped_marking_copy(s.manual_marking_draft)
                   else "從另存專案複製群組"), bg="#3a3a44", fg="white",
         )
-        if s.part_key != d.manufacturing_api.TOP_FRAME_KEY:
+        if (s.part_key != d.manufacturing_api.TOP_FRAME_KEY
+                and not d.manufacturing_api.is_upper_side_frame_marking_key(s.part_key)):
             s.manual_mark_copy_button.pack(side=d.tk.LEFT, padx=3)
         s.editor._manual_group_controls = (
             *s.manual_group_tools.values(), s.manual_group_apply_offset,
@@ -1753,7 +1754,9 @@ def _install_manual_marking_actions(s):
             target_data = read_project(target_path)["snapshot"]
             if ordinary_endcap_copy:
                 source_label = simpledialog.askstring(
-                    "選擇來源板件", "輸入封頭、封尾、門板、底板、C 水平中隔或上層內門面板：", parent=s.editor,
+                    "選擇來源板件",
+                    "輸入封頭、封尾、門板、底板、C 水平中隔、上層內門面板、上層內門左側框或上層內門右側框：",
+                    parent=s.editor,
                 )
                 if source_label is None:
                     return False
@@ -1762,6 +1765,14 @@ def _install_manual_marking_actions(s):
                     source_role = api.select_saved_c_marking_copy_part(source_data)
                 if source_label.strip() == "上層內門面板":
                     source_role = api.select_saved_upper_panel_marking_copy_part(source_data)
+                side_frame_source = {
+                    "上層內門左側框": "left",
+                    "上層內門右側框": "right",
+                }.get(source_label.strip())
+                if side_frame_source is not None:
+                    source_role = api.select_saved_upper_side_frame_marking_copy_part(
+                        source_data, side=side_frame_source,
+                    )
                 if source_role is None:
                     raise ValueError("MANUAL_COPY_EXPLICIT_ORDINARY_SOURCE_REQUIRED")
                 source = dict(
@@ -1884,7 +1895,7 @@ def _install_manual_marking_actions(s):
     s.insert_btn.configure(command=hole_insert_mode)
     s.on_catalog_double_click = hole_catalog_double
 
-    if s.part_key != api.TOP_FRAME_KEY:
+    if s.part_key != api.TOP_FRAME_KEY and not api.is_upper_side_frame_marking_key(s.part_key):
         if _has_group_mark_tools(s) or scoped_copy:
             s.manual_mark_copy_button.configure(command=copy_from_other_saved_project)
         if _has_group_mark_tools(s):
@@ -2295,7 +2306,8 @@ def open_unified_hole_editor(
                 s.d.messagebox.showerror("打標失敗", str(exc))
 
         button = s.d.tk.Button(s.editor._hole_header_fullscreen.master,
-                               text=("打標" if s.part_key in (s.d.manufacturing_api.UPPER_PANEL_KEY, s.d.manufacturing_api.TOP_FRAME_KEY)
+                               text=("打標" if (s.part_key in (s.d.manufacturing_api.UPPER_PANEL_KEY, s.d.manufacturing_api.TOP_FRAME_KEY)
+                                              or s.d.manufacturing_api.is_upper_side_frame_marking_key(s.part_key))
                                      else "打標／複製打標"), command=open_marking)
         button.pack(side=s.d.tk.LEFT)
         s.editor._saved_c_marking_open_button = button

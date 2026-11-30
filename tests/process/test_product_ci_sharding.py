@@ -674,6 +674,9 @@ def test_issue3414_release_selectors_are_collected_exactly_once():
         "tests/test_issue3414_upper_panel_copy_source.py",
         "tests/test_issue3414_top_frame_owner.py",
         "tests/test_issue3414_top_frame_marking.py",
+        "tests/test_issue3414_upper_side_frame_owner.py",
+        "tests/test_issue3414_upper_side_frame_marking.py",
+        "tests/test_issue3414_upper_side_frame_copy_source.py",
     }
     for count in (1, 3, 10, 18, 20):
         seen = Counter(path for i in range(count) for path in shard_paths(i, count))

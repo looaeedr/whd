@@ -31,6 +31,7 @@ def open_workspace_sheet_editor(host, key, *, verified_only=False):
     snapshot = current_workspace_marking_source(app, include_saved_c=False)
     top_owner = manufacturing_api.resolve_saved_upper_top_frame_marking_owner(snapshot, key)
     saved_c_owner = manufacturing_api.resolve_saved_c_marking_owner(snapshot, key)
+    side_owner = manufacturing_api.resolve_saved_upper_side_frame_occupant(snapshot, key)
     marking_entry = None
     if top_owner is not None:
         epoch = host.project_controller.project_load_epoch
@@ -42,6 +43,19 @@ def open_workspace_sheet_editor(host, key, *, verified_only=False):
                 resolve_owner=manufacturing_api.resolve_saved_upper_top_frame_marking_owner,
                 commit_name="commit_saved_upper_top_frame_marking",
                 require_main_owner=manufacturing_api.require_current_saved_upper_top_frame_occupant,
+            )
+    elif side_owner is not None:
+        epoch = host.project_controller.project_load_epoch
+
+        def marking_entry(close_hole_editor):
+            _require_current_project(host, app, workspace, epoch)
+            return _open_saved_derived_marking_editor(
+                host, key, before_present=close_hole_editor, expected_owner=side_owner,
+                resolve_owner=manufacturing_api.resolve_saved_upper_side_frame_occupant,
+                commit_name="commit_saved_upper_side_frame_marking",
+                require_main_owner=lambda snapshot, current, *, expected_owner:
+                    manufacturing_api.require_current_saved_upper_side_frame_occupant(
+                        snapshot, current, part_key=key, expected_owner=expected_owner),
             )
     elif saved_c_owner is not None:
         epoch = host.project_controller.project_load_epoch
@@ -172,7 +186,8 @@ def current_workspace_marking_source(app, *, host=None, include_saved_c=True):
                                  if k not in (api.ROOT_PHYSICAL_OCCUPANCY_KEY, api.ROOT_MARKING_STORE_KEY)}
     if include_saved_c and (api.needs_current_saved_c_marking_source(snapshot)
                             or api.resolve_saved_upper_panel_marking_owner(snapshot, api.UPPER_PANEL_KEY) is not None
-                            or api.resolve_saved_upper_top_frame_marking_owner(snapshot, api.TOP_FRAME_KEY) is not None):
+                            or api.resolve_saved_upper_top_frame_marking_owner(snapshot, api.TOP_FRAME_KEY) is not None
+                            or api.has_saved_upper_side_frame_marking_owner(snapshot)):
         # Existing complete live-sync transport, not a fabricated saved cache.
         # The Engine C source proof still compares both representations.
         from fold_designer_bridge import _phase6_corner_transaction_payload
@@ -283,7 +298,15 @@ def _open_saved_derived_marking_editor(host, key, *, before_present, expected_ow
         if getattr(workspace, commit_name)(update, read_current=read_current):
             app._phase6_publish_live_state(force=True)
             from fold_designer_bridge import _phase6_refresh_corner_data_unfold_view
-            app.root.after_idle(lambda: _phase6_refresh_corner_data_unfold_view(app))
+
+            def refresh_visible_part():
+                mode = getattr(app, "_phase6_3d_display_mode", None)
+                if api.is_upper_side_frame_marking_key(key) and mode in {"single", "assembly"}:
+                    app.submit_update_intent("display", commit=True)
+                else:
+                    _phase6_refresh_corner_data_unfold_view(app)
+
+            app.root.after_idle(refresh_visible_part)
 
     before_present()
     return _present_physical_sheet_editor(
