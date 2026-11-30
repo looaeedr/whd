@@ -95,7 +95,7 @@ def _host(raw):
             "top", "top_left", "top_right",
         ) else "bottom",
         refresh_corner_type_panel=lambda: calls.append("refresh"),
-        _notify_fold_designer_corner_state=lambda: calls.append("notify"),
+        _notify_fold_designer_corner_state=lambda *args, **kwargs: calls.append("notify"),
         _request_phase6_update=lambda reason: calls.append(("update", reason)),
     )
     return host, calls

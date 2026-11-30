@@ -105,7 +105,7 @@ def restore_wire_pull_project_snapshot(snapshot):
     return proposal, renders
 
 
-def edit_part_fold_source(snapshot, part_key, axis, operator_rows):
+def edit_part_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bounds=None):
     """Build a P1 source candidate from the existing single-part Fold editor.
 
     The editor supplies outside dimensions in its established UI convention.
@@ -121,7 +121,13 @@ def edit_part_fold_source(snapshot, part_key, axis, operator_rows):
         project_operator_fold_editor_display_rows,
     )
     from .policy import resolve_standard_cabinet_topology
-    from .wire_pull_holes import propose
+    from .wire_pull_holes import propose, propose_with_openings
+
+    if opening_bounds is not None:
+        if (not isinstance(opening_bounds, (tuple, list))
+                or len(opening_bounds) not in (2, 3, 4)):
+            raise ValueError("WIRE_PULL_PART_FOLD_OPENING_SOURCE_INVALID")
+        opening_bounds = tuple(opening_bounds)
 
     if type(part_key) is not str or part_key not in ("box_body", "head", "tail", "lid"):
         raise ValueError("WIRE_PULL_PART_FOLD_SOURCE_REQUIRED")
@@ -256,11 +262,29 @@ def edit_part_fold_source(snapshot, part_key, axis, operator_rows):
     ):
         raise ValueError("WIRE_PULL_PART_DIMENSION_SOURCE_UNSUPPORTED")
 
-    updated = propose(
-        candidate_spec, proposal.options, manual=proposal.manual,
-        overrides=proposal.overrides, additions=proposal.additions,
-        removed=proposal.removed, sizes=proposal.sizes,
-    )
+    if opening_bounds is None:
+        updated = propose(
+            candidate_spec, proposal.options, manual=proposal.manual,
+            overrides=proposal.overrides, additions=proposal.additions,
+            removed=proposal.removed, sizes=proposal.sizes,
+        )
+    else:
+        rear_bounds, right_bounds = opening_bounds[:2]
+        opening_sources = {
+            "rear_bounds": rear_bounds,
+            "right_bounds": right_bounds,
+        }
+        if len(opening_bounds) == 3:
+            opening_sources["left_bounds"] = opening_bounds[2]
+        elif len(opening_bounds) == 4:
+            opening_sources["left_bounds"] = opening_bounds[2]
+            opening_sources["head_bounds"] = opening_bounds[3]
+        updated = propose_with_openings(
+            candidate_spec, proposal.options,
+            **opening_sources,
+            manual=proposal.manual, overrides=proposal.overrides,
+            additions=proposal.additions, removed=proposal.removed, sizes=proposal.sizes,
+        )
     if updated.conflicts:
         raise ValueError("WIRE_PULL_HOLE_CONFLICT: " + "; ".join(updated.conflicts))
     candidate_snapshot = _source_snapshot(candidate_spec, updated)
@@ -288,7 +312,9 @@ def resolve_committed_manufacturing(request, snapshot):
         ManufacturingResolveResult, ManufacturingDiagnosticsResult,
         ManufacturingMutationResult, ManufacturingEffects, ManufacturingCacheReceipt,
     )
-    from .wire_pull_holes import confirm_topology, REAR_OPENING
+    from .wire_pull_holes import (
+        confirm_topology, REAR_OPENING, RIGHT_OPENING, LEFT_OPENING, HEAD_OPENING,
+    )
     from .wire_pull_topology import PART_KEYS
 
     if (request.cabinet_model and canonical_family_name(request.cabinet_model) != FAMILY
@@ -309,9 +335,14 @@ def resolve_committed_manufacturing(request, snapshot):
             mounting_faces=p.mounting_faces,
         ) for p in physical.parts
     ))
-    warnings = ("WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED",) if any(
-        f.source_type == REAR_OPENING for _, features in proposal.manual for f in features
-    ) else ()
+    warnings = tuple(
+        blocker for source_type, blocker in (
+            (REAR_OPENING, "WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED"),
+            (RIGHT_OPENING, "WIRE_PULL_RIGHT_SIDE_OPENING_UNVERIFIED"),
+            (LEFT_OPENING, "WIRE_PULL_LEFT_SIDE_OPENING_UNVERIFIED"),
+            (HEAD_OPENING, "WIRE_PULL_HEAD_COVER_JOINT_UNVERIFIED"),
+        ) if any(f.source_type == source_type for _, features in proposal.manual for f in features)
+    )
     return ManufacturingResolveResult(
         ResolvedManufacturingGeometry(parts=parts, joints=physical.joints),
         ManufacturingDiagnosticsResult(warnings=warnings),

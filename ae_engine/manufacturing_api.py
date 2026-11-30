@@ -140,6 +140,7 @@ from .endcap_factory_fold import (
 )
 from .cabinet_family_model_transition import (
     FamilyModelTransition, FamilyModelPlan, plan_cabinet_family_model_transition,
+    project_operator_family_exit_mode_source,
     OperatorExternalModelPlan, plan_operator_external_model_change,
 )
 from .cabinet_model_choices import (
@@ -931,6 +932,12 @@ def wire_pull_selectable_face_ids(geometry):
     return selectable_face_ids(geometry)
 
 
+def wire_pull_body_outer_face_triangle_indices(geometry, identity):
+    """Project a selected body exterior as indices of existing Engine triangles."""
+    from .cabinet_types.wire_pull_face_selection import body_outer_face_triangle_indices
+    return body_outer_face_triangle_indices(geometry, identity)
+
+
 def pick_wire_pull_selectable_face(geometry, ray_origin, ray_direction):
     """Pick the nearest supported physical face in the shared Engine scene."""
     from .cabinet_types.wire_pull_face_selection import pick_selectable_face
@@ -949,6 +956,42 @@ def wire_pull_rear_opening_bounds(proposal):
     return rear_opening_bounds(proposal)
 
 
+def set_wire_pull_right_opening(proposal, *, flat_bounds):
+    """Replace the operator-entered CUTTING rectangle on the actual right MountFace."""
+    from .cabinet_types.wire_pull_holes import set_right_opening
+    return set_right_opening(proposal, flat_bounds)
+
+
+def wire_pull_right_opening_bounds(proposal):
+    """Return the Engine-owned canonical right-side opening bounds, or None."""
+    from .cabinet_types.wire_pull_holes import right_opening_bounds
+    return right_opening_bounds(proposal)
+
+
+def set_wire_pull_left_opening(proposal, *, flat_bounds):
+    """Replace the operator-entered CUTTING rectangle on the actual left MountFace."""
+    from .cabinet_types.wire_pull_holes import set_left_opening
+    return set_left_opening(proposal, flat_bounds)
+
+
+def wire_pull_left_opening_bounds(proposal):
+    """Return the Engine-owned canonical left-side opening bounds, or None."""
+    from .cabinet_types.wire_pull_holes import left_opening_bounds
+    return left_opening_bounds(proposal)
+
+
+def set_wire_pull_head_opening(proposal, *, flat_bounds):
+    """Replace the operator-entered CUTTING rectangle on canonical head/outer."""
+    from .cabinet_types.wire_pull_holes import set_head_opening
+    return set_head_opening(proposal, flat_bounds)
+
+
+def wire_pull_head_opening_bounds(proposal):
+    """Return the Engine-owned canonical head/outer opening bounds, or None."""
+    from .cabinet_types.wire_pull_holes import head_opening_bounds
+    return head_opening_bounds(proposal)
+
+
 def propose_wire_pull_holes_with_rear_opening(
     spec, options=None, *, flat_bounds, manual=(), overrides=(), additions=(), removed=(), sizes=()
 ):
@@ -957,6 +1000,40 @@ def propose_wire_pull_holes_with_rear_opening(
     return propose_with_rear_opening(
         spec, HoleOptions() if options is None else options, flat_bounds=flat_bounds,
         manual=manual, overrides=overrides, additions=additions, removed=removed, sizes=sizes,
+    )
+
+
+_UNSET_LEFT_OPENING_BOUNDS = object()
+_UNSET_HEAD_OPENING_BOUNDS = object()
+
+
+def propose_wire_pull_holes_with_openings(
+    spec, options=None, *, rear_bounds, right_bounds,
+    left_bounds=_UNSET_LEFT_OPENING_BOUNDS,
+    head_bounds=_UNSET_HEAD_OPENING_BOUNDS,
+    manual=(), overrides=(), additions=(), removed=(), sizes=(),
+):
+    """Build one candidate from supported body and head opening sources.
+
+    Omitting ``left_bounds`` or ``head_bounds`` keeps that existing source for
+    validation; pass None to clear the corresponding source explicitly.
+    """
+    from .cabinet_types.wire_pull_holes import HoleOptions, propose_with_openings
+    kwargs = {
+        "rear_bounds": rear_bounds,
+        "right_bounds": right_bounds,
+        "manual": manual,
+        "overrides": overrides,
+        "additions": additions,
+        "removed": removed,
+        "sizes": sizes,
+    }
+    if left_bounds is not _UNSET_LEFT_OPENING_BOUNDS:
+        kwargs["left_bounds"] = left_bounds
+    if head_bounds is not _UNSET_HEAD_OPENING_BOUNDS:
+        kwargs["head_bounds"] = head_bounds
+    return propose_with_openings(
+        spec, HoleOptions() if options is None else options, **kwargs,
     )
 
 
@@ -981,14 +1058,20 @@ def restore_wire_pull_project_snapshot(snapshot):
     return restore(snapshot)
 
 
-def edit_wire_pull_part_fold_source(snapshot, part_key, axis, operator_rows):
+def edit_wire_pull_part_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bounds=None):
     """Build a P1 candidate from the existing single-part Fold inputs.
 
     The Engine maps only source-backed panel dimensions and keeps the current
     orthogonal Joint, hole, feature and qualification authorities unchanged.
+    When provided, ``opening_bounds`` may include
+    ``(rear_bounds, right_bounds, left_bounds, head_bounds)``; each value may
+    be None to clear that opening before the final proposal. Shorter existing
+    tuples remain supported.
     """
     from .cabinet_types.wire_pull_project import edit_part_fold_source
-    return edit_part_fold_source(snapshot, part_key, axis, operator_rows)
+    return edit_part_fold_source(
+        snapshot, part_key, axis, operator_rows, opening_bounds=opening_bounds,
+    )
 
 
 def make_wire_pull_hole_addition(group_id, kind, face_id, xy):
@@ -3617,6 +3700,7 @@ from .operator_manual_marking_copy import (
     list_saved_scoped_marking_copy_candidates, verify_saved_scoped_marking_copy,
     place_saved_scoped_marking_copy, supports_scoped_marking_copy,
     list_saved_endcap_marking_copy_candidates, select_saved_c_marking_copy_part,
+    select_saved_upper_panel_marking_copy_part, select_saved_upper_side_frame_marking_copy_part,
     verify_saved_endcap_marking_copy,
     place_saved_endcap_marking_copy,
 )
@@ -3635,4 +3719,39 @@ from .receiving_saved_c_divider_source import (
     resolve_saved_c_marking_owner, needs_current_saved_c_marking_source,
     SAVED_C_PHYSICAL_EXPORT_MODE, supports_saved_c_physical_export_mode,
     normalize_saved_c_selected_export_mode, require_current_saved_c_marking_occupant,
+)
+
+from .receiving_upper_inner_panel_owner import (
+    ReceivingUpperInnerPanelOwnerReceipt, open_receiving_upper_inner_panel_owner_receipt,
+)
+from .receiving_inner_door_editor import (
+    require_saved_receiving_upper_panel_source, resolve_saved_receiving_upper_panel_source,
+)
+
+from .receiving_upper_inner_panel_owner import (
+    UPPER_PANEL_KEY, resolve_saved_upper_panel_marking_owner,
+    require_current_saved_upper_panel_occupant, selected_saved_upper_panel_marking_keys,
+)
+
+# #3414: independent upper top-frame identity and bounded stock proof.
+from .receiving_upper_inner_top_frame_owner import (
+    TOP_FRAME_KEY, ReceivingUpperTopFrameOwnerReceipt,
+    open_receiving_upper_top_frame_owner_receipt,
+    resolve_saved_upper_top_frame_marking_owner, require_current_saved_upper_top_frame_occupant,
+    selected_saved_upper_top_frame_marking_keys, require_saved_receiving_upper_top_frame_source,
+)
+
+# #3414: side-frame physical identity and canonical saved stock only.  These
+# names do not admit MARKING, copying or another manufacturing/export route.
+from .receiving_upper_inner_side_frame_owner import (
+    ReceivingUpperSideFrameOwnerReceipt,
+    open_receiving_upper_side_frame_owner_receipt,
+    resolve_saved_upper_side_frame_occupant,
+    resolve_saved_upper_side_frame_stock,
+)
+
+from .receiving_upper_inner_side_frame_marking import (
+    is_upper_side_frame_marking_key, has_saved_upper_side_frame_marking_owner,
+    require_current_saved_upper_side_frame_occupant, selected_saved_upper_side_frame_marking_keys,
+    require_saved_receiving_upper_side_frame_source,
 )

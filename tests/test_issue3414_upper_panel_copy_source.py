@@ -1,0 +1,505 @@
+"""Only an explicitly selected, byte/owner-bound saved upper panel can donate ordinary ink."""
+from copy import deepcopy
+from hashlib import sha256
+from collections import Counter
+import tkinter as tk
+from tkinter import filedialog, simpledialog, messagebox
+
+import ezdxf
+import pytest
+from ae_engine import manufacturing_api as api
+from ae_engine.sheetmetal_geometry import Vec2
+from ae_engine.operator_root_marking_store import apply_workspace_owner_marking_commit
+from phase6_project_file import PROJECT_SCHEMA, read_project, write_project
+from tests.test_issue3414_saved_c_divider_marking import actual_sources, _raw
+from tests.test_issue3414_upper_panel_owner import KEY, bay, replace_door, receipt as upper_receipt
+from pathlib import Path
+from tests.test_issue3415_primary_marking_menu_roundtrip import _actual_editor_confirm
+from gui_modules.project.export_actions import export_selected_dxf
+
+
+def saved(path, snapshot):
+    write_project(path, {'schema': PROJECT_SCHEMA, 'snapshot': snapshot})
+    return read_project(path)['snapshot']
+
+
+def bind(path, snapshot=None):
+    return dict(source_project_path=path, source_project_sha256=sha256(path.read_bytes()).hexdigest(),
+                source_snapshot=read_project(path)['snapshot'] if snapshot is None else snapshot,
+                source_part_key=KEY, resolve_saved_geometry=api.resolve_saved_ordinary_copy_geometry)
+
+
+def confirm_source(snapshot, marks, g):
+    receipt = api.open_selected_ordinary_marking_modal_source(snapshot, g, KEY)
+    draft = api.open_workspace_owner_marking_draft(snapshot, receipt)
+    update = api.prepare_workspace_owner_marking_commit(snapshot, draft, receipt, marks)
+    return {**snapshot, api.ROOT_MARKING_STORE_KEY: apply_workspace_owner_marking_commit(snapshot, update, receipt)}
+
+
+@pytest.fixture(scope='module')
+def donor(actual_sources, tmp_path_factory):
+    s, _, g = actual_sources[0]
+    receipt = api.open_selected_ordinary_marking_modal_source(s, g, KEY)
+    p = receipt.context.render_data.material.representative_point()
+    line = api.create_physical_sheet_mark(receipt, (), tool='line', midpoint=Vec2(p.x,p.y),length=5,angle_deg=0)
+    group = api.create_physical_sheet_mark(receipt, (line,), tool='l', center=Vec2(p.x+15,p.y),arm_x=4,arm_y=6)
+    path = tmp_path_factory.mktemp('upper_donor')/'donor.p6fold'
+    source = saved(path, confirm_source(s, (line,group), g))
+    return path, source, (line,group)
+
+
+def test_public_upper_source_lists_only_manual_marks(donor):
+    path, source, marks = donor
+    candidates = api.list_saved_endcap_marking_copy_candidates(bind(path))
+    assert len(candidates)==2
+    assert {r[1] for r in candidates}=={'line','l'}
+    owner, g = api.resolve_saved_receiving_upper_panel_source(source,KEY)
+    receipt = api.open_selected_ordinary_marking_modal_source(source,g,KEY)
+    assert receipt.owner_id == owner.owner_id
+    assert Counter(p.layer for p in receipt.context.render_data.scene.primitives)=={'CUTTING':1,'BEND':4}
+    assert api.open_workspace_owner_marking_draft(source,receipt).saved_marks==marks
+    print('saved upper donor exact blank AB/DC and only two authored choices',candidates)
+
+
+def fingerprint(path):
+    return sha256(path.read_bytes()).hexdigest(), path.stat().st_mtime_ns
+
+
+@pytest.mark.parametrize('target_key,kind', [('door','l'),('base_plate','line')])
+def test_upper_saved_source_native_ordinary_copy_and_reopen(donor, target_key, kind, tmp_path, monkeypatch):
+    from gui import Phase6PrimaryApplication
+    from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
+    from phase6_manufacturing_adapter import build_scene_payload_for_app
+
+    donor_path, donor_snapshot, marks = donor
+    source_path = tmp_path/'saved_donor.p6fold'
+    source_path.write_bytes(donor_path.read_bytes())
+    original_source = source_path.read_bytes()
+    source = bind(source_path)
+    choices = api.list_saved_endcap_marking_copy_candidates(source)
+    choice = next(row for row in choices if row[1]==kind)
+    source_mark = marks[0 if kind=='line' else 1]
+    target_input = tmp_path/'initial.p6fold'
+    target_input.write_bytes((Path(__file__).parent/'fixtures'/'vault_overlay_w400_t2_fw25.p6fold').read_bytes())
+    failures=[]
+    monkeypatch.setattr(messagebox,'showerror',lambda title,text,**kw:failures.append((title,text)))
+    monkeypatch.setattr(messagebox,'showinfo',lambda *a,**k:None)
+    root=tk.Tk(); root.geometry('1400x900+0+0')
+    try:
+        host=Phase6PrimaryApplication(root);app=host.fold_designer_app;menu=app.project_file_menu
+        def load(path):
+            monkeypatch.setattr(filedialog,'askopenfilename',lambda **kw:str(path))
+            menu.invoke(0);root.update()
+            assert host.project_controller.project_path==str(path) and not failures,failures
+        def save(name):
+            path=tmp_path/(name+'.p6fold')
+            monkeypatch.setattr(filedialog,'asksaveasfilename',lambda **kw:str(path))
+            menu.invoke(2);root.update()
+            assert path.is_file() and not failures,failures
+            return path,read_project(path)['snapshot']
+        stock_layers={'CUTTING','BEND','BLIND_HOLE'}
+        def export(name, *, only_target=False, signature=None):
+            folder=tmp_path/name;folder.mkdir()
+            for role in ('z','head','tail','door','base_plate','ib','ib_door'):
+                getattr(host,f'export_{role}_var').set(role==target_key if only_target else role in ('head','tail','door','base_plate'))
+            monkeypatch.setattr(filedialog,'askdirectory',lambda **kw:str(folder))
+            export_selected_dxf(host);root.update()
+            assert not failures,failures
+            files=tuple(folder.glob('*.dxf'))
+            assert len(files)==(1 if only_target else 4),files
+            for path in files:
+                doc=ezdxf.readfile(path)
+                assert doc.header['$INSUNITS']==4 and not doc.audit().errors
+            if only_target:
+                return files[0]
+            matches=[p for p in files if _raw(p,stock_layers)==signature]
+            assert len(matches)==1,matches
+            return matches[0]
+        def live():
+            return current_workspace_marking_source(app)
+        load(target_input)
+        target_path,target_snapshot=save('target')
+        load(target_path)
+        single=export('single-original',only_target=True)
+        signature=_raw(single,stock_layers)
+        before=export('before',signature=signature)
+        old_file=fingerprint(target_path); old_dxf=fingerprint(before)
+        old_batch={p.name:fingerprint(p) for p in before.parent.glob("*.dxf")}
+        app.activate_part(target_key);root.update()
+        modal=host.open_part_hole_editor(target_key);root.update()
+        callback=modal._manual_marking_place
+        state=dict(zip(callback.__code__.co_freevars,(c.cell_contents for c in callback.__closure__)))['s']
+        opened=state.manual_marking_draft
+        assert opened.output_capability=='verified_normal'
+        geometry=api.selected_normal_marking_inventory(target_key,host._query_fold_designer_render_data(target_key,build_scene_payload_for_app(app,target_key)))
+        target=dict(target_snapshot=target_snapshot,target_project_path=target_path,
+                    target_project_sha256=old_file[0],target_part_key=target_key,
+                    resolve_saved_geometry=api.resolve_saved_ordinary_copy_geometry,
+                    target_live_snapshot=live(),target_live_geometry=geometry)
+        def verify(source=source,key=choice[0],destination=target):
+            return api.verify_saved_endcap_marking_copy(source_group_id=key,source=source,target=destination)
+        chosen, current=verify()
+        assert chosen==source_mark and current.source_sha256==opened.source_sha256
+        # Normal source never consumes an arbitrary render callback for upper.
+        def forbidden(*args):
+            raise AssertionError('caller render must not be used for saved upper')
+        assert verify(source={**source,'resolve_saved_geometry':forbidden})[0]==source_mark
+        before_live=deepcopy(live())
+        with pytest.raises(api.ManualCopyPlacementRejected):
+            api.place_saved_endcap_marking_copy(source_group_id=choice[0],source=source,target=target,
+                target_features=tuple(state.live_context.feature_list),target_position=Vec2(-100000,-100000))
+        assert live()==before_live
+        # Do not admit a different destination kind or quantity-version path.
+        for forbidden_target in ({**target,'target_part_key':KEY}, {**target,'target_part_key':'head'},
+                                 {**target,'target_version_id':'quantity-v1'}):
+            with pytest.raises(ValueError,match='MANUAL_COPY_UPPER_ORDINARY_TARGET_REQUIRED'):
+                verify(destination=forbidden_target)
+        if kind=='l':
+            # Delete/recreate through the actual Bay owner transaction, not by
+            # inventing a UUID. Explicitly confirm identical literal ink on the
+            # new occupant, so rejection cannot be explained by missing ink.
+            original_door=deepcopy(bay(donor_snapshot)['door_state'])
+            removed=replace_door(donor_snapshot,{**original_door,'inner_doors':[]})
+            removed=api.project_receiving_bay_legacy_aliases(removed,set_index=0,bay_index=0)
+            deleted_path=tmp_path/'deleted.p6fold';saved(deleted_path,removed)
+            with pytest.raises(ValueError):
+                api.list_saved_endcap_marking_copy_candidates(bind(deleted_path))
+            recreated=replace_door(removed,original_door)
+            recreated=api.project_receiving_bay_legacy_aliases(recreated,set_index=0,bay_index=0)
+            rebuilt_path=tmp_path/'rebuilt.p6fold'; rebuilt=saved(rebuilt_path,recreated)
+            assert api.resolve_saved_upper_panel_marking_owner(rebuilt,KEY)!=api.resolve_saved_upper_panel_marking_owner(donor_snapshot,KEY)
+            with pytest.raises(ValueError,match='MANUAL_COPY_SOURCE_GROUP_MISSING'):
+                api.list_saved_endcap_marking_copy_candidates(bind(rebuilt_path))
+            rebuilt=saved(rebuilt_path,confirm_source(rebuilt,marks,api.resolve_saved_receiving_upper_panel_source(rebuilt,KEY)[1]))
+            original_receipt=api.open_selected_ordinary_marking_modal_source(donor_snapshot,api.resolve_saved_receiving_upper_panel_source(donor_snapshot,KEY)[1],KEY)
+            fresh_receipt=api.open_selected_ordinary_marking_modal_source(rebuilt,api.resolve_saved_receiving_upper_panel_source(rebuilt,KEY)[1],KEY)
+            assert original_receipt.source_sha256==fresh_receipt.source_sha256
+            # Even when caller refreshes digest and snapshot for a different
+            # owner, the previous picker selection cannot be replayed.
+            new_binding=bind(rebuilt_path)
+            with pytest.raises(ValueError,match='MANUAL_COPY_SOURCE_GROUP_AMBIGUOUS'):
+                verify(source=new_binding)
+            assert {r[0] for r in choices}.isdisjoint(r[0] for r in api.list_saved_endcap_marking_copy_candidates(new_binding))
+            source_path.write_bytes(rebuilt_path.read_bytes())
+            rebound=bind(source_path)
+            with pytest.raises(ValueError,match='MANUAL_COPY_SOURCE_GROUP_AMBIGUOUS'):
+                verify(source=rebound)
+            new_key=next(r[0] for r in api.list_saved_endcap_marking_copy_candidates(rebound) if r[1]==kind)
+            assert verify(source=rebound,key=new_key)[0]==source_mark
+            source_path.write_bytes(original_source)
+            # File selection itself is bound too, including an unchanged Save As.
+            alias=tmp_path/'alias.p6fold';alias.write_bytes(original_source)
+            assert api.resolve_saved_upper_panel_marking_owner(read_project(alias)['snapshot'],KEY)==original_receipt.owner_id
+            with pytest.raises(ValueError,match='MANUAL_COPY_SOURCE_GROUP_AMBIGUOUS'):
+                verify(source=bind(alias))
+            # Wrong saved snapshot claim against the genuine file bytes.
+            with pytest.raises(ValueError,match='MANUAL_COPY_SOURCE_SAVED_SNAPSHOT_MISMATCH'):
+                verify(source={**source,'source_snapshot':rebuilt})
+            assert live()==before_live and fingerprint(target_path)==old_file and fingerprint(before)==old_dxf
+            print('deleted upper rejected; identical stock/ink on replacement owner at same path rejects old selection; new selection works; Save As requires new selection; target bytes and mtime unchanged')
+        # Existing GUI source picker, canvas placement and Confirm transaction.
+        monkeypatch.setattr(filedialog,'askopenfilename',lambda **kw:str(source_path))
+        monkeypatch.setattr(simpledialog,'askstring',lambda *a,**kw:'上層內門面板')
+        monkeypatch.setattr(simpledialog,'askinteger',lambda *a,**kw:choices.index(choice)+1)
+        state.manual_mark_copy_button.invoke();root.update()
+        assert '點選目標' in state.manual_mark_status.cget('text'),state.manual_mark_status.cget('text')
+        point=opened.context.render_data.material.representative_point()
+        x,y=state.canvas_view.transform.world_to_canvas(Vec2(point.x+25,point.y))
+        host.last_hole_editor_canvas.event_generate('<Button-1>',x=round(x),y=round(y));root.update()
+        copied,=tuple(f for f in state.live_context.feature_list if api.is_manual_mark(f))
+        assert copied!=source_mark
+        if kind=='l':
+            assert api.group_parameters(copied)['group_id']!=api.group_parameters(source_mark)['group_id']
+            assert {k:v for k,v in api.group_parameters(copied).items() if k!='group_id'}=={k:v for k,v in api.group_parameters(source_mark).items() if k!='group_id'}
+        else:
+            assert copied.source_params==source_mark.source_params
+        # A file change after placement must stop real Confirm, not only pick.
+        source_path.write_bytes(original_source+b'\n')
+        _actual_editor_confirm(modal);root.update()
+        assert modal.winfo_exists() and any('MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED' in text for _,text in failures),failures
+        assert fingerprint(target_path)==old_file and fingerprint(before)==old_dxf
+        assert {p.name:fingerprint(p) for p in before.parent.glob("*.dxf")}==old_batch
+        assert api.resolve_workspace_physical_root_owner(live(),target_key)==opened.owner_id
+        assert live()==before_live
+        print('native Confirm rejects file drift after placement; target ledger/project/DXF unchanged',target_key)
+        failures.clear();source_path.write_bytes(original_source)
+        _actual_editor_confirm(modal);root.update()
+        assert not modal.winfo_exists() and not failures,failures
+        final_path,final=save('copied')
+        load(final_path)
+        owner=api.resolve_workspace_physical_root_owner(final,target_key)
+        assert owner and owner!=api.resolve_saved_upper_panel_marking_owner(donor_snapshot,KEY)
+        assert api.read_workspace_marking_owner_record(final,owner)['features']==(copied,)
+        assert set(final[api.ROOT_MARKING_STORE_KEY]['records'])=={owner}
+        after=export('after',signature=signature)
+        assert _raw(before,{'CUTTING','BEND','BLIND_HOLE'})==_raw(after,{'CUTTING','BEND','BLIND_HOLE'})
+        original_ink=_raw(before,{'MARKING'}); copied_ink=_raw(after,{'MARKING'})
+        assert copied_ink[:len(original_ink)]==original_ink
+        assert len(copied_ink)-len(original_ink)==len(copied.layered_profiles)
+        assert source_path.read_bytes()==original_source and donor_path.read_bytes()==original_source
+        assert fingerprint(before)==old_dxf and fingerprint(target_path)==old_file
+        assert {p.name:fingerprint(p) for p in before.parent.glob("*.dxf")}==old_batch
+        def other_signatures(folder, chosen):
+            return Counter(repr(_raw(p,stock_layers|{'MARKING'})) for p in folder.glob('*.dxf') if p!=chosen)
+        assert other_signatures(before.parent,before)==other_signatures(after.parent,after)
+        # The original donor itself still exports with exactly its saved two
+        # manual objects; compare directly using the existing selected writer.
+        _, donor_g=api.resolve_saved_receiving_upper_panel_source(donor_snapshot,KEY)
+        donor_dxf=tmp_path/'upper-donor.dxf'
+        api.save_confirmed_workspace_owner_marking_dxf(KEY,donor_dxf,read_current=lambda:(donor_snapshot,donor_g))
+        assert Counter(e.dxf.layer for e in ezdxf.readfile(donor_dxf).modelspace())=={'CUTTING':1,'BEND':4,'MARKING':3}
+        if kind=='l':
+            marked_batch={p.name:fingerprint(p) for p in after.parent.glob('*.dxf')}
+            marked_file=fingerprint(final_path)
+            app.activate_part(target_key);root.update()
+            stale_modal=host.open_part_hole_editor(target_key);root.update()
+            cb=stale_modal._manual_marking_place
+            stale_state=dict(zip(cb.__code__.co_freevars,(c.cell_contents for c in cb.__closure__)))['s']
+            monkeypatch.setattr(filedialog,'askopenfilename',lambda **kw:str(source_path))
+            stale_state.manual_mark_copy_button.invoke();root.update()
+            assert '點選目標' in stale_state.manual_mark_status.cget('text')
+            px,py=stale_state.canvas_view.transform.world_to_canvas(Vec2(point.x-25,point.y))
+            host.last_hole_editor_canvas.event_generate('<Button-1>',x=round(px),y=round(py));root.update()
+            assert len(tuple(f for f in stale_state.live_context.feature_list if api.is_manual_mark(f)))==2
+            old_epoch=host.project_controller.project_load_epoch
+            load(source_path)
+            assert host.project_controller.project_load_epoch!=old_epoch
+            live_donor=deepcopy(current_workspace_marking_source(app,host=host))
+            if stale_modal.winfo_exists():
+                _actual_editor_confirm(stale_modal);root.update()
+                assert failures and ('STALE' in str(failures) or 'CHANGED' in str(failures)),failures
+                print('actual stale modal Confirm rejected', failures)
+                stale_modal.destroy();root.update();failures.clear()
+            else:
+                print('Main Open retired the old modal; no stale Confirm remains')
+            assert current_workspace_marking_source(app,host=host)==live_donor
+            assert fingerprint(final_path)==marked_file and source_path.read_bytes()==original_source
+            assert {p.name:fingerprint(p) for p in after.parent.glob('*.dxf')}==marked_batch
+            load(final_path)
+            assert api.read_workspace_marking_owner_record(live(),owner)['features']==(copied,)
+            print('native modal retained copy cannot commit after Main Open to Receiving; both saved projects and four marked DXF hashes/mtime unchanged')
+        print('four baseline DXFs SHA/mtime unchanged',old_batch)
+        print('native upper ->',target_key,kind,'confirmed Save/Open, formal DXF stock unchanged, added manual entities',len(copied_ink)-len(original_ink))
+    finally:
+        root.destroy()
+
+
+def test_upper_donor_rejects_unbound_and_other_scopes(donor, tmp_path):
+    from ae_engine.receiving_upper_inner_panel_owner import UPPER_PANEL_OCCUPANCY as OCCUPANCY
+    from ae_engine.receiving_quantity_versions import QuantityModel
+    path, source, marks = donor
+    binding=bind(path)
+    choice=api.list_saved_endcap_marking_copy_candidates(binding)[0][0]
+    # No implicit donor selection or owner backfill for legacy or multiple Bays.
+    legacy=deepcopy(source);bay(legacy).pop(OCCUPANCY)
+    multi=deepcopy(source)
+    multi['receiving_layout']=api.resize_receiving_operator_topology_with_removed_ids(
+        multi['receiving_layout'],set_index=0,bay_count=2)[0]
+    for name, snapshot in (('legacy',legacy),('multi_bay',multi)):
+        other=tmp_path/(name+'.p6fold');reopened=saved(other,snapshot)
+        before=fingerprint(other)
+        with pytest.raises(ValueError,match='MANUAL_COPY_UPPER_SOURCE_OWNER_UNRESOLVED'):
+            api.select_saved_upper_panel_marking_copy_part(reopened)
+        with pytest.raises(ValueError):
+            api.list_saved_endcap_marking_copy_candidates(bind(other))
+        assert fingerprint(other)==before
+    assert upper_receipt(multi,1).owner_id!=upper_receipt(source).owner_id
+    from ae_engine.sheetmetal_feature_core import CircleFeature, FeatureAnchor
+    feature=CircleFeature(10.,FeatureAnchor.PANEL_CENTER,Vec2(0,0))
+    holed=deepcopy(source)
+    holed['receiving_layout']=api.edit_receiving_shared_setting(holed['receiving_layout'],set_index=0,bay_index=0,kind='inner_door_features',value={KEY:[feature]})
+    holed.setdefault('part_features',{})[KEY]=[feature]
+    holed['workspace'].setdefault('part_features',{})[KEY]=[feature]
+    holed_path=tmp_path/'holed.p6fold';saved(holed_path,holed)
+    holed_before=fingerprint(holed_path)
+    with pytest.raises(ValueError,match='RECEIVING_UPPER_PANEL_SAVED_FEATURE_SCOPE_UNSUPPORTED'):
+        api.list_saved_endcap_marking_copy_candidates(bind(holed_path))
+    assert fingerprint(holed_path)==holed_before
+    from tests.test_issue2517_receiving_nfb_csv_candidate_public_api import _source as nfb_source
+    nfb=deepcopy(source)
+    nfb['receiving_layout']=api.apply_receiving_nfb_csv_candidate(
+        nfb['receiving_layout'],set_index=0,bay_indices=(0,),source=nfb_source())
+    assert bay(nfb)['nfb_config_submitted'] and bay(nfb)['nfb_config']['holes']
+    nfb_path=tmp_path/'nfb.p6fold';saved(nfb_path,nfb)
+    nfb_before=fingerprint(nfb_path)
+    with pytest.raises(ValueError,match='RECEIVING_UPPER_PANEL_SAVED_FEATURE_SCOPE_UNSUPPORTED'):
+        api.list_saved_endcap_marking_copy_candidates(bind(nfb_path))
+    assert fingerprint(nfb_path)==nfb_before
+    print('actual committed CSV NFB donor rejected without changing file')
+    with pytest.raises(ValueError,match='MANUAL_COPY_QUANTITY_VERSION_UNAVAILABLE'):
+        api.list_saved_endcap_marking_copy_candidates({**binding,'source_version_id':'quantity-v1'})
+    with pytest.raises(ValueError,match='MANUAL_COPY_EXPLICIT_ORDINARY_SOURCE_REQUIRED'):
+        api.list_saved_endcap_marking_copy_candidates({**binding,'source_part_key':KEY.replace('upper','lower')})
+    # Use real saved Vault stock; only an ordinary one-piece root is in scope.
+    target_path=tmp_path/'ordinary.p6fold'
+    target_path.write_bytes((Path(__file__).parent/'fixtures'/'vault_overlay_w400_t2_fw25.p6fold').read_bytes())
+    target_snapshot=read_project(target_path)['snapshot']
+    geometry=api.resolve_saved_ordinary_copy_geometry(target_snapshot,'door')
+    model=QuantityModel.from_payload(target_snapshot['quantity']);model.add_version()
+    versioned=saved(tmp_path/'versioned.p6fold',{**target_snapshot,'quantity':model.snapshot()})
+    versioned_path=tmp_path/'versioned.p6fold'
+    before=fingerprint(versioned_path)
+    target=dict(target_snapshot=versioned,target_project_path=versioned_path,target_project_sha256=before[0],
+                target_part_key='door',resolve_saved_geometry=api.resolve_saved_ordinary_copy_geometry,
+                target_live_snapshot=versioned,target_live_geometry=geometry)
+    with pytest.raises(ValueError,match='MANUAL_COPY_UPPER_ORDINARY_TARGET_REQUIRED'):
+        api.verify_saved_endcap_marking_copy(source_group_id=choice,source=binding,target=target)
+    assert fingerprint(versioned_path)==before
+    print('legacy unowned upper, actual multi-Bay, other panel, source version and actual two-version destination rejected')
+
+
+from tests.test_issue3414_saved_c_copy_target import ordinary_donors, source_args
+
+
+@pytest.mark.parametrize('source_key,label,kind', [('door','門板','l'), ('base_plate','底板','line')])
+def test_native_ordinary_to_upper(actual_sources, ordinary_donors, source_key, label, kind, tmp_path, monkeypatch):
+    from gui import Phase6PrimaryApplication
+    from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
+    from tests.test_issue3414_upper_panel_marking import _button, _dialogs, _check
+    from tests.test_issue3414_saved_c_divider_marking import _bytes
+    errors = _dialogs(monkeypatch)
+    donor_path, donor_snapshot, source_mark = ordinary_donors[source_key]
+    donor_file = tmp_path/'donor.p6fold'
+    donor_file.write_bytes(donor_path.read_bytes())
+    if kind == 'l':
+        donor_snapshot = read_project(donor_file)['snapshot']
+        g = api.resolve_saved_ordinary_copy_geometry(donor_snapshot,source_key)
+        r = api.open_selected_ordinary_marking_modal_source(donor_snapshot,g,source_key)
+        draft = api.open_workspace_owner_marking_draft(donor_snapshot,r)
+        p = r.context.render_data.material.representative_point()
+        source_mark = api.create_physical_sheet_mark(r,draft.saved_marks,tool='l',center=Vec2(p.x+15,p.y),arm_x=4,arm_y=6)
+        update = api.prepare_workspace_owner_marking_commit(donor_snapshot,draft,r,(*draft.saved_marks,source_mark))
+        donor_snapshot = saved(donor_file,{**donor_snapshot,api.ROOT_MARKING_STORE_KEY:apply_workspace_owner_marking_commit(donor_snapshot,update,r)})
+    original = donor_file.read_bytes()
+    choices = api.list_saved_endcap_marking_copy_candidates(source_args((donor_file,donor_snapshot,source_mark),source_key))
+    choice = next(row for row in choices if row[1]==kind)
+    mark_count = 2 if kind=='l' else 1
+    initial = tmp_path/'input.p6fold'
+    saved(initial, actual_sources[0][0])
+    root = tk.Tk(); root.geometry('1400x900+0+0')
+    try:
+        host = Phase6PrimaryApplication(root)
+        app = host.fold_designer_app
+        def load(path):
+            monkeypatch.setattr(filedialog,'askopenfilename',lambda **kw:str(path))
+            app.project_file_menu.invoke(0); root.update()
+            assert not errors and host.project_controller.project_path == str(path), errors
+        def save(name):
+            path = tmp_path/(name+'.p6fold')
+            monkeypatch.setattr(filedialog,'asksaveasfilename',lambda **kw:str(path))
+            app.project_file_menu.invoke(2); root.update()
+            assert path.is_file() and not errors, errors
+            return path, read_project(path)['snapshot']
+        def current():
+            return current_workspace_marking_source(app,host=host), app._phase6_resolve_manufacturing_geometry()
+        def export(folder):
+            snapshot, geometry = current()
+            return api.save_selected_resolved_manufacturing_dxf(snapshot,geometry,{'door':True},folder,read_current_owner_source=current)
+        def open_editor():
+            app.activate_part(KEY); root.update()
+            host.open_part_hole_editor(KEY); root.update()
+            old = host.last_unified_hole_editor
+            _button(old,'打標').invoke(); root.update()
+            w = host.last_unified_hole_editor
+            assert not errors and not old.winfo_exists() and w.winfo_exists(),errors
+            cb = w._manual_marking_place
+            st = dict(zip(cb.__code__.co_freevars,(c.cell_contents for c in cb.__closure__)))['s']
+            return w, st
+        load(initial)
+        target_path, target_snapshot = save('target')
+        load(target_path)
+        before = export(tmp_path/'before'); _check(before[KEY],0)
+        before_files = _bytes(tmp_path/'before')
+        old_target = fingerprint(target_path)
+        w,state = open_editor()
+        opened = state.manual_marking_draft
+        assert opened.output_capability=='verified_normal' and opened.owner_id
+        assert state.manual_mark_copy_button.winfo_ismapped(), 'verified upper panel copy control hidden'
+        monkeypatch.setattr(filedialog,'askopenfilename',lambda **kw:str(donor_file))
+        monkeypatch.setattr(simpledialog,'askstring',lambda *a,**kw:label)
+        monkeypatch.setattr(simpledialog,'askinteger',lambda *a,**kw:choices.index(choice)+1)
+        state.manual_mark_copy_button.invoke(); root.update()
+        assert '點選目標' in state.manual_mark_status.cget('text'),state.manual_mark_status.cget('text')
+        p=opened.context.render_data.material.representative_point()
+        x,y=state.canvas_view.transform.world_to_canvas(Vec2(p.x+25,p.y))
+        host.last_hole_editor_canvas.event_generate('<Button-1>',x=round(x),y=round(y)); root.update()
+        copied,=tuple(f for f in state.live_context.feature_list if api.is_manual_mark(f))
+        assert copied != source_mark
+        if kind=='l':
+            assert api.group_parameters(copied)['group_id']!=api.group_parameters(source_mark)['group_id']
+            assert {k:v for k,v in api.group_parameters(copied).items() if k!='group_id'}=={k:v for k,v in api.group_parameters(source_mark).items() if k!='group_id'}
+        else:
+            assert copied.source_params==source_mark.source_params
+        donor_file.write_bytes(original+b'\n'); drift=fingerprint(donor_file)
+        _actual_editor_confirm(w); root.update()
+        assert w.winfo_exists() and any('MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED' in str(e) for e in errors),errors
+        assert fingerprint(donor_file)==drift and fingerprint(target_path)==old_target
+        assert _bytes(tmp_path/'before')==before_files
+        assert api.read_workspace_marking_owner_record(current()[0],opened.owner_id) is None
+        print('late donor change rejected at true Confirm:',errors,'old DXFs',before_files,flush=True)
+        errors.clear(); donor_file.write_bytes(original)
+        target_bytes=target_path.read_bytes(); target_path.write_bytes(target_bytes+b'\n'); drift=fingerprint(target_path)
+        _actual_editor_confirm(w); root.update()
+        assert w.winfo_exists() and any('MANUAL_COPY_TARGET_SAVED_SOURCE_CHANGED' in str(e) for e in errors),errors
+        assert fingerprint(target_path)==drift and _bytes(tmp_path/'before')==before_files
+        assert api.read_workspace_marking_owner_record(current()[0],opened.owner_id) is None
+        print('late target bytes rejected:',errors,flush=True)
+        errors.clear(); target_path.write_bytes(target_bytes)
+        _actual_editor_confirm(w); root.update()
+        assert not w.winfo_exists() and not errors,errors
+        final_path, final=save('copied'); load(final_path)
+        assert api.resolve_saved_upper_panel_marking_owner(final,KEY)==opened.owner_id
+        assert api.read_workspace_marking_owner_record(final,opened.owner_id)['features']==(copied,)
+        after=export(tmp_path/'after'); _check(after[KEY],mark_count)
+        single=tmp_path/'single.dxf'
+        api.save_confirmed_workspace_owner_marking_dxf(KEY,single,read_current=current)
+        _check(single,mark_count)
+        layers={'CUTTING','BEND','BLIND_HOLE'}
+        assert _raw(before[KEY],layers)==_raw(after[KEY],layers)
+        assert _raw(single,layers|{'MARKING'})==_raw(after[KEY],layers|{'MARKING'})
+        assert set(before)==set(after)
+        for key in before:
+            if key!=KEY:
+                assert _raw(before[key],layers|{'MARKING'})==_raw(after[key],layers|{'MARKING'}),key
+        assert _bytes(tmp_path/'before')==before_files and donor_file.read_bytes()==original
+        print('native',source_key,f'-> upper: Main picker/Confirm/Save/Open; 1 CUTTING 4 BEND {mark_count} MARKING; single DXF parity; other rows unchanged',flush=True)
+    finally:
+        root.destroy()
+
+
+def test_ordinary_to_upper_engine_retired_owner(actual_sources,ordinary_donors,tmp_path):
+    s,_,g=actual_sources[0]
+    path=tmp_path/'target.p6fold'; s=saved(path,s)
+    opened=api.open_selected_ordinary_marking_modal_source(s,g,KEY)
+    source=source_args(ordinary_donors['door'],'door')
+    choice,=api.list_saved_endcap_marking_copy_groups(source)
+    def target(snapshot,geometry,receipt):
+        return dict(target_snapshot=snapshot,target_project_path=path,target_project_sha256=fingerprint(path)[0],
+                    target_part_key=KEY,target_live_snapshot=snapshot,target_live_geometry=geometry,
+                    resolve_saved_geometry=api.resolve_saved_ordinary_copy_geometry,target_opened_receipt=receipt)
+    def verify(t, donor=source):
+        return api.verify_saved_endcap_marking_copy(source_group_id=choice,source=donor,target=t)
+    t=target(s,g,opened)
+    assert verify(t)[1].owner_id==opened.owner_id
+    before=api.save_selected_resolved_manufacturing_dxf(s,g,{'door':True},tmp_path/'before')[KEY]
+    old_dxf=fingerprint(Path(before)); old_project=fingerprint(path)
+    for invalid in ({**source,'source_part_key':'head'},{**source,'source_version_id':'quantity-v1'}):
+        with pytest.raises(ValueError,match='MANUAL_COPY_UPPER_ORDINARY_SOURCE_REQUIRED'):
+            verify(t,invalid)
+    with pytest.raises(ValueError,match='MANUAL_COPY_TARGET_EDITOR_SESSION_STALE'):
+        verify({**t,'target_opened_receipt':None})
+    assert fingerprint(path)==old_project and fingerprint(Path(before))==old_dxf
+    door=deepcopy(bay(s)['door_state'])
+    removed=replace_door(s,{**door,'inner_doors':[]})
+    rebuilt=replace_door(removed,door)
+    rebuilt=api.project_receiving_bay_legacy_aliases(rebuilt,set_index=0,bay_index=0)
+    rebuilt=saved(path,rebuilt)
+    _,rg=api.resolve_saved_receiving_upper_panel_source(rebuilt,KEY)
+    fresh=api.open_selected_ordinary_marking_modal_source(rebuilt,rg,KEY)
+    assert fresh.owner_id!=opened.owner_id and fresh.source_sha256==opened.source_sha256
+    rebound=target(rebuilt,rg,opened); replacement=fingerprint(path)
+    with pytest.raises(ValueError,match='MANUAL_COPY_TARGET_EDITOR_SESSION_STALE'):
+        verify(rebound)
+    assert verify({**rebound,'target_opened_receipt':fresh})[1].owner_id==fresh.owner_id
+    assert fingerprint(path)==replacement and fingerprint(Path(before))==old_dxf
+    print('same path and stock, retired upper owner rejected; fresh accepted; old DXF',old_dxf,flush=True)

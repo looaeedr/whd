@@ -669,6 +669,14 @@ def test_issue3414_release_selectors_are_collected_exactly_once():
         "tests/test_issue3414_saved_c_copy_target.py",
         "tests/test_issue3414_saved_c_divider_marking.py",
         "tests/test_issue3414_saved_c_divider_source.py",
+        "tests/test_issue3414_upper_panel_owner.py",
+        "tests/test_issue3414_upper_panel_marking.py",
+        "tests/test_issue3414_upper_panel_copy_source.py",
+        "tests/test_issue3414_top_frame_owner.py",
+        "tests/test_issue3414_top_frame_marking.py",
+        "tests/test_issue3414_upper_side_frame_owner.py",
+        "tests/test_issue3414_upper_side_frame_marking.py",
+        "tests/test_issue3414_upper_side_frame_copy_source.py",
     }
     for count in (1, 3, 10, 18, 20):
         seen = Counter(path for i in range(count) for path in shard_paths(i, count))
@@ -688,6 +696,7 @@ def test_issue3508_release_selectors_are_collected_exactly_once():
         "tests/test_issue3508_primary_source_workspace.py",
         "tests/test_issue3508_wire_pull_physical_face_selection_engine_api.py",
         "tests/test_issue3511_primary_wire_pull_main_export.py",
+        "tests/test_issue3508_right_side_opening_main.py",
     }
     for count in (1, 3, 10, 18, 20):
         seen = Counter(path for i in range(count) for path in shard_paths(i, count))

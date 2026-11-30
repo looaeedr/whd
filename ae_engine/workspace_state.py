@@ -426,15 +426,30 @@ class SharedWorkspaceState:
         return changed
 
     def commit_saved_c_divider_marking(self, update, *, read_current):
+        from .receiving_saved_c_divider_source import resolve_saved_c_marking_owner
+        return self._commit_saved_derived_marking(update, read_current=read_current, resolve_owner=resolve_saved_c_marking_owner)
+
+    def commit_saved_upper_panel_marking(self, update, *, read_current):
+        from .receiving_upper_inner_panel_owner import resolve_saved_upper_panel_marking_owner
+        return self._commit_saved_derived_marking(update, read_current=read_current, resolve_owner=resolve_saved_upper_panel_marking_owner)
+
+    def commit_saved_upper_top_frame_marking(self, update, *, read_current):
+        from .receiving_upper_inner_top_frame_owner import resolve_saved_upper_top_frame_marking_owner
+        return self._commit_saved_derived_marking(update, read_current=read_current, resolve_owner=resolve_saved_upper_top_frame_marking_owner)
+
+    def commit_saved_upper_side_frame_marking(self, update, *, read_current):
+        from .receiving_upper_inner_side_frame_owner import resolve_saved_upper_side_frame_occupant
+        return self._commit_saved_derived_marking(update, read_current=read_current, resolve_owner=resolve_saved_upper_side_frame_occupant)
+
+    def _commit_saved_derived_marking(self, update, *, read_current, resolve_owner):
         """Reuse the shared ledger CAS with live Bay authority, not root presence."""
         from .operator_root_marking_store import (
             WorkspaceOwnerMarkingUpdate, _root_store, apply_workspace_owner_marking_commit,
         )
-        from .receiving_saved_c_divider_source import resolve_saved_c_marking_owner
         if not isinstance(update, WorkspaceOwnerMarkingUpdate) or not callable(read_current):
             raise ValueError("ROOT_MARKING_UPDATE_REQUIRED")
         snapshot, receipt = read_current()
-        if resolve_saved_c_marking_owner(snapshot, update.part_key) != update.owner_id:
+        if resolve_owner(snapshot, update.part_key) != update.owner_id:
             raise ValueError("ROOT_MARKING_OWNER_STALE")
         if not getattr(receipt, 'marking_only', False):
             raise ValueError("ROOT_MARKING_STOCK_RECEIPT_REQUIRED")

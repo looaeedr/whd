@@ -95,3 +95,86 @@ def resolve_inner_door_hole_editor_context(input_snapshot, part_key: str) -> Inn
         local_reference_guide=local_guide, work_area_guide=work_guide,
         render=render, frame_edges=frame_edges,
     )
+
+
+def _saved_upper_panel_context(snapshot, part_key, *, expected_owner):
+    """Read the existing AB/DC authority from the explicitly saved occupant.
+
+    This is a source proof only, not a marking receipt or an export route.
+    A distinct occupant may have identical stock: the caller must supply the
+    independently opened owner receipt. Feature-bearing and NFB assemblies
+    are intentionally outside this first proof.
+    """
+    from collections.abc import Mapping
+    from . import manufacturing_api as api
+    from .receiving_upper_inner_panel_owner import ReceivingUpperInnerPanelOwnerReceipt
+
+    if not isinstance(expected_owner, ReceivingUpperInnerPanelOwnerReceipt):
+        raise ValueError('RECEIVING_UPPER_PANEL_OWNER_RECEIPT_REQUIRED')
+    owner = api.open_receiving_upper_inner_panel_owner_receipt(
+        snapshot, part_key, set_index=0, bay_index=0, expected=expected_owner)
+    layout = api.normalize_receiving_layout(snapshot['receiving_layout'])
+    if len(layout['sets']) != 1 or len(layout['sets'][0]['bays']) != 1:
+        raise ValueError('RECEIVING_UPPER_PANEL_SAVED_SCOPE_UNSUPPORTED')
+    workspace = snapshot.get('workspace', {})
+    settings = snapshot.get('settings', {})
+    if not isinstance(workspace, Mapping) or not isinstance(settings, Mapping):
+        raise ValueError('RECEIVING_UPPER_PANEL_SAVED_SOURCE_REQUIRED')
+    for field in ('t', 'door_gap_w', 'door_gap_h'):
+        if field not in snapshot or (field in settings and settings[field] != snapshot[field]):
+            raise ValueError('RECEIVING_UPPER_PANEL_SAVED_SOURCE_REQUIRED:' + field)
+    source = api.project_receiving_bay_legacy_aliases(snapshot, set_index=0, bay_index=0)
+    if any(row.get('nfb_config') or row.get('nfb_config_submitted') for row in (snapshot, source)):
+        raise ValueError('RECEIVING_UPPER_PANEL_SAVED_FEATURE_SCOPE_UNSUPPORTED')
+    for container in (snapshot, workspace, source):
+        for field in ('part_features', 'part_face_features'):
+            rows = container.get(field, {})
+            if not isinstance(rows, Mapping) or rows.get(part_key):
+                raise ValueError('RECEIVING_UPPER_PANEL_SAVED_FEATURE_SCOPE_UNSUPPORTED')
+    # The initial proof only covers the original AB/DC dependencies, not
+    # a custom joint or relief which might alter the panel's FinalScene.
+    joints = snapshot.get('assembly_joints') or ()
+    if not joints and int(snapshot.get('assembly_joint_schema_version', 0) or 0) <= 1:
+        joints = snapshot.get('joints') or ()
+    if (any(not isinstance(row, Mapping) or row.get('source') != 'LEGACY_MIGRATED'
+            or part_key in (row.get('subject_part'), row.get('target_part')) for row in joints)
+            or snapshot.get('joint_relief_state')):
+        raise ValueError('RECEIVING_UPPER_PANEL_SAVED_DEPENDENCY_SCOPE_UNSUPPORTED')
+    context = resolve_inner_door_hole_editor_context(source, part_key)
+    return owner, source, context
+
+
+def require_saved_receiving_upper_panel_source(snapshot, geometry, part_key, *, expected_owner):
+    """Bind the saved, unmodified upper AB/DC sheet to the selected FinalScene."""
+    from . import manufacturing_api as api
+
+    owner, source, context = _saved_upper_panel_context(snapshot, part_key, expected_owner=expected_owner)
+    selected = api.open_selected_physical_marking_preview(geometry, part_key)
+    actual, canonical = selected._render, context.render
+    if (actual.scene != canonical.scene or not actual.material.equals(canonical.material)
+            or actual.fold_guides != canonical.fold_guides
+            or actual.unfolded_topology != canonical.unfolded_topology):
+        raise ValueError('RECEIVING_UPPER_PANEL_SAVED_SOURCE_MISMATCH')
+    api.require_verified_operator_baseline_sources(source['model'])
+    api._require_single_part_dxf_source(actual)
+    return owner, selected
+
+
+def resolve_saved_receiving_upper_panel_source(snapshot, part_key):
+    """Replay existing certified blank AB/DC stock, never a caller render.
+
+    Only the same saved upper occupant accepted by the existing source proof
+    is eligible. The common saved-copy path still independently opens the
+    normal marking receipt, verifies its DXF and reads its confirmed ledger.
+    """
+    from . import manufacturing_api as api
+    from .receiving_upper_inner_panel_owner import resolve_saved_upper_panel_marking_owner
+
+    if resolve_saved_upper_panel_marking_owner(snapshot, part_key) is None:
+        raise ValueError('PHYSICAL_MARKING_DURABLE_OWNER_REQUIRED')
+    expected = api.open_receiving_upper_inner_panel_owner_receipt(
+        snapshot, part_key, set_index=0, bay_index=0)
+    owner, source, context = _saved_upper_panel_context(snapshot, part_key, expected_owner=expected)
+    api.require_verified_operator_baseline_sources(source['model'])
+    api._require_single_part_dxf_source(context.render)
+    return owner, api.selected_normal_marking_inventory(part_key, context.render)

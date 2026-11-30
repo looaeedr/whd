@@ -7,7 +7,14 @@ from numbers import Real
 from ..contracts import ResolvedManufacturingGeometry
 
 
-_SELECTABLE_IDENTITIES = (("lid", "outer"), ("box_body", "rear"))
+_SELECTABLE_IDENTITIES = (
+    ("lid", "outer"),
+    ("box_body", "rear"),
+    ("box_body", "left"),
+    ("box_body", "right"),
+    ("head", "outer"),
+    ("tail", "outer"),
+)
 _RAY_EPSILON = 1e-9
 _FACE_TOLERANCE_MM = 1e-5
 
@@ -123,6 +130,42 @@ def _face_contains_point(face, point):
         -_FACE_TOLERANCE_MM <= u <= bounds[2] - bounds[0] + _FACE_TOLERANCE_MM
         and -_FACE_TOLERANCE_MM <= v <= bounds[3] - bounds[1] + _FACE_TOLERANCE_MM
     )
+
+
+def body_outer_face_triangle_indices(geometry, identity):
+    """Read-only indices in the canonical formed mesh for a body outer skin.
+
+    The actual outer skin extends to the Engine's miter intersections at
+    folds. Its triangles are on the MountFace's outward plane and have its
+    outward winding; clipping to nominal flat UV bounds would drop real
+    material at those joins. Never create triangles across holes or returns.
+    """
+    if identity not in (("box_body", "rear"), ("box_body", "left"), ("box_body", "right")):
+        return ()
+    face = dict(_canonical_faces(geometry)).get(identity)
+    if face is None:
+        return ()
+    origin = _vector3(face.world_origin, "face_origin")
+    normal = _vector3(face.outward_normal, "face_normal")
+    length = sqrt(_dot(normal, normal))
+    if length <= _RAY_EPSILON:
+        return ()
+    normal = tuple(value / length for value in normal)
+    indices = []
+    for index, triangle in enumerate(geometry.part(identity[0]).formed_world_triangles):
+        try:
+            points = tuple(_vector3(point, "triangle") for point in triangle)
+        except (TypeError, ValueError):
+            return ()
+        if len(points) != 3:
+            return ()
+        if not all(abs(_dot(_subtract(point, origin), normal)) <= _FACE_TOLERANCE_MM
+                   for point in points):
+            continue
+        a, b, c = points
+        if _dot(_cross(_subtract(b, a), _subtract(c, a)), normal) > 0:
+            indices.append(index)
+    return tuple(indices)
 
 
 def pick_selectable_face(geometry, ray_origin, ray_direction):

@@ -116,3 +116,172 @@ def test_panel_edit_preserves_holes_marking_and_rear_opening_source():
     assert len(updated_renders) == 4
     assert result.diagnostics.warnings == ("WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED",)
     assert candidate != snapshot
+
+
+def test_paired_body_depth_fold_replaces_or_clears_openings_before_validation():
+    from ae_engine.cabinet_types.wire_pull_holes import RIGHT_OPENING
+
+    spec = WirePullBoxSpec(637, 411, 223, 3)
+    proposal = api.propose_wire_pull_holes(spec)
+    proposal = api.set_wire_pull_rear_opening(
+        proposal, flat_bounds=(450, 80, 510, 180),
+    )
+    proposal = api.set_wire_pull_right_opening(
+        proposal, flat_bounds=(1000, 35, 1030, 135),
+    )
+    snapshot = api.build_wire_pull_project_snapshot(spec, proposal)
+    topology = api.resolve_standard_cabinet_topology(spec)
+    rows = list(_operator_rows(_rows(topology, "box_body", "X"), spec.thickness))
+    indexes = {row.phase6_key: index for index, row in enumerate(
+        _rows(topology, "box_body", "X"),
+    )}
+    for key in ("left", "right"):
+        index = indexes[key]
+        rows[index]["len"] = str(float(rows[index]["len"]) - 50.0)
+
+    for right_bounds in ((900, 35, 950, 135), None):
+        candidate = api.edit_wire_pull_part_fold_source(
+            snapshot, "box_body", "X", rows,
+            opening_bounds=((450, 80, 510, 180), right_bounds),
+        )
+        updated, _ = api.restore_wire_pull_project_snapshot(candidate)
+        assert updated.spec.depth == 173
+        assert api.wire_pull_rear_opening_bounds(updated) == (450, 80, 510, 180)
+        assert api.wire_pull_right_opening_bounds(updated) == right_bounds
+        body = dict(updated.manual).get("box_body", ())
+        right_sources = tuple(feature for feature in body if feature.source_type == RIGHT_OPENING)
+        if right_bounds is None:
+            assert not right_sources
+        else:
+            assert len(right_sources) == 1 and right_sources[0].layer == "CUTTING"
+
+
+def test_paired_body_depth_fold_keeps_explicit_left_opening_in_third_source_slot():
+    spec = WirePullBoxSpec(637, 411, 223, 3)
+    proposal = api.propose_wire_pull_holes(spec)
+    proposal = api.set_wire_pull_rear_opening(
+        proposal, flat_bounds=(450, 80, 510, 180),
+    )
+    proposal = api.set_wire_pull_right_opening(
+        proposal, flat_bounds=(1000, 35, 1030, 135),
+    )
+    left_bounds = (45, 270, 105, 320)
+    proposal = api.set_wire_pull_left_opening(proposal, flat_bounds=left_bounds)
+    snapshot = api.build_wire_pull_project_snapshot(spec, proposal)
+    topology = api.resolve_standard_cabinet_topology(spec)
+    rows = list(_operator_rows(_rows(topology, "box_body", "X"), spec.thickness))
+    indexes = {row.phase6_key: index for index, row in enumerate(
+        _rows(topology, "box_body", "X"),
+    )}
+    for key in ("left", "right"):
+        rows[indexes[key]]["len"] = str(float(rows[indexes[key]]["len"]) - 50.0)
+
+    candidate = api.edit_wire_pull_part_fold_source(
+        snapshot, "box_body", "X", rows,
+        opening_bounds=((450, 80, 510, 180), (900, 35, 950, 135), left_bounds),
+    )
+    updated, _ = api.restore_wire_pull_project_snapshot(candidate)
+    assert updated.spec.depth == 173
+    assert api.wire_pull_rear_opening_bounds(updated) == (450, 80, 510, 180)
+    assert api.wire_pull_right_opening_bounds(updated) == (900, 35, 950, 135)
+    assert api.wire_pull_left_opening_bounds(updated) == left_bounds
+
+
+def _three_side_depth_fold_case(left_bounds):
+    spec = WirePullBoxSpec(637, 411, 223, 3)
+    proposal = api.propose_wire_pull_holes(spec)
+    proposal = api.set_wire_pull_rear_opening(
+        proposal, flat_bounds=(450, 80, 510, 180),
+    )
+    proposal = api.set_wire_pull_right_opening(
+        proposal, flat_bounds=(1000, 35, 1030, 135),
+    )
+    proposal = api.set_wire_pull_left_opening(proposal, flat_bounds=left_bounds)
+    snapshot = api.build_wire_pull_project_snapshot(spec, proposal)
+    topology = api.resolve_standard_cabinet_topology(spec)
+    rows = list(_operator_rows(_rows(topology, "box_body", "X"), spec.thickness))
+    indexes = {row.phase6_key: index for index, row in enumerate(
+        _rows(topology, "box_body", "X"),
+    )}
+    for key in ("left", "right"):
+        rows[indexes[key]]["len"] = str(float(rows[indexes[key]]["len"]) - 50.0)
+    return spec, proposal, snapshot, rows
+
+
+def test_legacy_two_opening_bounds_preserve_left_source_during_depth_fold():
+    left_bounds = (45, 270, 105, 320)
+    _spec, _proposal, snapshot, rows = _three_side_depth_fold_case(left_bounds)
+    candidate = api.edit_wire_pull_part_fold_source(
+        snapshot, "box_body", "X", rows,
+        opening_bounds=((450, 80, 510, 180), (900, 35, 950, 135)),
+    )
+    updated, _ = api.restore_wire_pull_project_snapshot(candidate)
+    assert updated.spec.depth == 173
+    assert api.wire_pull_rear_opening_bounds(updated) == (450, 80, 510, 180)
+    assert api.wire_pull_right_opening_bounds(updated) == (900, 35, 950, 135)
+    actual_left_bounds = api.wire_pull_left_opening_bounds(updated)
+    assert actual_left_bounds == left_bounds
+
+
+def test_legacy_two_bounds_revalidate_preserved_left_source_after_depth_fold():
+    # This rectangle is valid on D=223's left face but exceeds the D=173 face.
+    stale_left_bounds = (160, 270, 220, 320)
+    _spec, _proposal, snapshot, rows = _three_side_depth_fold_case(stale_left_bounds)
+    with pytest.raises(ValueError, match="WIRE_PULL_LEFT_OPENING_MATERIAL_CONFLICT"):
+        api.edit_wire_pull_part_fold_source(
+            snapshot, "box_body", "X", rows,
+            opening_bounds=((450, 80, 510, 180), (900, 35, 950, 135)),
+        )
+
+
+def test_three_opening_bounds_explicit_none_clears_left_source():
+    _spec, _proposal, snapshot, rows = _three_side_depth_fold_case(
+        (45, 270, 105, 320),
+    )
+    candidate = api.edit_wire_pull_part_fold_source(
+        snapshot, "box_body", "X", rows,
+        opening_bounds=((450, 80, 510, 180), (900, 35, 950, 135), None),
+    )
+    updated, _ = api.restore_wire_pull_project_snapshot(candidate)
+    assert updated.spec.depth == 173
+    assert api.wire_pull_left_opening_bounds(updated) is None
+
+
+def test_public_opening_proposal_distinguishes_omitted_left_from_explicit_none():
+    left_bounds = (45, 270, 105, 320)
+    _spec, proposal, _snapshot, _rows = _three_side_depth_fold_case(left_bounds)
+    candidate_spec = WirePullBoxSpec(637, 411, 173, 3)
+    common = dict(
+        rear_bounds=(450, 80, 510, 180),
+        right_bounds=(900, 35, 950, 135),
+        manual=proposal.manual,
+        overrides=proposal.overrides,
+        additions=proposal.additions,
+        removed=proposal.removed,
+        sizes=proposal.sizes,
+    )
+    retained = api.propose_wire_pull_holes_with_openings(
+        candidate_spec, proposal.options, **common,
+    )
+    actual_left_bounds = api.wire_pull_left_opening_bounds(retained)
+    assert actual_left_bounds == left_bounds
+
+    cleared = api.propose_wire_pull_holes_with_openings(
+        candidate_spec, proposal.options, left_bounds=None, **common,
+    )
+    assert api.wire_pull_left_opening_bounds(cleared) is None
+
+    stale_left_bounds = (160, 270, 220, 320)
+    _old_spec, stale_proposal, _stale_snapshot, _stale_rows = _three_side_depth_fold_case(
+        stale_left_bounds,
+    )
+    with pytest.raises(ValueError, match="WIRE_PULL_LEFT_OPENING_MATERIAL_CONFLICT"):
+        api.propose_wire_pull_holes_with_openings(
+            candidate_spec, stale_proposal.options,
+            rear_bounds=common["rear_bounds"], right_bounds=common["right_bounds"],
+            manual=stale_proposal.manual,
+            overrides=stale_proposal.overrides,
+            additions=stale_proposal.additions,
+            removed=stale_proposal.removed,
+            sizes=stale_proposal.sizes,
+        )

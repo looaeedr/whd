@@ -101,6 +101,7 @@ class FamilyModelTransition:
     assembly_type: object
     structure_state: dict[str, object] | None
     remember_non_receiving_structure: dict[str, object] | None
+    exit_mode_source: dict[str, object] | None = None
 
 
 class Phase6SettingsTransactionController:
@@ -580,6 +581,8 @@ class Phase6SettingsTransactionController:
     ) -> FamilyModelTransition:
         getter = getattr(self._workspace, "box_body_structure_state", None)
         current_structure = getter() if callable(getter) else None
+        workspace_reader = getattr(self._workspace, "snapshot", None)
+        workspace_mode_source = workspace_reader() if callable(workspace_reader) else None
         plan = settings_transitions.family_model_transition(
             new_model,
             old_model,
@@ -597,6 +600,7 @@ class Phase6SettingsTransactionController:
             previous_non_receiving_structure=(
                 previous_non_receiving_structure
             ),
+            workspace_mode_source=workspace_mode_source,
         )
         self._input_snapshot.clear()
         self._input_snapshot.update(deepcopy(plan.input_snapshot))
@@ -633,6 +637,7 @@ class Phase6SettingsTransactionController:
             remember_non_receiving_structure=deepcopy(
                 result.remember_non_receiving_structure
             ),
+            exit_mode_source=deepcopy(result.exit_mode_source),
         )
     def plan_external_model_change(self, model) -> ExternalModelPlan:
         plan = settings_transitions.plan_external_model_change(

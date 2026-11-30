@@ -185,7 +185,7 @@ def test_main_gui_cross_mode_switch_uses_mode_defaults_not_stale_direction():
     app._manual_corner_param_guard = False
     app._manual_corner_param_unlocked = {"head": True}
     app.refresh_corner_type_panel = lambda: None
-    app._notify_fold_designer_corner_state = lambda: None
+    app._notify_fold_designer_corner_state = lambda *args, **kwargs: None
     app.update_calculations = lambda: None
     app._current_manual_corner_part_key = lambda: "head"
 

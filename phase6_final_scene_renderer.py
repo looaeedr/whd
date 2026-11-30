@@ -94,6 +94,7 @@ class Phase6FinalSceneRenderer(Phase6FinalSceneRenderHelpersMixin):
         # Artist -> authoritative physical Part ID, populated ONLY from
         # rendered, visible FinalScene material. No mesh is rebuilt for picks.
         self._hole_pick_artists = []
+        self._formed_pick_meshes = {}
         self._hole_double_click_handler = None
         self._hole_double_click_cid = None
 
@@ -140,6 +141,7 @@ class Phase6FinalSceneRenderer(Phase6FinalSceneRenderHelpersMixin):
     def render(self, request: FinalSceneViewRequest | None):
         # Never keep the pick IDs from a prior rendered Bay / visibility state.
         self._hole_pick_artists = []
+        self._formed_pick_meshes = {}
         # Redraw/visibility changes must not reuse stale contact outlines.
         self.last_receiving_ear_marking_segments = ()
         if request is None:
@@ -222,6 +224,7 @@ class Phase6FinalSceneRenderer(Phase6FinalSceneRenderHelpersMixin):
                         )
                         ax.add_collection3d(poly)
                         self._hole_pick_artists.append((poly, part_key))
+                        self._formed_pick_meshes[poly] = formed_world
                         triangles.extend(formed_world)
                         materials.append(part_data.material)
                     continue
@@ -845,6 +848,7 @@ class Phase6FinalSceneRenderer(Phase6FinalSceneRenderHelpersMixin):
                 elev, azim = 30, -45
             ax.clear()
             self._hole_pick_artists = []
+            self._formed_pick_meshes = {}
             ax2d = getattr(self.renderer, "ax2d", None)
             if ax2d is not None:
                 ax2d.clear()

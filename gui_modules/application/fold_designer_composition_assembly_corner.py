@@ -469,9 +469,11 @@ def corner_data_unfold_projection_for_key(
             render = required("_phase6_render_data_for_blank")(app, selected)
         from .physical_part_hole_editor import current_workspace_marking_source
 
+        reader = getattr(app, "_phase6_marking_view_workspace_reader", None)
         return manufacturing_api.project_workspace_owner_marking_display(
             current_workspace_marking_source(app), selected, render,
             resolve_geometry=getattr(app, "_phase6_resolve_manufacturing_geometry", None),
+            current_workspace=reader() if callable(reader) else None,
         )
 
     return self.corner_data_view().unfold_projection(

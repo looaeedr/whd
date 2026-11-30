@@ -543,8 +543,11 @@ _ISSUE2517_EXPLICIT_FOLLOWUP_OWNERS = {
     "tests/test_issue2517_primary_endcap_marking_relief_source.py": 3,
     "tests/test_issue2517_primary_quantity_project_reopen.py": 4,
     "tests/test_issue2517_primary_saved_corner_source.py": 6,
+    # #2517: keep existing lanes stable when adding verified lifecycle/owner tests.
+    "tests/test_issue2517_main_corner_lifecycle.py": 6,
+    "tests/test_issue2517_primary_reopen_corner_owner_parity.py": 5,
 }
-# Assign the three new files without rotating existing issue2517 selectors.
+# Assign explicit follow-up files without rotating existing issue2517 selectors.
 _ISSUE2517_ACCEPTANCE_OWNERS = {
     path: 2 + (index % 16)
     for index, path in enumerate(
@@ -578,6 +581,19 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3511_primary_wire_pull_main_export.py": 11,
     "tests/test_issue3508_primary_part_dimensions_and_angles.py": 13,
     "tests/test_issue3508_wire_pull_part_fold_inputs.py": 15,
+    "tests/test_issue3508_right_side_opening_main.py": 14,
+    "tests/test_issue3414_upper_panel_owner.py": 2,
+    "tests/test_issue3414_upper_panel_marking.py": 4,
+    "tests/test_issue3414_upper_panel_copy_source.py": 6,
+    "tests/test_issue3414_top_frame_owner.py": 8,
+    "tests/test_issue3414_top_frame_marking.py": 10,
+    # #2517: modified legacy corner regression and native OVERLAY comparison.
+    "tests/test_corner_ui_integration.py": 4,
+    "tests/test_overlay_fw_width_invariant.py": 8,
+    "tests/test_issue3508_head_opening_main.py": 17,
+    "tests/test_issue3414_upper_side_frame_owner.py": 8,
+    "tests/test_issue3414_upper_side_frame_marking.py": 10,
+    "tests/test_issue3414_upper_side_frame_copy_source.py": 10,
 }
 _ACCEPTANCE_OWNERS = _ISSUE2517_ACCEPTANCE_OWNERS | _ADDITIONAL_ACCEPTANCE_OWNERS
 PYTEST_PATHS += _ISSUE2517_ACCEPTANCE_PATHS + tuple(_ADDITIONAL_ACCEPTANCE_OWNERS)

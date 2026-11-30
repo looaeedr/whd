@@ -29,9 +29,35 @@ def open_workspace_sheet_editor(host, key, *, verified_only=False):
 
     features = workspace.features_for(key)
     snapshot = current_workspace_marking_source(app, include_saved_c=False)
+    top_owner = manufacturing_api.resolve_saved_upper_top_frame_marking_owner(snapshot, key)
     saved_c_owner = manufacturing_api.resolve_saved_c_marking_owner(snapshot, key)
+    side_owner = manufacturing_api.resolve_saved_upper_side_frame_occupant(snapshot, key)
     marking_entry = None
-    if saved_c_owner is not None:
+    if top_owner is not None:
+        epoch = host.project_controller.project_load_epoch
+
+        def marking_entry(close_hole_editor):
+            _require_current_project(host, app, workspace, epoch)
+            return _open_saved_derived_marking_editor(
+                host, key, before_present=close_hole_editor, expected_owner=top_owner,
+                resolve_owner=manufacturing_api.resolve_saved_upper_top_frame_marking_owner,
+                commit_name="commit_saved_upper_top_frame_marking",
+                require_main_owner=manufacturing_api.require_current_saved_upper_top_frame_occupant,
+            )
+    elif side_owner is not None:
+        epoch = host.project_controller.project_load_epoch
+
+        def marking_entry(close_hole_editor):
+            _require_current_project(host, app, workspace, epoch)
+            return _open_saved_derived_marking_editor(
+                host, key, before_present=close_hole_editor, expected_owner=side_owner,
+                resolve_owner=manufacturing_api.resolve_saved_upper_side_frame_occupant,
+                commit_name="commit_saved_upper_side_frame_marking",
+                require_main_owner=lambda snapshot, current, *, expected_owner:
+                    manufacturing_api.require_current_saved_upper_side_frame_occupant(
+                        snapshot, current, part_key=key, expected_owner=expected_owner),
+            )
+    elif saved_c_owner is not None:
         epoch = host.project_controller.project_load_epoch
 
         def marking_entry(close_hole_editor):
@@ -158,7 +184,10 @@ def current_workspace_marking_source(app, *, host=None, include_saved_c=True):
     if isinstance(workspace, dict):
         snapshot["workspace"] = {k: v for k, v in workspace.items()
                                  if k not in (api.ROOT_PHYSICAL_OCCUPANCY_KEY, api.ROOT_MARKING_STORE_KEY)}
-    if include_saved_c and api.needs_current_saved_c_marking_source(snapshot):
+    if include_saved_c and (api.needs_current_saved_c_marking_source(snapshot)
+                            or api.resolve_saved_upper_panel_marking_owner(snapshot, api.UPPER_PANEL_KEY) is not None
+                            or api.resolve_saved_upper_top_frame_marking_owner(snapshot, api.TOP_FRAME_KEY) is not None
+                            or api.has_saved_upper_side_frame_marking_owner(snapshot)):
         # Existing complete live-sync transport, not a fabricated saved cache.
         # The Engine C source proof still compares both representations.
         from fold_designer_bridge import _phase6_corner_transaction_payload
@@ -219,6 +248,26 @@ def _open_structural_sheet_marking_editor(host, key, payload, context, features)
 
 def _open_saved_c_divider_marking_editor(host, key, *, before_present, expected_owner):
     from ae_engine import manufacturing_api as api
+    return _open_saved_derived_marking_editor(
+        host, key, before_present=before_present, expected_owner=expected_owner,
+        resolve_owner=api.resolve_saved_c_marking_owner,
+        commit_name="commit_saved_c_divider_marking",
+    )
+
+
+def open_saved_upper_panel_marking_editor(host, key, *, before_present, expected_owner):
+    from ae_engine import manufacturing_api as api
+    return _open_saved_derived_marking_editor(
+        host, key, before_present=before_present, expected_owner=expected_owner,
+        resolve_owner=api.resolve_saved_upper_panel_marking_owner,
+        commit_name="commit_saved_upper_panel_marking",
+        require_main_owner=api.require_current_saved_upper_panel_occupant,
+    )
+
+
+def _open_saved_derived_marking_editor(host, key, *, before_present, expected_owner,
+                                      resolve_owner, commit_name, require_main_owner=None):
+    from ae_engine import manufacturing_api as api
     from phase6_part_navigation import operator_part_label
 
     app = host.fold_designer_app
@@ -231,8 +280,12 @@ def _open_saved_c_divider_marking_editor(host, key, *, before_present, expected_
             raise ValueError("ROOT_MARKING_SELECTION_STALE")
         geometry = app._phase6_resolve_manufacturing_geometry()
         snapshot = current_workspace_marking_source(app, host=host)
-        if api.resolve_saved_c_marking_owner(snapshot, key) != expected_owner:
+        if resolve_owner(snapshot, key) != expected_owner:
             raise ValueError("ROOT_MARKING_OWNER_STALE")
+        if require_main_owner:
+            require_main_owner(
+                snapshot, host.workspace_controller.workspace_snapshot(), expected_owner=expected_owner,
+            )
         return snapshot, api.open_selected_ordinary_marking_modal_source(snapshot, geometry, key)
 
     snapshot, receipt = read_current()
@@ -242,10 +295,18 @@ def _open_saved_c_divider_marking_editor(host, key, *, before_present, expected_
         current, fresh = read_current()
         accepted = api.validate_physical_sheet_marking_draft(receipt, pending)
         update = api.prepare_workspace_owner_marking_commit(current, draft, fresh, accepted)
-        if workspace.commit_saved_c_divider_marking(update, read_current=read_current):
+        if getattr(workspace, commit_name)(update, read_current=read_current):
             app._phase6_publish_live_state(force=True)
             from fold_designer_bridge import _phase6_refresh_corner_data_unfold_view
-            app.root.after_idle(lambda: _phase6_refresh_corner_data_unfold_view(app))
+
+            def refresh_visible_part():
+                mode = getattr(app, "_phase6_3d_display_mode", None)
+                if api.is_upper_side_frame_marking_key(key) and mode in {"single", "assembly"}:
+                    app.submit_update_intent("display", commit=True)
+                else:
+                    _phase6_refresh_corner_data_unfold_view(app)
+
+            app.root.after_idle(refresh_visible_part)
 
     before_present()
     return _present_physical_sheet_editor(
