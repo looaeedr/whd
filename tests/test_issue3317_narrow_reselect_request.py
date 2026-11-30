@@ -26,8 +26,11 @@ def test_source_change_and_detached_reselection_seam(monkeypatch):
     def guard():
         if not current[0]: raise ValueError("SOURCE_CHANGED_REOPEN_PREVIEW")
     # Only this capture boundary is substituted; the request and all Engine solves are real.
-    monkeypatch.setattr(adapter,"_capture_selected_tail_original_request",lambda app:(req,part,"v90",record,None,guard))
-    options,confirm=adapter.project_selected_tail_first_bend_reselection_for_app(SimpleNamespace())
+    from gui_modules.application.fold_designer_adapter import Phase6FoldDesignerComposition
+    owner=Phase6FoldDesignerComposition.__new__(Phase6FoldDesignerComposition)
+    owner.app=SimpleNamespace()
+    monkeypatch.setattr(owner,"_capture_selected_tail_original_request",lambda:(req,part,"v90",record,None,guard))
+    options,confirm=owner.project_selected_tail_first_bend_reselection_for_app()
     assert options["bottom_left"]["x"]["bend"]==[[15.,53.],[15.,294.]]
     assert options["bottom_left"]["x"]["display_bend"]==[[15.,0.],[15.,294.]]
     with pytest.raises(ValueError,match="MIXED_ORDER_UNSUPPORTED"):

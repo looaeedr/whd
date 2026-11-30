@@ -24,22 +24,6 @@ def _activation_profiles_from_authoritative_source(key, snapshot, stored, defaul
 
 
 
-def _refresh_tail_reselection_after_publication(app, revision_before, render):
-    """Rebuild only an open recovery page captured before live publication."""
-    if (getattr(app, "_phase6_sync_revision", None) == revision_before
-            or not getattr(app, "_phase6_parameters_unlocked", False)
-            or getattr(getattr(app, "designer_workspace", None), "active_part", None) != "tail"):
-        return
-    panel = getattr(app, "settings_panel", None)
-    page = getattr(panel, "page_cache", {}).get("tail", {})
-    extension = page.get("extension_state", {})
-    left = extension.get("tail_lower_v_first_bottom_left_var")
-    right = extension.get("tail_lower_v_first_bottom_right_var")
-    recovery = getattr(left, "_phase6_first_bend_reselection", None)
-    if recovery is not None and recovery is getattr(right, "_phase6_first_bend_reselection", None):
-        render("tail")
-
-
 class Phase6PartSessionOwner:
     """Own application-level part activation/save compatibility orchestration."""
 
@@ -49,6 +33,23 @@ class Phase6PartSessionOwner:
     def bind_application(self, host: Any):
         self.app = host
         return self
+
+    def refresh_tail_reselection_after_publication(self, revision_before, render):
+        """Rebuild only an open recovery page captured before live publication."""
+        app = self.app
+        if (getattr(app, "_phase6_sync_revision", None) == revision_before
+                or not getattr(app, "_phase6_parameters_unlocked", False)
+                or getattr(getattr(app, "designer_workspace", None), "active_part", None) != "tail"):
+            return
+        panel = getattr(app, "settings_panel", None)
+        page = getattr(panel, "page_cache", {}).get("tail", {})
+        extension = page.get("extension_state", {})
+        left = extension.get("tail_lower_v_first_bottom_left_var")
+        right = extension.get("tail_lower_v_first_bottom_right_var")
+        recovery = getattr(left, "_phase6_first_bend_reselection", None)
+        if recovery is not None and recovery is getattr(right, "_phase6_first_bend_reselection", None):
+            render("tail")
+
 
     def save_current_part(self, notify=True):
         app = self.app
@@ -468,8 +469,8 @@ class Phase6PartSessionOwner:
             submit(reason, commit=True)
         else:
             app.do_update()
-        _refresh_tail_reselection_after_publication(
-            app, revision_before,
+        self.refresh_tail_reselection_after_publication(
+            revision_before,
             lambda context: bridge._phase6_render_settings_context(app, context),
         )
         bridge._phase6_refresh_persistent_structure_controls(app)

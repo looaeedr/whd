@@ -1,7 +1,7 @@
 """Recovery page must bind after navigation publication, not before it."""
 from types import SimpleNamespace
 import pytest
-from gui_modules.application.fold_designer_part_session import _refresh_tail_reselection_after_publication
+from gui_modules.application.fold_designer_part_session import Phase6PartSessionOwner
 
 def app_with_page(revision=7, active="tail", unlocked=True, shared=True):
     recovery=object()
@@ -21,7 +21,7 @@ def test_publication_refreshes_recovery_at_new_revision_without_committing():
     seen=[]
     def render(key):
         seen.append((key,app._phase6_sync_revision,app._phase6_input_snapshot["tail_lower_v_first_bends"]))
-    _refresh_tail_reselection_after_publication(app,6,render)
+    Phase6PartSessionOwner().bind_application(app).refresh_tail_reselection_after_publication(6,render)
     assert seen==[("tail",7,record)]
     assert app._phase6_input_snapshot["tail_lower_v_first_bends"] is record
 
@@ -31,7 +31,7 @@ def test_publication_refreshes_recovery_at_new_revision_without_committing():
 def test_no_refresh_for_non_recovery_or_unchanged_state(args,old):
     app,_=app_with_page(**args)
     seen=[]
-    _refresh_tail_reselection_after_publication(app,old,seen.append)
+    Phase6PartSessionOwner().bind_application(app).refresh_tail_reselection_after_publication(old,seen.append)
     assert seen==[]
 
 def test_fresh_projection_preserves_guard_after_navigation_publication(monkeypatch):
@@ -59,15 +59,18 @@ def test_fresh_projection_preserves_guard_after_navigation_publication(monkeypat
             if app._phase6_sync_revision!=revision or app.designer_workspace is not workspace:
                 raise ValueError("SOURCE_CHANGED_REOPEN_PREVIEW")
         return req,part,"v90",record,None,guard
-    monkeypatch.setattr(adapter,"_capture_selected_tail_original_request",capture)
-    old_options,old_confirm=adapter.project_selected_tail_first_bend_reselection_for_app(app)
+    from gui_modules.application.fold_designer_adapter import Phase6FoldDesignerComposition
+    owner=Phase6FoldDesignerComposition.__new__(Phase6FoldDesignerComposition)
+    owner.app=app
+    monkeypatch.setattr(owner,"_capture_selected_tail_original_request",lambda:capture(app))
+    old_options,old_confirm=owner.project_selected_tail_first_bend_reselection_for_app()
     app._phase6_sync_revision=7
     with pytest.raises(ValueError,match="SOURCE_CHANGED_REOPEN_PREVIEW"):
         old_confirm({"bottom_left":"x","bottom_right":"x"})
     fresh=[]
     def render(context):
-        fresh.append(adapter.project_selected_tail_first_bend_reselection_for_app(app))
-    _refresh_tail_reselection_after_publication(app,6,render)
+        fresh.append(owner.project_selected_tail_first_bend_reselection_for_app())
+    Phase6PartSessionOwner().bind_application(app).refresh_tail_reselection_after_publication(6,render)
     options,confirm=fresh[0]
     assert options["bottom_left"]["x"]["bend"]==old_options["bottom_left"]["x"]["bend"]==[[15.,53.],[15.,294.]]
     old_workspace=app.designer_workspace

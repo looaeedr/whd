@@ -7,8 +7,10 @@ from phase6_manufacturing_adapter import build_scene_payload_for_app
 
 
 def _selected(app):
-    from phase6_manufacturing_adapter import project_selected_raw_factory_endcap_for_app
-    return project_selected_raw_factory_endcap_for_app(app)
+    from gui_modules.application.fold_designer_adapter import Phase6FoldDesignerComposition
+    owner = Phase6FoldDesignerComposition.__new__(Phase6FoldDesignerComposition)
+    owner.app = app
+    return owner.project_selected_raw_factory_endcap_for_app()
 
 
 def _signature(source):
@@ -185,7 +187,7 @@ def test_selection_change_during_capture_rejected_before_engine(monkeypatch):
     monkeypatch.setattr(adapter, "build_scene_payload_for_app", changing_capture)
     monkeypatch.setattr(api, "project_operator_raw_factory_endcap_source", forbidden)
     with pytest.raises(ValueError, match="RAW_FACTORY_SELECTION_CHANGED"):
-        adapter.project_selected_raw_factory_endcap_for_app(app)
+        _selected(app)
 
 
 @pytest.mark.parametrize('replacement_key', ['head', 'tail'], ids=['different-selection', 'same-selection-and-inventory'])
@@ -210,7 +212,7 @@ def test_workspace_replacement_during_capture_rejected_before_engine(monkeypatch
     monkeypatch.setattr(adapter, 'build_scene_payload_for_app', replacing_capture)
     monkeypatch.setattr(api, 'project_operator_raw_factory_endcap_source', record_engine)
     with pytest.raises(ValueError, match='^RAW_FACTORY_SELECTION_CHANGED$'):
-        adapter.project_selected_raw_factory_endcap_for_app(app)
+        _selected(app)
     assert captures == ['tail']
     assert engine_calls == []
     assert app.designer_workspace is replacement

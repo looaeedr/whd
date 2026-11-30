@@ -420,8 +420,7 @@ def settings_context_extension_projection(self, namespace, context):
             lower_v["first_bend_source_error"]=str(exc)
             if str(exc)==_TAIL_FIRST_BEND_STALE and lower_v.get("choice")=="v90":
                 try:
-                    from phase6_manufacturing_adapter import project_selected_tail_first_bend_reselection_for_app
-                    options,confirm=project_selected_tail_first_bend_reselection_for_app(app)
+                    options,confirm=self.project_selected_tail_first_bend_reselection_for_app()
                     lower_v["first_bend_options"]=options
                     lower_v["first_bend_reselection"]=confirm
                     lower_v["first_bend_status"]={"bottom_left":None,"bottom_right":None,"selected":False}
@@ -451,16 +450,6 @@ def settings_context_extension_projection(self, namespace, context):
     }
 
 _TAIL_FIRST_BEND_STALE = "V_MITER_FIRST_BEND_SOURCE_CHANGED_RESELECT_REQUIRED"
-
-
-def _refresh_tail_first_bend_settings(app):
-    """Invalidate only the Tail settings projection, never its saved record."""
-    panel=getattr(app,"settings_panel",None)
-    if panel is not None and "tail" in panel.page_cache:
-        panel.invalidate_context("tail")
-        if (getattr(app,"_phase6_parameters_unlocked",False)
-                and getattr(getattr(app,"designer_workspace",None),"active_part",None)=="tail"):
-            panel.render_context("tail")
 
 
 def show_tail_d4_check(self, namespace):
@@ -616,7 +605,7 @@ def show_tail_d4_check(self, namespace):
                     +error
                 )
                 if error==_TAIL_FIRST_BEND_STALE:
-                    app.root.after_idle(lambda: _refresh_tail_first_bend_settings(app))
+                    app.root.after_idle(lambda: self.refresh_tail_first_bend_settings())
             else:
                 status.set("Ø4 CHECK 無法安全產生："+error)
         return None
@@ -789,7 +778,7 @@ def select_tail_lower_v_first_bends(self, namespace, left_var, right_var):
         if status is not None:
             status.set(str(exc))
         if str(exc)==_TAIL_FIRST_BEND_STALE:
-            app.root.after_idle(lambda: _refresh_tail_first_bend_settings(app))
+            app.root.after_idle(lambda: self.refresh_tail_first_bend_settings())
         return False
     app._phase6_input_snapshot[
         manufacturing_api.TAIL_LOWER_V_FIRST_BENDS_KEY
@@ -928,9 +917,8 @@ def render_settings_context(self, namespace, context):
     try:
         if (context=="tail" and getattr(app,"_phase6_parameters_unlocked",False)
                 and "tail" in app.settings_panel.page_cache):
-            from phase6_manufacturing_adapter import selected_tail_first_bend_source_is_stale
             try:
-                stale=selected_tail_first_bend_source_is_stale(app)
+                stale=self.selected_tail_first_bend_source_is_stale()
             except (ValueError,TypeError):
                 # Any other source error still goes through the normal error
                 # projection; never treat it as permission to reselect.
