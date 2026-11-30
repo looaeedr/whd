@@ -307,7 +307,6 @@ class Phase6FoldDesignerComposition:
         from gui_modules.application.fold_designer_manufacturing_projection import (
             _fold_designer_part_spec_from_payload, _query_fold_designer_render_data,
         )
-        from ae_engine.contracts import ManufacturingContext
 
         workspace = getattr(app, "designer_workspace", None)
         state = getattr(app, "state", None)
@@ -412,7 +411,7 @@ class Phase6FoldDesignerComposition:
                     raw = manufacturing_api.project_operator_raw_factory_endcap_source(
                         dict(payload, active_part=key, existing_parts=available))
                     spec, render = raw.part_spec, raw.render_data
-                    context = ManufacturingContext(draw_stock=False)
+                    context = manufacturing_api.ManufacturingContext(draw_stock=False)
                 else:
                     render = _query_fold_designer_render_data(host, key, payload)
                     spec, context = specs.get(key, (None, None))
