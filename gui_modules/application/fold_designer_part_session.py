@@ -34,6 +34,23 @@ class Phase6PartSessionOwner:
         self.app = host
         return self
 
+    def refresh_tail_reselection_after_publication(self, revision_before, render):
+        """Rebuild only an open recovery page captured before live publication."""
+        app = self.app
+        if (getattr(app, "_phase6_sync_revision", None) == revision_before
+                or not getattr(app, "_phase6_parameters_unlocked", False)
+                or getattr(getattr(app, "designer_workspace", None), "active_part", None) != "tail"):
+            return
+        panel = getattr(app, "settings_panel", None)
+        page = getattr(panel, "page_cache", {}).get("tail", {})
+        extension = page.get("extension_state", {})
+        left = extension.get("tail_lower_v_first_bottom_left_var")
+        right = extension.get("tail_lower_v_first_bottom_right_var")
+        recovery = getattr(left, "_phase6_first_bend_reselection", None)
+        if recovery is not None and recovery is getattr(right, "_phase6_first_bend_reselection", None):
+            render("tail")
+
+
     def save_current_part(self, notify=True):
         app = self.app
 
@@ -446,11 +463,16 @@ class Phase6PartSessionOwner:
         except Exception:
             after_signature = None
         reason = 'display' if not initial and before_signature is not None and (before_signature == after_signature) else 'geometry'
+        revision_before = getattr(app, "_phase6_sync_revision", None)
         submit = getattr(app, 'submit_update_intent', None)
         if callable(submit):
             submit(reason, commit=True)
         else:
             app.do_update()
+        self.refresh_tail_reselection_after_publication(
+            revision_before,
+            lambda context: bridge._phase6_render_settings_context(app, context),
+        )
         bridge._phase6_refresh_persistent_structure_controls(app)
         bridge._phase6_refresh_box_body_piece_selector(app)
         bridge._phase6_refresh_receiving_set_bay_control(app)

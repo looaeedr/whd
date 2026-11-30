@@ -259,6 +259,300 @@ class Phase6FoldDesignerComposition:
         self._final_scene_adapter = None
         self._capabilities = _composition_state.build_capability_owners(self)
 
+    def _capture_selected_raw_factory_endcap_inputs(self):
+        """Capture the current selection once for either raw Factory projection.
+
+        No event-loop reentry, cached result or separate spec/render callbacks.
+        Existing committed and normal manufacturing adapters are unchanged.
+        """
+        app = self.app
+        from phase6_manufacturing_adapter import build_scene_payload_for_app
+
+        workspace = getattr(app, "designer_workspace", None)
+        key = getattr(workspace, "active_part", None)
+        # Read actual current inventory, not an old saved active_part field.
+        available = tuple(getattr(workspace, "available_parts", ()) or ())
+        values = deepcopy(build_scene_payload_for_app(app, key))
+        if (getattr(app, "designer_workspace", None) is not workspace
+                or getattr(workspace, "active_part", None) != key
+                or tuple(getattr(workspace, "available_parts", ()) or ()) != available):
+            raise ValueError("RAW_FACTORY_SELECTION_CHANGED")
+        values["active_part"] = key
+        values["existing_parts"] = available
+        return values
+
+
+    def project_selected_raw_factory_endcap_for_app(self):
+        """Build one selected raw Factory source from the guarded capture."""
+        return manufacturing_api.project_operator_raw_factory_endcap_source(
+            self._capture_selected_raw_factory_endcap_inputs(),
+        )
+
+
+    def _capture_selected_tail_original_request(self):
+        """Detached pre-V source transaction for stale first-bend options.
+
+        Reuse the original payload, PartSpec, committed replay and request owners.
+        The temporary facade contains no live editor callbacks or geometry cache.
+        The final guard compares actual source values/identity, not a DTO hash.
+        """
+        app = self.app
+        from phase6_manufacturing_adapter import (
+            build_scene_payload_for_app, build_manufacturing_request,
+            _cabinet_model, _manufacturing_operator_var_get,
+        )
+
+        from types import SimpleNamespace, MethodType
+        from gui_modules.application import manufacturing_adapter as spec_adapter
+        from gui_modules.application.fold_designer_manufacturing_projection import (
+            _fold_designer_part_spec_from_payload, _query_fold_designer_render_data,
+        )
+
+        workspace = getattr(app, "designer_workspace", None)
+        state = getattr(app, "state", None)
+        available = tuple(getattr(workspace, "available_parts", ()) or ())
+        if getattr(workspace, "active_part", None) != "tail" or "box_body" not in available:
+            raise ValueError("TAIL_D4_CHECK_GUI_BODY_AND_TAIL_REQUIRED")
+        if getattr(app, "_phase6_committed_source_result", None) is not None:
+            raise ValueError("TAIL_D4_CHECK_GUI_NATIVE_SOURCE_UNAVAILABLE")
+        fields = ("_phase6_input_snapshot", "_settings_values", "_phase6_box_whd",
+                  "_phase6_corner_state", "_phase6_endcap_fw_state",
+                  "_phase6_endcap_bottom_wrap_state")
+        controls = (("baseline_model_var", ""), ("assembly_relief_clearance_var", "0"),
+                    ("assembly_ignore_fixed_corner_var", False))
+        scalars = ("_phase6_assembly_type", "_phase6_sync_revision",
+                   "_phase6_baseline_initial_model", "active_part_key")
+        refs = {name: getattr(app, name, None) for name in fields}
+        values = deepcopy(refs)
+        control_refs = {name: getattr(app, name, None) for name, _ in controls}
+        control_values = {name: _manufacturing_operator_var_get(control_refs[name], name, default)
+                          for name, default in controls}
+        scalar_values = {name: deepcopy(getattr(app, name, None)) for name in scalars}
+        workspace_values = deepcopy(workspace.snapshot())
+        profile_ref, vault_ref = state.profiles, state.profiles_vault
+        profiles = deepcopy(profile_ref)
+        vault = deepcopy(vault_ref)
+
+        def require_current():
+            if (getattr(app, "designer_workspace", None) is not workspace
+                    or getattr(app, "state", None) is not state
+                    or getattr(workspace, "active_part", None) != "tail"
+                    or tuple(getattr(workspace, "available_parts", ()) or ()) != available
+                    or getattr(app, "_phase6_committed_source_result", None) is not None
+                    or any(getattr(app, name, None) is not refs[name]
+                           or getattr(app, name, None) != values[name] for name in fields)
+                    or any(getattr(app, name, None) != scalar_values[name] for name in scalars)
+                    or any(getattr(app, name, None) is not control_refs[name]
+                           or _manufacturing_operator_var_get(getattr(app, name, None), name, default)
+                           != control_values[name] for name, default in controls)
+                    or workspace.snapshot() != workspace_values
+                    or state.profiles is not profile_ref or state.profiles_vault is not vault_ref
+                    or state.profiles != profiles or state.profiles_vault != vault):
+                raise ValueError("TAIL_D4_CHECK_GUI_SOURCE_CHANGED_REOPEN_PREVIEW")
+
+        detached_workspace = deepcopy(workspace)
+        detached = SimpleNamespace(**deepcopy(values), **control_values, **scalar_values,
+            designer_workspace=detached_workspace,
+            state=SimpleNamespace(profiles=deepcopy(profiles), profiles_vault=deepcopy(vault)))
+        require_current()
+        snapshot = detached._phase6_input_snapshot
+        recorded = deepcopy(snapshot.get(manufacturing_api.TAIL_LOWER_V_FIRST_BENDS_KEY))
+        choice = manufacturing_api.normalize_operator_tail_lower_v_choice(
+            snapshot.get(manufacturing_api.TAIL_LOWER_V_SNAPSHOT_KEY))
+        # Original/overlay request is intentionally pre-V, as in existing O4.
+        snapshot.pop(manufacturing_api.TAIL_LOWER_V_SNAPSHOT_KEY, None)
+        snapshot.pop(manufacturing_api.TAIL_LOWER_V_FIRST_BENDS_KEY, None)
+        # Reuse existing PartSpec adapters for the rest of the full assembly.
+        # These ports resolve only against the detached operator source; no Main
+        # cache, controller, relief state or live provider is consulted.
+        controller = SimpleNamespace(
+            profile_for=lambda key: detached_workspace.profiles_for(key, {}),
+            box_body_profile=lambda: deepcopy(vault.get("箱身", ())),
+            box_body_structure_state=detached_workspace.box_body_structure_state,
+            part_features_snapshot=detached_workspace.part_features_snapshot,
+        )
+        host = SimpleNamespace(workspace_controller=controller, fold_designer_app=detached,
+            door_nameplate_center_datum_top=snapshot.get("door_nameplate_center_datum_top"),
+            door_layout_indicator_states=deepcopy(snapshot.get("door_layout_indicator_states", {})))
+        for name in ("_box_body_part_spec_from_values", "_base_plate_part_spec_from_values",
+                     "_door_part_spec_from_values", "_indicator_box_part_spec_from_values",
+                     "_indicator_door_part_spec_from_values"):
+            setattr(host, name, MethodType(getattr(spec_adapter, name), host))
+        raw_sources = {}
+        specs = {}
+
+        def detached_spec(key, payload):
+            if key not in specs:
+                specs[key] = _fold_designer_part_spec_from_payload(host, key, payload)
+            return specs[key]
+
+        host._fold_designer_part_spec_from_payload = detached_spec
+        host._authoritative_render_data = manufacturing_api.build_operator_part_render_data
+
+        def read_scene(key):
+            if key == "tail":
+                source_workspace = detached.designer_workspace
+                source_key = getattr(source_workspace, "active_part", None)
+                source_parts = tuple(getattr(source_workspace, "available_parts", ()) or ())
+                payload = deepcopy(build_scene_payload_for_app(detached, source_key))
+                if (detached.designer_workspace is not source_workspace
+                        or getattr(source_workspace, "active_part", None) != source_key
+                        or tuple(getattr(source_workspace, "available_parts", ()) or ()) != source_parts):
+                    raise ValueError("RAW_FACTORY_SELECTION_CHANGED")
+                payload.update(active_part=source_key, existing_parts=source_parts)
+            else:
+                payload = build_scene_payload_for_app(detached, key)
+            require_current()
+            return payload
+
+        def source_for(key, payload):
+            if key not in raw_sources:
+                if key in ("head", "tail"):
+                    raw = manufacturing_api.project_operator_raw_factory_endcap_source(
+                        dict(payload, active_part=key, existing_parts=available))
+                    spec, render = raw.part_spec, raw.render_data
+                    context = manufacturing_api.ManufacturingContext(draw_stock=False)
+                else:
+                    render = _query_fold_designer_render_data(host, key, payload)
+                    spec, context = specs.get(key, (None, None))
+                raw_sources[key] = spec, context, render
+            return raw_sources[key]
+
+        def spec_provider(key, payload):
+            spec, context, _render = source_for(key, payload)
+            return detached_spec(key, payload) if spec is None and key not in ("head", "tail") else (spec, context)
+
+        def render_provider(key, payload):
+            spec, context, raw = source_for(key, payload)
+            if key not in ("head", "tail") or not payload.get("_use_committed_relief"):
+                return raw
+            # Replay persisted cuts from the very same frozen source. This is the
+            # existing committed-cut owner, not a raw shell or a second raw spec.
+            cuts = manufacturing_api.resolve_operator_committed_relief_cuts(
+                key, {**payload, **manufacturing_api.resolve_fold_designer_legacy_numeric_settings(payload, part_name=key)},
+                relief_state=snapshot.get("assembly_relief", {}),
+                joint_state=snapshot,
+                structure_state=detached_workspace.box_body_structure_state(),
+                cabinet_family=_cabinet_model(detached, snapshot),
+                box_body_profile=vault.get("箱身", ()), part_profiles=payload["fold_profiles"],
+            )
+            return manufacturing_api.build_operator_part_render_data(
+                replace(spec, resolved_assembly_relief_cuts=cuts), context)
+
+        request = build_manufacturing_request(detached,
+            scene_payload_builder=read_scene, render_data_provider=render_provider,
+            part_spec_provider=spec_provider,
+            finished_dimensions_provider=lambda key=None: operator_finished_dimensions_for_app(detached, key))
+        require_current()
+        raw_input = next((part for part in request.parts if part.part_key == "tail"), None)
+        if (raw_input is None or raw_input.part_spec is not raw_sources["tail"][0]
+                or raw_input.render_data is not raw_sources["tail"][2]):
+            raise ValueError("TAIL_D4_CHECK_GUI_SOURCE_CHANGED_REOPEN_PREVIEW")
+        return request, raw_input, choice, recorded, detached, require_current
+
+
+
+
+
+    def selected_tail_first_bend_source_is_stale(self):
+        """Read-only invalidation check for a cached settings page, not a solve."""
+        app = self.app
+
+        snapshot = getattr(app, "_phase6_input_snapshot", {}) or {}
+        record = snapshot.get(manufacturing_api.TAIL_LOWER_V_FIRST_BENDS_KEY)
+        if (record is None or snapshot.get(manufacturing_api.TAIL_LOWER_V_SNAPSHOT_KEY) != "v90"
+                or getattr(getattr(app, "designer_workspace", None), "active_part", None) != "tail"):
+            return False
+        # The Factory builder accepts original-mode operator inputs only. The
+        # detached payload is a read-only identity check; the live V is unchanged.
+        values = self._capture_selected_raw_factory_endcap_inputs()
+        values.pop(manufacturing_api.TAIL_LOWER_V_SNAPSHOT_KEY, None)
+        raw = manufacturing_api.project_operator_raw_factory_endcap_source(values)
+        try:
+            manufacturing_api.validate_operator_tail_lower_v_first_bends(
+                record, spec=raw.part_spec, render_data=raw.render_data,
+            )
+        except ValueError as exc:
+            if str(exc) == "V_MITER_FIRST_BEND_SOURCE_CHANGED_RESELECT_REQUIRED":
+                return True
+            raise
+        return False
+
+
+    def project_selected_tail_first_bend_reselection_for_app(self):
+        """Only the exact stale identity can open a detached V option projection.
+
+        No nominal preview is published. The returned confirmation closure binds
+        both fresh choices to this very request, checking the live source before
+        and after the existing Engine candidate validation.
+        """
+        from phase6_manufacturing_contracts import (
+            thaw_manufacturing_value, manufacturing_request_fingerprint,
+        )
+
+        request, raw_input, choice, recorded, _detached, require_current = (
+            self._capture_selected_tail_original_request()
+        )
+        spec, raw = raw_input.part_spec, raw_input.render_data
+        if choice != "v90" or recorded is None:
+            raise ValueError("V_MITER_FIRST_BEND_RESELECT_SOURCE_REQUIRED")
+        try:
+            manufacturing_api.validate_operator_tail_lower_v_first_bends(
+                recorded, spec=spec, render_data=raw,
+            )
+        except ValueError as exc:
+            if str(exc) != "V_MITER_FIRST_BEND_SOURCE_CHANGED_RESELECT_REQUIRED":
+                raise
+        else:
+            raise ValueError("V_MITER_FIRST_BEND_RESELECT_SOURCE_REQUIRED")
+        snapshot = thaw_manufacturing_value(request.input_snapshot)
+        snapshot[manufacturing_api.TAIL_LOWER_V_SNAPSHOT_KEY] = choice
+        first_key = manufacturing_api.TAIL_LOWER_V_FIRST_BENDS_KEY
+        snapshot.pop(first_key, None)
+
+        def resolve_candidate(candidate_snapshot):
+            candidate = replace(request, input_snapshot=candidate_snapshot)
+            candidate = replace(candidate, source_fingerprint=manufacturing_request_fingerprint(candidate))
+            require_current()
+            tail = manufacturing_api.resolve_manufacturing_request(candidate).geometry.part("tail")
+            require_current()
+            if tail is None or tail.render_data is None:
+                raise ValueError("V_MITER_FIRST_BEND_RESOLVED_TAIL_REQUIRED")
+            return tail.render_data
+
+        # No stored first-bend record ONLY for the detached option projection.
+        # Existing Engine resolver replays the committed relief and creates the
+        # active V FinalScene; neither the response nor its effects are published.
+        options_render = resolve_candidate(snapshot)
+        options = manufacturing_api.project_operator_tail_lower_v_first_bend_options(
+            spec, raw, active_v_render_data=options_render,
+        )
+        require_current()
+
+        def confirm(selections):
+            require_current()
+            next_source = manufacturing_api.commit_operator_tail_lower_v_first_bends(
+                {**snapshot, first_key: recorded}, selections, spec=spec, render_data=raw,
+            )
+            render = resolve_candidate(next_source)
+            if render.metadata.get("tail_lower_v_first_fold_basis") != "OPERATOR_SELECTED_PHYSICAL_BEND":
+                raise ValueError("V_MITER_FIRST_BEND_CANDIDATE_NOT_PROJECTED")
+            require_current()
+            return next_source[first_key]
+
+        return options, confirm
+
+
+    def refresh_tail_first_bend_settings(self):
+        """Invalidate only the Tail settings projection, never its saved record."""
+        app = self.app
+        panel = getattr(app, "settings_panel", None)
+        if panel is not None and "tail" in panel.page_cache:
+            panel.invalidate_context("tail")
+            if (getattr(app, "_phase6_parameters_unlocked", False)
+                    and getattr(getattr(app, "designer_workspace", None), "active_part", None) == "tail"):
+                panel.render_context("tail")
+
     def corner_transaction_payload(self, namespace):
         return _composition_state.corner_transaction_payload(self, namespace)
 

@@ -2555,6 +2555,9 @@ from .operator_auxiliary_part_specs import (
 
 # #2517: headless Head/Tail operator PartSpec material/Family/Joint authority.
 from .endcap_operator_part_spec import build_endcap_operator_part_spec
+from .operator_raw_factory_endcap import (
+    project_operator_raw_factory_endcap_source, OperatorRawFactoryEndCapSource,
+)
 
 # #2517: Head/Tail persisted assembly-relief source and atomic replay authority.
 # Expose one Engine-owned contract; Phase6/UI may only forward operator state.
