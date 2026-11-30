@@ -3718,6 +3718,7 @@ from .operator_manual_marking_copy import (
     list_saved_endcap_marking_copy_candidates, list_saved_custom_marking_copy_parts,
     select_saved_c_marking_copy_part,
     select_saved_upper_panel_marking_copy_part, select_saved_upper_side_frame_marking_copy_part,
+    supports_saved_left_side_frame_copy_target,
     verify_saved_endcap_marking_copy,
     place_saved_endcap_marking_copy,
 )
