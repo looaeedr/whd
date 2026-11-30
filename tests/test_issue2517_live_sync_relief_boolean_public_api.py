@@ -109,6 +109,7 @@ def test_relief_source_fallback_bool_uses_engine_on_save_and_reload(
     source = {"model": family, "assembly_relief": {}}
     app = SimpleNamespace(
         assembly_ignore_fixed_corner_var=Var(enabled_raw),
+        assembly_relief_clearance_var=Var("0.25"),
         _phase6_last_relief_solutions={},
         designer_workspace=SimpleNamespace(available_parts=()),
         _phase6_input_snapshot=source,

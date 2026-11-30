@@ -8,6 +8,15 @@ from pathlib import Path
 from tkinter import filedialog, messagebox
 
 from phase6_project_file import PROJECT_EXTENSION as PHASE6_PROJECT_EXTENSION
+from phase6_manufacturing_adapter import _relief_clearance
+
+
+def _validate_live_relief_for_save(host):
+    """Reject an invalid live edit even if the Main mirror is still legal."""
+    designer = getattr(host, "fold_designer_app", None)
+    if (designer is not None
+            and getattr(designer, "_phase6_committed_source_result", None) is None):
+        _relief_clearance(designer)
 
 
 def save_phase6_project_as(self, *, _active_part_hint=None):
@@ -24,8 +33,10 @@ def save_phase6_project_as(self, *, _active_part_hint=None):
         )
         if not path:
             return None
-        self._flush_phase6_authoritative_state()
         try:
+            _validate_live_relief_for_save(self)
+            self._flush_phase6_authoritative_state()
+            _validate_live_relief_for_save(self)
             return self.project_controller.save(
                 path,
                 self._compose_phase6_project_snapshot_from_main_gui,
@@ -40,8 +51,10 @@ def save_phase6_project(self, *, _active_part_hint=None):
         current = self.project_controller.project_path
         if not current:
             return self.save_phase6_project_as(_active_part_hint=_active_part_hint)
-        self._flush_phase6_authoritative_state()
         try:
+            _validate_live_relief_for_save(self)
+            self._flush_phase6_authoritative_state()
+            _validate_live_relief_for_save(self)
             return self.project_controller.save(
                 current,
                 self._compose_phase6_project_snapshot_from_main_gui,

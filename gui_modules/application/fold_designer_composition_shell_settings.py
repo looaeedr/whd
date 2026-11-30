@@ -151,6 +151,9 @@ def build_settings_center(self, namespace):
     panel = self.settings_panel(namespace)
     panel.build_settings_center(window)
     self.registry_panel(namespace).build_assembly_diagnostics(window)
+    app.assembly_relief_clearance_var.set(str(manufacturing_api.normalize_operator_relief_clearance(
+        (app._phase6_input_snapshot.get("assembly_relief") or {}).get("clearance")
+    )))
     renderer_widget.pack(fill=tk.BOTH, expand=True)
     self.sync_settings_panel_compat()
 
