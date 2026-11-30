@@ -486,22 +486,28 @@ def _clone_copy_group(group, source_group_id, target_position):
     return clone
 
 
-def _is_left_side_frame_copy_target(part_key):
+def _is_upper_side_frame_copy_target(part_key):
     from .receiving_upper_inner_side_frame_owner import KEYS
-    return part_key == KEYS["left"]
+    return part_key in (KEYS["left"], KEYS["right"])
 
 
-def supports_saved_left_side_frame_copy_target(receipt):
-    """Present Copy only for the already verified single-left-frame editor.
+def supports_saved_upper_side_frame_copy_target(receipt):
+    """Present Copy only for the already verified single upper-side-frame editor.
 
     Placement and confirmation independently reopen the saved and live stock.
     A presentation capability is not a new manufacturing admission.
     """
     from .operator_selected_marking_receipt import SelectedPhysicalMarkingReceipt
     return (isinstance(receipt, SelectedPhysicalMarkingReceipt)
-            and _is_left_side_frame_copy_target(receipt.part_key)
+            and _is_upper_side_frame_copy_target(receipt.part_key)
             and bool(receipt.owner_id) and receipt.marking_only
             and receipt.output_capability == "verified_normal")
+
+
+def supports_saved_left_side_frame_copy_target(receipt):
+    """Retain the existing side-specific capability for callers."""
+    from .receiving_upper_inner_side_frame_owner import KEYS
+    return supports_saved_upper_side_frame_copy_target(receipt) and receipt.part_key == KEYS["left"]
 
 
 def _open_ordinary_saved_copy_target(
@@ -516,7 +522,7 @@ def _open_ordinary_saved_copy_target(
     from .receiving_upper_inner_panel_owner import UPPER_PANEL_KEY
 
     derived_target = (is_c_divider_source_guard_key(target_part_key) or target_part_key == UPPER_PANEL_KEY
-                      or _is_left_side_frame_copy_target(target_part_key))
+                      or _is_upper_side_frame_copy_target(target_part_key))
     if not derived_target and target_part_key not in ("head", "tail", "door", "base_plate"):
         raise ValueError("MANUAL_COPY_EXPLICIT_ORDINARY_TARGET_REQUIRED")
     path, raw = _file_identity(target_project_path, target_project_sha256, "TARGET")
@@ -705,7 +711,7 @@ def _verify_ordinary_saved_copy_sources(*, source_group_id, source, target):
             source["source_part_key"], source.get("source_version_id"),
             (source["source_snapshot"],), "MANUAL_COPY_UPPER_ORDINARY_SOURCE_REQUIRED",
         )
-    if _is_left_side_frame_copy_target(target["target_part_key"]):
+    if _is_upper_side_frame_copy_target(target["target_part_key"]):
         _require_c_copy_ordinary_part(
             source["source_part_key"], source.get("source_version_id"),
             (source["source_snapshot"],), "MANUAL_COPY_SIDE_FRAME_ORDINARY_SOURCE_REQUIRED",
@@ -750,7 +756,7 @@ def _verify_ordinary_saved_copy_sources(*, source_group_id, source, target):
         raise ValueError("MANUAL_COPY_SOURCE_GROUP_AMBIGUOUS")
     if target["target_part_key"] == UPPER_PANEL_KEY and is_manual_round_mark(matches[0]):
         raise ValueError("MANUAL_COPY_UPPER_LINE_OR_GROUP_REQUIRED")
-    if _is_left_side_frame_copy_target(target["target_part_key"]) and is_manual_round_mark(matches[0]):
+    if _is_upper_side_frame_copy_target(target["target_part_key"]) and is_manual_round_mark(matches[0]):
         raise ValueError("MANUAL_COPY_SIDE_FRAME_LINE_OR_GROUP_REQUIRED")
     return matches[0], target_receipt
 
