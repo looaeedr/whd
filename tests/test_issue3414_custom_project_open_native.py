@@ -304,7 +304,11 @@ def test_native_saved_custom_copy_picker_main_roundtrip(tmp_path, monkeypatch):
         assert entity[0] == "LWPOLYLINE" and len(entity[2]) == 2
         actual = [tuple(row[:2]) for row in entity[2]]
         assert math.dist(*actual) == pytest.approx(8)
-        assert sorted(actual) == pytest.approx(sorted((p.x, p.y) for p in copied.points))
+        actual_points = sorted(actual)
+        expected_points = sorted((p.x, p.y) for p in copied.points)
+        assert len(actual_points) == len(expected_points)
+        for actual_point, expected_point in zip(actual_points, expected_points):
+            assert actual_point == pytest.approx(expected_point)
         assert _bytes(tmp_path / "before") == before_files
         assert (sha256(source_dxf.read_bytes()).hexdigest(), source_dxf.stat().st_mtime_ns) == source_dxf_before
         assert source_path.read_bytes() == original_bytes
