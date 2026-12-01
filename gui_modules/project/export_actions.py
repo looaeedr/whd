@@ -659,7 +659,7 @@ def _assert_staged_export_seal(stage_folder, sealed):
 
 def _commit_staged_project_export(
     stage_folder, output_folder, *, pre_commit_guard=None, expected_manifest=None,
-    verify_moved_bytes=False, allow_nfb_partial_manifest=False,
+    verify_moved_bytes=False, allow_nfb_partial_manifest=False, approved_destinations=None,
 ):
     """Publish staged files only while their original physical source is current.
 
@@ -694,6 +694,7 @@ def _commit_staged_project_export(
             verified_byte_seals=dict(expected_manifest) if expected_manifest is not None else None,
             verify_moved_bytes=verify_moved_bytes,
             allow_nfb_partial_manifest=allow_nfb_partial_manifest,
+            approved_destination_seals=approved_destinations,
         )
     except ValueError as exc:
         if str(exc).startswith(("WHD_STAGED_DXF_VERIFIED_BYTES_CHANGED",
@@ -1183,14 +1184,18 @@ def export_selected_dxf(self):
             isinstance(live, Mapping) and
             manufacturing_api.resolve_live_cabinet_family(live) in {"受電箱", "金庫型"}
         )
+        approved_destinations = None
         if new_named_mode:
-            existing = [
-                name for name in exported
-                if os.path.isfile(os.path.join(folder, name))
-            ]
-            if existing and not messagebox.askyesno(
+            try:
+                approved_destinations = manufacturing_api.snapshot_existing_staged_project_dxf_destinations(
+                    folder, exported,
+                )
+            except (OSError, ValueError) as ex:
+                messagebox.showerror("輸出失敗", f"無法確認既有 DXF：{ex}")
+                return
+            if approved_destinations and not messagebox.askyesno(
                 "DXF 檔名已存在",
-                "以下 DXF 已存在，確定要覆寫嗎？\n" + "\n".join(existing),
+                "以下 DXF 已存在，確定要覆寫嗎？\n" + "\n".join(approved_destinations),
                 default="no",
             ):
                 return
@@ -1204,6 +1209,7 @@ def export_selected_dxf(self):
                 stage_folder, folder, pre_commit_guard=commit_guard,
                 expected_manifest=staged_manifest, verify_moved_bytes=True,
                 allow_nfb_partial_manifest=partial_report is not None,
+                approved_destinations=approved_destinations,
             )
         except Exception as ex:
             messagebox.showerror("輸出失敗", f"批次提交失敗：{ex}")
