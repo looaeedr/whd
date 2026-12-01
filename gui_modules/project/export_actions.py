@@ -947,7 +947,7 @@ def _export_primary_wire_pull_saved_dxf(self, designer, source):
         controls._require_current_source()
 
     folder = filedialog.askdirectory(
-        parent=parent, title="選擇正式 DXF 輸出資料夾（四片整組）",
+        parent=parent, title="選擇正式 DXF 輸出資料夾（已確認板件整組）",
     )
     if not folder:
         return None
@@ -967,7 +967,7 @@ def _export_primary_wire_pull_saved_dxf(self, designer, source):
         except FileExistsError:
             if not messagebox.askyesno(
                 "覆寫既有正式 DXF",
-                "輸出資料夾已有同名 DXF，是否覆寫四片整組？",
+                "輸出資料夾已有同名 DXF，是否覆寫已確認的整組板件？",
                 default="no", parent=parent,
             ):
                 return None
@@ -978,7 +978,7 @@ def _export_primary_wire_pull_saved_dxf(self, designer, source):
 
     messagebox.showinfo(
         "正式 DXF 出圖完成",
-        f"已輸出四片：{', '.join(outputs)}\n資料夾：{folder}",
+        f"已輸出 {len(outputs)} 件：{', '.join(outputs)}\n資料夾：{folder}",
         parent=parent,
     )
     return outputs

@@ -171,8 +171,8 @@ def test_main_rear_fixed_pairs_confirm_cancel_save_open_and_stale_source(tmp_pat
 
 @pytest.mark.requires_tk_display
 @pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="requires a live Tk display")
-def test_main_saved_v3_fixed_pairs_export_rejects_before_picker_and_writer(tmp_path, monkeypatch):
-    """A confirmed v3 Main source reaches the existing rear-joint export gate."""
+def test_main_saved_v3_fixed_pairs_export_and_rejects_stale_source(tmp_path, monkeypatch):
+    """Main exports confirmed plates, then rejects a substituted project file."""
     from gui import Phase6PrimaryApplication
 
     v3_bytes = V3_FIXTURE.read_bytes()
@@ -190,13 +190,14 @@ def test_main_saved_v3_fixed_pairs_export_rejects_before_picker_and_writer(tmp_p
     # proves the stale-source check still wins over the manufacturing blocker.
     v2_bytes = FIXTURE.read_bytes()
     assert read_project(FIXTURE)["snapshot"]["wire_pull_standard"]["version"] == 2
-    output_dir = tmp_path / "formal-dxf-must-not-exist"
+    output_dir = tmp_path / "formal-dxf"
     assert not output_dir.exists()
 
     errors = []
     picker_calls = []
     callback_errors = []
     monkeypatch.setattr(messagebox, "showerror", lambda *args, **_kw: errors.append(args))
+    monkeypatch.setattr(messagebox, "showinfo", lambda *args, **kwargs: None)
     monkeypatch.setattr(
         filedialog, "askdirectory",
         lambda **kwargs: picker_calls.append(kwargs) or str(output_dir),
@@ -219,37 +220,72 @@ def test_main_saved_v3_fixed_pairs_export_rejects_before_picker_and_writer(tmp_p
         designer.output_export_button.invoke()
         root.update()
         assert not callback_errors, callback_errors
-        assert errors and "WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED" in errors[-1][1]
-        assert not picker_calls, "blocked rear-cover source must stop before the folder picker"
-        assert not output_dir.exists()
-        print("MAIN OPEN V3 -> FORMAL DXF", errors[-1][1], "picker_calls=0", "output=absent")
+        assert not errors, errors
+        assert len(picker_calls) == 1
+        produced = _read_verified_v3_dxfs(output_dir)
 
-        previous_errors = len(errors)
         project_path.write_bytes(v2_bytes)
         designer.output_export_button.invoke()
         root.update()
         assert not callback_errors, callback_errors
-        assert len(errors) == previous_errors + 1
-        assert "WIRE_PULL_SAVED_SOURCE_CHANGED" in errors[-1][1]
-        assert not picker_calls
-        assert not output_dir.exists()
-        print("MAIN SOURCE TAMPER", errors[-1][1], "picker_calls=0", "output=absent")
+        assert errors and "WIRE_PULL_SAVED_SOURCE_CHANGED" in errors[-1][1]
+        assert len(picker_calls) == 1
+        assert _read_verified_v3_dxfs(output_dir) == produced
 
         project_path.write_bytes(v3_bytes)
-        receipt = api.inspect_wire_pull_saved_export(
-            project_path, expected_snapshot=snapshot,
-        )
-        assert receipt.source_sha256 == sha256(v3_bytes).hexdigest()
-        assert receipt.manufacturing_blocker == "WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED"
-        with pytest.raises(ValueError, match="WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED"):
-            api.save_wire_pull_saved_project_dxf(
-                project_path, output_dir,
-                expected_source_sha256=receipt.source_sha256,
-            )
-        assert not picker_calls
-        assert not output_dir.exists(), "the direct writer must not create output on a blocked receipt"
         assert project_path.read_bytes() == v3_bytes
-        print("DIRECT WRITER", receipt.manufacturing_blocker,
-              "receipt_sha256=" + receipt.source_sha256, "output=absent")
     finally:
         root.destroy()
+
+def _read_verified_v3_dxfs(folder):
+    import ezdxf
+
+    files = dict((p.stem,p) for p in folder.glob("*.dxf"))
+    assert set(files) == {"box_body","head","tail","lid","rear_flat_cover"}
+    docs = {k:ezdxf.readfile(v) for k,v in files.items()}
+    for doc in docs.values():
+        assert doc.header["$INSUNITS"] == 4 and not doc.audit().errors
+    rear = tuple(e for e in docs["rear_flat_cover"].modelspace()
+                 if e.dxf.layer == "CUTTING")
+    assert len(rear) == 5
+    assert all(e.dxftype() == "LWPOLYLINE" and e.closed for e in rear)
+    dims = []
+    for e in rear:
+        x, y = zip(*e.get_points("xy"))
+        dims.append(tuple(sorted((max(x)-min(x),max(y)-min(y)))))
+    for actual, expected in zip(sorted(dims), [(9,13)]*4+[(409,635)]):
+        assert actual == pytest.approx(expected)
+    circles = [e for e in docs["box_body"].modelspace()
+               if e.dxftype() == "CIRCLE" and e.dxf.layer == "CUTTING"
+               and abs(e.dxf.radius-2.65) < 1e-6]
+    assert len(circles) >= 4
+    return {k:(sha256(v.read_bytes()).hexdigest(),v.stat().st_mtime_ns)
+            for k,v in files.items()}
+
+
+def test_confirmed_saved_rear_cover_uses_normal_atomic_export_and_old_files_survive(tmp_path):
+    import json
+
+    v3 = tmp_path / "installed.p6fold"
+    v3.write_bytes(V3_FIXTURE.read_bytes())
+    snapshot = read_project(v3)["snapshot"]
+    receipt = api.inspect_wire_pull_saved_export(v3, expected_snapshot=snapshot)
+    assert receipt.manufacturing_blocker is None
+    out = tmp_path / "output"
+    api.save_wire_pull_saved_project_dxf(v3, out, expected_source_sha256=receipt.source_sha256)
+    previous = _read_verified_v3_dxfs(out)
+
+    payload = json.loads(v3.read_text(encoding="utf-8"))
+    payload["snapshot"]["wire_pull_standard"]["rear_fixed_holes"]["group_ids"].pop()
+    v3.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    with pytest.raises(ValueError, match="WIRE_PULL_SAVED_SOURCE_CHANGED"):
+        api.save_wire_pull_saved_project_dxf(v3, out, expected_source_sha256=receipt.source_sha256, overwrite=True)
+    with pytest.raises(ValueError, match="WIRE_PULL_REAR_FIXED_HOLES_SOURCE_CHANGED"):
+        api.inspect_wire_pull_saved_export(v3)
+    assert _read_verified_v3_dxfs(out) == previous
+
+    unchecked = api.inspect_wire_pull_saved_export(FIXTURE)
+    assert unchecked.manufacturing_blocker == "WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED"
+    with pytest.raises(ValueError, match="WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED"):
+        api.save_wire_pull_saved_project_dxf(FIXTURE, out, expected_source_sha256=unchecked.source_sha256, overwrite=True)
+    assert _read_verified_v3_dxfs(out) == previous
