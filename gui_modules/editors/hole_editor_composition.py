@@ -344,6 +344,8 @@ def _build_sidebar_workspace_state(s):
         copy_bar = edit_bar
         if (d.manufacturing_api.supports_scoped_marking_copy(s.manual_marking_draft)
                 or s.part_key in {d.manufacturing_api.UPPER_PANEL_KEY, "door"}
+                or (s.part_key == "base_plate"
+                    and s.manual_marking_draft.output_capability == "verified_normal")
                 or d.manufacturing_api.supports_saved_upper_side_frame_copy_target(s.manual_marking_draft)
                 or d.manufacturing_api.supports_saved_upper_top_frame_copy_target(s.manual_marking_draft)):
             # Keep the copy action reachable when the existing tools fill
@@ -1783,7 +1785,7 @@ def _install_manual_marking_actions(s):
                     choices = [(label, None) for label in (
                         "封頭", "封尾", "門板", "底板", "C 水平中隔", "上層內門面板",
                         "上層內門左側框", "上層內門右側框",
-                    )] + ([("上層內門上框", None)] if s.part_key == "door" else []) + [(f"自訂板件：{' '.join(name.split())}（{key}）", key) for key, name in custom_parts]
+                    )] + ([("上層內門上框", None)] if s.part_key in ("door", "base_plate") else []) + [(f"自訂板件：{' '.join(name.split())}（{key}）", key) for key, name in custom_parts]
                     choice = simpledialog.askinteger(
                         "選擇來源板件", "選擇已存來源板件：\n" + "\n".join(
                             f"{i}. {label}" for i, (label, _) in enumerate(choices, 1)
@@ -1796,7 +1798,7 @@ def _install_manual_marking_actions(s):
                     source_label = simpledialog.askstring(
                         "選擇來源板件",
                         "輸入封頭、封尾、門板、底板、C 水平中隔、上層內門面板、上層內門左側框或上層內門右側框"
-                        + ("、上層內門上框" if s.part_key == "door" else "") + "：",
+                        + ("、上層內門上框" if s.part_key in ("door", "base_plate") else "") + "：",
                         parent=s.editor,
                     )
                     if source_label is None:
