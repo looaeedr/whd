@@ -158,8 +158,11 @@ def test_main_rear_fixed_pairs_confirm_cancel_save_open_and_stale_source(tmp_pat
         assert replayed.members == candidate.members
         assert replayed.geometry == candidate.geometry
         assert tuple(dict.fromkeys(member.group_id for member in replayed.members)) == EXPECTED_GROUPS
-        assert api.inspect_wire_pull_saved_export(confirmed_path).manufacturing_blocker == \
-            "WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED"
+        cancelled_receipt = api.inspect_wire_pull_saved_export(cancelled_path, expected_snapshot=source)
+        assert cancelled_receipt.manufacturing_blocker == "WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED"
+        confirmed_receipt = api.inspect_wire_pull_saved_export(confirmed_path, expected_snapshot=confirmed)
+        assert confirmed_receipt.manufacturing_blocker is None
+        assert confirmed_receipt.part_keys == tuple(part.part_key for part in replayed.geometry.parts)
 
         assert sha256(FIXTURE.read_bytes()).digest() == sha256(fixture_bytes).digest()
         assert tuple(widget for widget in root.winfo_children()
