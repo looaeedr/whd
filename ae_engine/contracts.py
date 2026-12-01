@@ -256,6 +256,10 @@ class WirePullBoxSpec:
     tail_left_material_mm: float = 15.0
     tail_right_material_mm: float = 15.0
     tail_bottom_material_mm: float = 15.0
+    # Project-owned installed rear overlay source. None is the original P1
+    # four-part source. The standalone topology/hole APIs cannot resolve an
+    # installed cover without its confirmed opening: use the project owner.
+    rear_flat_cover_thickness_mm: float | None = None
 
 
 PartSpec: TypeAlias = CustomFoldPartSpec | DoorPartSpec | BoxBodyPartSpec | EndCapPartSpec | BasePlatePartSpec | IndicatorBoxPartSpec
