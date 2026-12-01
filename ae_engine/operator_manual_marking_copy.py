@@ -217,12 +217,13 @@ def _open_ordinary_saved_copy_source(
     """
     from .receiving_saved_c_divider_source import is_c_divider_source_guard_key
     from .receiving_upper_inner_panel_owner import UPPER_PANEL_KEY
+    from .receiving_upper_inner_top_frame_owner import TOP_FRAME_KEY
     from .receiving_upper_inner_side_frame_marking import is_upper_side_frame_marking_key
     from .custom_part_catalog import is_custom_part
     if (not is_custom_part(source_part_key)
             and not is_c_divider_source_guard_key(source_part_key)
             and not is_upper_side_frame_marking_key(source_part_key)
-            and source_part_key not in ("head", "tail", "door", "base_plate", UPPER_PANEL_KEY)):
+            and source_part_key not in ("head", "tail", "door", "base_plate", UPPER_PANEL_KEY, TOP_FRAME_KEY)):
         raise ValueError("MANUAL_COPY_EXPLICIT_ORDINARY_SOURCE_REQUIRED")
     path, raw = _file_identity(source_project_path, source_project_sha256, "SOURCE")
     saved = _bound_project_snapshot(raw, source_snapshot, "SOURCE")
@@ -643,6 +644,17 @@ def select_saved_upper_side_frame_marking_copy_part(snapshot, *, side):
     return part_key
 
 
+def select_saved_upper_top_frame_marking_copy_part(snapshot):
+    """Choose only the existing saved single-Bay top-frame occupant with authored ink."""
+    from .receiving_upper_inner_top_frame_owner import TOP_FRAME_KEY, resolve_saved_upper_top_frame_marking_owner
+    from .operator_root_marking_store import read_workspace_marking_owner_record
+
+    owner = resolve_saved_upper_top_frame_marking_owner(snapshot, TOP_FRAME_KEY)
+    if owner is None or read_workspace_marking_owner_record(snapshot, owner) is None:
+        raise ValueError("MANUAL_COPY_TOP_FRAME_SOURCE_OWNER_UNRESOLVED")
+    return TOP_FRAME_KEY
+
+
 def _saved_copy_selection_key(mark, source_file, receipt, digest):
     """Bind catalog/derived-sheet selections to the exact file revision, occupant and stock.
 
@@ -654,16 +666,19 @@ def _saved_copy_selection_key(mark, source_file, receipt, digest):
     from .receiving_saved_c_divider_source import is_c_divider_source_guard_key
     from .receiving_upper_inner_panel_owner import UPPER_PANEL_KEY
     from .receiving_upper_inner_side_frame_marking import is_upper_side_frame_marking_key
+    from .receiving_upper_inner_top_frame_owner import TOP_FRAME_KEY
+    top_frame = receipt.part_key == TOP_FRAME_KEY
     upper = receipt.part_key == UPPER_PANEL_KEY
     side_frame = is_upper_side_frame_marking_key(receipt.part_key)
     from .custom_part_catalog import is_custom_part
     custom = is_custom_part(receipt.part_key)
-    if key is None or not (custom or upper or side_frame or is_c_divider_source_guard_key(receipt.part_key)):
+    if key is None or not (custom or upper or side_frame or top_frame or is_c_divider_source_guard_key(receipt.part_key)):
         return key
     payload = json.dumps((source_file, digest, receipt.part_key, receipt.owner_id,
                           receipt.source_sha256, key), separators=(",", ":"))
     prefix = ("custom-copy:" if custom else "upper-panel-copy:" if upper
-              else "upper-side-frame-copy:" if side_frame else "c-copy:")
+              else "upper-side-frame-copy:" if side_frame
+              else "upper-top-frame-copy:" if top_frame else "c-copy:")
     return prefix + sha256(payload.encode("utf-8")).hexdigest()
 
 
@@ -739,6 +754,14 @@ def _verify_ordinary_saved_copy_sources(*, source_group_id, source, target):
             (source["source_snapshot"],), "MANUAL_COPY_SIDE_FRAME_ORDINARY_SOURCE_REQUIRED",
         )
     from .receiving_upper_inner_top_frame_owner import TOP_FRAME_KEY
+    if source["source_part_key"] == TOP_FRAME_KEY:
+        error = "MANUAL_COPY_TOP_FRAME_ORDINARY_DOOR_TARGET_REQUIRED"
+        if target["target_part_key"] != "door":
+            raise ValueError(error)
+        _require_c_copy_ordinary_part(
+            target["target_part_key"], target.get("target_version_id"),
+            (target["target_snapshot"], target["target_live_snapshot"]), error,
+        )
     if target["target_part_key"] == TOP_FRAME_KEY:
         _require_c_copy_ordinary_part(
             source["source_part_key"], source.get("source_version_id"),
@@ -786,7 +809,7 @@ def _verify_ordinary_saved_copy_sources(*, source_group_id, source, target):
         raise ValueError("MANUAL_COPY_UPPER_LINE_OR_GROUP_REQUIRED")
     if _is_upper_side_frame_copy_target(target["target_part_key"]) and is_manual_round_mark(matches[0]):
         raise ValueError("MANUAL_COPY_SIDE_FRAME_LINE_OR_GROUP_REQUIRED")
-    if target["target_part_key"] == TOP_FRAME_KEY and is_manual_round_mark(matches[0]):
+    if TOP_FRAME_KEY in (source["source_part_key"], target["target_part_key"]) and is_manual_round_mark(matches[0]):
         raise ValueError("MANUAL_COPY_TOP_FRAME_LINE_OR_GROUP_REQUIRED")
     return matches[0], target_receipt
 
@@ -873,8 +896,11 @@ def list_saved_endcap_marking_copy_candidates(source):
     from .operator_manual_marking_groups import group_member_world_points, group_parameters, is_manual_group
     from .operator_physical_sheet_marking import is_manual_straight_mark
     path, receipt, marks = _open_ordinary_saved_copy_source(**source)
+    from .receiving_upper_inner_top_frame_owner import TOP_FRAME_KEY
     candidates = []
     for mark in marks:
+        if receipt.part_key == TOP_FRAME_KEY and is_manual_round_mark(mark):
+            continue
         key = _saved_copy_selection_key(mark, path, receipt, source["source_project_sha256"])
         if key is None:
             continue

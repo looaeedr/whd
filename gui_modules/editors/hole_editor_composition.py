@@ -1783,7 +1783,7 @@ def _install_manual_marking_actions(s):
                     choices = [(label, None) for label in (
                         "封頭", "封尾", "門板", "底板", "C 水平中隔", "上層內門面板",
                         "上層內門左側框", "上層內門右側框",
-                    )] + [(f"自訂板件：{' '.join(name.split())}（{key}）", key) for key, name in custom_parts]
+                    )] + ([("上層內門上框", None)] if s.part_key == "door" else []) + [(f"自訂板件：{' '.join(name.split())}（{key}）", key) for key, name in custom_parts]
                     choice = simpledialog.askinteger(
                         "選擇來源板件", "選擇已存來源板件：\n" + "\n".join(
                             f"{i}. {label}" for i, (label, _) in enumerate(choices, 1)
@@ -1795,7 +1795,8 @@ def _install_manual_marking_actions(s):
                 else:
                     source_label = simpledialog.askstring(
                         "選擇來源板件",
-                        "輸入封頭、封尾、門板、底板、C 水平中隔、上層內門面板、上層內門左側框或上層內門右側框：",
+                        "輸入封頭、封尾、門板、底板、C 水平中隔、上層內門面板、上層內門左側框或上層內門右側框"
+                        + ("、上層內門上框" if s.part_key == "door" else "") + "：",
                         parent=s.editor,
                     )
                     if source_label is None:
@@ -1806,6 +1807,8 @@ def _install_manual_marking_actions(s):
                         source_role = api.select_saved_c_marking_copy_part(source_data)
                     if source_label.strip() == "上層內門面板":
                         source_role = api.select_saved_upper_panel_marking_copy_part(source_data)
+                    if source_label.strip() == "上層內門上框":
+                        source_role = api.select_saved_upper_top_frame_marking_copy_part(source_data)
                     side_frame_source = {
                         "上層內門左側框": "left",
                         "上層內門右側框": "right",
