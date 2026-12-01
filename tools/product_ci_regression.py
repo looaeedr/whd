@@ -547,6 +547,7 @@ _ISSUE2517_EXPLICIT_FOLLOWUP_OWNERS = {
     "tests/test_issue2517_main_corner_lifecycle.py": 6,
     "tests/test_issue2517_primary_reopen_corner_owner_parity.py": 5,
     "tests/test_issue2517_multi_door_dxf_atomicity.py": 16,
+    "tests/test_issue2517_gui_dxf_stage_modal_byte_seal.py": 16,
 }
 # Assign explicit follow-up files without rotating existing issue2517 selectors.
 _ISSUE2517_ACCEPTANCE_OWNERS = {
