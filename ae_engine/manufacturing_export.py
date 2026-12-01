@@ -207,6 +207,7 @@ def _atomic_commit_staged_dxfs(
     verified_byte_seals=None,
     backup_prefix=".whd-dxf-backup-",
     verify_moved_bytes=True,
+    no_replace_race_safe=False,
 ) -> dict[str, str]:
     """Commit verified DXFs; roll back if original source or sealed bytes change."""
     if pre_commit_guard is not None and not callable(pre_commit_guard):
@@ -226,13 +227,14 @@ def _atomic_commit_staged_dxfs(
 
     backup_dir = Path(tempfile.mkdtemp(prefix=backup_prefix, dir=str(root)))
     moved: list[Path] = []
+    linked_sources: dict[Path, Path] = {}
     backups: dict[Path, Path] = {}
     cleanup_backups = False
     try:
         if pre_commit_guard is not None:
             pre_commit_guard()
         for destination in destinations.values():
-            if destination.exists():
+            if not no_replace_race_safe and destination.exists():
                 backup = backup_dir / destination.name
                 os.replace(destination, backup)
                 backups[destination] = backup
@@ -242,7 +244,13 @@ def _atomic_commit_staged_dxfs(
             destination = destinations[key]
             if verified_byte_seals is not None:
                 _assert_verified_dxf_bytes(stage_path, verified_byte_seals[key])
-            os.replace(stage_path, destination)
+            if not no_replace_race_safe:
+                os.replace(stage_path, destination)
+            else:
+                # Both paths are on the same volume. Linking fails atomically
+                # if another writer has claimed the final name.
+                os.link(stage_path, destination)
+                linked_sources[destination] = stage_path
             moved.append(destination)
             if verify_destination:
                 _assert_verified_dxf_bytes(destination, verified_byte_seals[key])
@@ -259,6 +267,13 @@ def _atomic_commit_staged_dxfs(
             if destination in backups:
                 continue  # Restore by replace; avoid deleting a good copy first.
             try:
+                if destination in linked_sources:
+                    # If a concurrent writer replaced our name, do not remove it.
+                    try:
+                        if not destination.samefile(linked_sources[destination]):
+                            continue
+                    except FileNotFoundError:
+                        continue
                 destination.unlink(missing_ok=True)
             except OSError:
                 failed.append(destination.name)
@@ -284,10 +299,11 @@ def _atomic_commit_staged_dxfs(
 
 def publish_staged_project_dxf_files(
     stage_folder, output_folder, names, *, pre_commit_guard=None, verified_byte_seals=None,
-    verify_moved_bytes=True, allow_nfb_partial_manifest=False,
+    verify_moved_bytes=True, allow_nfb_partial_manifest=False, overwrite=True,
 ):
     """Transport verified DXFs and the confirmed partial-export receipt atomically."""
     from .receiving_nfb_export_manifest import NFB_PARTIAL_MANIFEST_FILENAME
+    require_dxf_overwrite_boolean(overwrite)
     if type(allow_nfb_partial_manifest) is not bool:
         raise ValueError("WHD_STAGED_DXF_VERIFIED_ROWS_CHANGED")
     stage, output = Path(stage_folder), Path(output_folder)
@@ -307,9 +323,9 @@ def publish_staged_project_dxf_files(
     if any(path.is_symlink() or not path.is_file() for path in staged.values()):
         raise ValueError("WHD_STAGED_DXF_VERIFIED_BYTES_CHANGED")
     published = _atomic_commit_staged_dxfs(
-        staged, output, overwrite=True, pre_commit_guard=pre_commit_guard,
+        staged, output, overwrite=overwrite, pre_commit_guard=pre_commit_guard,
         verified_byte_seals=verified_byte_seals, backup_prefix=".whd-export-backup-",
-        verify_moved_bytes=verify_moved_bytes,
+        verify_moved_bytes=verify_moved_bytes, no_replace_race_safe=not overwrite,
     )
     return tuple(published)
 
