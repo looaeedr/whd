@@ -932,10 +932,42 @@ def wire_pull_selectable_face_ids(geometry):
     return selectable_face_ids(geometry)
 
 
+def wire_pull_selectable_face_render_part(geometry, identity):
+    """Physical presentation owner of a logical selectable face."""
+    from .cabinet_types.wire_pull_face_selection import selectable_face_render_part
+    return selectable_face_render_part(geometry, identity)
+
+
 def wire_pull_body_outer_face_triangle_indices(geometry, identity):
     """Project a selected body exterior as indices of existing Engine triangles."""
     from .cabinet_types.wire_pull_face_selection import body_outer_face_triangle_indices
     return body_outer_face_triangle_indices(geometry, identity)
+
+
+def project_wire_pull_rear_flat_cover_nominal_dimensions(geometry, identity):
+    """Read-only nominal rear flat-cover planar size from the resolved skin."""
+    from .cabinet_types.wire_pull_face_selection import project_rear_flat_cover_nominal_dimensions
+    return project_rear_flat_cover_nominal_dimensions(geometry, identity)
+
+
+def resolve_wire_pull_rear_flat_cover_check(snapshot, *, cover_thickness_mm=None):
+    """Source-owned five-part rear overlay geometry CHECK, no save or DXF admission."""
+    from .cabinet_types.wire_pull_project import resolve_rear_flat_cover_check
+    return resolve_rear_flat_cover_check(snapshot, cover_thickness_mm=cover_thickness_mm)
+
+
+def propose_wire_pull_rear_flat_cover_fixed_holes_check(snapshot, identity):
+    """Detached single-rear fixed pair CHECK, no save or DXF authorization."""
+    from .cabinet_types.wire_pull_holes import propose_rear_flat_cover_fixed_holes_check
+    return propose_rear_flat_cover_fixed_holes_check(snapshot, identity)
+
+
+def confirm_wire_pull_rear_flat_cover_fixed_holes(snapshot, *, identity, selected_group_ids):
+    """Persist only the confirmed stable IDs; geometry re-resolves on project Open."""
+    from .cabinet_types.wire_pull_project import confirm_rear_flat_cover_fixed_holes
+    return confirm_rear_flat_cover_fixed_holes(
+        snapshot, identity=identity, selected_group_ids=selected_group_ids,
+    )
 
 
 def pick_wire_pull_selectable_face(geometry, ray_origin, ray_direction):
@@ -1067,6 +1099,18 @@ def is_wire_pull_project_snapshot(snapshot):
 def build_wire_pull_project_snapshot(spec, proposal):
     from .cabinet_types.wire_pull_project import build_wire_pull_project_snapshot as build
     return build(spec, proposal)
+
+
+def edit_wire_pull_rear_flat_cover_source(snapshot, *, enabled, cover_thickness_mm=None):
+    """Build a detached, validated project-source candidate; never a DXF receipt."""
+    from .cabinet_types.wire_pull_project import edit_rear_flat_cover_source
+    return edit_rear_flat_cover_source(snapshot, enabled=enabled, cover_thickness_mm=cover_thickness_mm)
+
+
+def project_wire_pull_opening_controls(snapshot):
+    """Project confirmed opening controls from the original project source."""
+    from .cabinet_types.wire_pull_project import project_wire_pull_opening_controls as project
+    return project(snapshot)
 
 
 def restore_wire_pull_project_snapshot(snapshot):

@@ -81,6 +81,20 @@ class Phase6ProjectController:
             return self._session.commit_draft(committed_snapshot)
         return self._session.capture_committed(committed_snapshot)
 
+    def confirm_wire_pull_rear_fixed_holes(self, *, identity, selected_group_ids) -> dict:
+        """Commit the Engine-validated rear pair source through this session."""
+        if not self._route_wire_pull:
+            raise ValueError("WIRE_PULL_PROJECT_CONTROLLER_ROUTE_REQUIRED")
+        if not self._session.has_draft:
+            raise RuntimeError("Phase6ProjectController 尚無 active draft，不能確認後蓋配對孔")
+        snapshot = self._session.draft_snapshot()
+        if not manufacturing_api.is_wire_pull_project_snapshot(snapshot):
+            raise ValueError("WIRE_PULL_PROJECT_SOURCE_REQUIRED")
+        confirmed = manufacturing_api.confirm_wire_pull_rear_flat_cover_fixed_holes(
+            snapshot, identity=identity, selected_group_ids=selected_group_ids,
+        )
+        return self._session.commit_draft(confirmed)
+
     @staticmethod
     def _with_active_part_hint(snapshot: Mapping[str, object], active_part_hint=None) -> dict:
         result = deepcopy(dict(snapshot))
