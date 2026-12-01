@@ -61,16 +61,26 @@ def _read(path, expected=None):
         raise ValueError('WIRE_PULL_SAVED_PROJECT_REQUIRED')
     # Validate through the same persisted source authority as Main Open.
     payload = project_operator_project_for_read(payload)
-    proposal, renders = restore_wire_pull_project_snapshot(payload['snapshot'])
-    return digest, proposal, renders
+    snapshot = payload['snapshot']
+    proposal, renders = restore_wire_pull_project_snapshot(snapshot)
+    return digest, proposal, renders, snapshot
 
 
 def inspect(project_path, *, expected_snapshot=None):
     path = Path(project_path).absolute()
-    digest, proposal, renders = _read(path)
-    if expected_snapshot is not None and expected_snapshot != _source_snapshot(proposal.spec, proposal):
-        raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
-    if tuple(key for key, _ in renders) != PART_KEYS:
+    digest, proposal, renders, snapshot = _read(path)
+    if expected_snapshot is not None:
+        # V3 replay already validates the persisted rear-hole identity against
+        # current geometry; rebuilding from the bare proposal loses it.
+        current_source = (snapshot if snapshot['wire_pull_standard']['version'] == 3
+                          else _source_snapshot(proposal.spec, proposal))
+        if expected_snapshot != current_source:
+            raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
+    # Project replay may now expose the confirmed CHECK-only fifth part.
+    # The existing rear-opening manufacturing gate is still authoritative.
+    from .wire_pull_topology import REAR_FLAT_COVER_KEY
+    expected_keys = PART_KEYS + (REAR_FLAT_COVER_KEY,) if proposal.spec.rear_flat_cover_thickness_mm is not None else PART_KEYS
+    if tuple(key for key, _ in renders) != expected_keys:
         raise ValueError('WIRE_PULL_SAVED_PHYSICAL_IDENTITY_CHANGED')
     blocker = _endcap_blocker(proposal.spec)
     if blocker is None:
@@ -80,7 +90,7 @@ def inspect(project_path, *, expected_snapshot=None):
             # Readback remains available for a valid saved source whose
             # manufacturing process/physical contact is not admitted.
             blocker = str(exc)
-    return WirePullSavedExportSource(digest, PART_KEYS, blocker)
+    return WirePullSavedExportSource(digest, expected_keys, blocker)
 
 
 def _validate_process_shapes(render, key):
@@ -271,7 +281,7 @@ class _SavedProjectRows:
                 or any(c not in '0123456789abcdef' for c in expected_source_sha256)):
             raise ValueError('WIRE_PULL_SAVED_SOURCE_FINGERPRINT_REQUIRED')
         path=Path(project_path).absolute()
-        digest, proposal, renders = _read(path,expected_source_sha256)
+        digest, proposal, renders, _ = _read(path,expected_source_sha256)
         rows=_validate_physical(proposal,renders)
         object.__setattr__(self,'path',path)
         object.__setattr__(self,'digest',digest)

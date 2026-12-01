@@ -855,9 +855,13 @@ def choose_alternative(spec, proposal, alternative, *, manual=()):
     return chosen
 
 
-def _confirmed_renders(spec, proposal, *, manual=()):
+def _confirmed_renders(spec, proposal, *, manual=(), rear_flat_cover=None):
     """One source check and canonical render owner, independent of hole meshing."""
-    source=resolve(spec)
+    if rear_flat_cover is None:
+        source=resolve(spec)
+    else:
+        from .wire_pull_topology import resolve as resolve_physical
+        source=resolve_physical(spec, rear_flat_cover=rear_flat_cover)
     fresh=_build(spec,proposal.options,manual=manual,overrides=proposal.overrides,
                  additions=proposal.additions,removed=proposal.removed,sizes=proposal.sizes,
                  topology=source)
@@ -879,14 +883,15 @@ def _confirmed_renders(spec, proposal, *, manual=()):
     return source,renders
 
 
-def confirm_topology(spec, proposal, *, manual=()):
+def confirm_topology(spec, proposal, *, manual=(), rear_flat_cover=None):
     """Atomic confirmed canonical scene + matching closed physical mesh."""
-    source,renders=_confirmed_renders(spec,proposal,manual=manual)
+    source,renders=_confirmed_renders(spec,proposal,manual=manual,rear_flat_cover=rear_flat_cover)
     by_key=dict(renders)
     from .wire_pull_topology import resolve as resolve_physical
     # Consume the already-confirmed renders. The physical resolver retains
     # its own source identity, exact triangulation and closed-shell checks.
-    result=resolve_physical(spec,render_transform=lambda key,render:by_key[key])
+    result=resolve_physical(spec,render_transform=lambda key,render:by_key[key],
+                            rear_flat_cover=rear_flat_cover)
     if (result.joint_graph!=source.joint_graph or result.manufacturing_verified
             or any(a.mounting_faces!=b.mounting_faces for a,b in zip(result.parts,source.parts))
             or any(abs(a-b)>TOL for ab,bb in zip(result.outside_bounds,source.outside_bounds) for a,b in zip(ab,bb))):
@@ -897,3 +902,135 @@ def confirm_topology(spec, proposal, *, manual=()):
 def confirm(spec, proposal, *, manual=()):
     """Canonical 2D only; no perforated mesh or manufacturing admission."""
     return _confirmed_renders(spec,proposal,manual=manual)[1]
+
+
+@dataclass(frozen=True)
+class RearFixedHoleCheck:
+    """Detached paired-hole CHECK; neither saved state nor export authority."""
+    joint_id: str
+    pitch_mm: float
+    support_bounds_xy: tuple
+    opening_bounds_xy: tuple
+    members: tuple
+    existing_member_ids: tuple
+    geometry: object
+    warnings: tuple = ("WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED",
+                       "WIRE_PULL_REAR_FIXED_HOLES_CHECK_ONLY")
+
+
+def _rear_fixed_ring(support, opening, pitch):
+    """PR-29: center of each real retained strip, corners shared once."""
+    x0, y0, x1, y1 = support.bounds
+    a, b, c, d = opening.bounds
+    left, right = (x0+a)/2, (x1+c)/2
+    bottom, top = (y0+b)/2, (y1+d)/2
+    corners = ((left,bottom), (right,bottom), (right,top), (left,top))
+    labels = ("bl", "br", "tr", "tl")
+    for i, (x,y) in enumerate(corners):
+        u,v = corners[(i+1)%4]
+        count = max(1, ceil(((u-x)**2+(v-y)**2)**.5/pitch))
+        if count > 10000:
+            raise ValueError("WIRE_PULL_HOLE_COUNT_EXCESSIVE")
+        for j in range(count):
+            label = labels[i] if j == 0 else labels[i]+":"+str(j)
+            yield label, (x+(u-x)*j/count, y+(v-y)*j/count)
+
+
+def _propose_rear_flat_cover_fixed_holes_check_from_source(proposal, physical, identity):
+    """Resolve the detached candidate from an already restored project source."""
+    from shapely.geometry import Polygon
+    from .wire_pull_project import (_bare_proposal, _resolved_geometry,
+                                    _rear_flat_cover_contact_skins, _verify_rear_flat_cover_check)
+    from .wire_pull_face_selection import _rear_overlay_face
+    from .wire_pull_topology import resolve as resolve_physical
+
+    if identity != ("box_body", "rear"):
+        raise ValueError("WIRE_PULL_REAR_FIXED_FACE_REQUIRED")
+    if physical is None:
+        raise ValueError("WIRE_PULL_REAR_FIXED_INSTALLED_SOURCE_REQUIRED")
+    body, cover = physical.part("box_body"), physical.part("rear_flat_cover")
+    host_face, cover_face = _face(body,"rear"), _face(cover,"outer")
+    if (_rear_overlay_face(_resolved_geometry(physical)) != cover_face
+            or any((f.u_direction,f.v_direction,f.outward_normal) != ((1,0,0),(0,1,0),(0,0,-1))
+                   for f in (host_face,cover_face))):
+        raise ValueError("WIRE_PULL_REAR_FIXED_JOINT_SOURCE_REQUIRED")
+    bare = _bare_proposal(proposal)
+    old_face = _face(resolve(bare.spec).part("box_body"),"rear")
+    u0,v0,u1,v1 = rear_opening_bounds(bare)
+    opening = Polygon([_world(old_face,u,v)[:2] for u,v in
+                       ((u0,v0),(u1,v0),(u1,v1),(u0,v1))])
+    # The prior solver has already established opposed contact. Reuse its
+    # exact skin union, then exclude the non-cuttable formed fold extension.
+    plane = host_face.world_origin[2]
+    host, inner = _rear_flat_cover_contact_skins(physical,plane)
+    contact = host.intersection(inner)
+    if contact.geom_type != "Polygon" or not contact.is_valid:
+        raise ValueError("WIRE_PULL_REAR_FIXED_CONTACT_SOURCE_REQUIRED")
+    exterior = Polygon(contact.exterior)
+    (lx,hx),(ly,hy),_ = _face_world_bounds(host_face)
+    support = exterior.intersection(box(lx,ly,hx,hy))
+    if (support.geom_type != "Polygon" or not support.is_valid
+            or not support.equals(box(*support.bounds))
+            or not opening.equals(box(*opening.bounds))
+            or not support.contains_properly(opening)):
+        raise ValueError("WIRE_PULL_REAR_FIXED_RIM_SOURCE_REQUIRED")
+    pitch = _positive(proposal.options.defaults.fixed_pitch)
+    members, footprints = [], {body.part_key: [], cover.part_key: []}
+    for index,(label,center) in enumerate(_rear_fixed_ring(support,opening,pitch)):
+        group = "fixed:rear_flat_cover:"+label
+        for part,face,diameter,rotation in ((body,host_face,5.3,None),
+                                            (cover,cover_face,5.3,90*(index%2))):
+            m = _member(group,"fixed",part,face,center,diameter,slot_rotation=rotation)
+            footprint = _feature_footprint(m.feature,0.,0.)
+            if not box(*face.flat_bounds).contains_properly(footprint):
+                raise ValueError(group+":"+part.part_key+":FACE_MATERIAL_INSUFFICIENT")
+            render = part.render_data
+            if not render.material.contains_properly(footprint):
+                raise ValueError(group+":"+part.part_key+":EXISTING_CUTTING_OR_MATERIAL")
+            if any(footprint.intersects(ink) for ink in _protected_ink(render)):
+                raise ValueError(group+":"+part.part_key+":EXISTING_MARKING_OR_BLIND_HOLE")
+            projected = Polygon([_world(face,u,v)[:2] for u,v in footprint.exterior.coords])
+            if not contact.contains_properly(projected):
+                raise ValueError(group+":"+part.part_key+":CONTACT_MATERIAL_INSUFFICIENT")
+            if any(footprint.intersects(other) for other in footprints[part.part_key]):
+                raise ValueError(group+":"+part.part_key+":OVERLAP")
+            footprints[part.part_key].append(footprint)
+            members.append(m)
+    # Keep every confirmed render, add only the new paired features with the
+    # shared cutting owner, then let the original topology remesh all parts.
+    renders = {p.part_key:p.render_data for p in physical.parts}
+    for key in footprints:
+        renders[key] = with_physical_sheet_features(key,renders[key],
+                        tuple(m.feature for m in members if m.part_key==key))
+    cu0,cv0,cu1,cv1 = cover_face.flat_bounds
+    replay = resolve_physical(bare.spec,render_transform=lambda key,_:renders[key],
+                   rear_flat_cover=(cu1-cu0,cv1-cv0,proposal.spec.rear_flat_cover_thickness_mm))
+    if (replay.joint_graph != physical.joint_graph or replay.outside_bounds != physical.outside_bounds
+            or replay.manufacturing_verified
+            or any(a.mounting_faces != b.mounting_faces for a,b in zip(replay.parts,physical.parts))):
+        raise ValueError("WIRE_PULL_REAR_FIXED_ASSEMBLY_SOURCE_CHANGED")
+    _verify_rear_flat_cover_check(replay,bare.spec.thickness,opening)
+    return RearFixedHoleCheck("rear_flat_cover:rear",pitch,support.bounds,opening.bounds,tuple(members),
+               tuple((m.group_id,m.kind,m.part_key,m.face_id) for m in proposal.members),
+               _resolved_geometry(replay))
+
+
+def propose_rear_flat_cover_fixed_holes_check(snapshot, identity):
+    """Single saved rear OVERLAY: derive a detached fixed pair candidate.
+
+    Source UV comes from the confirmed opening and the same actual MountFace
+    transforms as P1. The four real common, unbent retained strips own the
+    centers, not nominal cover size or front rail end setbacks. No collision
+    adjustment is implicit, and this CHECK API does not persist its result.
+    """
+    from ..project_feature_codec import _decode
+    from .wire_pull_project import _restore_project
+    source = _decode(snapshot)
+    proposal, _, physical, saved_check = _restore_project(
+        source, include_rear_fixed_holes=False, return_fixed_holes=True,
+    )
+    if identity != ("box_body", "rear"):
+        raise ValueError("WIRE_PULL_REAR_FIXED_FACE_REQUIRED")
+    if saved_check is not None:
+        return saved_check
+    return _propose_rear_flat_cover_fixed_holes_check_from_source(proposal, physical, identity)

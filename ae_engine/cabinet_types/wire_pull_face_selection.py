@@ -1,6 +1,8 @@
 """Physical face selection against the canonical wire-pull assembly scene."""
 from __future__ import annotations
 
+from collections.abc import Mapping
+from dataclasses import dataclass
 from math import isfinite, sqrt
 from numbers import Real
 
@@ -19,11 +21,31 @@ _RAY_EPSILON = 1e-9
 _FACE_TOLERANCE_MM = 1e-5
 
 
+def _rear_overlay_face(geometry):
+    from ..assembly_joint import AssemblyJointRelation, AssemblyJointSource
+    keys = {part.part_key for part in geometry.parts}
+    if keys != {"box_body", "head", "tail", "lid", "rear_flat_cover"}:
+        return None
+    joints = tuple(j for j in geometry.joints_for("rear_flat_cover") if
+                   (j.joint_id, j.subject_part, j.target_part, j.subject_region,
+                    j.target_region, j.relation, j.source, j.direction) ==
+                   ("rear_flat_cover:rear", "rear_flat_cover", "box_body", "inner", "rear",
+                    AssemblyJointRelation.OVERLAY, AssemblyJointSource.FAMILY_GEOMETRY, "-Z"))
+    cover = geometry.part("rear_flat_cover")
+    faces = tuple(f for f in cover.mounting_faces if
+                  (f.part_key, f.face_id, f.outward_normal) ==
+                  ("rear_flat_cover", "outer", (0, 0, -1)))
+    if len(joints) == len(faces) == 1 and cover.formed_world_triangles:
+        return faces[0]
+    return None
+
+
 def _canonical_faces(geometry):
     if not isinstance(geometry, ResolvedManufacturingGeometry):
         raise TypeError("WIRE_PULL_FACE_SELECTION_REQUIRES_RESOLVED_GEOMETRY")
     parts = tuple(geometry.parts or ())
-    if {part.part_key for part in parts} != {"box_body", "head", "tail", "lid"}:
+    if ({part.part_key for part in parts} != {"box_body", "head", "tail", "lid"}
+            and _rear_overlay_face(geometry) is None):
         return ()
     faces = []
     for part_key, face_id in _SELECTABLE_IDENTITIES:
@@ -42,6 +64,14 @@ def _canonical_faces(geometry):
 def selectable_face_ids(geometry):
     """Return only the supported physical face IDs carried by this scene."""
     return tuple(identity for identity, _face in _canonical_faces(geometry))
+
+
+def selectable_face_render_part(geometry, identity):
+    if identity not in selectable_face_ids(geometry):
+        return None
+    if identity == ("box_body", "rear") and _rear_overlay_face(geometry) is not None:
+        return "rear_flat_cover"
+    return identity[0]
 
 
 def _vector3(value, name):
@@ -168,6 +198,82 @@ def body_outer_face_triangle_indices(geometry, identity):
     return tuple(indices)
 
 
+@dataclass(frozen=True)
+class RearFlatCoverNominalDimensions:
+    """Read-only planar sizing witness, not a part, Joint or export receipt.
+
+    Bounds are in the selected outer skin's local U/V axes relative to its
+    world origin, NOT unfolded material coordinates or a placement intent.
+    """
+    source_face: tuple[str, str]
+    source_outer_bounds_uv_mm: tuple[float, float, float, float]
+    nominal_size_uv_mm: tuple[float, float]
+    edge_inset_mm: float
+
+
+def project_rear_flat_cover_nominal_dimensions(geometry, identity):
+    """PR-04/20: measure the real rear exterior ring before planar inset.
+
+    Only the canonical first-type rear skin is supported here. Interior
+    openings/holes do not define the exterior edge. No rectangle is inferred
+    from an arbitrary envelope, no mesh is generated, and no installation
+    depth, thickness, contact or manufacturing qualification is implied.
+    """
+    from shapely.geometry import Polygon, box
+    from shapely.ops import unary_union
+    from ..assembly_geometry import diagnose_world_mesh_triangle_edge_incidence
+    from .wire_pull_topology import GAP_MM, MountFace
+
+    required = ("box_body", "rear")
+    if identity != required:
+        raise ValueError("WIRE_PULL_REAR_COVER_FACE_REQUIRED")
+    if (not isinstance(geometry, ResolvedManufacturingGeometry)
+            or {p.part_key for p in geometry.parts} != {"box_body", "head", "tail", "lid"}):
+        raise ValueError("WIRE_PULL_REAR_COVER_OUTER_SOURCE_REQUIRED")
+    face = dict(_canonical_faces(geometry)).get(required)
+    if not isinstance(face, MountFace):
+        raise ValueError("WIRE_PULL_REAR_COVER_OUTER_SOURCE_REQUIRED")
+    part = geometry.part(required[0])
+    metadata = getattr(part.render_data, "metadata", {})
+    if (not isinstance(metadata, Mapping)
+            or metadata.get("standard_cabinet_family") != "拉線箱"
+            or metadata.get("stable_id") != required[0]
+            or face.u_direction != (1, 0, 0) or face.v_direction != (0, 1, 0)
+            or face.outward_normal != (0, 0, -1)):
+        raise ValueError("WIRE_PULL_REAR_COVER_OUTER_SOURCE_REQUIRED")
+    mesh = part.formed_world_triangles
+    try:
+        origin = _vector3(face.world_origin, "face_origin")
+        closed = diagnose_world_mesh_triangle_edge_incidence(mesh).edges_manifold_closed
+        indices = body_outer_face_triangle_indices(geometry, required)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("WIRE_PULL_REAR_COVER_OUTER_SOURCE_REQUIRED") from None
+    if not closed or not indices:
+        raise ValueError("WIRE_PULL_REAR_COVER_OUTER_SOURCE_REQUIRED")
+
+    # Project only existing outward-facing skin triangles. Unlike a hull or
+    # bbox, the union retains actual edge topology and existing interior holes.
+    polygons = tuple(Polygon([
+        (_dot(_subtract(vertex, origin), face.u_direction),
+         _dot(_subtract(vertex, origin), face.v_direction))
+        for vertex in mesh[index]
+    ]) for index in indices)
+    skin = unary_union(polygons)
+    if skin.geom_type != "Polygon" or not skin.is_valid or skin.is_empty:
+        raise ValueError("WIRE_PULL_REAR_COVER_OUTER_SOURCE_REQUIRED")
+    exterior = Polygon(skin.exterior)
+    bounds = exterior.bounds
+    if not exterior.equals(box(*bounds)):
+        raise ValueError("WIRE_PULL_REAR_COVER_OUTER_NOT_RECTANGULAR")
+    # GAP_MM is the existing T-independent exterior-cover planar gap (PR-20),
+    # not the front lid's Joint/placement constants.
+    sizes = (bounds[2] - bounds[0] - 2 * GAP_MM,
+             bounds[3] - bounds[1] - 2 * GAP_MM)
+    if min(sizes) <= 0:
+        raise ValueError("WIRE_PULL_REAR_COVER_NOMINAL_SIZE_INVALID")
+    return RearFlatCoverNominalDimensions(required, bounds, sizes, GAP_MM)
+
+
 def pick_selectable_face(geometry, ray_origin, ray_direction):
     """Return the Engine face ID at the nearest physical scene hit, if selectable.
 
@@ -195,5 +301,9 @@ def pick_selectable_face(geometry, ray_origin, ray_direction):
         return None
     nearest = min(distances)
     point = tuple(origin[index] + nearest * direction[index] for index in range(3))
-    matches = tuple(identity for identity, face in faces if _face_contains_point(face, point))
+    overlay = _rear_overlay_face(geometry)
+    if overlay is not None:
+        faces += ((("box_body", "rear"), overlay),)
+    matches = tuple(dict.fromkeys(identity for identity, face in faces
+                                  if _face_contains_point(face, point)))
     return matches[0] if len(matches) == 1 else None

@@ -40,6 +40,8 @@ def _fingerprint(proposal):
 
 
 def _context(proposal, part_key):
+    if proposal.spec.rear_flat_cover_thickness_mm is not None:
+        raise ValueError('WIRE_PULL_REAR_COVER_PROJECT_SOURCE_REQUIRED')
     render = resolve(proposal.spec).part(part_key).render_data
     manual = tuple(dict(proposal.manual).get(part_key, ()))
     editable = tuple(f for f in manual if _editable(f))
