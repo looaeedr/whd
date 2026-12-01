@@ -87,7 +87,12 @@ def test_real_gui_snapshot_project_reload_and_same_owner_engine_dxf_reopen(tmp_p
             render, filepath, overwrite=True, verify_reopen=True,
         )
         assert api.verify_saved_part_render_data_dxf(render, saved).ok
-        published.append(Path(saved))
+        path = Path(saved)
+        assert path.name == "indicator_box_c1_r1.dxf"
+        assert path.parent.parent == out_dir
+        assert path.parent.name.startswith(".whd-multi-door-indicator-stage-")
+        assert path.is_file()
+        published.append(path)
 
     adapter = SimpleNamespace(
         get_door_layout_cells=lambda: (cell,),
@@ -108,10 +113,12 @@ def test_real_gui_snapshot_project_reload_and_same_owner_engine_dxf_reopen(tmp_p
         export_box=True, export_door=False,
     )
     assert exported == ["indicator_box_c1_r1.dxf"]
-    assert published == [out_dir / exported[0]]
-    assert published[0].is_file()
-    assert any(obj.dxf.layer == "CUTTING"
-               for obj in ezdxf.readfile(published[0]).modelspace())
+    assert len(published) == 1 and published[0].name == exported[0]
+    final = out_dir / exported[0]
+    assert final.is_file() and not published[0].parent.exists()
+    drawing = ezdxf.readfile(final)
+    assert drawing.units == 4 and not drawing.audit().errors
+    assert any(obj.dxf.layer == "CUTTING" for obj in drawing.modelspace())
     assert original == before
 
 

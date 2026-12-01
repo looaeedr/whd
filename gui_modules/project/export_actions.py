@@ -99,11 +99,23 @@ def export_multi_door_indicator_box_parts(
             )
             planned.append((filename, spec))
 
-    exported = []
-    for filename, spec in planned:
-        self._export_authoritative_part(spec, os.path.join(folder, filename), context)
-        exported.append(filename)
-    return exported
+    if not planned:
+        return []
+    output_names = tuple(filename for filename, _spec in planned)
+    output_folder = os.fspath(folder)
+    os.makedirs(output_folder, exist_ok=True)
+    with tempfile.TemporaryDirectory(
+        prefix=".whd-multi-door-indicator-stage-", dir=output_folder,
+    ) as stage_folder:
+        for filename, spec in planned:
+            self._export_authoritative_part(spec, os.path.join(stage_folder, filename), context)
+        sealed = dict(_seal_staged_export_manifest(stage_folder, output_names))
+        published = manufacturing_api.publish_staged_project_dxf_files(
+            stage_folder, output_folder, output_names,
+            overwrite=context.overwrite, verified_byte_seals=sealed,
+            verify_moved_bytes=True,
+        )
+    return list(published)
 
 
 def _selected_export_flags(self, existing_parts, has_indicator_box):

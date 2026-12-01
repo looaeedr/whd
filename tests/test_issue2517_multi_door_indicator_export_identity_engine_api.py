@@ -113,7 +113,11 @@ def test_real_gui_indicator_dxf_uses_engine_identity_and_reopens_actual_cutting(
             rendered, filename, overwrite=True, verify_reopen=True,
         )
         assert api.verify_saved_part_render_data_dxf(rendered, saved).ok
-        contexts.append((spec, Path(saved)))
+        path = Path(saved)
+        assert path.parent.parent == directory
+        assert path.parent.name.startswith(".whd-multi-door-indicator-stage-")
+        assert path.is_file()
+        contexts.append((spec, path))
 
     monkeypatch.setattr(api, "door_layout_indicator_export_filename", record_filename)
     context = ManufacturingContext(resource_root=Path(__file__).resolve().parents[1])
@@ -144,12 +148,15 @@ def test_real_gui_indicator_dxf_uses_engine_identity_and_reopens_actual_cutting(
     ]
     assert len(contexts) == 2
     for spec, path in contexts:
-        assert path.name in outputs and path.is_file()
-        assert any(entity.dxf.layer == "CUTTING" for entity in ezdxf.readfile(path).modelspace())
+        assert path.name in outputs and not path.parent.exists()
+        final = directory / path.name
+        drawing = ezdxf.readfile(final)
+        assert drawing.units == 4 and not drawing.audit().errors
+        assert any(entity.dxf.layer == "CUTTING" for entity in drawing.modelspace())
 
 
 def test_real_gui_indicator_door_filename_comes_from_engine_before_export(
-    monkeypatch,
+    tmp_path, monkeypatch,
 ):
     cell = _cells()[1]
     physical = {"mode": "indicator_box", "layers": 1, "groups": [2],
@@ -162,15 +169,25 @@ def test_real_gui_indicator_door_filename_comes_from_engine_before_export(
         _validate_door_layout_indicator_fit=lambda *_: None,
         door_layout_indicator_box_features={"0:1": []},
         door_layout_indicator_door_features={"0:1": []},
-        _manufacturing_context=lambda *, draw_stock: None,
-        _indicator_door_part_spec=lambda values, groups, *, features: ("small-door", groups),
+        _manufacturing_context=lambda *, draw_stock: ManufacturingContext(),
+        _indicator_door_part_spec=lambda values, groups, *, features:
+            api.indicator_small_door_operator_spec(groups, thickness=2, frame_width=25,
+                door_gap_w=3.5, door_gap_h=3.5, features=features)[0],
         _export_authoritative_part=lambda spec, filepath, context:
-            seen.append((spec, Path(filepath).name)),
+            (seen.append((spec, Path(filepath))), api.generate_part(spec, filepath, context))[1],
     )
     assert gui.export_multi_door_indicator_box_parts(
-        host, "/unused", {"t": 2}, export_box=False, export_door=True,
+        host, str(tmp_path), {"t": 2}, export_box=False, export_door=True,
     ) == ["indicator_door_c1_r2.dxf"]
-    assert seen == [(("small-door", (2,)), "indicator_door_c1_r2.dxf")]
+    expected_spec, _ = api.indicator_small_door_operator_spec(
+        (2,), thickness=2, frame_width=25, door_gap_w=3.5, door_gap_h=3.5, features=[])
+    assert len(seen) == 1 and seen[0][0] == expected_spec
+    assert seen[0][1].name == api.door_layout_indicator_export_filename(cell, part_kind="indicator_door")
+    assert seen[0][1].parent.parent == tmp_path
+    assert seen[0][1].parent.name.startswith(".whd-multi-door-indicator-stage-")
+    drawing = ezdxf.readfile(tmp_path / seen[0][1].name)
+    assert drawing.units == 4 and not drawing.audit().errors
+    assert any(e.dxf.layer == "CUTTING" for e in drawing.modelspace())
 
 
 def test_later_corrupt_saved_indicator_cell_never_writes_earlier_dxf(tmp_path):

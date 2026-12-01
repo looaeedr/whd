@@ -401,6 +401,8 @@ def test_double_click_cell_opens_that_cells_hole_editor_and_uses_own_feature_lis
                 height=height,
                 feature_list=kwargs.get("feature_list_override"),
                 indicator_state=kwargs.get("door_indicator_state"),
+                sync_callback=kwargs.get("sync_callback"),
+                indicator_commit=kwargs.get("door_indicator_commit"),
             )
 
         monkeypatch.setattr(app, "_open_unified_hole_editor", fake_editor)
@@ -409,8 +411,17 @@ def test_double_click_cell_opens_that_cells_hole_editor_and_uses_own_feature_lis
         assert app.door_layout_selected_var.get() == "0:1"
         assert captured["part_key"] == "door"
         assert "C1-R2" in captured["title"]
-        assert captured["feature_list"] is app.door_layout_features["0:1"]
-        assert captured["indicator_state"] is app.door_layout_indicator_states["0:1"]
+        from ae_engine.sheetmetal_features import CircleFeature, FeatureAnchor
+        from ae_engine.sheetmetal_geometry import Vec2
+        feature = CircleFeature(5.0, FeatureAnchor.PANEL_CENTER, Vec2(0, 0))
+        captured["feature_list"].append(feature)
+        assert "0:1" not in app.door_layout_features
+        captured["sync_callback"]()
+        assert app.door_layout_features["0:1"] == [feature]
+        captured["indicator_commit"]({"mode": "indicator", "layers": 1,
+            "groups": [1, 2, 2, 2, 2, 2], "offset_x": 0, "offset_y": 0,
+            "is_box_dist": False})
+        assert app.door_layout_indicator_states["0:1"]["mode"] == "indicator"
     finally:
         root.destroy()
 
@@ -492,9 +503,10 @@ def test_multi_door_export_keeps_indicator_settings_owned_by_their_cell(tmp_path
             (600, [600, 500, 700]),
             (500, [800, 1000]),
         ])
-        state = app._door_layout_indicator_state_for_key("0:0")
-        state.update(mode="indicator", enabled=True, box_enabled=False, layers=1,
-                     groups=[1, 2, 2, 2, 2, 2], offset_x=0.0, offset_y=0.0)
+        app._apply_multi_door_indicator_state("0:0", {
+            "mode": "indicator", "layers": 1, "groups": [1, 2, 2, 2, 2, 2],
+            "offset_x": 0.0, "offset_y": 0.0, "is_box_dist": False,
+        })
         app.export_multi_door_layout_dxfs(str(tmp_path), app.get_float_values(), draw_stock=False)
 
         first = ezdxf.readfile(tmp_path / "door_c1_r1.dxf").modelspace()
@@ -601,18 +613,23 @@ def test_deleting_layout_column_or_row_keeps_remaining_feature_ownership_aligned
         app.multi_door_enabled_var.set(True)
         app.set_door_layout_columns([(400, [400, 400]), (300, [1000])])
         # Auto remainder creates column 3. Attach sentinel objects to data ownership.
-        f_left_bottom = object()
-        f_right = object()
+        from ae_engine.sheetmetal_features import CircleFeature, FeatureAnchor
+        from ae_engine.sheetmetal_geometry import Vec2
+        f_left_bottom = CircleFeature(5.0, FeatureAnchor.PANEL_CENTER, Vec2(0, 0))
+        f_right = CircleFeature(7.0, FeatureAnchor.PANEL_CENTER, Vec2(0, 0))
         app.door_layout_features["0:1"] = [f_left_bottom]
         app.door_layout_features["1:0"] = [f_right]
-        app.door_layout_indicator_states["1:0"] = {"enabled": False, "sentinel": "right"}
+        app._apply_multi_door_indicator_state("1:0", {"mode": "indicator", "layers": 1,
+            "groups": [2, 2, 2, 2, 2, 2], "offset_x": 0, "offset_y": 0,
+            "is_box_dist": False})
 
         app.remove_door_layout_height(0, 0)
         assert app.door_layout_features["0:0"] == [f_left_bottom]
 
         app.remove_door_layout_column(0)
         assert app.door_layout_features["0:0"] == [f_right]
-        assert app.door_layout_indicator_states["0:0"]["sentinel"] == "right"
+        assert app.door_layout_indicator_states["0:0"]["mode"] == "indicator"
+        assert app.door_layout_indicator_states["0:0"]["groups"][0] == 2
     finally:
         root.destroy()
 
@@ -1051,12 +1068,15 @@ def test_multi_door_indicator_box_mode_passes_own_centered_cutout_to_door_export
             "mode": "indicator_box", "layers": 1, "groups": [1,2,2,2,2,2],
             "offset_x": 0.0, "offset_y": 0.0, "is_box_dist": False,
         })
-        def fake_export(spec, filepath, context):
-            captured[str(filepath)] = spec
-        monkeypatch.setattr(app, "_export_authoritative_part", fake_export)
+        from pathlib import Path
+        real_export = app._export_authoritative_part
+        def spy_export(spec, filepath, context):
+            captured[Path(filepath).name] = spec
+            return real_export(spec, filepath, context)
+        monkeypatch.setattr(app, "_export_authoritative_part", spy_export)
         app.export_multi_door_layout_dxfs(str(tmp_path), app.get_float_values(), draw_stock=False)
-        first = captured[str(tmp_path / "door_c1_r1.dxf")]
-        other = captured[str(tmp_path / "door_c2_r1.dxf")]
+        first = captured["door_c1_r1.dxf"]
+        other = captured["door_c2_r1.dxf"]
         assert first.indicator_hole == (226.0, 345.0)
         assert first.door_indicator is None
         assert other.indicator_hole is None
@@ -1080,14 +1100,16 @@ def test_multi_door_indicator_box_parts_export_once_per_box_mode_cell(monkeypatc
             "offset_x": 0, "offset_y": 0, "is_box_dist": False,
         })
         from ae_engine.contracts import DoorPartSpec, IndicatorBoxPartSpec
-        def fake_export(spec, filepath, context):
+        real_export = app._export_authoritative_part
+        def spy_export(spec, filepath, context):
             if isinstance(spec, IndicatorBoxPartSpec):
                 calls["box"].append((filepath, spec.layer_groups))
             elif isinstance(spec, DoorPartSpec):
                 calls["door"].append((filepath, spec))
             else:
                 raise AssertionError(type(spec))
-        monkeypatch.setattr(app, "_export_authoritative_part", fake_export)
+            return real_export(spec, filepath, context)
+        monkeypatch.setattr(app, "_export_authoritative_part", spy_export)
         val = app.get_float_values()
         box_names = app.export_multi_door_indicator_box_parts(str(tmp_path), val, draw_stock=False, export_box=True, export_door=True)
         assert box_names == [
@@ -1144,7 +1166,11 @@ def test_multi_door_export_uses_selected_door_baseline_when_available(monkeypatc
         app.w_var.set("1100"); app.h_var.set("1800")
         app.multi_door_enabled_var.set(True)
         app.set_door_layout_columns([(600, [600, 500, 700]), (500, [800, 1000])])
-        monkeypatch.setattr(app, "_export_authoritative_part", lambda spec, fp, ctx: captured.append((fp, spec)))
+        real_export = app._export_authoritative_part
+        def spy_export(spec, fp, ctx):
+            captured.append((fp, spec))
+            return real_export(spec, fp, ctx)
+        monkeypatch.setattr(app, "_export_authoritative_part", spy_export)
         app.export_multi_door_layout_dxfs(str(tmp_path), app.get_float_values(), draw_stock=False)
         assert len(captured) == 5
         assert all(spec.model_name == "金庫型" for _fp, spec in captured)
@@ -1160,8 +1186,9 @@ def test_multi_door_editor_shows_explicit_baseline_source_status(monkeypatch):
         app.w_var.set("1100"); app.h_var.set("1800")
         app.multi_door_enabled_var.set(True)
         app.set_door_layout_columns([(600, [600, 500, 700]), (500, [800, 1000])])
-        monkeypatch.setattr(gui.ae, "has_baseline_part", lambda model, filename: True)
-        monkeypatch.setattr(gui.ae, "baseline_source_label", lambda model, filename: "基準檔：金庫型/門.dxf")
+        from ae_engine.operator_door_cell_projection import ae as baseline_engine
+        monkeypatch.setattr(baseline_engine, "has_baseline_part", lambda model, filename: True)
+        monkeypatch.setattr(baseline_engine, "baseline_source_label", lambda model, filename: "基準檔：金庫型/門.dxf")
         app.open_door_layout_cell_editor(0, 0)
         editor = app.last_unified_hole_editor
         labels = []
@@ -1205,16 +1232,21 @@ def test_multi_door_indicator_component_exports_use_each_cells_own_features(monk
             "mode": "indicator_box", "layers": 1, "groups": [2,2,2,2,2,2],
             "offset_x": 0, "offset_y": 0, "is_box_dist": False,
         })
-        box_feature = object(); door_feature = object()
+        from ae_engine.sheetmetal_features import CircleFeature, FeatureAnchor
+        from ae_engine.sheetmetal_geometry import Vec2
+        box_feature = CircleFeature(5.0, FeatureAnchor.PANEL_CENTER, Vec2(0, 0))
+        door_feature = CircleFeature(7.0, FeatureAnchor.PANEL_CENTER, Vec2(0, 0))
         app.door_layout_indicator_box_features["0:0"] = [box_feature]
         app.door_layout_indicator_door_features["0:0"] = [door_feature]
         from ae_engine.contracts import DoorPartSpec, IndicatorBoxPartSpec
-        def fake_export(spec, filepath, context):
+        real_export = app._export_authoritative_part
+        def spy_export(spec, filepath, context):
             if isinstance(spec, IndicatorBoxPartSpec):
                 calls["box"].append(list(spec.features))
             elif isinstance(spec, DoorPartSpec):
                 calls["door"].append(list(spec.features))
-        monkeypatch.setattr(app, "_export_authoritative_part", fake_export)
+            return real_export(spec, filepath, context)
+        monkeypatch.setattr(app, "_export_authoritative_part", spy_export)
         app.export_multi_door_indicator_box_parts(str(tmp_path), app.get_float_values(), export_box=True, export_door=True)
         assert calls["box"] == [[box_feature]]
         assert calls["door"] == [[door_feature]]
