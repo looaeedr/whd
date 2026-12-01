@@ -229,3 +229,74 @@ def test_no_designer_gui_export_discards_staged_multi_door_after_later_cell_erro
         assert list(tmp_path.iterdir()) == []
     finally:
         root.destroy()
+
+
+def test_indicator_compat_main_modal_batch_and_late_failure(tmp_path, monkeypatch):
+    """Main stages all selections and preserves existing files through its modal."""
+    import ezdxf
+    from ae_engine.sheetmetal_features import CircleFeature, FeatureAnchor
+    from ae_engine.sheetmetal_geometry import Vec2
+    from gui_modules.project import export_actions
+
+    root, app = make_app()
+    try:
+        assert app.fold_designer_app is None
+        app.w_var.set("1100"); app.h_var.set("1800")
+        app.is_indicator_box_var.set(True)
+        app.on_indicator_box_toggle()
+        app.multi_door_enabled_var.set(True)
+        app.set_door_layout_columns([(600, [600, 500, 700]), (500, [800, 1000])])
+        for key in ("0:0", "1:1"):
+            app._apply_multi_door_indicator_state(key, {
+                "mode": "indicator_box", "layers": 1, "groups": [1, 2, 2, 2, 2, 2],
+                "offset_x": 0, "offset_y": 0, "is_box_dist": False,
+            })
+        app.door_layout_indicator_box_features["0:0"] = [
+            CircleFeature(5.0, FeatureAnchor.PANEL_CENTER, Vec2(0, 0))
+        ]
+        for var in (app.export_z_var, app.export_head_var, app.export_tail_var,
+                    app.export_door_var, app.export_base_plate_var):
+            var.set(False)
+        app.export_ib_var.set(True); app.export_ib_door_var.set(True)
+        monkeypatch.setattr(export_actions.filedialog, "askdirectory", lambda **_: str(tmp_path))
+        events = []
+        monkeypatch.setattr(export_actions.messagebox, "showerror", lambda t, m, **_: events.append(("error", m)))
+        monkeypatch.setattr(export_actions.messagebox, "showinfo", lambda t, m, **_: events.append(("info", m)))
+        monkeypatch.setattr(export_actions.messagebox, "showwarning", lambda t, m, **_: events.append(("warning", m)))
+        monkeypatch.setattr(export_actions.messagebox, "askyesno", lambda t, m, **_: events.append(("ask", t)) or False)
+        app.export_selected_dxf()
+        files = sorted(tmp_path.glob("*.dxf"))
+        assert len(files) == 4 and any(k == "info" for k, _ in events), events
+        for path in files:
+            doc = ezdxf.readfile(path)
+            assert doc.units == 4 and not doc.audit().errors
+        before = {p.name: (hashlib.sha256(p.read_bytes()).hexdigest(), p.stat().st_mtime_ns) for p in files}
+        events.clear()
+        app.export_selected_dxf()
+        assert ("ask", "DXF 檔名已存在") in events, events
+        assert not any(kind == "info" for kind, _ in events)
+        assert {p.name: (hashlib.sha256(p.read_bytes()).hexdigest(), p.stat().st_mtime_ns) for p in files} == before
+        monkeypatch.setattr(export_actions.messagebox, "askyesno", lambda t, m, **_: events.append(("ask", t)) or True)
+        events.clear()
+        app.export_selected_dxf()
+        assert ("ask", "DXF 檔名已存在") in events and any(kind == "info" for kind, _ in events), events
+        for path in files:
+            doc = ezdxf.readfile(path)
+            assert doc.units == 4 and not doc.audit().errors
+        before = {p.name: (hashlib.sha256(p.read_bytes()).hexdigest(), p.stat().st_mtime_ns) for p in files}
+        original = app._export_authoritative_part
+        calls = []
+        def fail_second(spec, path, context):
+            calls.append(path)
+            if len(calls) == 2:
+                raise PermissionError("indicator second write refused")
+            return original(spec, path, context)
+        monkeypatch.setattr(app, "_export_authoritative_part", fail_second)
+        events.clear()
+        app.export_selected_dxf()
+        assert len(calls) == 2 and any("indicator second write refused" in msg for kind, msg in events if kind == "error"), events
+        assert not any(kind == "ask" for kind, _ in events)
+        assert {p.name: (hashlib.sha256(p.read_bytes()).hexdigest(), p.stat().st_mtime_ns) for p in tmp_path.glob("*.dxf")} == before
+        assert sorted(p.name for p in tmp_path.iterdir()) == sorted(before)
+    finally:
+        root.destroy()

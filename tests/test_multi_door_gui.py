@@ -1080,14 +1080,16 @@ def test_multi_door_indicator_box_parts_export_once_per_box_mode_cell(monkeypatc
             "offset_x": 0, "offset_y": 0, "is_box_dist": False,
         })
         from ae_engine.contracts import DoorPartSpec, IndicatorBoxPartSpec
-        def fake_export(spec, filepath, context):
+        real_export = app._export_authoritative_part
+        def spy_export(spec, filepath, context):
             if isinstance(spec, IndicatorBoxPartSpec):
                 calls["box"].append((filepath, spec.layer_groups))
             elif isinstance(spec, DoorPartSpec):
                 calls["door"].append((filepath, spec))
             else:
                 raise AssertionError(type(spec))
-        monkeypatch.setattr(app, "_export_authoritative_part", fake_export)
+            return real_export(spec, filepath, context)
+        monkeypatch.setattr(app, "_export_authoritative_part", spy_export)
         val = app.get_float_values()
         box_names = app.export_multi_door_indicator_box_parts(str(tmp_path), val, draw_stock=False, export_box=True, export_door=True)
         assert box_names == [
@@ -1205,16 +1207,21 @@ def test_multi_door_indicator_component_exports_use_each_cells_own_features(monk
             "mode": "indicator_box", "layers": 1, "groups": [2,2,2,2,2,2],
             "offset_x": 0, "offset_y": 0, "is_box_dist": False,
         })
-        box_feature = object(); door_feature = object()
+        from ae_engine.sheetmetal_features import CircleFeature, FeatureAnchor
+        from ae_engine.sheetmetal_geometry import Vec2
+        box_feature = CircleFeature(5.0, FeatureAnchor.PANEL_CENTER, Vec2(0, 0))
+        door_feature = CircleFeature(7.0, FeatureAnchor.PANEL_CENTER, Vec2(0, 0))
         app.door_layout_indicator_box_features["0:0"] = [box_feature]
         app.door_layout_indicator_door_features["0:0"] = [door_feature]
         from ae_engine.contracts import DoorPartSpec, IndicatorBoxPartSpec
-        def fake_export(spec, filepath, context):
+        real_export = app._export_authoritative_part
+        def spy_export(spec, filepath, context):
             if isinstance(spec, IndicatorBoxPartSpec):
                 calls["box"].append(list(spec.features))
             elif isinstance(spec, DoorPartSpec):
                 calls["door"].append(list(spec.features))
-        monkeypatch.setattr(app, "_export_authoritative_part", fake_export)
+            return real_export(spec, filepath, context)
+        monkeypatch.setattr(app, "_export_authoritative_part", spy_export)
         app.export_multi_door_indicator_box_parts(str(tmp_path), app.get_float_values(), export_box=True, export_door=True)
         assert calls["box"] == [[box_feature]]
         assert calls["door"] == [[door_feature]]
