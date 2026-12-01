@@ -221,6 +221,29 @@ def project_wire_pull_opening_controls(snapshot):
                                                    left_opening_bounds, head_opening_bounds, tail_opening_bounds))
 
 
+def edit_rear_fixed_left_opening_source(snapshot, *, identity, bounds):
+    """Edit only the left source of an already confirmed rear-pair project."""
+    from ..project_feature_codec import _decode
+    from .wire_pull_holes import set_left_opening, _propose_rear_flat_cover_fixed_holes_check_from_source
+    if identity != ('box_body', 'left'):
+        raise ValueError('WIRE_PULL_LEFT_OPENING_FACE_REQUIRED')
+    decoded = _decode(snapshot)
+    proposal, _, _, old_check = _restore_project(
+        decoded, include_rear_fixed_holes=False, return_fixed_holes=True)
+    if old_check is None:
+        raise ValueError('WIRE_PULL_REAR_FIXED_HOLES_PROJECT_EDIT_REQUIRED')
+    bare = set_left_opening(_bare_proposal(proposal), bounds)
+    physical = _resolve_rear_flat_cover_physical(bare, proposal.spec.rear_flat_cover_thickness_mm)
+    updated = replace(bare, spec=proposal.spec)
+    check = _propose_rear_flat_cover_fixed_holes_check_from_source(
+        updated, physical, ('box_body', 'rear'))
+    if check.members != old_check.members or _rear_fixed_holes_record(check) != _rear_fixed_holes_record(old_check):
+        raise ValueError('WIRE_PULL_REAR_FIXED_HOLES_SOURCE_CHANGED')
+    result = _source_snapshot(updated.spec, updated, physical=check.geometry, rear_fixed_holes=check)
+    _restore_project(result)
+    return result
+
+
 def edit_rear_flat_cover_source(snapshot, *, enabled, cover_thickness_mm=None):
     """Return a validated detached source candidate for existing Project Confirm/Cancel.
 

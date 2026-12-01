@@ -1101,6 +1101,12 @@ def build_wire_pull_project_snapshot(spec, proposal):
     return build(spec, proposal)
 
 
+def edit_wire_pull_rear_fixed_left_opening_source(snapshot, *, identity, bounds):
+    """Return a validated left opening edit for a confirmed rear-pair source."""
+    from .cabinet_types.wire_pull_project import edit_rear_fixed_left_opening_source
+    return edit_rear_fixed_left_opening_source(snapshot, identity=identity, bounds=bounds)
+
+
 def edit_wire_pull_rear_flat_cover_source(snapshot, *, enabled, cover_thickness_mm=None):
     """Build a detached, validated project-source candidate; never a DXF receipt."""
     from .cabinet_types.wire_pull_project import edit_rear_flat_cover_source

@@ -120,6 +120,7 @@ class WirePullSourceControls:
         ttk.Label(cover, text='蓋厚 mm（空白預設）').pack(side='left')
         self.cover_thickness_entry = ttk.Entry(cover, textvariable=self.cover_thickness, width=6)
         self.cover_thickness_entry.pack(side='left')
+        self._left_opening_widgets = tuple(w for w in left_side.winfo_children() if isinstance(w, (ttk.Entry, ttk.Checkbutton)))
         self._raw_widgets = [w for row in (rear, right, left_side, head, tail)
                              for w in row.winfo_children() if isinstance(w, (ttk.Entry, ttk.Checkbutton))]
         self._raw_widgets.extend(w for cell in designer.left_global_cells.values()
@@ -217,6 +218,10 @@ class WirePullSourceControls:
         state = ('disabled',) if self._cover_transaction() else ('!disabled',)
         for widget in self._raw_widgets:
             widget.state(state)
+        raw = self.controller.committed_snapshot().get('wire_pull_standard', {})
+        if self._cover_transaction() and raw.get('version') == 3:
+            for widget in self._left_opening_widgets:
+                widget.state(('!disabled',))
         self.cover_thickness_entry.state(('!disabled',) if self.cover_enabled.get() else ('disabled',))
 
     def _cover_changed(self):
@@ -323,8 +328,12 @@ class WirePullSourceControls:
             self._show_bounds(self.proposal.spec)
         else:
             self.rear_face_bounds.set('後開口 U/V 為原專案來源；已裝蓋時鎖定原板編輯。')
-            for var in (self.right_face_bounds, self.left_face_bounds, self.head_face_bounds, self.tail_face_bounds):
+            for var in (self.right_face_bounds, self.head_face_bounds, self.tail_face_bounds):
                 var.set('單後蓋來源：原板編輯鎖定')
+            if snapshot.get('wire_pull_standard', {}).get('version') == 3:
+                self.left_face_bounds.set('左側開口依原專案面 U/V 編輯；實際可用位置由 Engine 檢核。')
+            else:
+                self.left_face_bounds.set('單後蓋來源：原板編輯鎖定')
         self._edited_opening_face = None
         self._preview = None
         self._pending_part_fold_edit = None
@@ -500,9 +509,20 @@ class WirePullSourceControls:
                     or any(float(var.get()) != getattr(committed_spec, name)
                            for name, var in self.fields.items())
                     or self._draft_removed != tuple(self._committed_proposal.removed)
-                    or (bounds, right_bounds, left_bounds, head_bounds, tail_bounds) != self._source_opening_bounds):
+                    or (bounds, right_bounds, head_bounds, tail_bounds) != tuple(self._source_opening_bounds[i] for i in (0, 1, 3, 4))):
                 raise ValueError('WIRE_PULL_REAR_COVER_PROJECT_SOURCE_REQUIRED')
-            if self.cover_enabled.get():
+            if committed.get('wire_pull_standard', {}).get('version') == 3:
+                text = self.cover_thickness.get().strip()
+                if not self.cover_enabled.get() or (text and float(text) != committed_spec.rear_flat_cover_thickness_mm):
+                    raise ValueError('WIRE_PULL_REAR_FIXED_HOLES_PROJECT_EDIT_REQUIRED')
+                if left_bounds == self._source_opening_bounds[2]:
+                    snapshot = committed
+                else:
+                    snapshot = api.edit_wire_pull_rear_fixed_left_opening_source(
+                        committed, identity=self._mesh_selected_face or self._edited_opening_face, bounds=left_bounds)
+            elif left_bounds != self._source_opening_bounds[2]:
+                raise ValueError('WIRE_PULL_REAR_COVER_PROJECT_SOURCE_REQUIRED')
+            elif self.cover_enabled.get():
                 text = self.cover_thickness.get().strip()
                 snapshot = api.edit_wire_pull_rear_flat_cover_source(
                     committed, enabled=True, cover_thickness_mm=float(text) if text else None)
@@ -905,7 +925,9 @@ class WirePullSourceControls:
         if value is not None and value not in self._identities:
             return
         if self._cover_transaction():
-            activate_rear = activate_right = activate_left = activate_head = activate_tail = False
+            activate_rear = activate_right = activate_head = activate_tail = False
+            if self.controller.committed_snapshot().get('wire_pull_standard', {}).get('version') != 3:
+                activate_left = False
         if activate_rear or activate_right or activate_left or activate_head or activate_tail:
             self._edited_opening_face = None
         previous = self._mesh_selected_face
