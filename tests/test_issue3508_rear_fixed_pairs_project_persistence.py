@@ -431,3 +431,28 @@ def test_rear_cover_rejects_left_openings_outside_new_material_or_over_source_in
     assert source_path.read_bytes() == source_before
     assert api.build_wire_pull_project_snapshot(spec, proposal) == source_snapshot
     print("ORIGINAL_SOURCE_UNCHANGED", sha256(source_before).hexdigest())
+
+
+def test_reverse_left_source_keeps_world_datum_and_rejects_existing_ink():
+    from ae_engine.cabinet_types.wire_pull_project import _bare_proposal
+    from ae_engine.cabinet_types.wire_pull_holes import confirm_topology
+    original_bytes = V3_FIXTURE.read_bytes()
+    original = read_project(V3_FIXTURE)['snapshot']
+    source, _ = api.restore_wire_pull_project_snapshot(original)
+    bare = _bare_proposal(source)
+    old = confirm_topology(bare.spec, bare, manual=bare.manual)
+    old_face = _left_face(old)
+    bounds = (45, 270, 105, 320)
+    expected = _opening_world_corners(old_face, bounds)
+    updated = api.edit_wire_pull_rear_fixed_left_opening_source(original, identity=('box_body','left'), bounds=bounds)
+    geometry = api.resolve_manufacturing_request(ManufacturingResolveRequest(input_snapshot=updated)).geometry
+    installed_face = _left_face(geometry)
+    actual = _opening_world_corners(installed_face, bounds)
+    for actual_point, source_point in zip(actual, expected):
+        assert actual_point == pytest.approx(source_point)
+    for label, coords in (('hole',(87,92,103,108)), ('mark',(162,232,178,248))):
+        with pytest.raises(ValueError, match='WIRE_PULL_LEFT_OPENING_MATERIAL_CONFLICT') as exc:
+            api.edit_wire_pull_rear_fixed_left_opening_source(original, identity=('box_body','left'), bounds=coords)
+        print('REJECTED', label, str(exc.value), coords)
+    assert V3_FIXTURE.read_bytes() == original_bytes
+    print('SOURCE_WORLD', expected, 'INSTALLED_WORLD', actual, 'SOURCE_UNCHANGED', sha256(original_bytes).hexdigest())
