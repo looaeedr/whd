@@ -186,8 +186,8 @@ def selected_saved_upper_top_frame_marking_keys(snapshot, flags):
     return (TOP_FRAME_KEY,)
 
 
-def require_saved_receiving_upper_top_frame_source(snapshot, geometry, part_key, *, expected_owner):
-    """Replay saved Bay Family frame stock, then compare the selected full FinalScene.
+def resolve_saved_upper_top_frame_stock(snapshot, part_key, *, expected_owner):
+    """Replay the existing saved Bay Family top-frame stock.
 
     The factory D-frame holes are part of this stock, not editable Features.
     No custom attachment, NFB or additional feature authority is granted here.
@@ -226,12 +226,20 @@ def require_saved_receiving_upper_top_frame_source(snapshot, geometry, part_key,
     values.update(api.project_manufacturing_scene_joint_source(source))
     frame = api.resolve_fold_designer_frame_part(part_key, values, default_thickness=values['t'])
     canonical = api.build_inner_door_frame_render_data(frame)
+    api.require_verified_operator_baseline_sources(source['model'])
+    api._require_single_part_dxf_source(canonical)
+    return canonical
+
+
+def require_saved_receiving_upper_top_frame_source(snapshot, geometry, part_key, *, expected_owner):
+    """Compare the selected full FinalScene with the existing saved stock authority."""
+    from . import manufacturing_api as api
+    canonical = resolve_saved_upper_top_frame_stock(snapshot, part_key, expected_owner=expected_owner)
     selected = api.open_selected_physical_marking_preview(geometry, part_key)
     actual = selected._render
     if (actual.scene != canonical.scene or not actual.material.equals(canonical.material)
             or actual.fold_guides != canonical.fold_guides
             or actual.unfolded_topology != canonical.unfolded_topology):
         raise ValueError('TOP_FRAME_SAVED_SOURCE_MISMATCH')
-    api.require_verified_operator_baseline_sources(source['model'])
     api._require_single_part_dxf_source(actual)
-    return owner, selected
+    return expected_owner, selected
