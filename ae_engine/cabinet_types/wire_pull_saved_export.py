@@ -17,7 +17,7 @@ from ..project_feature_codec import _decode
 from ..operator_manual_marking import verify_manual_marking_output
 from ..sheetmetal_drawing import CirclePrimitive, PolylinePrimitive
 from shapely.geometry import Polygon
-from .wire_pull_project import restore_wire_pull_project_snapshot, _source_snapshot
+from .wire_pull_project import _restore_project, _source_snapshot
 from .wire_pull_holes import confirm_topology
 from .wire_pull_topology import PART_KEYS, GAP_MM, TOL, resolve
 
@@ -62,13 +62,13 @@ def _read(path, expected=None):
     # Validate through the same persisted source authority as Main Open.
     payload = project_operator_project_for_read(payload)
     snapshot = payload['snapshot']
-    proposal, renders = restore_wire_pull_project_snapshot(snapshot)
-    return digest, proposal, renders, snapshot
+    proposal, renders, physical, fixed = _restore_project(snapshot, return_fixed_holes=True)
+    return digest, proposal, renders, snapshot, physical, fixed
 
 
 def inspect(project_path, *, expected_snapshot=None):
     path = Path(project_path).absolute()
-    digest, proposal, renders, snapshot = _read(path)
+    digest, proposal, renders, snapshot, physical, fixed = _read(path)
     if expected_snapshot is not None:
         # V3 replay already validates the persisted rear-hole identity against
         # current geometry; rebuilding from the bare proposal loses it.
@@ -76,16 +76,14 @@ def inspect(project_path, *, expected_snapshot=None):
                           else _source_snapshot(proposal.spec, proposal))
         if expected_snapshot != current_source:
             raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
-    # Project replay may now expose the confirmed CHECK-only fifth part.
-    # The existing rear-opening manufacturing gate is still authoritative.
-    from .wire_pull_topology import REAR_FLAT_COVER_KEY
-    expected_keys = PART_KEYS + (REAR_FLAT_COVER_KEY,) if proposal.spec.rear_flat_cover_thickness_mm is not None else PART_KEYS
+    expected_keys = (tuple(part.part_key for part in physical.parts)
+                     if physical is not None else PART_KEYS)
     if tuple(key for key, _ in renders) != expected_keys:
         raise ValueError('WIRE_PULL_SAVED_PHYSICAL_IDENTITY_CHANGED')
     blocker = _endcap_blocker(proposal.spec)
     if blocker is None:
         try:
-            _validate_physical(proposal, renders)
+            _validate_saved_rows(proposal, renders, physical, fixed)
         except ValueError as exc:
             # Readback remains available for a valid saved source whose
             # manufacturing process/physical contact is not admitted.
@@ -259,6 +257,73 @@ def _validate_physical(proposal, renders):
     return tuple((key,key+'.dxf',render) for key,render in renders)
 
 
+def _validate_saved_rows(proposal, renders, physical, fixed):
+    """Use the established saved-source checks; do not admit detached previews."""
+    if fixed is None:
+        return _validate_physical(proposal, renders)
+    from .wire_pull_project import _bare_proposal
+    from .wire_pull_topology import REAR_FLAT_COVER_KEY
+    from .wire_pull_holes import _face
+
+    spec = proposal.spec
+    if physical is None or _endcap_blocker(spec) is not None or (
+            spec.model_name != '拉線箱' or spec.head_clearance_mm != 0 or spec.tail_clearance_mm != 0):
+        raise ValueError('WIRE_PULL_SAVED_STANDARD_SCOPE_REQUIRED')
+    # Restore has already checked exact owner/joint, performed the same closed
+    # assembled contact proof after cutting, and regenerated every saved fixed
+    # pair on its actual host and cover. Its immutable ordered parts own the
+    # output rows. No caller-supplied geometry or approval flag enters here.
+    cover = physical.part(REAR_FLAT_COVER_KEY)
+    host = physical.part('box_body')
+    rear_face = _face(host, 'rear')
+    cover_face = _face(cover, 'outer')
+    bounds = triangle_bounds(tuple(t for part in physical.parts for t in part.formed_world_triangles))
+    if (not all(_close(hi-lo,size) for (lo,hi),size in zip(bounds,(spec.width,spec.height,spec.depth)))
+            or not fixed.members or len(fixed.members) % 2):
+        raise ValueError('WIRE_PULL_SAVED_PHYSICAL_IDENTITY_CHANGED')
+    for a,b in zip(fixed.members[::2], fixed.members[1::2]):
+        if (a.group_id != b.group_id
+                or (a.part_key,a.face_id,b.part_key,b.face_id)
+                   != (host.part_key,rear_face.face_id,cover.part_key,cover_face.face_id)
+                or not all(abs(sum((x-y)*v for x,y,v in zip(a.world,b.world,axis))) <= TOL
+                           for axis in (rear_face.u_direction,rear_face.v_direction))):
+            raise ValueError('WIRE_PULL_REAR_FIXED_SAVED_ALIGNMENT_MISMATCH')
+
+    geometric_spec = _bare_proposal(proposal).spec
+    x0,y0,x1,y1 = cover_face.flat_bounds
+    bare = resolve(geometric_spec, rear_flat_cover=(x1-x0,y1-y0,spec.rear_flat_cover_thickness_mm))
+    keys = tuple(p.part_key for p in physical.parts)
+    if (keys != tuple(p.part_key for p in bare.parts)
+            or keys != tuple(key for key,_ in renders)
+            or physical.joints != bare.joints
+            or len(set(keys)) != len(keys)):
+        raise ValueError('WIRE_PULL_SAVED_PHYSICAL_IDENTITY_CHANGED')
+
+    for part,(key,render) in zip(physical.parts,renders):
+        original = bare.part(key)
+        material = render.material
+        if (part.render_data is not render or render.metadata.get('stable_id') != key
+                or render.unfolded_topology != original.render_data.unfolded_topology
+                or render.fold_guides != original.render_data.fold_guides
+                or render.fold_guides != fold_guides_from_final_scene(render.scene)
+                or render.metadata.get('wire_pull_corner_rules') != original.render_data.metadata.get('wire_pull_corner_rules')
+                or part.mounting_faces != original.mounting_faces
+                or not material.is_valid or material.is_empty
+                or not material.equals(material_polygon_from_final_scene(render.scene))
+                or not original.render_data.material.covers(material)
+                or not material.exterior.equals(original.render_data.material.exterior)
+                or not diagnose_world_mesh_triangle_edge_incidence(part.formed_world_triangles).edges_manifold_closed):
+            raise ValueError('WIRE_PULL_SAVED_RENDER_SOURCE_CHANGED: '+key)
+        _validate_process_shapes(render,key)
+        thickness = spec.rear_flat_cover_thickness_mm if key == REAR_FLAT_COVER_KEY else spec.thickness
+        vol = _volume(part.formed_world_triangles)
+        expected = _volume(original.world_triangles) - (original.render_data.material.area - material.area)*thickness
+        if vol <= 0 or not isclose(vol,expected,rel_tol=1e-10,abs_tol=TOL):
+            raise ValueError('WIRE_PULL_SAVED_THICK_MATERIAL_MISMATCH: '+key)
+        verify_manual_marking_output(render)
+    return tuple((key,key+'.dxf',render) for key,render in renders)
+
+
 def _row_signature(rows):
     return tuple((key,name,tuple(render.scene.primitives),render.material.wkb,
                   render.fold_guides,render.unfolded_topology,repr(render.metadata))
@@ -281,8 +346,8 @@ class _SavedProjectRows:
                 or any(c not in '0123456789abcdef' for c in expected_source_sha256)):
             raise ValueError('WIRE_PULL_SAVED_SOURCE_FINGERPRINT_REQUIRED')
         path=Path(project_path).absolute()
-        digest, proposal, renders, _ = _read(path,expected_source_sha256)
-        rows=_validate_physical(proposal,renders)
+        digest, proposal, renders, _, physical, fixed = _read(path,expected_source_sha256)
+        rows=_validate_saved_rows(proposal,renders,physical,fixed)
         object.__setattr__(self,'path',path)
         object.__setattr__(self,'digest',digest)
         object.__setattr__(self,'rows',rows)
@@ -291,7 +356,7 @@ class _SavedProjectRows:
         self.assert_current()
 
     def assert_rows(self, rows):
-        if (tuple(key for key,_,_ in rows)!=PART_KEYS or _row_signature(rows)!=self.signature
+        if (len(rows)!=len(self.rows) or _row_signature(rows)!=self.signature
                 or any(a[2] is not b[2] for a,b in zip(rows,self.rows))):
             raise ValueError('WIRE_PULL_SAVED_EXPORT_ROWS_CHANGED')
         self.assert_current()
