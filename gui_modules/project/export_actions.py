@@ -32,11 +32,30 @@ def export_multi_door_layout_dxfs(self, folder, val, *, draw_stock=False):
         filename = manufacturing_api.door_layout_export_filename(cell)
         spec = self._door_layout_part_spec(cell, val)
         planned.append((filename, spec))
-    exported = []
-    for filename, spec in planned:
-        self._export_authoritative_part(spec, os.path.join(folder, filename), context)
-        exported.append(filename)
-    return exported
+    if not planned:
+        return []
+
+    output_names = tuple(filename for filename, _spec in planned)
+    output_folder = os.fspath(folder)
+    os.makedirs(output_folder, exist_ok=True)
+    with tempfile.TemporaryDirectory(
+        prefix=".whd-multi-door-stage-", dir=output_folder,
+    ) as created_stage_folder:
+        stage_folder = created_stage_folder
+        for filename, spec in planned:
+            self._export_authoritative_part(
+                spec, os.path.join(stage_folder, filename), context,
+            )
+        sealed = dict(_seal_staged_export_manifest(stage_folder, output_names))
+        published = manufacturing_api.publish_staged_project_dxf_files(
+            stage_folder,
+            output_folder,
+            output_names,
+            overwrite=context.overwrite,
+            verified_byte_seals=sealed,
+            verify_moved_bytes=True,
+        )
+    return list(published)
 
 
 def export_multi_door_indicator_box_parts(
