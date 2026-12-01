@@ -82,6 +82,17 @@ def _resolve_bound_saved_marking_geometry(saved, key, resolve_saved_geometry, ve
         # A caller-supplied render callback cannot substitute another Bay.
         _, geometry = resolve_saved_receiving_c_divider_source(saved, key)
         return geometry
+    from .receiving_upper_inner_top_frame_owner import (
+        TOP_FRAME_KEY, open_receiving_upper_top_frame_owner_receipt,
+        resolve_saved_upper_top_frame_stock,
+    )
+    if key == TOP_FRAME_KEY:
+        if version_id is not None:
+            raise ValueError("MANUAL_COPY_QUANTITY_VERSION_UNAVAILABLE")
+        from . import manufacturing_api as api
+        owner = open_receiving_upper_top_frame_owner_receipt(saved, key, set_index=0, bay_index=0)
+        canonical = resolve_saved_upper_top_frame_stock(saved, key, expected_owner=owner)
+        return api.selected_normal_marking_inventory(key, canonical)
     from .receiving_upper_inner_side_frame_marking import is_upper_side_frame_marking_key
     if is_upper_side_frame_marking_key(key):
         if version_id is not None:
@@ -504,6 +515,15 @@ def supports_saved_upper_side_frame_copy_target(receipt):
             and receipt.output_capability == "verified_normal")
 
 
+def supports_saved_upper_top_frame_copy_target(receipt):
+    """Expose Copy only on the existing verified, marking-only top-frame editor."""
+    from .operator_selected_marking_receipt import SelectedPhysicalMarkingReceipt
+    from .receiving_upper_inner_top_frame_owner import TOP_FRAME_KEY
+    return (isinstance(receipt, SelectedPhysicalMarkingReceipt)
+            and receipt.part_key == TOP_FRAME_KEY and bool(receipt.owner_id)
+            and receipt.marking_only and receipt.output_capability == "verified_normal")
+
+
 def supports_saved_left_side_frame_copy_target(receipt):
     """Retain the existing side-specific capability for callers."""
     from .receiving_upper_inner_side_frame_owner import KEYS
@@ -521,7 +541,9 @@ def _open_ordinary_saved_copy_target(
 
     from .receiving_upper_inner_panel_owner import UPPER_PANEL_KEY
 
-    derived_target = (is_c_divider_source_guard_key(target_part_key) or target_part_key == UPPER_PANEL_KEY
+    from .receiving_upper_inner_top_frame_owner import TOP_FRAME_KEY
+
+    derived_target = (is_c_divider_source_guard_key(target_part_key) or target_part_key in (UPPER_PANEL_KEY, TOP_FRAME_KEY)
                       or _is_upper_side_frame_copy_target(target_part_key))
     if not derived_target and target_part_key not in ("head", "tail", "door", "base_plate"):
         raise ValueError("MANUAL_COPY_EXPLICIT_ORDINARY_TARGET_REQUIRED")
@@ -716,6 +738,12 @@ def _verify_ordinary_saved_copy_sources(*, source_group_id, source, target):
             source["source_part_key"], source.get("source_version_id"),
             (source["source_snapshot"],), "MANUAL_COPY_SIDE_FRAME_ORDINARY_SOURCE_REQUIRED",
         )
+    from .receiving_upper_inner_top_frame_owner import TOP_FRAME_KEY
+    if target["target_part_key"] == TOP_FRAME_KEY:
+        _require_c_copy_ordinary_part(
+            source["source_part_key"], source.get("source_version_id"),
+            (source["source_snapshot"],), "MANUAL_COPY_TOP_FRAME_ORDINARY_SOURCE_REQUIRED",
+        )
     source_file, source_receipt, source_marks = _open_ordinary_saved_copy_source(**source)
     target_file, target_receipt = _open_ordinary_saved_copy_target(**target)
     same_file = Path(source_file).samefile(target_file)
@@ -758,6 +786,8 @@ def _verify_ordinary_saved_copy_sources(*, source_group_id, source, target):
         raise ValueError("MANUAL_COPY_UPPER_LINE_OR_GROUP_REQUIRED")
     if _is_upper_side_frame_copy_target(target["target_part_key"]) and is_manual_round_mark(matches[0]):
         raise ValueError("MANUAL_COPY_SIDE_FRAME_LINE_OR_GROUP_REQUIRED")
+    if target["target_part_key"] == TOP_FRAME_KEY and is_manual_round_mark(matches[0]):
+        raise ValueError("MANUAL_COPY_TOP_FRAME_LINE_OR_GROUP_REQUIRED")
     return matches[0], target_receipt
 
 
