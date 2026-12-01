@@ -105,13 +105,47 @@ def test_corrupt_real_cell_cannot_generate_door_or_indicator_dxfs(tmp_path, inva
     assert list(tmp_path.iterdir()) == []
 
 
+
+def _use_real_indicator_export(host, visited):
+    """Keep group spies while staging actual Engine PartSpecs and DXFs."""
+    from pathlib import Path
+    from ae_engine.contracts import ManufacturingContext
+    from ae_engine.sheetmetal_features import CircleFeature, FeatureAnchor
+    from ae_engine.sheetmetal_geometry import Vec2
+    host.door_layout_indicator_box_features["0:0"] = [CircleFeature(5.0, FeatureAnchor.PANEL_CENTER, Vec2(0, 0))]
+    host.door_layout_indicator_door_features["0:0"] = [CircleFeature(7.0, FeatureAnchor.PANEL_CENTER, Vec2(0, 0))]
+    host._manufacturing_context = lambda *, draw_stock: ManufacturingContext(draw_stock=draw_stock)
+    def box(vals, groups, *, features):
+        visited.append(("box", groups, features))
+        return api.build_indicator_box_operator_part_spec(vals, groups, features=features)
+    def door(vals, groups, *, features):
+        visited.append(("small-door", groups, features))
+        return api.indicator_small_door_operator_spec(groups, thickness=vals["t"],
+            frame_width=vals["fw"], door_gap_w=3.5, door_gap_h=3.5, features=features)[0]
+    def write(spec, path, ctx):
+        visited.append(("export", spec, ctx))
+        result = api.generate_part(spec, path, ctx)
+        assert Path(path).is_file()
+        return result
+    host._indicator_box_part_spec = box
+    host._indicator_door_part_spec = door
+    host._export_authoritative_part = write
+
+
 def test_independent_valid_box_and_door_export_share_engine_groups(tmp_path):
     host, visited = _host(_state(groups=[2, 3, 2, 2, 2, 2]),
                           display=_state(groups=[8, 8, 2, 2, 2, 2]))
+    _use_real_indicator_export(host, visited)
     exported = export.export_multi_door_indicator_box_parts(host, str(tmp_path), VAL)
     assert exported == ["indicator_box_c1_r1.dxf", "indicator_door_c1_r1.dxf"]
     assert [call[1] for call in visited if call[0] in ("box", "small-door")] == [(2, 3), (2, 3)]
-    assert [call[1] for call in visited if call[0] == "export"] == ["box-spec", "small-door-spec"]
+    from ae_engine.contracts import DoorPartSpec, IndicatorBoxPartSpec
+    assert [type(call[1]) for call in visited if call[0] == "export"] == [IndicatorBoxPartSpec, DoorPartSpec]
+    import ezdxf
+    for name in exported:
+        drawing = ezdxf.readfile(tmp_path / name)
+        assert drawing.units == 4 and not drawing.audit().errors
+        assert any(e.dxf.layer == "CUTTING" for e in drawing.modelspace())
     assert host.door_layout_indicator_states["0:0"]["groups"][:2] == [2, 3]
 
 
@@ -188,6 +222,7 @@ def test_valid_physical_source_never_reads_mutating_display_fallback(tmp_path):
         host, _state(groups=[8, 8, 2, 2, 2, 2]), visited,
     )
     assert adapter._door_layout_part_spec(host, CELL, VAL)["indicator_hole"] is not None
+    _use_real_indicator_export(host, visited)
     assert export.export_multi_door_indicator_box_parts(host, str(tmp_path), VAL) == [
         "indicator_box_c1_r1.dxf", "indicator_door_c1_r1.dxf",
     ]
