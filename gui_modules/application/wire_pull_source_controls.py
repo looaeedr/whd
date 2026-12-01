@@ -819,7 +819,7 @@ class WirePullSourceControls:
         self.restore(confirmed)
         self._display(self.proposal, result, confirmed=True)
         self._confirmed_face = None
-        self.status.set('已確認後蓋配對孔來源（CHECK）；目前仍不授權加工輸出。')
+        self.status.set('已確認後蓋配對孔；請存檔後使用正式 DXF 出圖。')
         return True
 
     def open_manual_holes(self):

@@ -56,6 +56,42 @@ def _save_as_main_project(designer, root, monkeypatch, path):
 
 @pytest.mark.requires_tk_display
 @pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="requires a live Tk display")
+def test_main_rear_fixed_pairs_confirmation_status_and_saved_export(tmp_path, monkeypatch):
+    from gui import Phase6PrimaryApplication
+
+    source_path = tmp_path / "source.p6fold"
+    source_path.write_bytes(FIXTURE.read_bytes())
+    root = tk.Tk()
+    root.geometry("1400x900+0+0")
+    errors = []
+    root.report_callback_exception = lambda *args: errors.append(args)
+    try:
+        host = Phase6PrimaryApplication(root)
+        root.update()
+        designer = host.fold_designer_app
+        _open_main_project(designer, root, monkeypatch, source_path)
+        controls = designer._wire_pull_source_controls
+        _select_face(controls, root, FACE_LABEL)
+        _select_groups(controls, EXPECTED_GROUPS)
+        assert controls.confirm_button.invoke()
+        root.update()
+        observed_status = controls.status.get()
+        saved = tmp_path / "confirmed.p6fold"
+        _save_as_main_project(designer, root, monkeypatch, saved)
+        snapshot = read_project(saved)["snapshot"]
+        receipt = api.inspect_wire_pull_saved_export(saved, expected_snapshot=snapshot)
+        print("CONFIRM_STATUS", observed_status)
+        print("SAVED_EXPORT_BLOCKER", receipt.manufacturing_blocker, "PART_KEYS", receipt.part_keys)
+        assert receipt.manufacturing_blocker is None
+        assert len(receipt.part_keys) == 5
+        assert observed_status == "已確認後蓋配對孔；請存檔後使用正式 DXF 出圖。"
+        assert not errors, errors
+    finally:
+        root.destroy()
+
+
+@pytest.mark.requires_tk_display
+@pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="requires a live Tk display")
 def test_main_rear_fixed_pairs_confirm_cancel_save_open_and_stale_source(tmp_path, monkeypatch):
     from gui import Phase6PrimaryApplication
 
