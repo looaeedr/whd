@@ -261,6 +261,11 @@ def _validate_saved_rows(proposal, renders, physical, fixed):
     """Use the established saved-source checks; do not admit detached previews."""
     if fixed is None:
         return _validate_physical(proposal, renders)
+    from .wire_pull_holes import LEFT_OPENING
+    if any(f.source_type == LEFT_OPENING for _, features in proposal.manual for f in features):
+        # Fixed rear pairs authorize the rear-cover part. They do not certify
+        # an independent cut on the left physical face.
+        raise ValueError("WIRE_PULL_LEFT_SIDE_OPENING_UNVERIFIED")
     from .wire_pull_project import _bare_proposal
     from .wire_pull_topology import REAR_FLAT_COVER_KEY
     from .wire_pull_holes import _face
