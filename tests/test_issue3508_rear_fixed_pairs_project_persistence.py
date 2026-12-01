@@ -139,8 +139,12 @@ def test_real_4mm_rear_cover_pair_confirmation_save_open_and_cancel(tmp_path):
     assert dict(renders) == {part.part_key: part.render_data for part in result.geometry.parts}
     assert "WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED" in result.diagnostics.warnings
     assert "WIRE_PULL_REAR_FIXED_HOLES_CHECK_ONLY" in result.diagnostics.warnings
-    assert api.inspect_wire_pull_saved_export(saved).manufacturing_blocker == \
+    assert api.inspect_wire_pull_saved_export(FIXTURE).manufacturing_blocker == (
         "WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED"
+    )
+    export_source = api.inspect_wire_pull_saved_export(saved, expected_snapshot=committed)
+    assert export_source.manufacturing_blocker is None
+    assert export_source.part_keys == tuple(part.part_key for part in result.geometry.parts)
     assert saved.read_bytes() == saved_bytes
     assert FIXTURE.read_bytes() == original_bytes
 
