@@ -208,3 +208,69 @@ def test_batch_rollback_if_stage_contents_change_during_second_source_guard(
     assert not ezdxf.readfile(dest).audit().errors
     assert not tuple(tmp_path.glob(".whd-export-backup-*"))
     assert workspace.snapshot()["part_features"] == saved["part_features"]
+
+
+@pytest.mark.parametrize("already_present", (False, True))
+def test_named_export_does_not_overwrite_a_destination_that_arrives_after_confirmation(
+    tmp_path, monkeypatch, already_present,
+):
+    saved = _project_source(tmp_path)
+    host, _workspace = _host(saved)
+    destination = tmp_path / "P1.dxf"
+    if already_present:
+        _real_dxf(destination, 110.0)
+    holding = tmp_path / "external"
+    holding.mkdir()
+    competitor = holding / destination.name
+    _real_dxf(competitor, 135.0)
+    expected = competitor.read_bytes(), competitor.stat().st_mtime_ns
+    publish = api.publish_staged_project_dxf_files
+    injected = []
+
+    def publish_with_late_file(*args, **kwargs):
+        os.replace(competitor, destination)
+        injected.append(destination)
+        return publish(*args, **kwargs)
+
+    monkeypatch.setattr(api, "publish_staged_project_dxf_files", publish_with_late_file)
+    events = _run_actual_gui(monkeypatch, host, tmp_path)
+
+    assert injected == [destination]
+    assert any(e[0] == "modal" for e in events) == already_present
+    assert not any(e[0] == "success" for e in events), events
+    assert any(e[0] == "error" for e in events), events
+    assert (destination.read_bytes(), destination.stat().st_mtime_ns) == expected
+    assert not ezdxf.readfile(destination).audit().errors
+    assert not tuple(tmp_path.glob(".whd-export-backup-*"))
+
+
+def test_named_publish_unsupported_link_preserves_approved_original(tmp_path, monkeypatch):
+    import errno
+
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    name = "P1.dxf"
+    target = tmp_path / name
+    _real_dxf(stage / name, 165.0)
+    _real_dxf(target, 110.0)
+    expected = target.read_bytes(), target.stat().st_mtime_ns
+    approved = api.snapshot_existing_staged_project_dxf_destinations(tmp_path, (name,))
+    original_replace = os.replace
+    moves = []
+
+    def record_replace(*args, **kwargs):
+        moves.append(args)
+        return original_replace(*args, **kwargs)
+
+    def unsupported(*_args, **_kwargs):
+        raise OSError(errno.EOPNOTSUPP, "injected unsupported volume")
+
+    monkeypatch.setattr(os, "link", unsupported)
+    monkeypatch.setattr(os, "replace", record_replace)
+    with pytest.raises(OSError) as error:
+        api.publish_staged_project_dxf_files(stage, tmp_path, (name,),
+                                             approved_destination_seals=approved)
+    assert error.value.errno == errno.EOPNOTSUPP
+    assert not moves
+    assert (target.read_bytes(), target.stat().st_mtime_ns) == expected
+    assert not tuple(tmp_path.glob(".whd-export-backup-*"))

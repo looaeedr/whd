@@ -1700,6 +1700,9 @@ def save_verified_resolved_manufacturing_geometry_batch_dxf(
 
 
 publish_staged_project_dxf_files = _manufacturing_export.publish_staged_project_dxf_files
+snapshot_existing_staged_project_dxf_destinations = (
+    _manufacturing_export.snapshot_existing_staged_project_dxf_destinations
+)
 
 def save_verified_final_scene_batch_dxf(
     parts,
