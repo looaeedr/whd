@@ -614,14 +614,15 @@ def _resolve_rear_flat_cover_physical(proposal, cover_thickness_mm):
     from .wire_pull_face_selection import project_rear_flat_cover_nominal_dimensions
     from .wire_pull_holes import (
         confirm_topology, rear_opening_bounds, _rear_profile, _build, _face, _world, _uv,
+        left_opening_bounds, _left_profile,
         REAR_OPENING, RIGHT_OPENING, LEFT_OPENING, HEAD_OPENING, TAIL_OPENING,
     )
-    from .wire_pull_topology import resolve as resolve_physical, _number
+    from .wire_pull_topology import resolve as resolve_physical, _number, TOL
     spec = proposal.spec
     bounds = rear_opening_bounds(proposal)
     if bounds is None:
         raise ValueError("WIRE_PULL_REAR_COVER_OPENING_SOURCE_REQUIRED")
-    if any(f.source_type in (RIGHT_OPENING, LEFT_OPENING, HEAD_OPENING, TAIL_OPENING)
+    if any(f.source_type in (RIGHT_OPENING, HEAD_OPENING, TAIL_OPENING)
            for _, features in proposal.manual for f in features):
         raise ValueError("WIRE_PULL_REAR_COVER_CHECK_OTHER_OPENINGS_UNSUPPORTED")
     original = confirm_topology(spec, proposal, manual=proposal.manual)
@@ -639,8 +640,42 @@ def _resolve_rear_flat_cover_physical(proposal, cover_thickness_mm):
     world = tuple(_world(old_face, u, v) for u,v in ((u0,v0),(u1,v0),(u1,v1),(u0,v1)))
     new_uv = tuple(_uv(new_face, point) for point in world)
     rebased = _rear_profile((*new_uv[0], *new_uv[2]))
+
+    # The left opening remains a source on the original box-body face. Map its
+    # corners through the old and installed Engine MountFace so a shortened
+    # rear edge cannot move it or silently carry it with the new material.
+    left_bounds = left_opening_bounds(proposal)
+    left_rebased = None
+    if left_bounds is not None:
+        old_left = _face(original.part("box_body"), "left")
+        new_left = _face(bare.part("box_body"), "left")
+        lu0, lv0, lu1, lv1 = left_bounds
+        left_world = tuple(_world(old_left, u, v) for u, v in (
+            (lu0, lv0), (lu1, lv0), (lu1, lv1), (lu0, lv1),
+        ))
+        left_uv = tuple(_uv(new_left, point) for point in left_world)
+        roundtrip = tuple(_world(new_left, u, v) for u, v in left_uv)
+        if any(any(abs(a-b) > TOL for a, b in zip(source, mapped))
+               for source, mapped in zip(left_world, roundtrip)):
+            raise ValueError("WIRE_PULL_REAR_COVER_LEFT_OPENING_DATUM_CHANGED")
+        projected = (
+            min(point[0] for point in left_uv), min(point[1] for point in left_uv),
+            max(point[0] for point in left_uv), max(point[1] for point in left_uv),
+        )
+        canonical_world = tuple(_world(new_left, u, v) for u, v in (
+            (projected[0], projected[1]), (projected[2], projected[1]),
+            (projected[2], projected[3]), (projected[0], projected[3]),
+        ))
+        if any(not any(all(abs(a-b) <= TOL for a, b in zip(source, candidate))
+                       for candidate in canonical_world) for source in left_world):
+            raise ValueError("WIRE_PULL_REAR_COVER_LEFT_OPENING_DATUM_CHANGED")
+        left_rebased = _left_profile(projected)
     manual = tuple((key, tuple(rebased if f.source_type == REAR_OPENING else f for f in features))
                    for key, features in proposal.manual)
+    if left_rebased is not None:
+        manual = tuple((key, tuple(left_rebased if f.source_type == LEFT_OPENING else f
+                                   for f in features))
+                       for key, features in manual)
     candidate = _build(spec, proposal.options, manual=manual, overrides=proposal.overrides,
         additions=proposal.additions, removed=proposal.removed, sizes=proposal.sizes, topology=bare)
     physical = confirm_topology(spec, candidate, manual=candidate.manual, rear_flat_cover=cover_source)
