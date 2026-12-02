@@ -344,7 +344,7 @@ def _build_sidebar_workspace_state(s):
         copy_bar = edit_bar
         if (d.manufacturing_api.supports_scoped_marking_copy(s.manual_marking_draft)
                 or s.part_key in {d.manufacturing_api.UPPER_PANEL_KEY, "door"}
-                or (s.part_key in {"base_plate", "head"}
+                or (s.part_key in {"base_plate", "head", "tail"}
                     and s.manual_marking_draft.output_capability == "verified_normal")
                 or d.manufacturing_api.supports_saved_upper_side_frame_copy_target(s.manual_marking_draft)
                 or d.manufacturing_api.supports_saved_upper_top_frame_copy_target(s.manual_marking_draft)):
@@ -1527,7 +1527,10 @@ def _install_manual_marking_actions(s):
     top_frame_to_head = api.supports_saved_top_frame_copy_to_vault_head(
         copy_opening_snapshot, s.manual_marking_draft, version_id=copy_version,
     )
-    offer_top_frame_source = s.part_key in ("door", "base_plate") or top_frame_to_head
+    top_frame_to_tail = api.supports_saved_top_frame_copy_to_vault_tail(
+        copy_opening_snapshot, s.manual_marking_draft, version_id=copy_version,
+    )
+    offer_top_frame_source = s.part_key in ("door", "base_plate") or top_frame_to_head or top_frame_to_tail
     # A C editor already owns a verified durable receipt. Use the same full
     # current-source transport as its Confirm, never the raw divider preview.
     c_copy_target = api.resolve_saved_c_marking_owner(copy_opening_snapshot, s.part_key) is not None
@@ -1885,7 +1888,7 @@ def _install_manual_marking_actions(s):
                     target_version_id=copy_version,
                     resolve_saved_geometry=api.resolve_saved_ordinary_copy_geometry,
                     **({"target_opened_receipt": s.manual_marking_draft}
-                       if derived_copy_target or top_frame_to_head else {}),
+                       if derived_copy_target or top_frame_to_head or top_frame_to_tail else {}),
                 ))
                 group, _ = api.verify_saved_endcap_marking_copy(**verified_copy_args(receipt))
             else:
