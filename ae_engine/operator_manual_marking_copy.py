@@ -756,8 +756,6 @@ def _verify_ordinary_saved_copy_sources(*, source_group_id, source, target):
     from .receiving_upper_inner_top_frame_owner import TOP_FRAME_KEY
     if source["source_part_key"] == TOP_FRAME_KEY:
         error = "MANUAL_COPY_TOP_FRAME_ORDINARY_DOOR_TARGET_REQUIRED"
-        if target["target_part_key"] != "door":
-            raise ValueError(error)
         _require_c_copy_ordinary_part(
             target["target_part_key"], target.get("target_version_id"),
             (target["target_snapshot"], target["target_live_snapshot"]), error,
