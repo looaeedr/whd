@@ -110,10 +110,12 @@ def _source_snapshot(spec, proposal, *, physical=None, rear_fixed_holes=None):
     cover = None if cover_t is None else _cover_record(cover_t)
     left_cover = None if left_cover_t is None else _left_cover_record(left_cover_t)
     right_cover = None if right_cover_t is None else _right_cover_record(right_cover_t)
-    if sum(value is not None for value in (cover, left_cover, right_cover)) > 1:
+    if cover is not None and (left_cover is not None or right_cover is not None):
         raise ValueError('WIRE_PULL_MULTIPLE_FLAT_COVERS_UNSUPPORTED')
     if cover is not None and physical is None:
         physical = _resolve_rear_flat_cover_physical(_bare_proposal(proposal), cover['thickness_mm'])
+    if left_cover is not None and right_cover is not None and physical is None:
+        physical = _resolve_both_side_covers(_bare_proposal(proposal),left_cover['thickness_mm'],right_cover['thickness_mm'])
     if left_cover is not None and physical is None:
         physical = _resolve_left_flat_cover_physical(_bare_proposal(proposal), left_cover['thickness_mm'])
     if right_cover is not None and physical is None:
@@ -121,7 +123,7 @@ def _source_snapshot(spec, proposal, *, physical=None, rear_fixed_holes=None):
     if rear_fixed_holes is not None and cover is None:
         raise ValueError('WIRE_PULL_REAR_FIXED_HOLES_COVER_SOURCE_REQUIRED')
     raw = {
-        'version': (5 if right_cover is not None else 4 if left_cover is not None else
+        'version': (6 if left_cover is not None and right_cover is not None else 5 if right_cover is not None else 4 if left_cover is not None else
                     3 if rear_fixed_holes is not None else
                     1 if cover is None else 2),
         'spec': spec_data, 'options': asdict(proposal.options),
@@ -165,13 +167,14 @@ def _restore_project(snapshot, *, include_rear_fixed_holes=True, return_fixed_ho
     if snapshot['model'] != FAMILY:
         raise ValueError('WIRE_PULL_PROJECT_FAMILY_INVALID')
     raw = snapshot[KEY]
-    if not isinstance(raw, dict) or type(raw.get('version')) is not int or raw['version'] not in (1, 2, 3, 4, 5):
+    if not isinstance(raw, dict) or type(raw.get('version')) is not int or raw['version'] not in (1, 2, 3, 4, 5, 6):
         raise ValueError('WIRE_PULL_PROJECT_VERSION_UNSUPPORTED')
-    installed = raw['version'] in (2, 3, 4, 5)
+    installed = raw['version'] in (2, 3, 4, 5, 6)
     has_fixed_holes = raw['version'] == 3
-    has_left_cover = raw['version'] == 4
-    has_right_cover = raw['version'] == 5
+    has_left_cover = raw['version'] in (4,6)
+    has_right_cover = raw['version'] in (5,6)
     expected_keys = (
+        (*_RECORD_FIELDS, _LEFT_COVER_KEY, _RIGHT_COVER_KEY) if has_left_cover and has_right_cover else
         (*_RECORD_FIELDS, _RIGHT_COVER_KEY) if has_right_cover else
         (*_RECORD_FIELDS, _LEFT_COVER_KEY) if has_left_cover else
         (*_RECORD_FIELDS, _COVER_KEY, _FIXED_HOLES_KEY) if has_fixed_holes else
@@ -220,7 +223,11 @@ def _restore_project(snapshot, *, include_rear_fixed_holes=True, return_fixed_ho
     physical = None
     fixed_holes = None
     if installed:
-        if has_right_cover:
+        if has_left_cover and has_right_cover:
+            physical=_resolve_both_side_covers(proposal,left_cover['thickness_mm'],right_cover['thickness_mm'])
+            spec=replace(spec,left_flat_cover_thickness_mm=left_cover['thickness_mm'],
+                         right_flat_cover_thickness_mm=right_cover['thickness_mm'])
+        elif has_right_cover:
             physical=_resolve_right_flat_cover_physical(proposal,right_cover['thickness_mm'])
             spec=replace(spec,right_flat_cover_thickness_mm=right_cover['thickness_mm'])
         elif has_left_cover:
@@ -341,52 +348,34 @@ def edit_rear_flat_cover_source(snapshot, *, enabled, cover_thickness_mm=None):
     return _source_snapshot(spec, replace(bare, spec=spec), physical=physical)
 
 
-def edit_left_flat_cover_source(snapshot, *, enabled, cover_thickness_mm=None):
-    """Install or withdraw the first-type left external flat cover transaction."""
+def _edit_side_cover_source(snapshot, *, side, enabled, cover_thickness_mm=None):
     from ..project_feature_codec import _decode
-    if type(enabled) is not bool or (not enabled and cover_thickness_mm is not None):
-        raise ValueError('WIRE_PULL_LEFT_COVER_PROJECT_EDIT_INVALID')
-    decoded=_decode(snapshot)
-    raw=decoded.get(KEY,{})
-    if isinstance(raw,dict) and raw.get('version') in (2,3):
+    if side not in ('left','right') or type(enabled) is not bool or (not enabled and cover_thickness_mm is not None):
+        raise ValueError('WIRE_PULL_'+side.upper()+'_COVER_PROJECT_EDIT_INVALID')
+    current,_,_=_restore_project(_decode(snapshot))
+    if current.spec.rear_flat_cover_thickness_mm is not None:
         raise ValueError('WIRE_PULL_MULTIPLE_FLAT_COVERS_UNSUPPORTED')
-    current,_,_=_restore_project(decoded)
-    if current.spec.rear_flat_cover_thickness_mm is not None or current.spec.right_flat_cover_thickness_mm is not None:
-        raise ValueError('WIRE_PULL_MULTIPLE_FLAT_COVERS_UNSUPPORTED')
-    prior=current.spec.left_flat_cover_thickness_mm
+    field=side+'_flat_cover_thickness_mm'
+    prior=getattr(current.spec,field)
     bare=_bare_proposal(current)
     if not enabled:
         if prior is None:
-            raise ValueError('WIRE_PULL_LEFT_COVER_PROJECT_SOURCE_REQUIRED')
-        spec=replace(bare.spec,left_flat_cover_thickness_mm=None)
-        restored=replace(bare,spec=spec)
-        return _source_snapshot(spec,restored)
-    thickness=_left_cover_record(cover_thickness_mm if cover_thickness_mm is not None
-        else prior if prior is not None else bare.spec.thickness)['thickness_mm']
-    physical=_resolve_left_flat_cover_physical(bare,thickness)
-    spec=replace(bare.spec,left_flat_cover_thickness_mm=thickness)
-    return _source_snapshot(spec,replace(bare,spec=spec),physical=physical)
+            raise ValueError('WIRE_PULL_'+side.upper()+'_COVER_PROJECT_SOURCE_REQUIRED')
+        value=None
+    else:
+        record=_left_cover_record if side=='left' else _right_cover_record
+        value=record(cover_thickness_mm if cover_thickness_mm is not None else
+                     prior if prior is not None else bare.spec.thickness)['thickness_mm']
+    spec=replace(current.spec,**{field:value})
+    return _source_snapshot(spec,replace(bare,spec=spec))
+
+
+def edit_left_flat_cover_source(snapshot, *, enabled, cover_thickness_mm=None):
+    return _edit_side_cover_source(snapshot,side='left',enabled=enabled,cover_thickness_mm=cover_thickness_mm)
 
 
 def edit_right_flat_cover_source(snapshot, *, enabled, cover_thickness_mm=None):
-    """Stage or withdraw a right overlay using the project source owner."""
-    from ..project_feature_codec import _decode
-    if type(enabled) is not bool or (not enabled and cover_thickness_mm is not None):
-        raise ValueError('WIRE_PULL_RIGHT_COVER_PROJECT_EDIT_INVALID')
-    current,_,_=_restore_project(_decode(snapshot))
-    if current.spec.rear_flat_cover_thickness_mm is not None or current.spec.left_flat_cover_thickness_mm is not None:
-        raise ValueError('WIRE_PULL_MULTIPLE_FLAT_COVERS_UNSUPPORTED')
-    prior=current.spec.right_flat_cover_thickness_mm
-    bare=_bare_proposal(current)
-    if not enabled:
-        if prior is None:
-            raise ValueError('WIRE_PULL_RIGHT_COVER_PROJECT_SOURCE_REQUIRED')
-        return _source_snapshot(bare.spec,bare)
-    thickness=_right_cover_record(cover_thickness_mm if cover_thickness_mm is not None
-        else prior if prior is not None else bare.spec.thickness)['thickness_mm']
-    physical=_resolve_right_flat_cover_physical(bare,thickness)
-    spec=replace(bare.spec,right_flat_cover_thickness_mm=thickness)
-    return _source_snapshot(spec,replace(bare,spec=spec),physical=physical)
+    return _edit_side_cover_source(snapshot,side='right',enabled=enabled,cover_thickness_mm=cover_thickness_mm)
 
 
 def edit_part_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bounds=None):
@@ -679,16 +668,26 @@ def resolve_committed_manufacturing(request, snapshot):
         and any(f.source_type == source_type for _, features in proposal.manual for f in features)
     )
     if installed:
-        warnings += (('WIRE_PULL_RIGHT_FLAT_COVER_CHECK_ONLY',) if source[KEY]['version']==5
+        warnings += (('WIRE_PULL_OPPOSED_SIDE_COVERS_CHECK_ONLY',) if source[KEY]['version']==6
+                     else ('WIRE_PULL_RIGHT_FLAT_COVER_CHECK_ONLY',) if source[KEY]['version']==5
                      else ('WIRE_PULL_LEFT_FLAT_COVER_CHECK_ONLY',) if source[KEY]['version']==4
                      else ('WIRE_PULL_REAR_FLAT_COVER_CHECK_ONLY',))
+    if source[KEY]['version']==6:
+        from .wire_pull_saved_export import _saved_rows_blocker
+        blocker=_saved_rows_blocker(proposal,renders,physical,None)
+        if blocker is None:
+            verified={'WIRE_PULL_RIGHT_SIDE_OPENING_UNVERIFIED','WIRE_PULL_LEFT_SIDE_OPENING_UNVERIFIED',
+                      'WIRE_PULL_OPPOSED_SIDE_COVERS_CHECK_ONLY'}
+            warnings=tuple(warning for warning in warnings if warning not in verified)
+        elif blocker not in warnings:
+            warnings+=(blocker,)
     if source[KEY]['version']==5:
         warnings += ('WIRE_PULL_RIGHT_COVER_JOINT_UNVERIFIED',)
         from .wire_pull_saved_export import _saved_rows_blocker
         blocker=_saved_rows_blocker(proposal,renders,physical,None)
         if blocker is None:
             qualified={'WIRE_PULL_RIGHT_FLAT_COVER_CHECK_ONLY','WIRE_PULL_RIGHT_COVER_JOINT_UNVERIFIED',
-                       'WIRE_PULL_RIGHT_SIDE_OPENING_UNVERIFIED'}
+                       'WIRE_PULL_RIGHT_SIDE_OPENING_UNVERIFIED','WIRE_PULL_LEFT_SIDE_OPENING_UNVERIFIED'}
             warnings=tuple(warning for warning in warnings if warning not in qualified)
         elif blocker not in warnings:
             warnings+=(blocker,)
@@ -699,7 +698,7 @@ def resolve_committed_manufacturing(request, snapshot):
         if blocker is None:
             qualified = {'WIRE_PULL_LEFT_FLAT_COVER_CHECK_ONLY',
                          'WIRE_PULL_LEFT_COVER_JOINT_UNVERIFIED',
-                         'WIRE_PULL_LEFT_SIDE_OPENING_UNVERIFIED'}
+                         'WIRE_PULL_LEFT_SIDE_OPENING_UNVERIFIED','WIRE_PULL_RIGHT_SIDE_OPENING_UNVERIFIED'}
             warnings = tuple(warning for warning in warnings if warning not in qualified)
         elif blocker not in warnings:
             warnings += (blocker,)
@@ -901,7 +900,7 @@ def _resolve_side_flat_cover_physical(proposal, cover_thickness_mm, side):
     blocker=_endcap_blocker(spec) if side=='right' else None
     if blocker is not None:
         raise ValueError(blocker)
-    if side=='right' and any(feature.source_type in (REAR_OPENING,LEFT_OPENING,HEAD_OPENING,TAIL_OPENING)
+    if side=='right' and any(feature.source_type in (REAR_OPENING,HEAD_OPENING,TAIL_OPENING)
            for _,features in proposal.manual for feature in features):
         raise ValueError('WIRE_PULL_RIGHT_COVER_OTHER_OPENINGS_UNSUPPORTED')
     thickness=_number(spec.thickness if cover_thickness_mm is None else cover_thickness_mm,
@@ -918,6 +917,29 @@ def _resolve_side_flat_cover_physical(proposal, cover_thickness_mm, side):
         physical=_attach_right_flat_cover(base,spec,thickness)
     _verify_side_flat_cover(physical,spec.thickness,thickness,side,opening_bounds=opening)
     return physical
+
+
+def _merge_opposed_side_covers(left, right):
+    from ..assembly_joint import ResolvedAssemblyGraph
+    from ..assembly_geometry_primitives import triangle_bounds
+    from .wire_pull_topology import PART_KEYS, TOL
+    if any(left.part(key) != right.part(key) for key in PART_KEYS):
+        raise ValueError('WIRE_PULL_SIDE_COVER_HOST_SOURCE_CHANGED')
+    if left.joints[:4] != right.joints[:4]:
+        raise ValueError('WIRE_PULL_SIDE_COVER_HOST_JOINT_CHANGED')
+    a,b=left.part('left_flat_cover'),right.part('right_flat_cover')
+    if triangle_bounds(a.world_triangles)[0][1] >= triangle_bounds(b.world_triangles)[0][0]-TOL:
+        raise ValueError('WIRE_PULL_SIDE_COVERS_INTERSECT')
+    parts=(*left.parts,b)
+    return replace(left,parts=parts,
+        joint_graph=ResolvedAssemblyGraph(tuple(part.part_key for part in parts),(*left.joints,right.joints[-1])),
+        outside_bounds=triangle_bounds(tuple(t for part in parts for t in part.world_triangles)))
+
+
+def _resolve_both_side_covers(proposal, left_thickness, right_thickness):
+    left=_resolve_left_flat_cover_physical(proposal,left_thickness)
+    right=_resolve_right_flat_cover_physical(proposal,right_thickness)
+    return _merge_opposed_side_covers(left,right)
 
 
 def _resolve_left_flat_cover_physical(proposal, cover_thickness_mm):

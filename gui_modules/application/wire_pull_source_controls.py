@@ -363,6 +363,11 @@ class WirePullSourceControls:
                 and self.proposal.spec.left_flat_cover_thickness_mm is None
                 and self.proposal.spec.right_flat_cover_thickness_mm is None):
             self._show_bounds(self.proposal.spec)
+        elif (self.proposal.spec.left_flat_cover_thickness_mm is not None
+              and self.proposal.spec.right_flat_cover_thickness_mm is not None):
+            for var in (self.rear_face_bounds,self.left_face_bounds,self.right_face_bounds,
+                        self.head_face_bounds,self.tail_face_bounds):
+                var.set('左右外蓋使用原箱身面；原板編輯鎖定。')
         elif self.proposal.spec.right_flat_cover_thickness_mm is not None:
             self.right_face_bounds.set('右外蓋使用原箱身面；原板編輯鎖定。')
             for var in (self.rear_face_bounds,self.left_face_bounds,self.head_face_bounds,self.tail_face_bounds):
@@ -562,35 +567,29 @@ class WirePullSourceControls:
                     or self._draft_removed != tuple(self._committed_proposal.removed)
                     or (bounds, right_bounds, head_bounds, tail_bounds) != tuple(self._source_opening_bounds[i] for i in (0, 1, 3, 4))):
                 raise ValueError('WIRE_PULL_REAR_COVER_PROJECT_SOURCE_REQUIRED')
-            if self.right_cover_enabled.get() or committed_spec.right_flat_cover_thickness_mm is not None:
-                if (self.cover_enabled.get() or self.left_cover_enabled.get()
-                        or committed_spec.rear_flat_cover_thickness_mm is not None
-                        or committed_spec.left_flat_cover_thickness_mm is not None):
-                    raise ValueError('WIRE_PULL_MULTIPLE_FLAT_COVERS_UNSUPPORTED')
-                if left_bounds != self._source_opening_bounds[2]:
-                    raise ValueError('WIRE_PULL_RIGHT_COVER_PROJECT_SOURCE_REQUIRED')
-                if self.right_cover_enabled.get():
-                    text=self.right_cover_thickness.get().strip()
-                    snapshot=api.edit_wire_pull_right_flat_cover_source(committed,enabled=True,
-                        cover_thickness_mm=float(text) if text else None)
-                else:
-                    snapshot=api.edit_wire_pull_right_flat_cover_source(committed,enabled=False)
-                proposal,_=api.restore_wire_pull_project_snapshot(snapshot)
-                result=api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=snapshot))
-                return proposal,snapshot,result
-            if (self.left_cover_enabled.get()
+            if (self.right_cover_enabled.get() or self.left_cover_enabled.get()
+                    or committed_spec.right_flat_cover_thickness_mm is not None
                     or committed_spec.left_flat_cover_thickness_mm is not None):
-                if (self.cover_enabled.get()
-                        or committed_spec.rear_flat_cover_thickness_mm is not None):
+                if self.cover_enabled.get() or committed_spec.rear_flat_cover_thickness_mm is not None:
                     raise ValueError('WIRE_PULL_MULTIPLE_FLAT_COVERS_UNSUPPORTED')
                 if left_bounds != self._source_opening_bounds[2]:
-                    raise ValueError('WIRE_PULL_LEFT_COVER_PROJECT_SOURCE_REQUIRED')
-                if self.left_cover_enabled.get():
-                    text=self.left_cover_thickness.get().strip()
-                    snapshot=api.edit_wire_pull_left_flat_cover_source(committed,enabled=True,
-                        cover_thickness_mm=float(text) if text else None)
-                else:
-                    snapshot=api.edit_wire_pull_left_flat_cover_source(committed,enabled=False)
+                    raise ValueError('WIRE_PULL_SIDE_COVER_PROJECT_SOURCE_REQUIRED')
+                snapshot=committed
+                controls=((self.left_cover_enabled,self.left_cover_thickness,
+                           committed_spec.left_flat_cover_thickness_mm,api.edit_wire_pull_left_flat_cover_source),
+                          (self.right_cover_enabled,self.right_cover_thickness,
+                           committed_spec.right_flat_cover_thickness_mm,api.edit_wire_pull_right_flat_cover_source))
+                # Withdraw first, then install or change thickness. Every step is
+                # an immutable Engine candidate; Confirm commits only the result.
+                for enabled,entry,prior,edit in controls:
+                    if not enabled.get() and prior is not None:
+                        snapshot=edit(snapshot,enabled=False)
+                for enabled,entry,prior,edit in controls:
+                    if enabled.get():
+                        text=entry.get().strip()
+                        requested=float(text) if text else None
+                        if prior is None or (requested is not None and requested != prior):
+                            snapshot=edit(snapshot,enabled=True,cover_thickness_mm=requested)
                 proposal,_=api.restore_wire_pull_project_snapshot(snapshot)
                 result=api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=snapshot))
                 return proposal,snapshot,result

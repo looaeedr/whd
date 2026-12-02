@@ -251,9 +251,15 @@ def _validate_physical(proposal, renders):
     return tuple((key,key+'.dxf',render) for key,render in renders)
 
 
-def _validate_attached_cover_rows(physical, renders, bare, *, cover_joint, cover_thickness, body_thickness):
+def _validate_attached_cover_rows(physical, renders, bare, *, cover_joint, cover_thickness, body_thickness, additional_covers=()):
     """Validate the actual attachment and its canonical physical output rows."""
     keys = tuple(part.part_key for part in physical.parts)
+    cover_rows = ((cover_joint, cover_thickness), *additional_covers)
+    if (len({joint.subject_part for joint,_ in cover_rows}) != len(cover_rows)
+            or any(joint not in physical.joints or joint.subject_part not in keys or joint.target_part not in keys
+                   for joint,_ in cover_rows)):
+        raise ValueError('WIRE_PULL_SAVED_PHYSICAL_IDENTITY_CHANGED')
+    thicknesses = {joint.subject_part: thickness for joint,thickness in cover_rows}
     if (keys != tuple(part.part_key for part in bare.parts)
             or keys != tuple(key for key, _ in renders) or len(set(keys)) != len(keys)
             or physical.joints != bare.joints or cover_joint not in physical.joints
@@ -278,7 +284,7 @@ def _validate_attached_cover_rows(physical, renders, bare, *, cover_joint, cover
                 or not diagnose_world_mesh_triangle_edge_incidence(triangles(part)).edges_manifold_closed):
             raise ValueError('WIRE_PULL_SAVED_RENDER_SOURCE_CHANGED: '+key)
         _validate_process_shapes(render, key)
-        thickness = cover_thickness if key == cover_joint.subject_part else body_thickness
+        thickness = thicknesses.get(key, body_thickness)
         volume = _volume(triangles(part))
         expected = _volume(original.world_triangles) - (original.render_data.material.area-material.area)*thickness
         if volume <= 0 or not isclose(volume, expected, rel_tol=1e-10, abs_tol=TOL):
@@ -323,8 +329,32 @@ def _validate_right_cover_rows(proposal, renders, physical, fixed):
         cover_thickness=spec.right_flat_cover_thickness_mm,body_thickness=spec.thickness)
 
 
+def _validate_opposed_covers_rows(proposal, renders, physical, fixed):
+    from .wire_pull_project import (_bare_proposal, _resolve_both_side_covers,
+        _left_flat_cover_baseline, _right_flat_cover_baseline, _merge_opposed_side_covers)
+    spec=proposal.spec
+    if (physical is None or fixed is not None or spec.rear_flat_cover_thickness_mm is not None
+            or spec.left_flat_cover_thickness_mm is None or spec.right_flat_cover_thickness_mm is None
+            or _endcap_blocker(spec) is not None or spec.model_name != '拉線箱'
+            or spec.head_clearance_mm != 0 or spec.tail_clearance_mm != 0):
+        raise ValueError('WIRE_PULL_SAVED_STANDARD_SCOPE_REQUIRED')
+    source=_bare_proposal(proposal)
+    checked=_resolve_both_side_covers(source,spec.left_flat_cover_thickness_mm,spec.right_flat_cover_thickness_mm)
+    if physical != checked:
+        raise ValueError('WIRE_PULL_SAVED_PHYSICAL_IDENTITY_CHANGED')
+    bare=_merge_opposed_side_covers(_left_flat_cover_baseline(source,spec.left_flat_cover_thickness_mm),
+        _right_flat_cover_baseline(source,spec.right_flat_cover_thickness_mm))
+    joints={joint.subject_part:joint for joint in checked.joints}
+    return _validate_attached_cover_rows(physical,renders,bare,
+        cover_joint=joints['left_flat_cover'],cover_thickness=spec.left_flat_cover_thickness_mm,
+        additional_covers=((joints['right_flat_cover'],spec.right_flat_cover_thickness_mm),),
+        body_thickness=spec.thickness)
+
+
 def _validate_saved_rows(proposal, renders, physical, fixed):
     """Use the established saved-source checks; do not admit detached previews."""
+    if proposal.spec.right_flat_cover_thickness_mm is not None and proposal.spec.left_flat_cover_thickness_mm is not None:
+        return _validate_opposed_covers_rows(proposal, renders, physical, fixed)
     if proposal.spec.right_flat_cover_thickness_mm is not None:
         return _validate_right_cover_rows(proposal, renders, physical, fixed)
     if proposal.spec.left_flat_cover_thickness_mm is not None:
