@@ -1,4 +1,4 @@
-"""Tail opening is an Engine-owned source with an explicit export blocker."""
+"""Tail opening is an Engine-owned source admitted by saved-export physics."""
 from dataclasses import replace
 from hashlib import sha256
 import os
@@ -6,6 +6,7 @@ import sys
 import tkinter as tk
 from tkinter import filedialog, messagebox
 
+import ezdxf
 import pytest
 
 from ae_engine import WirePullBoxSpec, manufacturing_api as api
@@ -44,7 +45,7 @@ def _seed_four_dxfs(project, folder):
     return _fingerprints(folder)
 
 
-def test_tail_opening_uses_canonical_outer_material_persists_and_blocks_export(tmp_path):
+def test_tail_opening_uses_canonical_outer_material_persists_and_exports(tmp_path):
     spec = WirePullBoxSpec(637, 411, 223, 3)
     hole = CircleFeature(4., FeatureAnchor.ABSOLUTE_FINISHED_FACE, Vec2(300., 150.), source_type="MANUAL_TEST")
     mark = replace(hole, layer="MARKING", diameter=2., offset=Vec2(360., 180.))
@@ -133,14 +134,30 @@ def test_tail_opening_uses_canonical_outer_material_persists_and_blocks_export(t
         "schema": PROJECT_SCHEMA, "snapshot": candidate_snapshot,
     })
     receipt = api.inspect_wire_pull_saved_export(candidate_path)
-    assert receipt.manufacturing_blocker == TAIL_EXPORT_BLOCKER
-    with pytest.raises(ValueError, match=TAIL_EXPORT_BLOCKER):
-        api.save_wire_pull_saved_project_dxf(
-            candidate_path, old_dxfs, expected_source_sha256=receipt.source_sha256,
-            overwrite=True,
-        )
+    assert receipt.manufacturing_blocker is None
+    outputs = api.save_wire_pull_saved_project_dxf(
+        candidate_path, tmp_path / "formal-tail-opening-dxfs",
+        expected_source_sha256=receipt.source_sha256,
+    )
+    assert set(outputs) == {"box_body", "head", "tail", "lid"}
+    for path in outputs.values():
+        doc = ezdxf.readfile(path)
+        assert doc.header["$INSUNITS"] == 4 and not doc.audit().errors
+    p1_tail = ezdxf.readfile(old_dxfs / "tail.dxf")
+    opened_tail = ezdxf.readfile(outputs["tail"])
+    p1_entities = tuple(p1_tail.modelspace())
+    opened_entities = tuple(opened_tail.modelspace())
+    p1_cuts = tuple(e for e in p1_entities if e.dxf.layer == "CUTTING")
+    opened_cuts = tuple(e for e in opened_entities if e.dxf.layer == "CUTTING")
+    assert len(opened_cuts) == len(p1_cuts) + 1
+    assert sum(e.dxftype() == "CIRCLE" for e in opened_cuts) == sum(
+        e.dxftype() == "CIRCLE" for e in p1_cuts
+    )
+    p1_marks = tuple(e for e in p1_entities if e.dxf.layer == "MARKING")
+    opened_marks = tuple(e for e in opened_entities if e.dxf.layer == "MARKING")
+    assert p1_marks and len(opened_marks) == len(p1_marks)
     assert _fingerprints(old_dxfs) == previous
-    print("DIRECT_EXPORT_BLOCKED", TAIL_EXPORT_BLOCKER, previous)
+    print("DIRECT_FORMAL_EXPORT", outputs, "TAIL hole/mark preserved; P1 files unchanged", previous)
 
 
 @pytest.mark.requires_tk_display
@@ -148,7 +165,7 @@ def test_tail_opening_uses_canonical_outer_material_persists_and_blocks_export(t
     sys.platform.startswith("linux") and not os.environ.get("DISPLAY"),
     reason="requires native Tk on Windows or an X display on Linux",
 )
-def test_main_tail_opening_cancel_confirm_save_open_and_export_gate(tmp_path, monkeypatch):
+def test_main_tail_opening_cancel_confirm_save_open_and_formal_export(tmp_path, monkeypatch):
     import gui
     from phase6_project_file import read_project
 
@@ -163,11 +180,13 @@ def test_main_tail_opening_cancel_confirm_save_open_and_export_gate(tmp_path, mo
     old_dxfs = tmp_path / "existing-four-piece-dxfs"
     old_dxfs.mkdir()
     previous = _seed_four_dxfs(source_path, old_dxfs)
+    formal_dxfs = tmp_path / "main-tail-formal-dxfs"
 
     root = tk.Tk()
-    callback_errors, messages, directory_dialogs = [], [], []
+    callback_errors, messages, infos, directory_dialogs = [], [], [], []
     root.report_callback_exception = lambda *_args: callback_errors.append(_args[1])
     monkeypatch.setattr(messagebox, "showerror", lambda *args, **_kw: messages.append(args))
+    monkeypatch.setattr(messagebox, "showinfo", lambda *args, **_kw: infos.append(args))
     try:
         host = gui.Phase6PrimaryApplication(root)
         root.update()
@@ -266,19 +285,26 @@ def test_main_tail_opening_cancel_confirm_save_open_and_export_gate(tmp_path, mo
 
         monkeypatch.setattr(
             filedialog, "askdirectory",
-            lambda **kw: directory_dialogs.append(kw) or str(old_dxfs),
+            lambda **kw: directory_dialogs.append(kw) or str(formal_dxfs),
         )
         designer.output_export_button.invoke()
         root.update()
         assert not callback_errors, callback_errors
-        assert messages and messages[-1][1] == TAIL_EXPORT_BLOCKER
-        assert not directory_dialogs, "unverified tail opening must block before DXF picker"
+        assert not messages, messages
+        assert len(directory_dialogs) == 1
+        assert infos and "已輸出 4 件" in infos[-1][1]
+        outputs = {path.stem: path for path in formal_dxfs.glob("*.dxf")}
+        assert set(outputs) == {"box_body", "head", "tail", "lid"}
+        for path in outputs.values():
+            doc = ezdxf.readfile(path)
+            assert doc.header["$INSUNITS"] == 4 and not doc.audit().errors
         assert _fingerprints(old_dxfs) == previous
         controls.tail_opening_enabled.set(False)
         controls.confirm_button.invoke()
         root.update()
         assert controller.committed_snapshot() == snapshot
         assert dict(controls.proposal.manual)["tail"] == (hole, mark)
-        print("MAIN_TAIL_CLICK_PREVIEW_CANCEL_CONFIRM_SAVE_OPEN_CLEAR_PASS", TAIL_EXPORT_BLOCKER, previous)
+        print("MAIN_TAIL_CLICK_PREVIEW_CANCEL_CONFIRM_SAVE_OPEN_CLEAR_PASS",
+              sorted(outputs), "mm/audit=0; P1 files unchanged", previous)
     finally:
         root.destroy()

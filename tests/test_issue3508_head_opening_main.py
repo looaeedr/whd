@@ -1,10 +1,11 @@
-"""Head opening is an Engine-owned source with an explicit export blocker."""
+"""Head opening is an Engine-owned source admitted by saved-export physics."""
 from hashlib import sha256
 import os
 import sys
 import tkinter as tk
 from tkinter import filedialog, messagebox
 
+import ezdxf
 import pytest
 
 from ae_engine import WirePullBoxSpec, manufacturing_api as api
@@ -44,7 +45,7 @@ def _seed_four_dxfs(project, folder):
     return _fingerprints(folder)
 
 
-def test_head_opening_uses_canonical_outer_material_persists_and_blocks_export(tmp_path):
+def test_head_opening_uses_canonical_outer_material_persists_and_exports(tmp_path):
     spec = WirePullBoxSpec(637, 411, 223, 3)
     proposal = api.propose_wire_pull_holes(spec)
     assert not proposal.conflicts
@@ -109,12 +110,21 @@ def test_head_opening_uses_canonical_outer_material_persists_and_blocks_export(t
         "schema": PROJECT_SCHEMA, "snapshot": candidate_snapshot,
     })
     receipt = api.inspect_wire_pull_saved_export(candidate_path)
-    assert receipt.manufacturing_blocker == HEAD_EXPORT_BLOCKER
-    with pytest.raises(ValueError, match=HEAD_EXPORT_BLOCKER):
-        api.save_wire_pull_saved_project_dxf(
-            candidate_path, old_dxfs, expected_source_sha256=receipt.source_sha256,
-            overwrite=True,
-        )
+    assert receipt.manufacturing_blocker is None
+    outputs = api.save_wire_pull_saved_project_dxf(
+        candidate_path, tmp_path / "formal-head-opening-dxfs",
+        expected_source_sha256=receipt.source_sha256,
+    )
+    assert set(outputs) == {"box_body", "head", "tail", "lid"}
+    for path in outputs.values():
+        doc = ezdxf.readfile(path)
+        assert doc.header["$INSUNITS"] == 4 and not doc.audit().errors
+    p1_head = ezdxf.readfile(old_dxfs / "head.dxf")
+    opened_head = ezdxf.readfile(outputs["head"])
+    p1_cuts = tuple(e for e in p1_head.modelspace() if e.dxf.layer == "CUTTING")
+    opened_cuts = tuple(e for e in opened_head.modelspace() if e.dxf.layer == "CUTTING")
+    assert len(opened_cuts) == len(p1_cuts) + 1
+    assert all(e.dxftype() == "LWPOLYLINE" and e.closed for e in opened_cuts)
     assert _fingerprints(old_dxfs) == previous
 
 
@@ -123,7 +133,7 @@ def test_head_opening_uses_canonical_outer_material_persists_and_blocks_export(t
     sys.platform.startswith("linux") and not os.environ.get("DISPLAY"),
     reason="requires native Tk on Windows or an X display on Linux",
 )
-def test_main_head_opening_cancel_confirm_save_open_and_export_gate(tmp_path, monkeypatch):
+def test_main_head_opening_cancel_confirm_save_open_and_formal_export(tmp_path, monkeypatch):
     import gui
     from phase6_project_file import read_project
 
@@ -136,11 +146,13 @@ def test_main_head_opening_cancel_confirm_save_open_and_export_gate(tmp_path, mo
     old_dxfs = tmp_path / "existing-four-piece-dxfs"
     old_dxfs.mkdir()
     previous = _seed_four_dxfs(source_path, old_dxfs)
+    formal_dxfs = tmp_path / "main-head-formal-dxfs"
 
     root = tk.Tk()
-    callback_errors, messages, directory_dialogs = [], [], []
+    callback_errors, messages, infos, directory_dialogs = [], [], [], []
     root.report_callback_exception = lambda *_args: callback_errors.append(_args[1])
     monkeypatch.setattr(messagebox, "showerror", lambda *args, **_kw: messages.append(args))
+    monkeypatch.setattr(messagebox, "showinfo", lambda *args, **_kw: infos.append(args))
     try:
         host = gui.Phase6PrimaryApplication(root)
         root.update()
@@ -213,14 +225,21 @@ def test_main_head_opening_cancel_confirm_save_open_and_export_gate(tmp_path, mo
 
         monkeypatch.setattr(
             filedialog, "askdirectory",
-            lambda **kw: directory_dialogs.append(kw) or str(old_dxfs),
+            lambda **kw: directory_dialogs.append(kw) or str(formal_dxfs),
         )
         designer.output_export_button.invoke()
         root.update()
         assert not callback_errors, callback_errors
-        assert messages and messages[-1][1] == HEAD_EXPORT_BLOCKER
-        assert not directory_dialogs, "unverified head opening must block before DXF picker"
+        assert not messages, messages
+        assert len(directory_dialogs) == 1
+        assert infos and "已輸出 4 件" in infos[-1][1]
+        outputs = {path.stem: path for path in formal_dxfs.glob("*.dxf")}
+        assert set(outputs) == {"box_body", "head", "tail", "lid"}
+        for path in outputs.values():
+            doc = ezdxf.readfile(path)
+            assert doc.header["$INSUNITS"] == 4 and not doc.audit().errors
         assert _fingerprints(old_dxfs) == previous
+        print("MAIN HEAD FORMAL EXPORT", sorted(outputs), "mm/audit=0; P1 files unchanged")
     finally:
         root.destroy()
 

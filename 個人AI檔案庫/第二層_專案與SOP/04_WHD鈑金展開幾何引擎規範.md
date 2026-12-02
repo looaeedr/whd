@@ -2238,6 +2238,12 @@ manufacturing_api.folded_material_mid_mesh、project_box_body_structure_world_po
 - 正常出圖的公開入口為 `inspect_wire_pull_saved_export`／`save_wire_pull_saved_project_dxf`：前者只檢查已存來源及版本，不授予製造資格；後者重開已確認的 .p6fold、核對來源版本與適用截角規則、重解四片實體，再沿用共用 DXF serializer、暫存回讀與原子寫入。正式四檔以 mm 重開核對適用 CUTTING／BEND／MARKING；來源、輸出身分或暫存回讀漂移時拒絕或回滾，保護舊檔。不以 CHECK/preview、舊平板封頭尾、未綁定規則的舊折邊候選或泛用單片 fallback 放行。
 - 適用 #3501–#3503 標準單外蓋 P1；不擴張到組合型、多面、未核准加工圖元或 CADSplit 製造資格。驗收證據：[PR #3504](https://github.com/looaeedr/whd/pull/3504)、[exact Product Regression](https://github.com/looaeedr/whd/actions/runs/46009094982)。合入 `localX` 不等於正式 X 發布。
 
+**#3508 P2 現有面開口正式出圖延伸（2026-12-02）**
+
+- 在標準四片、無後蓋／後蓋配對孔來源的已存專案中，允許同案保存及正式出圖既有 Engine 面來源：`box_body:left/right` side opening、`head:outer` 與 `tail:outer` opening。孔口尺寸只能是操作者經現有面選取和 Engine API 確認的值；不得新增預設尺寸或由其他面鏡射。多個上述面來源可同案，仍逐件通過下列同一實體驗證。
+- 唯一出圖入口仍是 `inspect_wire_pull_saved_export`／`save_wire_pull_saved_project_dxf`。後者須由已存 `.p6fold` 重開、重播來源，再通過 `_validate_physical`：固定四片與原 Joint graph、Fold guide、MountFace、包外尺寸及封頭尾接觸不變；各片來源 Scene、閉合厚板網格、CUTTING 閉合輪廓／個數、材積差與原 MARKING 均逐件核對，然後由共用 atomic writer 寫四檔並重開 audit。CHECK、preview、單獨 `resolve` 警告或 caller 傳入的幾何都不授予出圖資格。
+- `WIRE_PULL:box_body:rear:cover_opening` 仍因缺少後蓋 Joint 權威而拒絕；已存後蓋／配對孔的專屬驗證與左開口拒絕保持原規則。這項延伸不增加零件、不改加工演算法、不擴到其他 Family 或 CADSplit 製造資格。只採用當次 #3508 驗收明列的四種既有面來源。
+
 **#2517 EndCap 實體裝配世界面／T 厚皮公開 API（2026-11-01）**：`manufacturing_api.resolve_assembled_endcap_world_skins` 經已存在的 Engine `place_endcap_against_box_body`＋`thicken_triangle_surface` 統一回傳 immutable `AssembledEndcapWorldSkins`（折後表面、實體板厚世界三角網格）。Receiving 設定 2D、FinalScene 3D 主視圖及 fixed-relief 碰撞 probe 同源委派，沿用原 Head/Tail、T/2 實體內面接合、`preserve_core_origin` 與正常／診斷顯示來源；GUI 不再直接補償 EndCap 配置／厚度。未更動原版材、已認證 Relief、CUTTING／BEND／DXF／Save→Reload 或新增製造核准；#2517 OPEN。
 
 **#2517 箱身多片真實板厚世界座標 Engine API（2026-11-01）**：`manufacturing_api.resolve_box_body_true_world_piece_meshes(part, dimensions, thickness)` 將 3D FinalScene `_phase6_box_body_true_world_piece_meshes` 原來自行重複的物理 Box Body 源寬資格、唯一實體 ID、W/H/D、真實 T 厚網格與世界位置驗證，統一委派既有 `ae_engine.receiving_settings_assembly_mesh` 求解器及 canonical `build_joint_world_geometry`；Receiving 2D 組合視圖也共用同一公開 API。只傳已解析實體 DTO，不改來源／形狀／順序；無片、預覽占位返回空，非法來源 fail-closed。不新增製造演算法、CUTTING/BEND/DXF 認證，#2517 持續 OPEN。
