@@ -574,6 +574,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_front_rear_live_combined.py": 2,
     # #3508: left flat-cover Main/Engine acceptance and malformed-joint guards.
     "tests/test_issue3508_left_flat_cover_main.py": 0,
+    "tests/test_issue3508_right_cover_projection.py": 9,
+    "tests/test_issue3508_right_flat_cover_main.py": 16,
     "tests/test_issue3508_rear_marking_corner.py": 4,
     "tests/test_issue3508_rear_opening.py": 6,
     "tests/test_issue3508_rear_opening_gui.py": 8,

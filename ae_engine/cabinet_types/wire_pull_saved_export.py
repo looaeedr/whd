@@ -305,8 +305,28 @@ def _validate_left_cover_rows(proposal, renders, physical, fixed):
         cover_joint=checked.joints[-1], cover_thickness=spec.left_flat_cover_thickness_mm, body_thickness=spec.thickness)
 
 
+def _validate_right_cover_rows(proposal, renders, physical, fixed):
+    from .wire_pull_project import _bare_proposal, _resolve_right_flat_cover_physical, _right_flat_cover_baseline
+    spec=proposal.spec
+    if (physical is None or fixed is not None or spec.right_flat_cover_thickness_mm is None
+            or spec.left_flat_cover_thickness_mm is not None or spec.rear_flat_cover_thickness_mm is not None
+            or _endcap_blocker(spec) is not None or spec.model_name != '拉線箱'
+            or spec.head_form != 'folded' or spec.tail_form != 'folded'
+            or spec.head_clearance_mm != 0 or spec.tail_clearance_mm != 0):
+        raise ValueError('WIRE_PULL_SAVED_STANDARD_SCOPE_REQUIRED')
+    source=_bare_proposal(proposal)
+    checked=_resolve_right_flat_cover_physical(source,spec.right_flat_cover_thickness_mm)
+    if physical != checked:
+        raise ValueError('WIRE_PULL_SAVED_PHYSICAL_IDENTITY_CHANGED')
+    bare=_right_flat_cover_baseline(source,spec.right_flat_cover_thickness_mm)
+    return _validate_attached_cover_rows(physical,renders,bare,cover_joint=checked.joints[-1],
+        cover_thickness=spec.right_flat_cover_thickness_mm,body_thickness=spec.thickness)
+
+
 def _validate_saved_rows(proposal, renders, physical, fixed):
     """Use the established saved-source checks; do not admit detached previews."""
+    if proposal.spec.right_flat_cover_thickness_mm is not None:
+        return _validate_right_cover_rows(proposal, renders, physical, fixed)
     if proposal.spec.left_flat_cover_thickness_mm is not None:
         return _validate_left_cover_rows(proposal, renders, physical, fixed)
     if fixed is None:
