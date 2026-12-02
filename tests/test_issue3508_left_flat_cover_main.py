@@ -293,3 +293,283 @@ def test_main_left_flat_cover_confirm_cancel_save_open_and_export_block(
         print('MAIN_LEFT_COVER_CANCEL_CONFIRM_SAVE_OPEN_EXPORT_BLOCK_WITHDRAW_PASS', flush=True)
     finally:
         root.destroy()
+
+
+def _left_opening_source():
+    source = _source()
+    proposal, _ = api.restore_wire_pull_project_snapshot(source)
+    proposal = api.set_wire_pull_left_opening(
+        proposal, flat_bounds=(45.0, 270.0, 105.0, 320.0),
+    )
+    return api.build_wire_pull_project_snapshot(proposal.spec, proposal)
+
+
+def test_engine_left_flat_cover_preserves_existing_opening_without_claiming_contact(tmp_path):
+    from ae_engine.manufacturing_contracts import ManufacturingResolveRequest
+
+    source = _left_opening_source()
+    source_path = write_project(tmp_path / 'left-opening-source.p6fold', {
+        'schema': PROJECT_SCHEMA, 'snapshot': source,
+    })
+    source_bytes = source_path.read_bytes()
+    saved_source = read_project(source_path)['snapshot']
+    proposal, _ = api.restore_wire_pull_project_snapshot(saved_source)
+    assert api.wire_pull_left_opening_bounds(proposal) == (45.0, 270.0, 105.0, 320.0)
+    assert saved_source['wire_pull_standard']['manual'] == source['wire_pull_standard']['manual']
+
+    receipt = api.inspect_wire_pull_saved_export(source_path)
+    assert receipt.manufacturing_blocker is None
+    old_dir = tmp_path / 'prior-lawful-four-dxfs'
+    old_dir.mkdir()
+    api.save_wire_pull_saved_project_dxf(
+        source_path, old_dir, expected_source_sha256=receipt.source_sha256,
+    )
+    old_files = _fingerprints(old_dir.glob('*.dxf'))
+    assert len(old_files) == 4
+
+    bare_result = api.resolve_manufacturing_request(
+        ManufacturingResolveRequest(input_snapshot=saved_source),
+    )
+    assert bare_result.geometry is not None
+
+    installed = api.edit_wire_pull_left_flat_cover_source(
+        saved_source, enabled=True, cover_thickness_mm=4,
+    )
+    assert installed['wire_pull_standard']['manual'] == saved_source['wire_pull_standard']['manual']
+    result = api.resolve_wire_pull_left_flat_cover_check(saved_source, cover_thickness_mm=4)
+    geometry = result.geometry
+    assert result.diagnostics.warnings == (
+        'WIRE_PULL_LEFT_COVER_JOINT_UNVERIFIED', 'WIRE_PULL_LEFT_FLAT_COVER_CHECK_ONLY',
+    )
+    assert geometry.part('box_body').formed_world_triangles == (
+        bare_result.geometry.part('box_body').formed_world_triangles
+    )
+    assert geometry.part('box_body').render_data.scene.primitives == (
+        bare_result.geometry.part('box_body').render_data.scene.primitives
+    )
+    for key in ('head', 'tail', 'lid'):
+        assert geometry.part(key).formed_world_triangles == (
+            bare_result.geometry.part(key).formed_world_triangles
+        )
+
+    bounds = triangle_bounds(tuple(
+        tri for part in geometry.parts for tri in part.formed_world_triangles
+    ))
+    assert tuple(high - low for low, high in bounds) == (641, 411, 223)
+    assert bounds[0] == pytest.approx((-322.5, 318.5))
+    assert api.wire_pull_selectable_face_ids(geometry) == api.wire_pull_selectable_face_ids(
+        bare_result.geometry,
+    )
+    assert api.pick_wire_pull_selectable_face(
+        geometry, (-330, 0, 0), (1, 0, 0),
+    ) == ('box_body', 'left')
+
+    plane = -318.5
+    def skin(part, sign):
+        triangles = []
+        for tri in part.formed_world_triangles:
+            if all(abs(point[0] - plane) < 1e-6 for point in tri):
+                a, b, c = tri
+                normal_x = ((b[1]-a[1])*(c[2]-a[2])
+                            - (b[2]-a[2])*(c[1]-a[1]))
+                if normal_x * sign > 0:
+                    triangles.append(Polygon([(point[1], point[2]) for point in tri]))
+        return unary_union(triangles)
+
+    body_skin = skin(geometry.part('box_body'), -1)
+    cover_inner_skin = skin(geometry.part('left_flat_cover'), 1)
+    face = next(face for face in bare_result.geometry.part('box_body').mounting_faces
+                if face.face_id == 'left')
+    opening_bounds = (45.0, 270.0, 105.0, 320.0)
+    opening_points = []
+    for u, v in ((45.0, 270.0), (105.0, 270.0),
+                 (105.0, 320.0), (45.0, 320.0)):
+        opening_points.append(tuple(
+            face.world_origin[i] + face.u_direction[i] * (u-face.flat_bounds[0])
+            + face.v_direction[i] * (v-face.flat_bounds[1]) for i in range(3)
+        ))
+    opening_world = Polygon([(point[1], point[2]) for point in opening_points])
+    expected_gap = cover_inner_skin.intersection(opening_world)
+    actual_gap = cover_inner_skin.difference(body_skin)
+    assert expected_gap.area == pytest.approx(3000.0)
+    assert actual_gap.symmetric_difference(expected_gap).area < 1e-6
+    contact = body_skin.intersection(cover_inner_skin)
+    assert contact.is_valid and contact.area > 0
+    assert contact.area == pytest.approx(cover_inner_skin.area - expected_gap.area)
+    print('LEFT_OPENING_CONTACT_PROOF', 'contact_mm2', contact.area,
+          'cover_inner_mm2', cover_inner_skin.area, 'saved_opening_gap_mm2', expected_gap.area,
+          'bounds_mm', tuple(high-low for low, high in bounds), flush=True)
+    print('LAWFUL_OPENING_FOUR_DXF_SHA_MTIME', old_files, flush=True)
+
+    installed_path = write_project(tmp_path / 'left-opening-plus-cover.p6fold', {
+        'schema': PROJECT_SCHEMA, 'snapshot': installed,
+    })
+    assert read_project(installed_path)['snapshot'] == installed
+    opening_receipt = api.inspect_wire_pull_saved_export(source_path)
+    assert opening_receipt.manufacturing_blocker is None
+    installed_receipt = api.inspect_wire_pull_saved_export(installed_path)
+    assert installed_receipt.manufacturing_blocker == BLOCKER
+    with pytest.raises(ValueError, match=BLOCKER):
+        api.save_wire_pull_saved_project_dxf(
+            installed_path, old_dir,
+            expected_source_sha256=installed_receipt.source_sha256, overwrite=True,
+        )
+    assert _fingerprints(old_dir.glob('*.dxf')) == old_files
+    print('INSTALLED_COVER_GATE', installed_receipt.manufacturing_blocker,
+          'OLD_DXF_SNAPSHOT_UNCHANGED', old_files, flush=True)
+    assert source_path.read_bytes() == source_bytes
+    installed_snapshot = read_project(installed_path)['snapshot']
+    reopened, renders = api.restore_wire_pull_project_snapshot(installed_snapshot)
+    assert api.project_wire_pull_opening_controls(installed_snapshot)[1][2] == opening_bounds
+    assert tuple(key for key, _ in renders) == (
+        'box_body', 'head', 'tail', 'lid', 'left_flat_cover',
+    )
+
+
+@pytest.mark.requires_tk_display
+@pytest.mark.skipif(sys.platform.startswith('linux') and not os.environ.get('DISPLAY'),
+                    reason='requires native Tk or X display')
+def test_main_left_flat_cover_with_existing_opening_round_trips_and_stays_blocked(
+        tmp_path, monkeypatch):
+    import gui
+
+    source = _left_opening_source()
+    project = write_project(tmp_path / 'main-left-opening-source.p6fold', {
+        'schema': PROJECT_SCHEMA, 'snapshot': source,
+    })
+    source_bytes = project.read_bytes()
+    baseline = api.inspect_wire_pull_saved_export(project)
+    assert baseline.manufacturing_blocker is None
+    old_dir = tmp_path / 'main-old-four-dxfs'
+    old_dir.mkdir()
+    api.save_wire_pull_saved_project_dxf(
+        project, old_dir, expected_source_sha256=baseline.source_sha256,
+    )
+    old_files = _fingerprints(old_dir.glob('*.dxf'))
+    assert len(old_files) == 4
+    print('MAIN_LAWFUL_OPENING_DXF_SHA_MTIME', old_files, flush=True)
+
+    root = tk.Tk()
+    errors, messages, pickers = [], [], []
+    root.report_callback_exception = lambda *_args: errors.append(_args[-1])
+    monkeypatch.setattr(messagebox, 'showerror', lambda *args, **_kw: messages.append(args))
+    monkeypatch.setattr(filedialog, 'askdirectory',
+                        lambda **_kw: pickers.append(True) or str(old_dir))
+    try:
+        host = gui.Phase6PrimaryApplication(root)
+        root.update()
+        designer, controller = host.fold_designer_app, host.project_controller
+
+        def open_main(path):
+            monkeypatch.setattr(filedialog, 'askopenfilename', lambda **_kw: str(path))
+            designer.project_file_menu.invoke(0)
+            root.update()
+            return designer._wire_pull_source_controls
+
+        controls = open_main(project)
+        assert controller.committed_snapshot() == source
+        assert controls.left_cover_button.winfo_viewable()
+        controls.left_cover_enabled.set(True)
+        controls.left_cover_thickness.set('4')
+        controls.preview_button.invoke()
+        root.update()
+        assert controls._preview is not None, controls.status.get()
+        assert controller.committed_snapshot() == source
+        assert project.read_bytes() == source_bytes
+        assert set(designer.designer_workspace.available_parts) == LEFT_PARTS
+        preview_geometry = controls._preview[2].geometry
+        preview_bounds = triangle_bounds(tuple(
+            tri for part in preview_geometry.parts for tri in part.formed_world_triangles
+        ))
+        assert tuple(high-low for low, high in preview_bounds) == (641, 411, 223)
+        controls.cancel_button.invoke()
+        root.update()
+        assert controller.committed_snapshot() == source
+        assert project.read_bytes() == source_bytes
+        assert controls._preview is None
+        assert set(designer.designer_workspace.available_parts) == BASE_PARTS
+
+        controls.left_cover_enabled.set(True)
+        controls.left_cover_thickness.set('4')
+        controls.preview_button.invoke()
+        root.update()
+        changed_proposal, _ = api.restore_wire_pull_project_snapshot(source)
+        changed_proposal = api.set_wire_pull_left_opening(
+            changed_proposal, flat_bounds=(50.0, 270.0, 110.0, 320.0),
+        )
+        changed_source = api.build_wire_pull_project_snapshot(
+            changed_proposal.spec, changed_proposal,
+        )
+        controller.confirm_designer(changed_source)
+        assert not controls.confirm_button.invoke()
+        root.update()
+        assert 'WIRE_PULL_FIXED_GROUP_SOURCE_STALE' in controls.status.get()
+        assert controller.committed_snapshot() == changed_source
+        assert project.read_bytes() == source_bytes
+
+        controls = open_main(project)
+        assert controller.committed_snapshot() == source
+        controls.left_cover_enabled.set(True)
+        controls.left_cover_thickness.set('4')
+        assert controls.preview_button.invoke(), controls.status.get()
+        root.update()
+        assert controller.committed_snapshot() == source
+        assert project.read_bytes() == source_bytes
+        assert controls.confirm_button.invoke(), controls.status.get()
+        root.update()
+        installed = api.edit_wire_pull_left_flat_cover_source(
+            source, enabled=True, cover_thickness_mm=4,
+        )
+        assert controller.committed_snapshot() == installed
+        assert installed['wire_pull_standard']['manual'] == source['wire_pull_standard']['manual']
+        assert set(designer.designer_workspace.available_parts) == LEFT_PARTS
+        geometry = designer._phase6_committed_source_result.geometry
+        assert tuple(high-low for low, high in triangle_bounds(tuple(
+            tri for part in geometry.parts for tri in part.formed_world_triangles
+        ))) == (641, 411, 223)
+
+        designer.project_file_menu.invoke(1)
+        root.update()
+        assert read_project(project)['snapshot'] == installed
+        saved_as = tmp_path / 'main-left-opening-cover-save-as.p6fold'
+        monkeypatch.setattr(filedialog, 'asksaveasfilename', lambda **_kw: str(saved_as))
+        designer.project_file_menu.invoke(2)
+        root.update()
+        assert read_project(saved_as)['snapshot'] == installed
+        controls = open_main(saved_as)
+        assert controller.committed_snapshot() == installed
+        assert controls.left_cover_enabled.get()
+        assert float(controls.left_cover_thickness.get()) == 4
+        assert api.project_wire_pull_opening_controls(installed)[1][2] == (
+            45.0, 270.0, 105.0, 320.0,
+        )
+
+        designer.output_export_button.invoke()
+        root.update()
+        assert messages and BLOCKER in messages[-1][1]
+        assert not pickers
+        assert _fingerprints(old_dir.glob('*.dxf')) == old_files
+        print('MAIN_INSTALLED_COVER_EXPORT_GATE', messages[-1][1],
+              'OLD_DXF_SNAPSHOT_UNCHANGED', old_files, flush=True)
+
+        controls.left_cover_enabled.set(False)
+        assert controls.confirm_button.invoke(), controls.status.get()
+        root.update()
+        assert controller.committed_snapshot() == source
+        withdrawn = tmp_path / 'main-left-opening-cover-withdrawn.p6fold'
+        monkeypatch.setattr(filedialog, 'asksaveasfilename', lambda **_kw: str(withdrawn))
+        designer.project_file_menu.invoke(2)
+        root.update()
+        assert read_project(withdrawn)['snapshot'] == source
+        controls = open_main(withdrawn)
+        assert controller.committed_snapshot() == source
+        assert not controls.left_cover_enabled.get()
+        assert api.project_wire_pull_opening_controls(
+            read_project(withdrawn)['snapshot'],
+        )[1][2] == (45.0, 270.0, 105.0, 320.0)
+        assert not errors, errors
+        assert _fingerprints(old_dir.glob('*.dxf')) == old_files
+        print('MAIN_LEFT_COVER_WITH_EXISTING_OPENING_SAVE_OPEN_WITHDRAW_EXPORT_BLOCK_STALE_PASS',
+              flush=True)
+    finally:
+        root.destroy()

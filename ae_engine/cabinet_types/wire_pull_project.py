@@ -715,8 +715,10 @@ def _left_flat_cover_contact_skins(physical, plane):
     return skin(body,-1),skin(cover,1)
 
 
-def _verify_left_flat_cover_check(physical, body_thickness, cover_thickness):
+def _verify_left_flat_cover_check(physical, body_thickness, cover_thickness,
+                                   *, opening_bounds=None):
     """Prove closed base topology, opposed left skins, contact and no penetration."""
+    from shapely.geometry import Polygon
     from ..assembly_geometry_primitives import triangle_bounds
     from ..assembly_joint import ResolvedAssemblyGraph, AssemblyJointRelation, AssemblyJointSource
     from .wire_pull_saved_export import _verify_standard_solid_contact
@@ -740,9 +742,29 @@ def _verify_left_flat_cover_check(physical, body_thickness, cover_thickness):
         body_thickness)
     host,inner=_left_flat_cover_contact_skins(physical,plane)
     contact=host.intersection(inner)
+    # The plate bridges the original through-cut; only that exact saved CUTTING
+    # profile may lack a host skin. Any other uncontacted patch is unsupported.
+    expected_gap = Polygon()
+    if opening_bounds is not None:
+        host_face = next((face for face in body.mounting_faces if face.face_id == 'left'), None)
+        if host_face is None:
+            raise ValueError('WIRE_PULL_LEFT_COVER_HOST_FACE_REQUIRED')
+        from .wire_pull_holes import _world
+        u0,v0,u1,v1 = opening_bounds
+        world_points = tuple(
+            _world(host_face,u,v) for u,v in ((u0,v0),(u1,v0),(u1,v1),(u0,v1))
+        )
+        if any(abs(point[0]-plane)>TOL for point in world_points):
+            raise ValueError('WIRE_PULL_LEFT_COVER_OPENING_SOURCE_REQUIRED')
+        opening = Polygon([(point[1],point[2]) for point in world_points])
+        if (not opening.is_valid or opening.is_empty or opening.area<=TOL
+                or not inner.buffer(TOL).covers(opening)):
+            raise ValueError('WIRE_PULL_LEFT_COVER_OPENING_NOT_COVERED')
+        expected_gap = inner.intersection(opening)
+    uncovered = inner.difference(host.buffer(TOL))
     if (not host.is_valid or not inner.is_valid or inner.is_empty or contact.area<=TOL
-            or abs(contact.area-inner.area)>max(TOL,inner.area*1e-10)
-            or inner.difference(host.buffer(TOL)).area>TOL):
+            or uncovered.difference(expected_gap.buffer(TOL)).area>TOL
+            or expected_gap.difference(uncovered.buffer(TOL)).area>TOL):
         raise ValueError('WIRE_PULL_LEFT_COVER_CONTACT_AREA_REQUIRED')
     joint=physical.joints[-1]
     if (joint.joint_id,joint.subject_part,joint.target_part,joint.subject_region,
@@ -755,14 +777,12 @@ def _verify_left_flat_cover_check(physical, body_thickness, cover_thickness):
 def _resolve_left_flat_cover_physical(proposal, cover_thickness_mm):
     """Resolve a left-side overlay from the saved four-part MountFace source."""
     from .wire_pull_face_selection import project_left_flat_cover_nominal_dimensions
-    from .wire_pull_holes import confirm_topology, LEFT_OPENING, _build
+    from .wire_pull_holes import confirm_topology, left_opening_bounds, _build
     from .wire_pull_topology import resolve as resolve_physical, _number
     spec=proposal.spec
     if spec.rear_flat_cover_thickness_mm is not None:
         raise ValueError('WIRE_PULL_MULTIPLE_FLAT_COVERS_UNSUPPORTED')
-    if any(feature.source_type==LEFT_OPENING
-           for _,features in proposal.manual for feature in features):
-        raise ValueError('WIRE_PULL_LEFT_COVER_CHECK_OPENING_UNSUPPORTED')
+    opening_bounds = left_opening_bounds(proposal)
     original=confirm_topology(spec,proposal,manual=proposal.manual)
     nominal=project_left_flat_cover_nominal_dimensions(
         _resolved_geometry(original),('box_body','left'))
@@ -773,7 +793,8 @@ def _resolve_left_flat_cover_physical(proposal, cover_thickness_mm):
     candidate=_build(spec,proposal.options,manual=proposal.manual,overrides=proposal.overrides,
         additions=proposal.additions,removed=proposal.removed,sizes=proposal.sizes,topology=bare)
     physical=confirm_topology(spec,candidate,manual=candidate.manual,left_flat_cover=cover_source)
-    _verify_left_flat_cover_check(physical,spec.thickness,thickness)
+    _verify_left_flat_cover_check(physical,spec.thickness,thickness,
+                                   opening_bounds=opening_bounds)
     return physical
 
 
