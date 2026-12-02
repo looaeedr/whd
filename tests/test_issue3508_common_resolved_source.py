@@ -41,7 +41,7 @@ def test_saved_wire_pull_primary_controller_common_result_and_native_views(tmp_p
     restored, _ = api.restore_wire_pull_project_snapshot(read_project(path)['snapshot'])
     expected = api.confirm_wire_pull_hole_topology(spec, restored, manual=restored.manual)
     assert dict(restored.manual)['box_body'][:2] == (hole, mark)
-    assert api.inspect_wire_pull_saved_export(path).manufacturing_blocker == 'WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED'
+    assert api.inspect_wire_pull_saved_export(path).manufacturing_blocker is None
     root = tk.Tk()
     try:
         host = gui.Phase6PrimaryApplication(root)
@@ -54,7 +54,7 @@ def test_saved_wire_pull_primary_controller_common_result_and_native_views(tmp_p
         assert isinstance(geometry, ResolvedManufacturingGeometry)
         assert geometry.joints == expected.joints
         assert tuple(p.part_key for p in geometry.parts) == ('box_body', 'head', 'tail', 'lid')
-        assert result.diagnostics.warnings == ('WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED',)
+        assert result.diagnostics.warnings == ()
         canvas = tk.Canvas(root, width=640, height=480)
         for p in geometry.parts:
             original_part = expected.part(p.part_key)

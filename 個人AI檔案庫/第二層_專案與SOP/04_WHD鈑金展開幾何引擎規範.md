@@ -2240,9 +2240,9 @@ manufacturing_api.folded_material_mid_mesh、project_box_body_structure_world_po
 
 **#3508 P2 現有面開口正式出圖延伸（2026-12-02）**
 
-- 在標準四片、無後蓋／後蓋配對孔來源的已存專案中，允許同案保存及正式出圖既有 Engine 面來源：`box_body:left/right` side opening、`head:outer` 與 `tail:outer` opening。孔口尺寸只能是操作者經現有面選取和 Engine API 確認的值；不得新增預設尺寸或由其他面鏡射。多個上述面來源可同案，仍逐件通過下列同一實體驗證。
+- 在標準四片、無後蓋／後蓋配對孔來源的已存專案中，允許同案保存及正式出圖既有 Engine 面來源：`box_body:left/right` side opening、`head:outer` 與 `tail:outer` opening。孔口尺寸只能是操作者經現有面選取和 Engine API 確認的值；不得新增預設尺寸或由其他面鏡射。多個上述面來源可同案，仍逐件通過下列同一實體驗證。箱身後面可單獨開口而不裝蓋；已存來源沒有安裝後蓋記錄時，沿用同樣的四片實體驗證，不以開口名當作後蓋 Joint。
 - 唯一出圖入口仍是 `inspect_wire_pull_saved_export`／`save_wire_pull_saved_project_dxf`。後者須由已存 `.p6fold` 重開、重播來源，再通過 `_validate_physical`：固定四片與原 Joint graph、Fold guide、MountFace、包外尺寸及封頭尾接觸不變；各片來源 Scene、閉合厚板網格、CUTTING 閉合輪廓／個數、材積差與原 MARKING 均逐件核對，然後由共用 atomic writer 寫四檔並重開 audit。CHECK、preview、單獨 `resolve` 警告或 caller 傳入的幾何都不授予出圖資格。
-- `WIRE_PULL:box_body:rear:cover_opening` 仍因缺少後蓋 Joint 權威而拒絕；已存後蓋／配對孔的專屬驗證與左開口拒絕保持原規則。這項延伸不增加零件、不改加工演算法、不擴到其他 Family 或 CADSplit 製造資格。只採用當次 #3508 驗收明列的四種既有面來源。
+- 已安裝但未確認配對的後蓋仍以後蓋 Joint 缺失拒絕；已確認配對孔的專屬驗證與其左開口拒絕保持原規則。這項延伸不增加零件、不改加工演算法、不擴到其他 Family 或 CADSplit 製造資格。只採用當次 #3508 驗收明列的五種既有面來源。
 
 **#2517 EndCap 實體裝配世界面／T 厚皮公開 API（2026-11-01）**：`manufacturing_api.resolve_assembled_endcap_world_skins` 經已存在的 Engine `place_endcap_against_box_body`＋`thicken_triangle_surface` 統一回傳 immutable `AssembledEndcapWorldSkins`（折後表面、實體板厚世界三角網格）。Receiving 設定 2D、FinalScene 3D 主視圖及 fixed-relief 碰撞 probe 同源委派，沿用原 Head/Tail、T/2 實體內面接合、`preserve_core_origin` 與正常／診斷顯示來源；GUI 不再直接補償 EndCap 配置／厚度。未更動原版材、已認證 Relief、CUTTING／BEND／DXF／Save→Reload 或新增製造核准；#2517 OPEN。
 

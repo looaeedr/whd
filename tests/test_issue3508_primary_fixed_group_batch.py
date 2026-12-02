@@ -76,7 +76,7 @@ def test_primary_fixed_groups_batch_cancel_save_open_restore_and_stale(tmp_path,
         "schema": PROJECT_SCHEMA, "snapshot": source,
     })
     receipt = api.inspect_wire_pull_saved_export(source_path)
-    assert receipt.manufacturing_blocker == "WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED"
+    assert receipt.manufacturing_blocker is None
 
     qualified = api.build_wire_pull_project_snapshot(
         plain.spec,
@@ -95,7 +95,7 @@ def test_primary_fixed_groups_batch_cancel_save_open_restore_and_stale(tmp_path,
     old_dxf = _fingerprints(dxf_folder)
     assert len(old_dxf) == 4
 
-    errors, messages, directory_dialogs = [], [], []
+    errors, messages = [], []
     monkeypatch.setattr(messagebox, "showerror", lambda *a, **kw: messages.append(a))
     root = tk.Tk()
     root.geometry("1400x900+0+0")
@@ -161,11 +161,9 @@ def test_primary_fixed_groups_batch_cancel_save_open_restore_and_stale(tmp_path,
         root.update()
         assert controller.committed_snapshot() == deleted
 
-        monkeypatch.setattr(filedialog, "askdirectory", lambda **kw: directory_dialogs.append(kw) or str(dxf_folder))
-        designer.output_export_button.invoke()
-        root.update()
-        assert messages and messages[-1][1] == "WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED", messages
-        assert not directory_dialogs and _fingerprints(dxf_folder) == old_dxf
+        from tests.test_issue3508_rear_opening_gui import _assert_main_formal_four_dxfs
+        _assert_main_formal_four_dxfs(root, designer, monkeypatch, tmp_path / "formal-dxf")
+        assert _fingerprints(dxf_folder) == old_dxf
 
         _select_fixed_groups(controls, (LEFT, RIGHT))
         controls.restore_fixed_groups_button.invoke()

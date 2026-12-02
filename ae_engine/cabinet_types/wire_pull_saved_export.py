@@ -183,11 +183,6 @@ def _verify_standard_solid_contact(physical, t):
 
 
 def _validate_physical(proposal, renders):
-    from .wire_pull_holes import REAR_OPENING
-    # Rear cover openings still need their own verified cover joint source.
-    # Left/right body and head/tail face cuts use the full physical proof below.
-    if any(f.source_type == REAR_OPENING for _, features in proposal.manual for f in features):
-        raise ValueError("WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED")
     spec = proposal.spec
     blocker = _endcap_blocker(spec)
     if blocker is not None:
@@ -254,6 +249,10 @@ def _validate_physical(proposal, renders):
 def _validate_saved_rows(proposal, renders, physical, fixed):
     """Use the established saved-source checks; do not admit detached previews."""
     if fixed is None:
+        # Restore has already distinguished a bare v1 project from an installed
+        # cover. A rear opening alone is not an installed cover or a cover joint.
+        if physical is not None or proposal.spec.rear_flat_cover_thickness_mm is not None:
+            raise ValueError("WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED")
         return _validate_physical(proposal, renders)
     from .wire_pull_holes import LEFT_OPENING
     if any(f.source_type == LEFT_OPENING for _, features in proposal.manual for f in features):

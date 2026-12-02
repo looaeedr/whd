@@ -122,15 +122,12 @@ def test_primary_native_open_source_workspace(tmp_path, monkeypatch):
         assert host.project_controller is controller and host.fold_designer_app is designer
         assert designer.designer_workspace is workspace
         assert controller.committed_snapshot() == source and source_file.read_bytes() == old_bytes
-        assert api.inspect_wire_pull_saved_export(target).manufacturing_blocker == 'WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED'
+        assert api.inspect_wire_pull_saved_export(target).manufacturing_blocker is None
         print('SAVE/OPEN SAME',target)
-        dialogs = []
-        monkeypatch.setattr(filedialog, 'askdirectory', lambda **kw: dialogs.append(kw) or str(folder))
-        designer.output_export_button.invoke()
-        root.update()
-        assert messages and messages[-1][1] == 'WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED', messages
-        assert not dialogs and fingerprints() == old_dxf
-        print('NATIVE EXPORT REFUSED', messages[-1], 'four old DXF fingerprints unchanged', old_dxf)
+        from tests.test_issue3508_rear_opening_gui import _assert_main_formal_four_dxfs
+        _assert_main_formal_four_dxfs(root, designer, monkeypatch, tmp_path / "formal-dxf")
+        assert fingerprints() == old_dxf
+        print('NATIVE EXPORT', 'four new DXFs; existing DXF fingerprints unchanged', old_dxf)
         messages.clear()
         assert not designer.remove_part('lid') and not designer.add_part('door')
         assert controller.committed_snapshot() == source

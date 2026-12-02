@@ -1,5 +1,6 @@
 from dataclasses import replace
 
+import ezdxf
 import pytest
 from ae_engine import WirePullBoxSpec, manufacturing_api as api
 from ae_engine.sheetmetal_feature_core import CircleFeature, FeatureAnchor
@@ -37,10 +38,15 @@ def test_rear_source_replay_cancel(tmp_path):
     assert before.part("box_body").render_data.material.area-after.part("box_body").render_data.material.area == pytest.approx(8000)
     assert dict(replay.manual)["box_body"][:2] == (hole,mark)
     export = api.inspect_wire_pull_saved_export(path)
-    assert export.manufacturing_blocker == "WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED"
-    with pytest.raises(ValueError,match="JOINT_UNVERIFIED"):
-        api.save_wire_pull_saved_project_dxf(path,tmp_path/"dxf",expected_source_sha256=export.source_sha256)
-    assert not list(tmp_path.rglob("*.dxf"))
+    assert export.manufacturing_blocker is None
+    assert tuple(export.part_keys) == ("box_body", "head", "tail", "lid")
+    outputs = api.save_wire_pull_saved_project_dxf(
+        path, tmp_path/"dxf", expected_source_sha256=export.source_sha256,
+    )
+    assert set(outputs) == set(export.part_keys)
+    for output in outputs.values():
+        document = ezdxf.readfile(output)
+        assert document.units == 4 and not document.audit().errors
     for bad in ((x-70,y-40,x+50,y+40),(x-50,y-40,x+70,y+40),(left-5,y,left+10,y+5)):
         with pytest.raises(ValueError,match="MATERIAL_CONFLICT"):
             api.set_wire_pull_rear_opening(replay,flat_bounds=bad)

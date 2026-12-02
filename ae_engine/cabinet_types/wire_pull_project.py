@@ -563,7 +563,8 @@ def resolve_committed_manufacturing(request, snapshot):
             (LEFT_OPENING, "WIRE_PULL_LEFT_SIDE_OPENING_UNVERIFIED"),
             (HEAD_OPENING, "WIRE_PULL_HEAD_COVER_JOINT_UNVERIFIED"),
             (TAIL_OPENING, "WIRE_PULL_TAIL_COVER_JOINT_UNVERIFIED"),
-        ) if any(f.source_type == source_type for _, features in proposal.manual for f in features)
+        ) if (source_type != REAR_OPENING or installed)
+        and any(f.source_type == source_type for _, features in proposal.manual for f in features)
     )
     if installed:
         warnings += ('WIRE_PULL_REAR_FLAT_COVER_CHECK_ONLY',)

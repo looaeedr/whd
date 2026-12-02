@@ -136,7 +136,7 @@ def test_primary_opened_source_binds_existing_single_part_fold_inputs_to_engine_
         assert confirmed_proposal.spec.head_left_material_mm == left_material + 5
         assert api.wire_pull_rear_opening_bounds(confirmed_proposal) == (400, 150, 500, 210)
         assert confirmed_proposal.manual == proposal.manual
-        assert api.inspect_wire_pull_saved_export(project).manufacturing_blocker == "WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED"
+        assert api.inspect_wire_pull_saved_export(project).manufacturing_blocker is None
 
         designer.project_file_menu.invoke(1)  # The real Main File > Save route.
         root.update_idletasks()
