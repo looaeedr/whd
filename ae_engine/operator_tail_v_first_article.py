@@ -42,9 +42,16 @@ def requires_tail_v_first_article_confirmation(snapshot, flags, *, draw_stock, g
     if (snapshot.get(TAIL_LOWER_V_SNAPSHOT_KEY) != "v90"
             or "tail" not in selected or canonical_family_name(snapshot) != "金庫型"):
         return False
-    if (selected != {"tail"} or draw_stock is not False or group_mode is not None
-            or snapshot.get("active_mode") == "quantity"):
-        raise ValueError("V 首件試產只接受單獨選取一片封尾，不支援批次、組合圖或 STOCK。")
+    error = "V 首件試產只接受單獨選取一片封尾，不支援批次、組合圖或 STOCK。"
+    if selected != {"tail"} or draw_stock is not False or group_mode is not None:
+        raise ValueError(error)
+    # Vault files reopen in Quantity mode, even when they contain exactly
+    # one version of one sheet. Use the persisted count, not the mode label.
+    if snapshot.get("active_mode") == "quantity":
+        from .receiving_quantity_versions import QuantityModel
+        owner = QuantityModel.from_payload(snapshot.get("quantity"))
+        if owner.version_count != 1 or owner.selected_piece_count != 1:
+            raise ValueError(error)
     return True
 
 
@@ -87,6 +94,14 @@ def save_tail_v_first_article_dxf(
         raise ValueError("V_FIRST_ARTICLE_REQUEST_CHANGED")
 
     from .manufacturing_resolver import _request_part, resolve as resolve_manufacturing_request
+
+    if snap.get("active_mode") == "quantity":
+        from .operator_quantity_manufacturing import build_operator_quantity_manufacturing_requests
+        versions = build_operator_quantity_manufacturing_requests(request, snap)
+        if len(versions) != 1 or versions[0][1] != 1:
+            raise ValueError("V_FIRST_ARTICLE_SCOPE_REQUIRED")
+        request = versions[0][2]
+        snap = thaw_manufacturing_value(request.input_snapshot)
 
     if "tail" not in request.canonical_part_keys:
         raise ValueError("V_FIRST_ARTICLE_RESOLVED_TAIL_REQUIRED")

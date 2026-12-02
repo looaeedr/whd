@@ -1427,5 +1427,53 @@ def test_native_selected_dxf_exports_one_confirmed_tail_trial(tmp_path, monkeypa
         assert not list(invalid_output.iterdir())
         assert "V_FIRST_ARTICLE_MARKING_ENDPOINTS_CHANGED" in errors[-1][1]
         assert out.read_bytes() == good_bytes
+
+        # Primary Main persists a fresh Vault as Quantity mode. Reopen the
+        # same single-version/single-piece source using the real File menu.
+        monkeypatch.setattr(trial, "save_scene_dxf", original_serializer)
+        original_bends = d._phase6_input_snapshot[api.TAIL_LOWER_V_FIRST_BENDS_KEY]
+        project = tmp_path / "verified-trial.p6fold"
+        monkeypatch.setattr(filedialog, "asksaveasfilename", lambda **_kw: str(project))
+        monkeypatch.setattr(filedialog, "askopenfilename", lambda **_kw: str(project))
+        file_button, = (w for w in widgets(root) if w.winfo_class() == "TMenubutton"
+                        and w.cget("text") == "檔案 ▼")
+        menu = file_button.nametowidget(str(file_button.cget("menu")))
+        menu.invoke(2)
+        pump()
+        assert project.is_file()
+        menu.invoke(0)
+        pump()
+        d = main.fold_designer_app
+        snap = d._phase6_input_snapshot
+        assert snap[api.TAIL_LOWER_V_FIRST_BENDS_KEY] == original_bends
+        assert snap["active_mode"] == "quantity"
+        multiple = api.QuantityModel.from_payload(snap["quantity"])
+        multiple.set_piece_count(2)
+        with pytest.raises(ValueError, match="單獨選取一片封尾"):
+            api.requires_tail_v_first_article_confirmation(
+                dict(snap, quantity=multiple.snapshot()), {"tail": True},
+                draw_stock=False, group_mode=None,
+            )
+        for key, var in d._phase6_external_export_vars.items():
+            var.set(key == "tail")
+        main.draw_stock_var.set(False)
+        resaved = tmp_path / "after-open"
+        resaved.mkdir()
+        monkeypatch.setattr(filedialog, "askdirectory", lambda **_kw: str(resaved))
+        button, = (w for w in widgets(root) if w.winfo_class() in ("Button", "TButton")
+                   and w.cget("text") == "輸出選取的 DXF 檔案")
+        button.invoke()
+        reopened, = resaved.glob("*.dxf")
+        doc = ezdxf.readfile(reopened)
+        assert doc.units == 4 and not doc.audit().errors
+        # Reopen should not change either material or marking endpoints.
+        def mark_points(document):
+            return Counter(tuple(sorted((tuple(line.dxf.start), tuple(line.dxf.end))))
+                           for line in document.modelspace().query('LINE[layer=="MARKING"]'))
+        assert mark_points(doc) == mark_points(saved)
+        from ae_engine.dxf_acceptance import _actual_material
+        assert _actual_material(doc.modelspace(), 1e-6).equals(
+            _actual_material(saved.modelspace(), 1e-6)
+        )
     finally:
         root.destroy()
