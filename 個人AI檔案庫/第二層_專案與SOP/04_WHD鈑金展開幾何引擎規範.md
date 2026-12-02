@@ -3184,6 +3184,8 @@ Fold Designer `save_current_part` 不應根據 GUI 內的 `model` 字面值或�
 
 ## [CURRENT] #2517 門格 Door PartSpec 與獨立指示燈盒／小門 DXF 必須使用未經 GUI 修補的 Engine 實體來源（2026-11-03）
 
+多門格的獨立指示燈盒／小門相容出口經公開 `manufacturing_api.plan_operator_multi_door_indicator_export`，由 Engine 依原始門格來源，核對成品門面容納尺寸、選用群組、實體格別、個別板件 Features、PartSpec 與檔名。全批計畫先通過才進入既有暫存、驗封與原子發布；GUI 不再自行判定元件資格或配對來源。既有出圖資格、幾何、保存與發布鏈不變。
+
 主 GUI `manufacturing_adapter._door_layout_part_spec` 與 `export_actions.export_multi_door_indicator_box_parts` 原本均對層數執行 `max(1,min(6,int(...)))`，再用 `int(groups)` 自行決定實際孔數；而 GUI `_door_layout_indicator_state_for_key` 可能已做畫面相容修補。兩條製造入口現在優先讀取已提交的原始 `door_layout_indicator_states[physical_cell_key]`（只有無此來源容器的舊 client 才從既有展示適配器取輸入），經同一公開 `manufacturing_api.project_operator_door_cell_indicator_manufacturing_source` 驗證才建 Door PartSpec 或指示燈盒／小門 PartSpec；沒有原始實體來源，不得因展示值而增加孔位；非法層數、孔數、偏移與模式不得出圖。DXF 真正寫入仍沿用既有 `_export_authoritative_part` → Engine FinalScene sink，沒有新公式、沒有新放行權。定向測試覆蓋 Door、兩獨立板件、無效來源無呼叫／無輸出、禁用 GUI 數值修補回長；#2517 仍 OPEN。
 
 

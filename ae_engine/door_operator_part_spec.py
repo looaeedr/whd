@@ -265,3 +265,61 @@ def plan_operator_multi_door_layout_export(
         )
         plan.append((filename, spec))
     return tuple(plan)
+
+
+def plan_operator_multi_door_indicator_export(
+    cells, values, *, model_name, door_layout_features,
+    door_layout_indicator_states, indicator_box_features, indicator_door_features,
+    corner_policy=None, nameplate_center_datum_top=None, export_box=True, export_door=True,
+):
+    """Resolve the complete component plan before any writer creates a sheet."""
+    from .fold_designer_snapshot_dimensions import (
+        project_operator_door_cell_indicator_manufacturing_source,
+    )
+    from .manufacturing_door_indicator import (
+        door_finished_face_size, indicator_small_door_operator_spec,
+        validate_operator_indicator_state_fit,
+    )
+    from .operator_auxiliary_part_specs import build_indicator_box_operator_part_spec
+    from .sheetmetal_part_adapters import door_layout_indicator_export_filename
+
+    plan, names = [], set()
+    for cell in cells:
+        key = door_layout_source_key(cell)
+        state = project_operator_door_cell_indicator_manufacturing_source(
+            door_layout_indicator_states.get(key),
+        )
+        if state["mode"] != "indicator_box":
+            continue
+        filename = door_layout_export_filename(cell)
+        if filename in names:
+            raise ValueError("DOOR_LAYOUT_EXPORT_DUPLICATE_CELL")
+        names.add(filename)
+        parent = build_door_operator_part_spec(
+            dict(values, w=cell.start_width, h=cell.start_height),
+            model_name=model_name, frame_edges=cell.edges,
+            features=door_layout_features.get(key, ()),
+            indicator_source_state=state, corner_policy=corner_policy,
+            nameplate_center_datum_top=nameplate_center_datum_top,
+        )
+        width, height = door_finished_face_size(parent)
+        validate_operator_indicator_state_fit(
+            state, finished_width=width, finished_height=height, thickness=values["t"],
+        )
+        groups = tuple(state["groups"][:state["layers"]])
+        if export_box:
+            plan.append((
+                door_layout_indicator_export_filename(cell, part_kind="indicator_box"),
+                build_indicator_box_operator_part_spec(
+                    values, groups, features=indicator_box_features.get(key, ()),
+                ),
+            ))
+        if export_door:
+            spec, _ = indicator_small_door_operator_spec(
+                groups, thickness=values["t"], frame_width=values["fw"],
+                door_gap_w=values["door_gap_w"], door_gap_h=values["door_gap_h"],
+                indicator_door_fold=values.get("indicator_door_fold"),
+                features=indicator_door_features.get(key, ()),
+            )
+            plan.append((door_layout_indicator_export_filename(cell, part_kind="indicator_door"), spec))
+    return tuple(plan)
