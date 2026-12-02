@@ -956,6 +956,18 @@ def project_wire_pull_left_flat_cover_nominal_dimensions(geometry, identity):
     return project_left_flat_cover_nominal_dimensions(geometry, identity)
 
 
+def project_wire_pull_right_flat_cover_nominal_dimensions(geometry, identity):
+    """Measure the right box-body outer skin for an overlay proposal."""
+    from .cabinet_types.wire_pull_face_selection import project_right_flat_cover_nominal_dimensions
+    return project_right_flat_cover_nominal_dimensions(geometry, identity)
+
+
+def resolve_wire_pull_right_flat_cover_check(snapshot, *, cover_thickness_mm=None):
+    """Resolve a detached right overlay CHECK from the project source."""
+    from .cabinet_types.wire_pull_project import resolve_right_flat_cover_check
+    return resolve_right_flat_cover_check(snapshot, cover_thickness_mm=cover_thickness_mm)
+
+
 def resolve_wire_pull_left_flat_cover_check(snapshot, *, cover_thickness_mm=None):
     """Source-owned left overlay geometry CHECK, never manufacturing admission."""
     from .cabinet_types.wire_pull_project import resolve_left_flat_cover_check
@@ -1123,6 +1135,11 @@ def edit_wire_pull_rear_flat_cover_source(snapshot, *, enabled, cover_thickness_
     """Build a detached, validated project-source candidate; never a DXF receipt."""
     from .cabinet_types.wire_pull_project import edit_rear_flat_cover_source
     return edit_rear_flat_cover_source(snapshot, enabled=enabled, cover_thickness_mm=cover_thickness_mm)
+
+
+def edit_wire_pull_right_flat_cover_source(snapshot, *, enabled, cover_thickness_mm=None):
+    from .cabinet_types.wire_pull_project import edit_right_flat_cover_source
+    return edit_right_flat_cover_source(snapshot, enabled=enabled, cover_thickness_mm=cover_thickness_mm)
 
 
 def edit_wire_pull_left_flat_cover_source(snapshot, *, enabled, cover_thickness_mm=None):
