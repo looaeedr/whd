@@ -94,8 +94,13 @@ def test_multi_door_indicator_commit_updates_only_target_cell_and_not_global_mod
 def test_multi_door_component_export_reads_per_cell_indicator_state():
     src = _function_source(EXPORT, "export_multi_door_indicator_box_parts")
     assert "_door_layout_cell_key(cell)" in src
-    assert "_door_layout_indicator_state_for_key(key)" in src
-    assert 'state.get("mode") != "indicator_box"' in src
+    assert "_door_layout_indicator_state_for_key(" in src
+    assert "door_layout_indicator_states=states" in src
+    assert "plan_operator_multi_door_indicator_export(" in src
+    from ae_engine import manufacturing_api
+    import inspect
+    plan = inspect.getsource(manufacturing_api.plan_operator_multi_door_indicator_export)
+    assert 'state["mode"] != "indicator_box"' in plan
     assert "is_indicator_box_var" not in src
 
 

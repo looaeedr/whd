@@ -74,36 +74,31 @@ def export_multi_door_indicator_box_parts(
     The authoritative batch exporter still handles staged atomic publication.
     """
     context = self._manufacturing_context(draw_stock=draw_stock)
-    planned = []
+    cells = tuple(self.get_door_layout_cells())
+    if not cells:
+        return []
     states = getattr(self, "door_layout_indicator_states", None)
-    for cell in self.get_door_layout_cells():
-        key = self._door_layout_cell_key(cell)
-        # Validate the original stored row, never a display-normalized copy.
-        raw = (states.get(key) if isinstance(states, Mapping)
-               else self._door_layout_indicator_state_for_key(key))
-        state = manufacturing_api.project_operator_door_cell_indicator_manufacturing_source(raw)
-        if state.get("mode") != "indicator_box":
-            continue
-        self._validate_door_layout_indicator_fit(cell, state, val)
-        groups = tuple(state["groups"][:state["layers"]])
-
-        if export_box:
-            filename = manufacturing_api.door_layout_indicator_export_filename(
-                cell, part_kind="indicator_box",
+    if not isinstance(states, Mapping):
+        # Historical hosts that do not expose a committed source container.
+        states = {
+            self._door_layout_cell_key(cell): self._door_layout_indicator_state_for_key(
+                self._door_layout_cell_key(cell),
             )
-            spec = self._indicator_box_part_spec(
-                val, groups, features=self.door_layout_indicator_box_features.get(key, [])
-            )
-            planned.append((filename, spec))
-
-        if export_door:
-            filename = manufacturing_api.door_layout_indicator_export_filename(
-                cell, part_kind="indicator_door",
-            )
-            spec = self._indicator_door_part_spec(
-                val, groups, features=self.door_layout_indicator_door_features.get(key, [])
-            )
-            planned.append((filename, spec))
+            for cell in cells
+        }
+    planned = manufacturing_api.plan_operator_multi_door_indicator_export(
+        cells, val,
+        model_name=self._baseline_source_model(),
+        door_layout_features=self.door_layout_features,
+        door_layout_indicator_states=states,
+        indicator_box_features=self.door_layout_indicator_box_features,
+        indicator_door_features=self.door_layout_indicator_door_features,
+        corner_policy=self._manual_corner_policy(
+            "door", self._door_material_frame_width(val["fw"], val["t"]),
+        ),
+        nameplate_center_datum_top=getattr(self, "door_nameplate_center_datum_top", None),
+        export_box=export_box, export_door=export_door,
+    )
 
     if not planned:
         return []
