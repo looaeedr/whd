@@ -11,7 +11,6 @@ from tests.test_multi_door_gui import make_app
 def test_multi_door_export_rolls_back_on_late_real_dxf_collision(tmp_path, monkeypatch):
     """A real Engine DXF racing the final publish must survive unchanged."""
     import os
-    from types import SimpleNamespace
 
     import ezdxf
 
@@ -20,21 +19,28 @@ def test_multi_door_export_rolls_back_on_late_real_dxf_collision(tmp_path, monke
     from ae_engine.contracts import DoorPartSpec, ManufacturingContext
     from gui_modules.project import export_actions
 
+    values = dict(w=500, h=600, t=2, fw=25, door_gap_w=2, door_gap_h=2,
+                  door_fold_l=10, door_fold_r=10, door_fold_t=10, door_fold_b=10)
+
     class Host:
+        door_layout_features = {}
+        door_layout_indicator_states = {}
+
         def get_door_layout_cells(self):
-            return [
-                SimpleNamespace(column_index=0, row_index=index)
-                for index in range(2)
-            ]
+            return api.door_layout_cells([(500, [300, 300])],
+                                         total_width=500, total_height=600)
 
         def _manufacturing_context(self, *, draw_stock):
             return ManufacturingContext(draw_stock=draw_stock, overwrite=False)
 
-        def _door_layout_part_spec(self, cell, val):
-            return DoorPartSpec(
-                width=500, height=300, thickness=2, frame_width=25,
-                model_name="金庫型",
-            )
+        def _baseline_source_model(self):
+            return "金庫型"
+
+        def _manual_corner_policy(self, *_):
+            return None
+
+        def _door_material_frame_width(self, fw, _t):
+            return fw
 
         def _export_authoritative_part(self, spec, output_path, context):
             return api.generate_part(spec, output_path, context)
@@ -72,7 +78,7 @@ def test_multi_door_export_rolls_back_on_late_real_dxf_collision(tmp_path, monke
     monkeypatch.setattr(manufacturing_export.os, "link", create_late_competitor)
     with pytest.raises(FileExistsError):
         export_actions.export_multi_door_layout_dxfs(
-            Host(), output, {}, draw_stock=False,
+            Host(), output, values, draw_stock=False,
         )
 
     assert raced["fingerprint"] == fingerprint(later)
@@ -82,7 +88,7 @@ def test_multi_door_export_rolls_back_on_late_real_dxf_collision(tmp_path, monke
     monkeypatch.setattr(manufacturing_export.os, "link", real_link)
     later.unlink()
     assert export_actions.export_multi_door_layout_dxfs(
-        Host(), output, {}, draw_stock=False,
+        Host(), output, values, draw_stock=False,
     ) == [first.name, later.name]
     for path in (first, later):
         document = ezdxf.readfile(path)
@@ -298,5 +304,114 @@ def test_indicator_compat_main_modal_batch_and_late_failure(tmp_path, monkeypatc
         assert not any(kind == "ask" for kind, _ in events)
         assert {p.name: (hashlib.sha256(p.read_bytes()).hexdigest(), p.stat().st_mtime_ns) for p in tmp_path.glob("*.dxf")} == before
         assert sorted(p.name for p in tmp_path.iterdir()) == sorted(before)
+    finally:
+        root.destroy()
+
+
+def test_engine_draws_each_distinct_cell_from_its_own_source(tmp_path):
+    import ezdxf
+    from ae_engine import manufacturing_api as api
+    from ae_engine.contracts import ManufacturingContext
+    from ae_engine.sheetmetal_features import CircleFeature, FeatureAnchor, Vec2
+
+    cells = api.door_layout_cells([(610, [400]), (590, [400])],
+                                  total_width=1200, total_height=400)
+    values = dict(w=1200, h=400, t=2, fw=25, door_gap_w=2, door_gap_h=2,
+                  door_fold_l=10, door_fold_r=10, door_fold_t=10, door_fold_b=10)
+    a = CircleFeature(7.0, FeatureAnchor.PANEL_CENTER, Vec2(-31, 17))
+    b = CircleFeature(11.0, FeatureAnchor.PANEL_CENTER, Vec2(45, -23))
+    features = {"0:0": [a], (1, 0): [b]}
+    opts = dict(model_name="金庫型", door_layout_features=features,
+                door_layout_indicator_states={})
+    plan = api.plan_operator_multi_door_layout_export(cells, values, **opts)
+    assert tuple(name for name, _ in plan) == ("door_c1_r1.dxf", "door_c2_r1.dxf")
+    assert [(spec.width, spec.height) for _, spec in plan] == [(610, 400), (590, 400)]
+    assert [spec.features for _, spec in plan] == [(a,), (b,)]
+    observed = []
+    for name, spec in plan:
+        path = tmp_path / name
+        api.generate_part(spec, path, ManufacturingContext(overwrite=False))
+        dxf = ezdxf.readfile(path)
+        assert dxf.units == 4 and not dxf.audit().errors
+        (hole,) = [circle for circle in dxf.modelspace().query('CIRCLE[layer=="CUTTING"]')
+                   if circle.dxf.radius in (3.5, 5.5)]
+        observed.append((tuple(hole.dxf.center)[:2], hole.dxf.radius))
+    assert [radius for _, radius in observed] == [3.5, 5.5]
+    assert observed[0][0] == pytest.approx((327.5, 194.0))
+    assert observed[1][0] == pytest.approx((227.0, 154.0))
+    assert features == {"0:0": [a], (1, 0): [b]}
+    with pytest.raises(ValueError, match="DOOR_LAYOUT_EXPORT_DUPLICATE_CELL"):
+        api.plan_operator_multi_door_layout_export((cells[0], cells[0]), values, **opts)
+    features["1:0"] = [a]
+    with pytest.raises(ValueError, match="DOOR_LAYOUT_FEATURE_AMBIGUOUS_CELL_SOURCE"):
+        api.plan_operator_multi_door_layout_export(cells, values, **opts)
+
+
+def test_no_designer_export_after_save_open_keeps_both_authored_cells(tmp_path, monkeypatch):
+    """Both real CUTTING sources survive Main Save/Open without swapping identities."""
+    import ezdxf
+    from tkinter import filedialog, messagebox
+    from ae_engine.sheetmetal_features import CircleFeature, FeatureAnchor, Vec2
+    from gui_modules.project import export_actions
+
+    root, app = make_app()
+    try:
+        app.baseline_var.set("自訂")
+        app.w_var.set("1200")
+        app.h_var.set("900")
+        app.multi_door_enabled_var.set(True)
+        app.set_door_layout_columns([(600, [900]), (600, [900])])
+        app.door_layout_features["0:0"] = [
+            CircleFeature(13.0, FeatureAnchor.PANEL_CENTER, Vec2(-80, 35)),
+        ]
+        app.door_layout_features["1:0"] = [
+            CircleFeature(17.0, FeatureAnchor.PANEL_CENTER, Vec2(65, -40)),
+        ]
+        app._apply_multi_door_indicator_state("0:0", {
+            "mode": "indicator", "layers": 1, "groups": [1, 2, 2, 2, 2, 2],
+            "offset_x": 0.0, "offset_y": 0.0, "is_box_dist": False,
+        })
+
+        flags = {key: key == "door" for key in (
+            "box_body", "head", "tail", "door", "base_plate", "indicator_box", "indicator_door",
+        )}
+
+        def export(folder):
+            names, errors = export_actions._export_selected_parts(
+                app, str(folder), app.get_float_values(), flags, False,
+            )
+            assert not errors
+            assert names == ["door_c1_r1.dxf", "door_c2_r1.dxf"]
+            observed = []
+            for name in names:
+                dxf = ezdxf.readfile(folder / name)
+                assert dxf.units == 4 and not dxf.audit().errors
+                observed.append(sorted(
+                    (circle.dxf.radius, *tuple(circle.dxf.center)[:2])
+                    for circle in dxf.modelspace().query('CIRCLE[layer=="CUTTING"]')
+                ))
+            return observed
+
+        before = export(tmp_path / "before")
+        assert [len(row) for row in before] == [6, 1]
+        holes = [next(item for item in row if item[0] == radius)
+                 for row, radius in zip(before, (6.5, 8.5))]
+        assert holes[0][1:] != holes[1][1:]
+        old = {path.name: (hashlib.sha256(path.read_bytes()).hexdigest(), path.stat().st_mtime_ns)
+               for path in (tmp_path / "before").glob("*.dxf")}
+        project_path = tmp_path / "two-cells.p6fold"
+        monkeypatch.setattr(filedialog, "asksaveasfilename", lambda **_: str(project_path))
+        monkeypatch.setattr(messagebox, "showinfo", lambda *_, **__: None)
+        assert app.save_phase6_project_as()
+        assert project_path.is_file()
+
+        app.door_layout_features.clear()
+        app.door_layout_indicator_states.clear()
+        app.load_phase6_project(project_path, open_designer=False)
+        root.update()
+        assert app.fold_designer_app is None
+        assert export(tmp_path / "after") == before
+        assert old == {path.name: (hashlib.sha256(path.read_bytes()).hexdigest(), path.stat().st_mtime_ns)
+                       for path in (tmp_path / "before").glob("*.dxf")}
     finally:
         root.destroy()
