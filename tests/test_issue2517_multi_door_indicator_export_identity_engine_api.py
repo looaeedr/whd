@@ -9,7 +9,7 @@ import ezdxf
 import pytest
 
 import ae_engine
-from ae_engine import manufacturing_api as api
+from ae_engine import manufacturing_api as api, sheetmetal_part_adapters, operator_auxiliary_part_specs
 from ae_engine.sheetmetal_part_adapters import (
     DoorFrameEdges, DoorLayoutCell, door_layout_indicator_export_filename,
 )
@@ -89,10 +89,27 @@ def test_actual_project_save_reload_preserves_2d_cell_and_all_three_dxf_names(tm
     assert raw == before
 
 
+def _component_cells():
+    # The physical box must fit the actual door, not a stubbed fit callback.
+    return tuple(DoorLayoutCell(c.column_index, c.row_index, 480., 550., c.edges)
+                 for c in _cells())
+
+
+def _component_host_inputs():
+    return dict(door_layout_features={}, _baseline_source_model=lambda: "金庫型",
+                _manual_corner_policy=lambda *_: None,
+                _door_material_frame_width=lambda fw, _t: fw)
+
+
+def _component_values():
+    return dict(_legacy_door_export_values(), model="金庫型",
+                door_gap_w=3.5, door_gap_h=3.5)
+
+
 def test_real_gui_indicator_dxf_uses_engine_identity_and_reopens_actual_cutting(
     tmp_path, monkeypatch,
 ):
-    physical_cells = (_cells()[0], _cells()[2])
+    physical_cells = (_component_cells()[0], _component_cells()[2])
     raw = {
         "mode": "indicator_box", "layers": 1, "groups": [2],
         "offset_x": 0.0, "offset_y": 0.0, "is_box_dist": False,
@@ -119,9 +136,10 @@ def test_real_gui_indicator_dxf_uses_engine_identity_and_reopens_actual_cutting(
         assert path.is_file()
         contexts.append((spec, path))
 
-    monkeypatch.setattr(api, "door_layout_indicator_export_filename", record_filename)
+    monkeypatch.setattr(sheetmetal_part_adapters, "door_layout_indicator_export_filename", record_filename)
     context = ManufacturingContext(resource_root=Path(__file__).resolve().parents[1])
     host = SimpleNamespace(
+        **_component_host_inputs(),
         get_door_layout_cells=lambda: physical_cells,
         _door_layout_cell_key=lambda cell: f"{cell.column_index}:{cell.row_index}",
         door_layout_indicator_states={"0:0": deepcopy(raw), "1:0": deepcopy(raw)},
@@ -138,7 +156,7 @@ def test_real_gui_indicator_dxf_uses_engine_identity_and_reopens_actual_cutting(
     directory = tmp_path / "physical-dxf"
     directory.mkdir()
     outputs = gui.export_multi_door_indicator_box_parts(
-        host, str(directory), {"model": "金庫型", "t": 2.0},
+        host, str(directory), _component_values(),
         export_box=True, export_door=False,
     )
     assert outputs == ["indicator_box_c1_r1.dxf", "indicator_box_c2_r1.dxf"]
@@ -158,11 +176,12 @@ def test_real_gui_indicator_dxf_uses_engine_identity_and_reopens_actual_cutting(
 def test_real_gui_indicator_door_filename_comes_from_engine_before_export(
     tmp_path, monkeypatch,
 ):
-    cell = _cells()[1]
+    cell = _component_cells()[1]
     physical = {"mode": "indicator_box", "layers": 1, "groups": [2],
                 "offset_x": 0, "offset_y": 0, "is_box_dist": False}
     seen = []
     host = SimpleNamespace(
+        **_component_host_inputs(),
         get_door_layout_cells=lambda: (cell,),
         _door_layout_cell_key=lambda _: "0:1",
         door_layout_indicator_states={"0:1": physical},
@@ -177,7 +196,7 @@ def test_real_gui_indicator_door_filename_comes_from_engine_before_export(
             (seen.append((spec, Path(filepath))), api.generate_part(spec, filepath, context))[1],
     )
     assert gui.export_multi_door_indicator_box_parts(
-        host, str(tmp_path), {"t": 2}, export_box=False, export_door=True,
+        host, str(tmp_path), _component_values(), export_box=False, export_door=True,
     ) == ["indicator_door_c1_r2.dxf"]
     expected_spec, _ = api.indicator_small_door_operator_spec(
         (2,), thickness=2, frame_width=25, door_gap_w=3.5, door_gap_h=3.5, features=[])
@@ -192,7 +211,7 @@ def test_real_gui_indicator_door_filename_comes_from_engine_before_export(
 
 def test_later_corrupt_saved_indicator_cell_never_writes_earlier_dxf(tmp_path):
     """Direct GUI route must preflight every raw cell before first Engine write."""
-    cells = _cells()[:2]
+    cells = _component_cells()[:2]
     valid = {"mode": "indicator_box", "layers": 1, "groups": [2],
              "offset_x": 0, "offset_y": 0, "is_box_dist": False}
     invalid = {**valid, "groups": ["bad"]}
@@ -200,6 +219,7 @@ def test_later_corrupt_saved_indicator_cell_never_writes_earlier_dxf(tmp_path):
     source = {"0:0": deepcopy(valid), "0:1": deepcopy(invalid)}
     before = deepcopy(source)
     host = SimpleNamespace(
+        **_component_host_inputs(),
         get_door_layout_cells=lambda: cells,
         _door_layout_cell_key=lambda c: f"{c.column_index}:{c.row_index}",
         door_layout_indicator_states=source,
@@ -212,7 +232,7 @@ def test_later_corrupt_saved_indicator_cell_never_writes_earlier_dxf(tmp_path):
     )
     with pytest.raises((ValueError, TypeError)):
         gui.export_multi_door_indicator_box_parts(
-            host, str(tmp_path), {"model": "金庫型", "t": 2.0},
+            host, str(tmp_path), _component_values(),
             export_box=True, export_door=False,
         )
     assert written == []
@@ -220,16 +240,19 @@ def test_later_corrupt_saved_indicator_cell_never_writes_earlier_dxf(tmp_path):
     assert source == before
 
 
-def test_later_indicator_partspec_failure_is_rejected_before_earlier_dxf(tmp_path):
-    cells = _cells()[:2]
+def test_later_indicator_partspec_failure_is_rejected_before_earlier_dxf(tmp_path, monkeypatch):
+    cells = _component_cells()[:2]
     valid = {"mode": "indicator_box", "layers": 1, "groups": [2],
              "offset_x": 0, "offset_y": 0, "is_box_dist": False}
     writes = []
+    original = operator_auxiliary_part_specs.build_indicator_box_operator_part_spec
     def spec(_val, _groups, *, features):
         if features == ["invalid"]:
             raise ValueError("LATER_PHYSICAL_PARTSPEC_INVALID")
-        return ("valid-spec",)
+        return original(_val, _groups, features=features)
+    monkeypatch.setattr(operator_auxiliary_part_specs, "build_indicator_box_operator_part_spec", spec)
     host = SimpleNamespace(
+        **_component_host_inputs(),
         get_door_layout_cells=lambda: cells,
         _door_layout_cell_key=lambda c: f"{c.column_index}:{c.row_index}",
         door_layout_indicator_states={"0:0": valid, "0:1": deepcopy(valid)},
@@ -242,7 +265,7 @@ def test_later_indicator_partspec_failure_is_rejected_before_earlier_dxf(tmp_pat
     )
     with pytest.raises(ValueError, match="LATER_PHYSICAL_PARTSPEC_INVALID"):
         gui.export_multi_door_indicator_box_parts(
-            host, str(tmp_path), {"t": 2.0},
+            host, str(tmp_path), _component_values(),
             export_box=True, export_door=False,
         )
     assert writes == [] and list(tmp_path.iterdir()) == []
