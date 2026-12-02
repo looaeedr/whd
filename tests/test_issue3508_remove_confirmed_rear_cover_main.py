@@ -1,8 +1,9 @@
 """Real Main transaction removing an operator-confirmed rear cover."""
 import os
 import tkinter as tk
-from tkinter import messagebox
+from tkinter import filedialog, messagebox
 
+import ezdxf
 import pytest
 
 from ae_engine import manufacturing_api as api
@@ -13,7 +14,7 @@ from tests.test_issue3508_rear_fixed_pairs_main_gui import (
 
 
 @pytest.mark.requires_tk_display
-@pytest.mark.skipif(not os.environ.get('DISPLAY'), reason='requires a live Tk display')
+@pytest.mark.skipif(os.name != 'nt' and not os.environ.get('DISPLAY'), reason='requires native Tk on Windows or a live X display')
 @pytest.mark.parametrize('with_left', [False, True])
 def test_main_remove_confirmed_rear_cover_cancel_save_open(tmp_path, monkeypatch, with_left):
     from gui import Phase6PrimaryApplication
@@ -63,8 +64,17 @@ def test_main_remove_confirmed_rear_cover_cancel_save_open(tmp_path, monkeypatch
         assert read_project(out)['snapshot'] == result
         receipt = api.inspect_wire_pull_saved_export(out)
         print('MAIN_REMOVED', 'left', with_left, 'blocker', receipt.manufacturing_blocker, 'holes', len(row['identity']['holes']), flush=True)
-        if with_left:
-            assert receipt.manufacturing_blocker == 'WIRE_PULL_LEFT_SIDE_OPENING_UNVERIFIED'
+        assert receipt.manufacturing_blocker is None
+        dest = tmp_path / 'bare-four-dxfs'
+        dest.mkdir()
+        monkeypatch.setattr(filedialog, 'askdirectory', lambda **kwargs: str(dest))
+        monkeypatch.setattr(messagebox, 'showinfo', lambda *args, **kwargs: None)
+        designer.output_export_button.invoke()
+        root.update()
+        assert {file.stem for file in dest.glob('*.dxf')} == {'box_body', 'head', 'tail', 'lid'}
+        for path_dxf in dest.glob('*.dxf'):
+            document = ezdxf.readfile(path_dxf)
+            assert document.units == 4 and not document.audit().errors
         assert path.read_bytes() == original_bytes
         assert not errors, errors
     finally:

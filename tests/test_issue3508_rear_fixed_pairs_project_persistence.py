@@ -493,9 +493,13 @@ def test_remove_confirmed_rear_cover_keeps_unrelated_source(tmp_path, with_left)
     assert read_project(result_path)['snapshot'] == result
     receipt = api.inspect_wire_pull_saved_export(result_path)
     print('REMOVAL', 'left', with_left, 'members', len(row['identity']['holes']), 'blocker', receipt.manufacturing_blocker)
-    if with_left:
-        assert receipt.manufacturing_blocker == 'WIRE_PULL_LEFT_SIDE_OPENING_UNVERIFIED'
-        with pytest.raises(ValueError, match='WIRE_PULL_LEFT_SIDE_OPENING_UNVERIFIED'):
-            api.save_wire_pull_saved_project_dxf(result_path, tmp_path / 'no-output', expected_source_sha256=receipt.source_sha256)
-        assert not (tmp_path / 'no-output').exists()
+    assert receipt.manufacturing_blocker is None
+    outputs = api.save_wire_pull_saved_project_dxf(
+        result_path, tmp_path / 'bare-four-dxfs', expected_source_sha256=receipt.source_sha256,
+    )
+    assert set(outputs) == {'box_body', 'head', 'tail', 'lid'}
+    import ezdxf
+    for output in outputs.values():
+        document = ezdxf.readfile(output)
+        assert document.units == 4 and not document.audit().errors
     assert saved.read_bytes() == original_bytes
