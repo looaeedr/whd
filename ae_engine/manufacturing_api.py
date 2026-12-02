@@ -1282,6 +1282,7 @@ def save_part_render_data_dxf(
     overwrite: bool = False,
     verify_reopen: bool = False,
     selected_owner_marking_source=None,
+    verified_custom_owner_marking_source=None,
 ) -> str:
     """Serialize the authoritative FinalScene through the original verified sink.
 
@@ -1291,6 +1292,12 @@ def save_part_render_data_dxf(
     """
     _manufacturing_export.require_dxf_overwrite_boolean(overwrite)
     owner_witness = None
+    if verified_custom_owner_marking_source is not None:
+        if selected_owner_marking_source is not None or render_data is not None or verify_reopen is not True:
+            raise ValueError("PHYSICAL_MARKING_SELECTED_VERIFIED_OUTPUT_REQUIRED")
+        from .operator_persisted_marking_candidate import _prepare_single_verified_custom_owner_marking
+        owner_witness = _prepare_single_verified_custom_owner_marking(*verified_custom_owner_marking_source)
+        render_data = owner_witness.render
     if selected_owner_marking_source is not None:
         if render_data is not None or verify_reopen is not True:
             raise ValueError("PHYSICAL_MARKING_SELECTED_VERIFIED_OUTPUT_REQUIRED")
@@ -3764,6 +3771,14 @@ def save_confirmed_workspace_owner_marking_dxf(part_key, output_path, *, read_cu
     )
 
 
+def save_verified_custom_owner_marking_dxf(part_key, output_path, *, read_current, overwrite=False):
+    """Independently prove one standalone custom stock, then use the normal writer."""
+    return save_part_render_data_dxf(
+        None, output_path, overwrite=overwrite, verify_reopen=True,
+        verified_custom_owner_marking_source=(part_key, read_current),
+    )
+
+
 from .operator_persisted_marking_candidate import read_verified_owner_marking_candidate
 
 from .operator_manual_marking import OWNER_MARKING_VIEW_ONLY
@@ -3858,3 +3873,6 @@ from .operator_tail_v_first_article import (
     requires_tail_v_first_article_confirmation,
     save_tail_v_first_article_dxf,
 )
+
+# Independent source proof only; it is not an editor or export grant.
+from .operator_custom_marking_stock import verify_custom_marking_stock, open_custom_placement_draft, supports_custom_placement_draft

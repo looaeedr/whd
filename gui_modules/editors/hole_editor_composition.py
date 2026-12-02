@@ -347,7 +347,8 @@ def _build_sidebar_workspace_state(s):
                 or (s.part_key in {"base_plate", "head", "tail"}
                     and s.manual_marking_draft.output_capability == "verified_normal")
                 or d.manufacturing_api.supports_saved_upper_side_frame_copy_target(s.manual_marking_draft)
-                or d.manufacturing_api.supports_saved_upper_top_frame_copy_target(s.manual_marking_draft)):
+                or d.manufacturing_api.supports_saved_upper_top_frame_copy_target(s.manual_marking_draft)
+                or d.manufacturing_api.supports_custom_placement_draft(s.manual_marking_draft)):
             # Keep the copy action reachable when the existing tools fill
             # the toolbar.
             copy_bar = d.tk.Frame(s.center, bg=host.COLOR_PANEL)
@@ -1520,7 +1521,9 @@ def _install_manual_marking_actions(s):
         copy_target_state = None  # Independent/scoped editors do not gain Copy authority.
 
     scoped_copy = api.supports_scoped_marking_copy(s.manual_marking_draft)
-    copy_opening_snapshot = current_workspace_marking_source(copy_app)
+    copy_opening_snapshot = current_workspace_marking_source(
+        copy_app, custom_part_key=s.part_key if api.is_custom_part(s.part_key) else None,
+    )
     copy_versions = api.list_ordinary_marking_copy_versions(copy_opening_snapshot, s.part_key)
     copy_version = (api.project_operator_quantity_version_controls(copy_opening_snapshot["quantity"])["selected_version_id"]
                     if copy_versions else None)
@@ -1541,7 +1544,8 @@ def _install_manual_marking_actions(s):
                       if api.supports_saved_upper_top_frame_copy_target(s.manual_marking_draft) else None)
     derived_copy_target = (c_copy_target or upper_copy_owner is not None
                            or side_copy_owner is not None or top_copy_owner is not None)
-    ordinary_endcap_copy = (
+    custom_copy_target = api.supports_custom_placement_draft(s.manual_marking_draft)
+    ordinary_endcap_copy = custom_copy_target or (
         (derived_copy_target or api.supports_saved_ordinary_copy_part(copy_opening_snapshot, s.part_key))
         and getattr(s.manual_marking_draft, "output_capability", None) == "verified_normal"
     )
@@ -1563,8 +1567,18 @@ def _install_manual_marking_actions(s):
             raise ValueError("MANUAL_COPY_TARGET_EDITOR_SESSION_STALE")
         if scoped_copy:
             return None, copy_app._phase6_input_snapshot
-        live = current_workspace_marking_source(copy_app, host=copy_host if derived_copy_target else None)
+        live = current_workspace_marking_source(
+            copy_app, host=copy_host if derived_copy_target else None,
+            custom_part_key=s.part_key if custom_copy_target else None,
+        )
         if ordinary_endcap_copy:
+            if custom_copy_target:
+                from gui_modules.application.physical_part_hole_editor import _workspace_marking_geometry
+                geometry = _workspace_marking_geometry(copy_host, s.part_key)
+                current = api.open_custom_placement_draft(live, s.part_key, geometry)
+                if current.witness != s.manual_marking_draft.witness:
+                    raise ValueError("MANUAL_COPY_TARGET_EDITOR_SESSION_STALE")
+                return geometry, live
             if derived_copy_target:
                 if upper_copy_owner is not None:
                     api.require_current_saved_upper_panel_occupant(
@@ -1781,7 +1795,7 @@ def _install_manual_marking_actions(s):
             source_data = read_project(source_path)["snapshot"]
             target_data = read_project(target_path)["snapshot"]
             if ordinary_endcap_copy:
-                custom_parts = api.list_saved_custom_marking_copy_parts(
+                custom_parts = () if custom_copy_target else api.list_saved_custom_marking_copy_parts(
                     source_snapshot=source_data, source_project_path=source_path,
                     source_project_sha256=source_sha, target_snapshot=target_data,
                     target_opening_snapshot=copy_opening_snapshot,
@@ -1887,7 +1901,9 @@ def _install_manual_marking_actions(s):
                     target_project_sha256=target_sha, target_part_key=s.part_key,
                     target_version_id=copy_version,
                     resolve_saved_geometry=api.resolve_saved_ordinary_copy_geometry,
-                    **({"target_opened_receipt": s.manual_marking_draft}
+                    **({"target_opened_receipt": s.manual_marking_draft.witness}
+                       if custom_copy_target else
+                       {"target_opened_receipt": s.manual_marking_draft}
                        if derived_copy_target or top_frame_to_head or top_frame_to_tail else {}),
                 ))
                 group, _ = api.verify_saved_endcap_marking_copy(**verified_copy_args(receipt))

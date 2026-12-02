@@ -142,18 +142,25 @@ class WorkspaceOwnerMarkingUpdate:
     _target_source_sha256: str
 
 
-def open_workspace_owner_marking_draft(snapshot, receipt):
-    from .operator_selected_marking_receipt import SelectedPhysicalMarkingReceipt
-    if not isinstance(receipt, SelectedPhysicalMarkingReceipt):
+def _require_owner_stock(snapshot, stock):
+    from .operator_custom_marking_stock import CustomPlacementDraft
+    from .operator_selected_marking_receipt import SelectedPhysicalMarkingReceipt, require_custom_owner_receipt_stock
+    if isinstance(stock, CustomPlacementDraft):
+        stock.witness.assert_current(snapshot, stock.geometry)
+    elif isinstance(stock, SelectedPhysicalMarkingReceipt):
+        require_custom_owner_receipt_stock(snapshot, stock)
+    else:
         raise ValueError("ROOT_MARKING_STOCK_RECEIPT_REQUIRED")
+
+
+def open_workspace_owner_marking_draft(snapshot, receipt):
+    _require_owner_stock(snapshot, receipt)
     if (receipt.owner_id is None
             or resolve_workspace_marking_owner(snapshot, receipt.part_key) != receipt.owner_id):
         raise ValueError("ROOT_MARKING_OWNER_STALE")
     seal = receipt.source_sha256
     if not isinstance(seal, str) or not fullmatch(r"[a-f0-9]{64}", seal):
         raise ValueError("ROOT_MARKING_SOURCE_INVALID")
-    from .operator_selected_marking_receipt import require_custom_owner_receipt_stock
-    require_custom_owner_receipt_stock(snapshot, receipt)
     record = read_workspace_marking_owner_record(snapshot, receipt.owner_id)
     if record is not None and record["source_sha256"] != seal:
         raise ValueError("ROOT_MARKING_SOURCE_STALE")
@@ -163,11 +170,12 @@ def open_workspace_owner_marking_draft(snapshot, receipt):
 
 def _target_receipt(current, prospective, expected_seal=None):
     from .operator_selected_marking_receipt import SelectedPhysicalMarkingReceipt
+    from .operator_custom_marking_stock import CustomPlacementDraft
     target = current if prospective is None else prospective
-    if not isinstance(target, SelectedPhysicalMarkingReceipt):
+    if not isinstance(target, (SelectedPhysicalMarkingReceipt, CustomPlacementDraft)) or type(target) is not type(current):
         raise ValueError("ROOT_MARKING_STOCK_RECEIPT_REQUIRED")
     if (target.part_key != current.part_key or target.owner_id != current.owner_id
-            or target.output_capability != current.output_capability):
+            or getattr(target, "output_capability", None) != getattr(current, "output_capability", None)):
         raise ValueError("ROOT_MARKING_OWNER_STALE")
     if expected_seal is not None and target.source_sha256 != expected_seal:
         raise ValueError("ROOT_MARKING_SOURCE_STALE")
@@ -181,9 +189,7 @@ def prepare_workspace_owner_marking_commit(snapshot, opened, current_receipt, ma
     # Owner drift takes precedence over a replaced board's unreadable stock.
     if resolve_workspace_marking_owner(snapshot, opened.part_key) != opened.owner_id:
         raise ValueError("ROOT_MARKING_OWNER_STALE")
-    from .operator_selected_marking_receipt import SelectedPhysicalMarkingReceipt
-    if not isinstance(current_receipt, SelectedPhysicalMarkingReceipt):
-        raise ValueError("ROOT_MARKING_STOCK_RECEIPT_REQUIRED")
+    _require_owner_stock(snapshot, current_receipt)
     if (current_receipt.owner_id != opened.owner_id
             or current_receipt.part_key != opened.part_key):
         raise ValueError("ROOT_MARKING_OWNER_STALE")
@@ -193,8 +199,7 @@ def prepare_workspace_owner_marking_commit(snapshot, opened, current_receipt, ma
     if current._saved_record != opened._saved_record:
         raise ValueError("ROOT_MARKING_DRAFT_STALE")
     target = _target_receipt(current_receipt, proposed_receipt)
-    from .operator_selected_marking_receipt import require_custom_owner_receipt_stock
-    require_custom_owner_receipt_stock(snapshot, target)
+    _require_owner_stock(snapshot, target)
     accepted = tuple(target.validate(marks))
     previous = _root_store(snapshot)
     return WorkspaceOwnerMarkingUpdate(
@@ -219,8 +224,7 @@ def apply_workspace_owner_marking_commit(snapshot, update, current_receipt, prop
     # Apply only the one validated owner's record, never a caller-provided
     # replacement ledger that could alter other physical parts.
     target = _target_receipt(current_receipt, proposed_receipt, update._target_source_sha256)
-    from .operator_selected_marking_receipt import require_custom_owner_receipt_stock
-    require_custom_owner_receipt_stock(snapshot, target)
+    _require_owner_stock(snapshot, target)
     accepted = tuple(target.validate(update._accepted_marks))
     if accepted:
         previous["records"][update.owner_id] = {
@@ -311,7 +315,10 @@ def selected_workspace_owner_marking_keys(snapshot, flags):
         from .operator_quantity_marking_owner import _selected_version_root_records
         active_keys = {part for _, part in _selected_version_root_records(snapshot, parts or ())}
         scoped_roots = {resolve_workspace_physical_root_owner(snapshot, part) for part in active_keys}
-    ordinary = tuple(key for key in (parts or ()) if receiving_export_part_selected(key, flags)
+    from .custom_part_catalog import is_custom_part
+    ordinary = tuple(key for key in (parts or ()) if
+                     (receiving_export_part_selected(key, flags)
+                      or (snapshot.get("active_mode") == "quantity" and is_custom_part(key)))
                      and (resolve_workspace_physical_root_owner(snapshot, key) in store
                           or resolve_workspace_physical_root_owner(snapshot, key) in scoped_roots))
     # C is a shared BoxBody/Door physical intent; it is not in root presence.
