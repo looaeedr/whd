@@ -5,6 +5,7 @@ import ast
 from pathlib import Path
 from types import SimpleNamespace
 
+from gui_modules.project.export_actions import _apply_multi_door_indicator_state
 from phase6_workspace_controller import Phase6WorkspaceController
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,16 +18,6 @@ def _function_source(path: Path, name: str) -> str:
     tree = ast.parse(source)
     node = next(n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == name)
     return ast.get_source_segment(source, node) or ""
-
-
-def _compile_function(path: Path, name: str):
-    source = path.read_text(encoding="utf-8")
-    tree = ast.parse(source)
-    node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name)
-    mod = ast.Module(body=[node], type_ignores=[])
-    ns = {}
-    exec(compile(ast.fix_missing_locations(mod), str(path), "exec"), ns)
-    return ns[name]
 
 
 def test_indicator_box_and_small_door_share_single_workspace_presence_owner():
@@ -58,8 +49,6 @@ def test_indicator_box_toggle_routes_both_physical_parts_through_presence_owner(
 
 
 def test_multi_door_indicator_commit_updates_only_target_cell_and_not_global_mode():
-    fn = _compile_function(EXPORT, "_apply_multi_door_indicator_state")
-
     class Host:
         def __init__(self):
             self.door_layout_indicator_states = {
@@ -67,26 +56,22 @@ def test_multi_door_indicator_commit_updates_only_target_cell_and_not_global_mod
             }
             self.is_indicator_box_var = SimpleNamespace(value=True)
             self.is_door_indicator_var = SimpleNamespace(value=False)
+            self.update_reasons = []
 
-        def _normalize_door_indicator_state(self, state):
-            mode = str(state.get("mode", "none"))
-            return {
-                "mode": mode,
-                "enabled": mode == "indicator",
-                "box_enabled": mode == "indicator_box",
-                "layers": int(state.get("layers", 1)),
-                "groups": list(state.get("groups", [2] * 6)),
-                "offset_x": float(state.get("offset_x", 0.0)),
-                "offset_y": float(state.get("offset_y", 0.0)),
-                "is_box_dist": bool(state.get("is_box_dist", False)),
-            }
+        def _request_phase6_update(self, reason):
+            self.update_reasons.append(reason)
 
     host = Host()
     before_globals = (host.is_indicator_box_var.value, host.is_door_indicator_var.value)
     before_other = dict(host.door_layout_indicator_states["1:0"])
-    fn(host, "0:0", {"mode": "indicator", "groups": [1, 2, 2, 2, 2, 2]})
+    _apply_multi_door_indicator_state(host, "0:0", {
+        "mode": "indicator", "layers": 1, "groups": [1, 2, 2, 2, 2, 2],
+        "offset_x": 0, "offset_y": 0, "is_box_dist": False,
+    })
 
     assert host.door_layout_indicator_states["0:0"]["mode"] == "indicator"
+    assert host.door_layout_indicator_states["0:0"]["groups"][0] == 1
+    assert host.update_reasons == ["geometry"]
     assert host.door_layout_indicator_states["1:0"] == before_other
     assert (host.is_indicator_box_var.value, host.is_door_indicator_var.value) == before_globals
 
