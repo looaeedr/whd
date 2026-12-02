@@ -19,9 +19,7 @@ from phase6_project_file import PROJECT_SCHEMA, read_project, write_project
 RIGHT_OPENING = "WIRE_PULL:box_body:right:side_opening"
 REAR_OPENING = "WIRE_PULL:box_body:rear:cover_opening"
 LEFT_OPENING = "WIRE_PULL:box_body:left:side_opening"
-RIGHT_EXPORT_BLOCKER = "WIRE_PULL_RIGHT_SIDE_OPENING_UNVERIFIED"
 REAR_EXPORT_BLOCKER = "WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED"
-LEFT_EXPORT_BLOCKER = "WIRE_PULL_LEFT_SIDE_OPENING_UNVERIFIED"
 OLD_RIGHT_BOUNDS = (1000, 35, 1030, 135)
 NEW_RIGHT_BOUNDS = (900, 35, 950, 135)
 REAR_BOUNDS = (450, 80, 510, 180)
@@ -195,7 +193,7 @@ def _assert_left_replacement(
     ).manufacturing_verified
 
 
-def test_engine_right_opening_uses_real_mountface_and_blocks_four_piece_export(tmp_path):
+def test_engine_right_opening_uses_real_mountface_and_exports_four_verified_pieces(tmp_path):
     _spec, proposal, snapshot, source, saved_manual = _source(tmp_path)
     face = _right_face(api.resolve_manufacturing_request(
         api.ManufacturingResolveRequest(input_snapshot=snapshot),
@@ -219,20 +217,33 @@ def test_engine_right_opening_uses_real_mountface_and_blocks_four_piece_export(t
         "schema": PROJECT_SCHEMA, "snapshot": candidate_snapshot,
     })
     receipt = api.inspect_wire_pull_saved_export(opened_path)
-    assert receipt.manufacturing_blocker == RIGHT_EXPORT_BLOCKER
-    with pytest.raises(ValueError, match=RIGHT_EXPORT_BLOCKER):
-        api.save_wire_pull_saved_project_dxf(
-            opened_path, old_dxfs, expected_source_sha256=receipt.source_sha256,
-            overwrite=True,
-        )
+    assert receipt.manufacturing_blocker is None
+    outputs = api.save_wire_pull_saved_project_dxf(
+        opened_path, tmp_path / "formal-right-opening-dxfs",
+        expected_source_sha256=receipt.source_sha256,
+    )
+    assert set(outputs) == {"box_body", "head", "tail", "lid"}
+    for path in outputs.values():
+        doc = ezdxf.readfile(path)
+        assert doc.header["$INSUNITS"] == 4
+        assert not doc.audit().errors
+    p1_body = ezdxf.readfile(old_dxfs / "box_body.dxf")
+    opened_body = ezdxf.readfile(outputs["box_body"])
+    p1_cuts = tuple(e for e in p1_body.modelspace() if e.dxf.layer == "CUTTING")
+    opened_cuts = tuple(e for e in opened_body.modelspace() if e.dxf.layer == "CUTTING")
+    assert len(opened_cuts) == len(p1_cuts) + 1
+    assert all(
+        (e.dxftype() == "LWPOLYLINE" and e.closed) or e.dxftype() == "CIRCLE"
+        for e in opened_cuts
+    )
     assert _fingerprints(old_dxfs) == old_fingerprints
     print("ENGINE RIGHT MOUNTFACE", face.flat_bounds, "operator bounds", bounds)
     print("ENGINE CUTTING ONLY", RIGHT_OPENING, "all other render rows unchanged")
-    print("ENGINE EXPORT BLOCKER", receipt.manufacturing_blocker,
-          "old DXF SHA/mtime unchanged", old_fingerprints)
+    print("ENGINE FORMAL DXF", outputs, "mm/audit=0; P1 source files unchanged",
+          old_fingerprints)
 
 
-def test_engine_left_opening_uses_its_mountface_and_blocks_four_piece_export(tmp_path):
+def test_engine_left_opening_uses_its_mountface_and_exports_four_verified_pieces(tmp_path):
     _spec, proposal, snapshot, source, saved_manual = _source(tmp_path)
     resolved = api.resolve_manufacturing_request(
         api.ManufacturingResolveRequest(input_snapshot=snapshot),
@@ -278,17 +289,229 @@ def test_engine_left_opening_uses_its_mountface_and_blocks_four_piece_export(tmp
         "schema": PROJECT_SCHEMA, "snapshot": candidate_snapshot,
     })
     receipt = api.inspect_wire_pull_saved_export(opened_path)
-    assert receipt.manufacturing_blocker == LEFT_EXPORT_BLOCKER
-    with pytest.raises(ValueError, match=LEFT_EXPORT_BLOCKER):
-        api.save_wire_pull_saved_project_dxf(
-            opened_path, old_dxfs, expected_source_sha256=receipt.source_sha256,
-            overwrite=True,
-        )
+    assert receipt.manufacturing_blocker is None
+    formal_dxfs = tmp_path / "formal-left-opening-dxfs"
+    outputs = api.save_wire_pull_saved_project_dxf(
+        opened_path, formal_dxfs, expected_source_sha256=receipt.source_sha256,
+    )
+    assert set(outputs) == {"box_body", "head", "tail", "lid"}
+    for path in outputs.values():
+        doc = ezdxf.readfile(path)
+        assert doc.header["$INSUNITS"] == 4
+        assert not doc.audit().errors
+    p1_body = ezdxf.readfile(old_dxfs / "box_body.dxf")
+    opened_body = ezdxf.readfile(outputs["box_body"])
+    p1_cuts = tuple(e for e in p1_body.modelspace() if e.dxf.layer == "CUTTING")
+    opened_cuts = tuple(e for e in opened_body.modelspace() if e.dxf.layer == "CUTTING")
+    assert len(opened_cuts) == len(p1_cuts) + 1
+    assert all(
+        (e.dxftype() == "LWPOLYLINE" and e.closed) or e.dxftype() == "CIRCLE"
+        for e in opened_cuts
+    )
+    p1_closed = tuple(e for e in p1_cuts if e.dxftype() == "LWPOLYLINE" and e.closed)
+    opened_closed = tuple(e for e in opened_cuts if e.dxftype() == "LWPOLYLINE" and e.closed)
+    assert len(opened_closed) == len(p1_closed) + 1
     assert _fingerprints(old_dxfs) == old_fingerprints
     print("ENGINE LEFT MOUNTFACE", face.flat_bounds, "operator bounds", bounds)
     print("ENGINE CUTTING ONLY", LEFT_OPENING, "other features preserved")
-    print("ENGINE EXPORT BLOCKER", receipt.manufacturing_blocker,
-          "old DXF SHA/mtime unchanged", old_fingerprints)
+    print("ENGINE FORMAL DXF", outputs, "body CUTTING contours", len(opened_cuts),
+          "mm/audit=0; P1 source files unchanged", old_fingerprints)
+
+
+def test_engine_left_right_head_tail_openings_share_saved_four_piece_export(tmp_path):
+    _spec, proposal, snapshot, source, _saved_manual = _source(tmp_path)
+    geometry = api.resolve_manufacturing_request(
+        api.ManufacturingResolveRequest(input_snapshot=snapshot),
+    ).geometry
+    left_bounds = _left_operator_bounds(_left_face(geometry))
+    right_bounds = _operator_bounds(_right_face(geometry))
+
+    def interior_bounds(part, face):
+        material = part.render_data.material
+        point = material.representative_point()
+        half = point.distance(material.boundary) / 4
+        bounds = (point.x - half, point.y - half, point.x + half, point.y + half)
+        u0, v0, u1, v1 = face.flat_bounds
+        assert u0 <= bounds[0] < bounds[2] <= u1
+        assert v0 <= bounds[1] < bounds[3] <= v1
+        return bounds
+
+    head = geometry.part("head")
+    head_face = next(face for face in head.mounting_faces if face.face_id == "outer")
+    head_bounds = interior_bounds(head, head_face)
+    tail = geometry.part("tail")
+    tail_face = next(face for face in tail.mounting_faces if face.face_id == "outer")
+    tail_bounds = interior_bounds(tail, tail_face)
+
+    proposal = api.set_wire_pull_left_opening(proposal, flat_bounds=left_bounds)
+    proposal = api.set_wire_pull_right_opening(proposal, flat_bounds=right_bounds)
+    proposal = api.set_wire_pull_head_opening(proposal, flat_bounds=head_bounds)
+    proposal = api.set_wire_pull_tail_opening(proposal, flat_bounds=tail_bounds)
+    opened_snapshot = api.build_wire_pull_project_snapshot(proposal.spec, proposal)
+    saved_path = write_project(tmp_path / "four-face-openings.p6fold", {
+        "schema": PROJECT_SCHEMA, "snapshot": opened_snapshot,
+    })
+
+    old_dxfs = tmp_path / "old-p1-dxfs"
+    old_dxfs.mkdir()
+    old_fingerprints = _seed_existing_p1_dxfs(source, old_dxfs)
+    receipt = api.inspect_wire_pull_saved_export(saved_path)
+    assert receipt.manufacturing_blocker is None
+    formal_dxfs = tmp_path / "four-face-formal-dxfs"
+    outputs = api.save_wire_pull_saved_project_dxf(
+        saved_path, formal_dxfs, expected_source_sha256=receipt.source_sha256,
+    )
+    assert set(outputs) == {"box_body", "head", "tail", "lid"}
+    for path in outputs.values():
+        doc = ezdxf.readfile(path)
+        assert doc.header["$INSUNITS"] == 4 and not doc.audit().errors
+
+    def cutting_entities(path):
+        doc = ezdxf.readfile(path)
+        return tuple(e for e in doc.modelspace() if e.dxf.layer == "CUTTING")
+
+    for key, added in (("box_body", 2), ("head", 1), ("tail", 1), ("lid", 0)):
+        old = cutting_entities(old_dxfs / (key + ".dxf"))
+        new = cutting_entities(outputs[key])
+        assert len(new) == len(old) + added
+        assert all(
+            (e.dxftype() == "LWPOLYLINE" and e.closed) or e.dxftype() == "CIRCLE"
+            for e in new
+        )
+    old_body = ezdxf.readfile(old_dxfs / "box_body.dxf")
+    new_body = ezdxf.readfile(outputs["box_body"])
+    for layer in ("MARKING",):
+        assert sum(e.dxf.layer == layer for e in old_body.modelspace()) == sum(
+            e.dxf.layer == layer for e in new_body.modelspace()
+        )
+    assert _fingerprints(old_dxfs) == old_fingerprints
+    print("ENGINE MULTI-FACE SAVED EXPORT", outputs,
+          "left+right+head+tail CUTTING; original manual/mark preserved",
+          "mm/audit=0; old P1 files unchanged")
+
+
+@pytest.mark.requires_tk_display
+@pytest.mark.skipif(
+    sys.platform.startswith("linux") and not os.environ.get("DISPLAY"),
+    reason="requires native Tk on Windows or an X display on Linux",
+)
+def test_main_left_opening_save_open_and_formal_export(tmp_path, monkeypatch):
+    import gui
+
+    _spec, _proposal, source_snapshot, source_path, _saved_manual = _source(tmp_path)
+    old_dxfs = tmp_path / "existing-p1-dxfs"
+    old_dxfs.mkdir()
+    old_fingerprints = _seed_existing_p1_dxfs(source_path, old_dxfs)
+    formal_dxfs = tmp_path / "main-formal-dxfs"
+    saved_path = tmp_path / "main-left-opening.p6fold"
+
+    errors, infos, callbacks, pickers = [], [], [], []
+    monkeypatch.setattr(messagebox, "showerror", lambda *args, **_kw: errors.append(args))
+    monkeypatch.setattr(messagebox, "showinfo", lambda *args, **_kw: infos.append(args))
+    monkeypatch.setattr(filedialog, "askopenfilename", lambda **_kw: str(source_path))
+    monkeypatch.setattr(filedialog, "asksaveasfilename", lambda **_kw: str(saved_path))
+    monkeypatch.setattr(
+        filedialog, "askdirectory",
+        lambda **kw: pickers.append(kw) or str(formal_dxfs),
+    )
+
+    root = tk.Tk()
+    callbacks_seen = []
+    root.report_callback_exception = lambda *_args: callbacks_seen.append(_args[1])
+    try:
+        host = gui.Phase6PrimaryApplication(root)
+        root.update()
+        designer = host.fold_designer_app
+        controller = host.project_controller
+        designer.project_file_menu.invoke(0)
+        root.update()
+        controls = designer._wire_pull_source_controls
+        assert controller.committed_snapshot() == source_snapshot
+        assert api.wire_pull_left_opening_bounds(controls.proposal) is None
+
+        geometry = designer._phase6_committed_source_result.geometry
+        face = _left_face(geometry)
+        bounds = _left_operator_bounds(face)
+        controls._mesh_face_selector.current(3)
+        controls._mesh_face_selector.event_generate("<<ComboboxSelected>>")
+        root.update()
+        assert controls._mesh_selected_face == ("box_body", "left")
+        assert controls.left_opening_enabled.get()
+        for key, value in zip(("left", "bottom", "right", "top"), bounds):
+            controls.left_opening_fields[key].set(str(value))
+
+        controls.preview_button.invoke()
+        root.update()
+        assert controls._preview is not None
+        preview_snapshot = controls._preview[1]
+        expected = api.build_wire_pull_project_snapshot(
+            controls.proposal.spec,
+            api.set_wire_pull_left_opening(controls.proposal, flat_bounds=bounds),
+        )
+        assert preview_snapshot == expected
+        assert controller.committed_snapshot() == source_snapshot
+        controls.cancel_button.invoke()
+        root.update()
+        assert controller.committed_snapshot() == source_snapshot
+        assert api.wire_pull_left_opening_bounds(controls.proposal) is None
+        assert _fingerprints(old_dxfs) == old_fingerprints
+
+        controls._mesh_face_selector.current(3)
+        controls._mesh_face_selector.event_generate("<<ComboboxSelected>>")
+        root.update()
+        for key, value in zip(("left", "bottom", "right", "top"), bounds):
+            controls.left_opening_fields[key].set(str(value))
+        assert controls.confirm_button.invoke() is not None
+        root.update()
+        confirmed = controller.committed_snapshot()
+        assert confirmed != source_snapshot
+        assert api.wire_pull_left_opening_bounds(controls.proposal) == pytest.approx(bounds)
+        assert api.resolve_manufacturing_request(
+            api.ManufacturingResolveRequest(input_snapshot=confirmed),
+        ).geometry == api.resolve_manufacturing_request(
+            api.ManufacturingResolveRequest(input_snapshot=preview_snapshot),
+        ).geometry
+
+        designer.project_file_menu.invoke(2)
+        root.update()
+        assert read_project(saved_path)["snapshot"] == confirmed
+        monkeypatch.setattr(filedialog, "askopenfilename", lambda **_kw: str(saved_path))
+        designer.project_file_menu.invoke(0)
+        root.update()
+        assert controller.committed_snapshot() == confirmed
+        assert api.wire_pull_left_opening_bounds(controls.proposal) == pytest.approx(bounds)
+
+        designer.output_export_button.invoke()
+        root.update()
+        assert not errors, errors
+        assert len(pickers) == 1
+        assert infos and "已輸出 4 件" in infos[-1][1]
+        outputs = {path.stem: path for path in formal_dxfs.glob("*.dxf")}
+        assert set(outputs) == {"box_body", "head", "tail", "lid"}
+        p1_body = ezdxf.readfile(old_dxfs / "box_body.dxf")
+        exported_body = ezdxf.readfile(outputs["box_body"])
+        p1_entities = tuple(p1_body.modelspace())
+        exported_entities = tuple(exported_body.modelspace())
+        p1_cuts = tuple(e for e in p1_entities if e.dxf.layer == "CUTTING")
+        exported_cuts = tuple(e for e in exported_entities if e.dxf.layer == "CUTTING")
+        assert len(exported_cuts) == len(p1_cuts) + 1
+        assert sum(e.dxftype() == "CIRCLE" for e in exported_cuts) == sum(
+            e.dxftype() == "CIRCLE" for e in p1_cuts
+        )
+        p1_marks = tuple(e for e in p1_entities if e.dxf.layer == "MARKING")
+        exported_marks = tuple(e for e in exported_entities if e.dxf.layer == "MARKING")
+        assert p1_marks and len(exported_marks) == len(p1_marks)
+        for path in outputs.values():
+            doc = ezdxf.readfile(path)
+            assert doc.header["$INSUNITS"] == 4
+            assert not doc.audit().errors
+        assert _fingerprints(old_dxfs) == old_fingerprints
+        assert not callbacks_seen, callbacks_seen
+        print("MAIN LEFT CONFIRM/CANCEL/SAVE/OPEN PASS", bounds)
+        print("MAIN FORMAL EXPORT", sorted(outputs), "INSUNITS=4 audit=0",
+              "manual hole/mark retained", "P1 files SHA/mtime unchanged")
+    finally:
+        root.destroy()
 
 
 @pytest.mark.requires_tk_display
@@ -450,7 +673,7 @@ def test_main_left_face_cancel_same_round_replace_save_open_and_export_gate(
     sys.platform.startswith("linux") and not os.environ.get("DISPLAY"),
     reason="requires native Tk on Windows or an X display on Linux",
 )
-def test_main_right_3d_selection_cancel_confirm_save_open_and_export_gate(tmp_path, monkeypatch):
+def test_main_right_3d_selection_cancel_confirm_save_open_and_formal_export(tmp_path, monkeypatch):
     import gui
     from tests.test_issue3508_wire_pull_front_face_selection import _click_face
 
@@ -458,11 +681,13 @@ def test_main_right_3d_selection_cancel_confirm_save_open_and_export_gate(tmp_pa
     old_dxfs = tmp_path / "old-four-piece-dxfs"
     old_dxfs.mkdir()
     old_fingerprints = _seed_existing_p1_dxfs(source, old_dxfs)
+    formal_dxfs = tmp_path / "main-right-formal-dxfs"
 
     root = tk.Tk()
-    callback_errors, messages, directory_dialogs = [], [], []
+    callback_errors, messages, infos, directory_dialogs = [], [], [], []
     root.report_callback_exception = lambda *_args: callback_errors.append(_args[1])
     monkeypatch.setattr(messagebox, "showerror", lambda *args, **_kw: messages.append(args))
+    monkeypatch.setattr(messagebox, "showinfo", lambda *args, **_kw: infos.append(args))
     try:
         host = gui.Phase6PrimaryApplication(root)
         root.update()
@@ -538,17 +763,23 @@ def test_main_right_3d_selection_cancel_confirm_save_open_and_export_gate(tmp_pa
 
         monkeypatch.setattr(
             filedialog, "askdirectory",
-            lambda **kw: directory_dialogs.append(kw) or str(old_dxfs),
+            lambda **kw: directory_dialogs.append(kw) or str(formal_dxfs),
         )
         designer.output_export_button.invoke()
         root.update()
         assert not callback_errors, callback_errors
-        assert messages and messages[-1][1] == RIGHT_EXPORT_BLOCKER, messages
-        assert not directory_dialogs, "unverified side opening must block before the DXF picker"
+        assert not messages, messages
+        assert len(directory_dialogs) == 1
+        assert infos and "已輸出 4 件" in infos[-1][1]
+        outputs = {path.stem: path for path in formal_dxfs.glob("*.dxf")}
+        assert set(outputs) == {"box_body", "head", "tail", "lid"}
+        for path in outputs.values():
+            doc = ezdxf.readfile(path)
+            assert doc.header["$INSUNITS"] == 4 and not doc.audit().errors
         assert _fingerprints(old_dxfs) == old_fingerprints
         assert tuple(c for c in root.winfo_children() if isinstance(c, tk.Toplevel)) == original_toplevels
         print("MAIN SAVE/OPEN", saved_path, "right bounds restored", bounds)
-        print("MAIN OUTPUT BLOCKER", messages[-1][1], "picker not opened; old DXFs unchanged",
+        print("MAIN FORMAL EXPORT", sorted(outputs), "mm/audit=0; P1 files unchanged",
               old_fingerprints)
     finally:
         root.destroy()
@@ -880,6 +1111,7 @@ def test_main_highlights_only_selected_body_outer_skin_with_right_opening(tmp_pa
     out = tmp_path / 'four-existing-dxfs'
     out.mkdir()
     fingerprints = _seed_existing_p1_dxfs(plain_path, out)
+    formal_out = tmp_path / 'right-highlight-formal-dxfs'
     geometry = api.resolve_manufacturing_request(
         api.ManufacturingResolveRequest(input_snapshot=snapshot)).geometry
     body = geometry.part('box_body')
@@ -923,9 +1155,10 @@ def test_main_highlights_only_selected_body_outer_skin_with_right_opening(tmp_pa
     monkeypatch.setattr(Poly3DCollection, 'set_verts', capture_verts)
 
     root = tk.Tk()
-    errors, messages, pickers = [], [], []
+    errors, messages, infos, pickers = [], [], [], []
     root.report_callback_exception = lambda *_args: errors.append(_args[1])
     monkeypatch.setattr(messagebox, 'showerror', lambda *args, **_kw: messages.append(args))
+    monkeypatch.setattr(messagebox, 'showinfo', lambda *args, **_kw: infos.append(args))
     try:
         host = gui.Phase6PrimaryApplication(root)
         root.update()
@@ -1048,13 +1281,20 @@ def test_main_highlights_only_selected_body_outer_skin_with_right_opening(tmp_pa
         assert controls._mesh_selected_face == ('box_body', 'right')
         reopened_artist = next(a for a, k in designer.final_scene_view._hole_pick_artists if k == 'box_body')
         assert np.array_equal(np.all(np.isclose(colors(reopened_artist, len(triangles)), yellow), axis=1), masks['right'])
-        monkeypatch.setattr(filedialog, 'askdirectory', lambda **kw: pickers.append(kw) or str(out))
+        monkeypatch.setattr(filedialog, 'askdirectory', lambda **kw: pickers.append(kw) or str(formal_out))
         designer.output_export_button.invoke()
         root.update()
-        assert messages and messages[-1][1] == RIGHT_EXPORT_BLOCKER
-        assert not pickers and not errors, errors
+        assert not messages and not errors, messages + errors
+        assert len(pickers) == 1
+        assert infos and '已輸出 4 件' in infos[-1][1]
+        outputs = {p.stem: p for p in formal_out.glob('*.dxf')}
+        assert set(outputs) == {'box_body', 'head', 'tail', 'lid'}
+        for path in outputs.values():
+            doc = ezdxf.readfile(path)
+            assert doc.header['$INSUNITS'] == 4 and not doc.audit().errors
         assert _fingerprints(out) == fingerprints
         assert tuple(c for c in root.winfo_children() if isinstance(c, tk.Toplevel)) == windows
-        print('SAVED SNAPSHOT unchanged; DXF BLOCKER', messages[-1][1], 'four DXF fingerprints', fingerprints)
+        print('SAVED SNAPSHOT unchanged; formal DXFs', sorted(outputs),
+              'mm/audit=0; prior four DXFs unchanged', fingerprints)
     finally:
         root.destroy()
