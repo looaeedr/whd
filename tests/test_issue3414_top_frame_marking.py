@@ -1189,3 +1189,207 @@ def test_native_top_frame_to_vault_head_copy_keeps_verified_relief(
         assert old_dxf.read_bytes()==old_bytes and _bytes(tmp_path/"donor-dxf")==donor_files
     finally:
         root.destroy()
+
+
+@pytest.mark.parametrize("shape", ["line", "group"])
+def test_native_top_frame_to_vault_tail_copy_keeps_verified_relief(
+    actual_sources, tmp_path, monkeypatch, shape,
+):
+    from tkinter import simpledialog
+    from ae_engine.receiving_upper_inner_top_frame_owner import resolve_saved_upper_top_frame_stock
+    from gui import Phase6PrimaryApplication
+    from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
+
+    errors = _dialogs(monkeypatch)
+    baseline = actual_sources[0][0]
+    donor_input = write_project(
+        tmp_path / "donor-input.p6fold",
+        {"schema": PROJECT_SCHEMA, "snapshot": baseline},
+    )
+    from tests.test_issue2517_direct_door_partspec_original_source_engine_gate import _row
+    from tests.test_issue3414_scoped_marking_proto import _raw_write
+    target_row = _row()
+    target_row.update(multi_door_enabled=False, existing_parts=["box_body", "base_plate", "tail"])
+    target_input = _raw_write(tmp_path / "target-input.p6fold", target_row)
+    root = tk.Tk()
+    root.geometry("1400x900+0+0")
+    try:
+        host = Phase6PrimaryApplication(root)
+
+        def load(path):
+            host.load_phase6_project(path, open_designer=True)
+            root.update()
+            assert not errors, errors
+
+        def save(name):
+            path = tmp_path / f"{name}.p6fold"
+            monkeypatch.setattr(filedialog, "asksaveasfilename", lambda **kw: str(path))
+            assert host.save_phase6_project_as() and path.is_file()
+            return path, read_project(path)["snapshot"]
+
+        def open_marking_editor(key):
+            if key in ("door","tail"):
+                host.fold_designer_app.activate_part(key)
+                root.update()
+            editor = host.open_part_hole_editor(key)
+            root.update()
+            if key not in ("door","tail"):
+                _button(editor, "打標").invoke()
+                root.update()
+                editor = host.last_unified_hole_editor
+            callback = editor._manual_marking_place
+            state = dict(zip(callback.__code__.co_freevars,
+                             (cell.cell_contents for cell in callback.__closure__)))['s']
+            return editor, state
+
+        load(donor_input)
+        editor, state = open_marking_editor(KEY)
+        assert state.manual_marking_draft.output_capability == "verified_normal"
+        assert state.manual_mark_copy_button.winfo_ismapped()
+        point = state.manual_marking_draft.context.render_data.material.representative_point()
+        state.manual_mark_angle.set("0")
+        if shape == "line":
+            state.manual_mark_length.set("5")
+            editor._manual_marking_controls[0].invoke()
+        else:
+            state.manual_group_arm_x.set("5")
+            state.manual_group_arm_y.set("4")
+            state.manual_group_tools["l"].invoke()
+        x, y = state.canvas_view.transform.world_to_canvas(Vec2(point.x, point.y))
+        host.last_hole_editor_canvas.event_generate("<Button-1>", x=round(x), y=round(y))
+        root.update()
+        donor_marks = tuple(mark for mark in state.live_context.feature_list if api.is_manual_mark(mark))
+        assert len(donor_marks) == 1
+        _actual_editor_confirm(editor)
+        root.update()
+        assert not errors and not editor.winfo_exists(), errors
+        donor_path, donor_snapshot = save("donor-marked")
+        donor_original = donor_path.read_bytes()
+        donor_snapshot = read_project(donor_path)["snapshot"]
+        donor_key = KEY
+        donor_receipt = receipt(donor_snapshot)
+        donor_geometry = api.selected_normal_marking_inventory(
+            donor_key,
+            resolve_saved_upper_top_frame_stock(
+                donor_snapshot, donor_key, expected_owner=donor_receipt,
+            ),
+        )
+        donor_opened = api.open_selected_ordinary_marking_modal_source(
+            donor_snapshot, donor_geometry, donor_key,
+        )
+        assert api.open_workspace_owner_marking_draft(donor_snapshot, donor_opened).saved_marks == donor_marks
+        assert donor_opened.output_capability == "verified_normal"
+        assert donor_opened.owner_id == donor_receipt.owner_id
+        load(donor_path)
+        from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
+        def current():
+            app = host.fold_designer_app
+            return current_workspace_marking_source(app, host=host), app._phase6_resolve_manufacturing_geometry()
+        live, full = current()
+        donor_dxfs = api.save_selected_resolved_manufacturing_dxf(live, full, {"door": True},
+            tmp_path / "donor-dxf", read_current_owner_source=current)
+        _check(donor_dxfs[KEY], 1 if shape == "line" else 2)
+        donor_files = _bytes(tmp_path / "donor-dxf")
+        print("Verified saved donor", donor_opened.owner_id, donor_opened.source_sha256, "selected DXF reopened", flush=True)
+        load(target_input)
+        original_editor, original_state = open_marking_editor("tail")
+        p = original_state.manual_marking_draft.context.render_data.material.representative_point()
+        original_state.manual_mark_length.set("8")
+        original_editor._manual_marking_controls[0].invoke()
+        x, y = original_state.canvas_view.transform.world_to_canvas(Vec2(p.x - 60, p.y))
+        host.last_hole_editor_canvas.event_generate("<Button-1>", x=round(x), y=round(y))
+        root.update()
+        _actual_editor_confirm(original_editor)
+        root.update()
+        assert not errors and not original_editor.winfo_exists(), errors
+        target_path, target_snapshot = save("target")
+        original_owner = api.resolve_workspace_physical_root_owner(target_snapshot, "tail")
+        assert original_owner
+        original_marks = api.read_workspace_marking_owner_record(target_snapshot, original_owner)["features"]
+        print("TAIL_SAVED_OWNER", original_owner, flush=True)
+        load(target_path)
+        target_original = target_path.read_bytes()
+
+        def export_tail(name):
+            folder=tmp_path/name
+            folder.mkdir()
+            for flag in ("z","head","tail","door","base_plate","ib","ib_door"):
+                getattr(host,f"export_{flag}_var").set(flag=="tail")
+            monkeypatch.setattr(filedialog,"askdirectory",lambda **kw:str(folder))
+            from fold_designer_bridge import _phase6_composition
+            _phase6_composition(host.fold_designer_app).export_selected_dxf_from_3d()
+            root.update()
+            assert not errors,errors
+            return next(folder.glob("*.dxf"))
+        old_dxf=export_tail("before")
+        import hashlib
+        old_bytes=old_dxf.read_bytes()
+        old_sha = hashlib.sha256(old_bytes).hexdigest()
+        old_mtime = old_dxf.stat().st_mtime_ns
+        target_sha = hashlib.sha256(target_original).hexdigest()
+        target_mtime = target_path.stat().st_mtime_ns
+        editor, state = open_marking_editor("tail")
+        assert state.manual_marking_draft.output_capability == "verified_normal"
+        assert state.manual_mark_copy_button.winfo_ismapped(), "verified normal Vault Tail copy control hidden"
+        from gui_modules.application.physical_part_hole_editor import _workspace_marking_geometry
+        live = current_workspace_marking_source(host.fold_designer_app)
+        saved_receipt = api.open_selected_ordinary_marking_modal_source(
+            target_snapshot, api.resolve_saved_ordinary_copy_geometry(target_snapshot, "tail"), "tail")
+        live_receipt = api.open_selected_ordinary_marking_modal_source(
+            live, _workspace_marking_geometry(host, "tail"), "tail")
+        assert saved_receipt.owner_id == live_receipt.owner_id == original_owner
+        assert saved_receipt.source_sha256 == live_receipt.source_sha256 == state.manual_marking_draft.source_sha256
+        print("TAIL_RECEIPT_MATCH", original_owner, saved_receipt.source_sha256, flush=True)
+        monkeypatch.setattr(filedialog, "askopenfilename", lambda **kw:str(donor_path))
+        def pick_top_frame(_title, prompt, **_options):
+            assert "上層內門上框" in prompt
+            return "上層內門上框"
+
+        monkeypatch.setattr(simpledialog, "askstring", pick_top_frame)
+        state.manual_mark_copy_button.invoke()
+        root.update()
+        assert not errors, errors
+        assert "點選目標" in state.manual_mark_status.cget("text"), state.manual_mark_status.cget("text")
+        target_point = state.manual_marking_draft.context.render_data.material.representative_point()
+        x,y = state.canvas_view.transform.world_to_canvas(Vec2(target_point.x,target_point.y))
+        host.last_hole_editor_canvas.event_generate("<Button-1>",x=round(x),y=round(y))
+        root.update()
+        copied,=tuple(m for m in state.live_context.feature_list if api.is_manual_mark(m) and m not in original_marks)
+        if shape == "line":
+            assert api.is_manual_straight_mark(copied)
+            a, b = copied.points
+            assert (b.x - a.x, b.y - a.y) == pytest.approx((5.0, 0.0))
+        else:
+            assert api.is_manual_group(copied)
+            assert copied.layered_profiles == donor_marks[0].layered_profiles
+        donor_path.write_bytes(donor_original+b"\n")
+        _actual_editor_confirm(editor)
+        root.update()
+        assert editor.winfo_exists() and any("MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED" in str(x) for x in errors)
+        assert target_path.read_bytes()==target_original and old_dxf.read_bytes()==old_bytes
+        assert hashlib.sha256(target_path.read_bytes()).hexdigest() == target_sha
+        assert target_path.stat().st_mtime_ns == target_mtime
+        assert hashlib.sha256(old_dxf.read_bytes()).hexdigest() == old_sha
+        assert old_dxf.stat().st_mtime_ns == old_mtime
+        print("LATE_DRIFT_PROTECTED", "target", target_sha, target_mtime, "dxf", old_sha, old_mtime, flush=True)
+        errors.clear()
+        donor_path.write_bytes(donor_original)
+        _actual_editor_confirm(editor)
+        root.update()
+        assert not editor.winfo_exists() and not errors,errors
+        copied_path,snapshot=save("head-copied")
+        load(copied_path)
+        owner=api.resolve_workspace_physical_root_owner(snapshot,"tail")
+        assert owner == original_owner
+        assert api.read_workspace_marking_owner_record(snapshot,owner)["features"]==(*original_marks, copied)
+        new_dxf=export_tail("after")
+        doc=ezdxf.readfile(new_dxf)
+        assert doc.header["$INSUNITS"]==4 and not doc.audit().errors
+        assert _raw(old_dxf,{"CUTTING","BEND","BLIND_HOLE"})==_raw(new_dxf,{"CUTTING","BEND","BLIND_HOLE"})
+        added = list(_raw(new_dxf, {"MARKING"}))
+        for old_mark in _raw(old_dxf, {"MARKING"}):
+            added.remove(old_mark)
+        assert len(added) == (1 if shape == "line" else 2)
+        assert old_dxf.read_bytes()==old_bytes and _bytes(tmp_path/"donor-dxf")==donor_files
+    finally:
+        root.destroy()

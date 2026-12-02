@@ -120,11 +120,11 @@ def _build_saved_endcap_copy_part_spec(snapshot, part_key):
     if api.normalize_operator_settings_boolean(relief.get("enabled", False)):
         relief_values = values
         available = raw.get("existing_parts") or ()
-        if (model == "金庫型" and part_key == "head" and "box_body" in available
+        if (model == "金庫型" and part_key in ("head", "tail") and "box_body" in available
                 and api.selected_endcap_marking_request_part_keys(raw, available, part_key)
-                == ("box_body", "head")):
+                == ("box_body", part_key)):
             # The saved assembly witness is signed against the authored cabinet.
-            # Keep the panel's Fold readback dimensions in its actual PartSpec.
+            # Keep the endcap's Fold readback dimensions in its actual PartSpec.
             relief_values = {**values, **enclosure_whd}
         cuts = api.resolve_operator_committed_relief_cuts(
             part_key, relief_values, relief_state=relief,
