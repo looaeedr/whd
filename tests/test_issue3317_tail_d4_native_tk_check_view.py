@@ -1404,5 +1404,28 @@ def test_native_selected_dxf_exports_one_confirmed_tail_trial(tmp_path, monkeypa
         with pytest.raises(ValueError, match="只能預覽"):
             api.save_part_render_data_dxf(preview, tmp_path / "ordinary.dxf")
         assert list(tmp_path.glob("*.dxf")) == [out]
+
+        # Perturb one real staged MARKING LINE without changing its length,
+        # layer, or count. The same real button must never publish it.
+        from ae_engine import operator_tail_v_first_article as trial
+        original_serializer = trial.save_scene_dxf
+
+        def shifted_marking(path, scene):
+            original_serializer(path, scene)
+            staged = ezdxf.readfile(path)
+            line = next(iter(staged.modelspace().query('LINE[layer=="MARKING"]')))
+            line.dxf.start += (1., 0., 0.)
+            line.dxf.end += (1., 0., 0.)
+            staged.saveas(path)
+
+        invalid_output = tmp_path / "shifted"
+        invalid_output.mkdir()
+        good_bytes = out.read_bytes()
+        monkeypatch.setattr(trial, "save_scene_dxf", shifted_marking)
+        monkeypatch.setattr(filedialog, "askdirectory", lambda **_kw: str(invalid_output))
+        button.invoke()
+        assert not list(invalid_output.iterdir())
+        assert "V_FIRST_ARTICLE_MARKING_ENDPOINTS_CHANGED" in errors[-1][1]
+        assert out.read_bytes() == good_bytes
     finally:
         root.destroy()

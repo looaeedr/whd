@@ -1,5 +1,6 @@
 """The #3317 one-sheet trial exception; ordinary production remains blocked."""
 
+from collections import Counter
 from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
@@ -45,6 +46,28 @@ def requires_tail_v_first_article_confirmation(snapshot, flags, *, draw_stock, g
             or snapshot.get("active_mode") == "quantity"):
         raise ValueError("V 首件試產只接受單獨選取一片封尾，不支援批次、組合圖或 STOCK。")
     return True
+
+
+def _verify_staged_trial_marks(scene, path):
+    """Bind the two planar endpoints of each physical MARKING stroke."""
+    import ezdxf
+
+    def undirected(a, b):
+        return tuple(sorted((tuple(a), tuple(b))))
+
+    expected = Counter(
+        undirected((item.p1.x, item.p1.y, 0.), (item.p2.x, item.p2.y, 0.))
+        for item in scene.primitives
+        if isinstance(item, LinePrimitive) and item.layer == "MARKING"
+    )
+    doc = ezdxf.readfile(path)
+    lines = tuple(doc.modelspace().query('LINE[layer=="MARKING"]'))
+    actual = Counter(undirected(line.dxf.start, line.dxf.end) for line in lines)
+    if (not expected or actual != expected
+            or any(line.dxf.thickness != 0. for line in lines)):
+        raise ValueError("V_FIRST_ARTICLE_MARKING_ENDPOINTS_CHANGED")
+    if doc.audit().errors:
+        raise ValueError("V_FIRST_ARTICLE_DXF_AUDIT_FAILED")
 
 
 def save_tail_v_first_article_dxf(
@@ -134,20 +157,30 @@ def save_tail_v_first_article_dxf(
         scene=scene, material=stock, fold_guides=fold_guides_from_final_scene(scene),
         metadata={"tail_lower_v_preview_only": True},
     )
+    verified_byte_seals = {}
+
+    def write_trial(value, path, *, overwrite):
+        save_part_render_data_dxf(value.scene, path, serializer=save_scene_dxf,
+                                  overwrite=overwrite)
+        # Bind the bytes before both the scoped and shared staged readbacks.
+        digest = verified_dxf_content_digest(path)
+        _verify_staged_trial_marks(value.scene, path)
+        if verified_dxf_content_digest(path) != digest:
+            raise ValueError("WHD_STAGED_DXF_VERIFIED_BYTES_CHANGED")
+        verified_byte_seals[_FILENAME] = digest
+
     def publish(staged, root):
         candidate = staged["tail"]
         publish_staged_project_dxf_files(
             candidate.parent, root, (_FILENAME,), overwrite=False,
             pre_commit_guard=pre_commit_guard,
-            verified_byte_seals={_FILENAME: verified_dxf_content_digest(candidate)},
+            verified_byte_seals=verified_byte_seals,
         )
         return {"tail": str(Path(root) / _FILENAME)}
 
     return _save_resolved_rows_atomic(
         (("tail", _FILENAME, part),), output_dir,
-        save_part_render_data_dxf=lambda value, path, *, overwrite:
-            save_part_render_data_dxf(value.scene, path, serializer=save_scene_dxf,
-                                      overwrite=overwrite),
+        save_part_render_data_dxf=write_trial,
         overwrite=False, verify_all_staged=True, pre_commit_guard=pre_commit_guard,
         durable_stage_commit=publish,
     )
