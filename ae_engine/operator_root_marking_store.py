@@ -142,25 +142,32 @@ class WorkspaceOwnerMarkingUpdate:
     _target_source_sha256: str
 
 
-def _require_owner_stock(snapshot, stock):
+def _require_owner_receipt_type(stock):
     from .operator_custom_marking_stock import CustomPlacementDraft
-    from .operator_selected_marking_receipt import SelectedPhysicalMarkingReceipt, require_custom_owner_receipt_stock
-    if isinstance(stock, CustomPlacementDraft):
-        stock.witness.assert_current(snapshot, stock.geometry)
-    elif isinstance(stock, SelectedPhysicalMarkingReceipt):
-        require_custom_owner_receipt_stock(snapshot, stock)
-    else:
+    from .operator_selected_marking_receipt import SelectedPhysicalMarkingReceipt
+    if not isinstance(stock, (SelectedPhysicalMarkingReceipt, CustomPlacementDraft)):
         raise ValueError("ROOT_MARKING_STOCK_RECEIPT_REQUIRED")
 
 
+def _require_owner_stock(snapshot, stock):
+    from .operator_custom_marking_stock import CustomPlacementDraft
+    from .operator_selected_marking_receipt import require_custom_owner_receipt_stock
+    _require_owner_receipt_type(stock)
+    if isinstance(stock, CustomPlacementDraft):
+        stock.witness.assert_current(snapshot, stock.geometry)
+    else:
+        require_custom_owner_receipt_stock(snapshot, stock)
+
+
 def open_workspace_owner_marking_draft(snapshot, receipt):
-    _require_owner_stock(snapshot, receipt)
+    _require_owner_receipt_type(receipt)
     if (receipt.owner_id is None
             or resolve_workspace_marking_owner(snapshot, receipt.part_key) != receipt.owner_id):
         raise ValueError("ROOT_MARKING_OWNER_STALE")
     seal = receipt.source_sha256
     if not isinstance(seal, str) or not fullmatch(r"[a-f0-9]{64}", seal):
         raise ValueError("ROOT_MARKING_SOURCE_INVALID")
+    _require_owner_stock(snapshot, receipt)
     record = read_workspace_marking_owner_record(snapshot, receipt.owner_id)
     if record is not None and record["source_sha256"] != seal:
         raise ValueError("ROOT_MARKING_SOURCE_STALE")
@@ -189,7 +196,7 @@ def prepare_workspace_owner_marking_commit(snapshot, opened, current_receipt, ma
     # Owner drift takes precedence over a replaced board's unreadable stock.
     if resolve_workspace_marking_owner(snapshot, opened.part_key) != opened.owner_id:
         raise ValueError("ROOT_MARKING_OWNER_STALE")
-    _require_owner_stock(snapshot, current_receipt)
+    _require_owner_receipt_type(current_receipt)
     if (current_receipt.owner_id != opened.owner_id
             or current_receipt.part_key != opened.part_key):
         raise ValueError("ROOT_MARKING_OWNER_STALE")
