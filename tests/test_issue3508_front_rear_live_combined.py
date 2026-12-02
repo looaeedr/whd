@@ -145,11 +145,8 @@ def test_front_and_rear_share_true_main_window_without_crossing_sources(tmp_path
         assert loaded._mesh_selected_face == ("lid", "outer")
         assert loaded.controller.committed_snapshot() == confirmed
 
-        monkeypatch.setattr(filedialog, "askdirectory", lambda **kw: str(out))
-        messages = []
-        monkeypatch.setattr(messagebox, 'showerror', lambda *a, **kw: messages.append(a))
-        designer.output_export_button.invoke()
-        assert messages[-1][1] == "WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED"
+        from tests.test_issue3508_rear_opening_gui import _assert_main_formal_four_dxfs
+        _assert_main_formal_four_dxfs(root, designer, monkeypatch, tmp_path / "formal-dxf")
         assert _fingerprints(out) == original_fingerprints
         assert read_project(target)["snapshot"] == confirmed
         assert not errors, errors

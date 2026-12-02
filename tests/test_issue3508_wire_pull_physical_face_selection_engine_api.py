@@ -175,12 +175,12 @@ def test_rear_flat_cover_nominal_dimensions_use_outer_skin_not_flat_bounds(tmp_p
             opened_snapshot = api.build_wire_pull_project_snapshot(spec, opened)
             resolved = api.resolve_manufacturing_request(ManufacturingResolveRequest(input_snapshot=opened_snapshot))
             blocker = 'WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED'
-            assert blocker in resolved.diagnostics.warnings
+            assert blocker not in resolved.diagnostics.warnings
             assert api.project_wire_pull_rear_flat_cover_nominal_dimensions(resolved.geometry, ('box_body','rear')) == result
             assert tuple(p.part_key for p in resolved.geometry.parts) == ('box_body','head','tail','lid')
             opened_path = write_project(tmp_path / 'rear-opened.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': opened_snapshot})
-            assert api.inspect_wire_pull_saved_export(opened_path).manufacturing_blocker == blocker
-            print('REAR OPENING', 'nominal unchanged;', blocker, 'no DXF write')
+            assert api.inspect_wire_pull_saved_export(opened_path).manufacturing_blocker is None
+            print('REAR OPENING', 'nominal unchanged; no installed rear cover')
 
 
 def test_rear_flat_cover_nominal_dimensions_reject_wrong_or_unproven_outer_source():
@@ -288,7 +288,7 @@ def test_rear_flat_cover_check_keeps_installed_depth_and_actual_rim(tmp_path):
         assert g.part('lid').render_data.material.equals(original.part('lid').render_data.material)
         print('CHECK rear_t',actual_t,'contact_area_mm2',contact.area,'body_Z',b[2],'cover_Z',c[2], 'D',bounds[2][1]-bounds[2][0])
     assert snapshot == before and path.read_bytes() == saved_bytes
-    assert api.inspect_wire_pull_saved_export(path).manufacturing_blocker == 'WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED'
+    assert api.inspect_wire_pull_saved_export(path).manufacturing_blocker is None
     final = api.resolve_manufacturing_request(ManufacturingResolveRequest(input_snapshot=original_snapshot)).geometry
     assert final.joints == original.joints
     assert tuple((p.part_key,p.formed_world_triangles,p.x_profile,p.y_profile,p.render_data.material.wkb)

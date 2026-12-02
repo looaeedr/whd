@@ -95,19 +95,8 @@ def test_exact_marking_circle_crosses_opening_corner(thickness):
         proposal_for(1.9997)
 
 
-def test_unverified_rear_opening_does_not_overwrite_four_existing_dxfs(tmp_path):
+def test_unconfirmed_installed_rear_cover_does_not_overwrite_four_existing_dxfs(tmp_path):
     spec = WirePullBoxSpec(637, 411, 223, 3)
-    rear = next(
-        face
-        for face in api.resolve_standard_cabinet_topology(spec)
-        .part("box_body")
-        .mounting_faces
-        if face.face_id == "rear"
-    )
-    left, bottom, right, top = rear.flat_bounds
-    center_u, center_v = (left + right) / 2, (bottom + top) / 2
-    bounds = (center_u - 50, center_v - 40, center_u + 50, center_v + 40)
-
     standard_project = _write_project(
         tmp_path / "standard.p6fold", spec, _proposal(spec)
     )
@@ -125,11 +114,7 @@ def test_unverified_rear_opening_does_not_overwrite_four_existing_dxfs(tmp_path)
         sorted(f"{part_key}.dxf" for part_key in PART_KEYS)
     )
 
-    candidate = _write_project(
-        tmp_path / "rear-opening.p6fold",
-        spec,
-        _proposal(spec, rear_opening=bounds),
-    )
+    candidate = Path(__file__).parent / "fixtures" / "issue3508_wire_pull_rear_4mm.p6fold"
     candidate_source = api.inspect_wire_pull_saved_export(candidate)
     assert candidate_source.manufacturing_blocker == "WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED"
     with pytest.raises(ValueError, match="WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED"):

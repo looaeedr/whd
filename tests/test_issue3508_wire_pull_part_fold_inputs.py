@@ -114,7 +114,7 @@ def test_panel_edit_preserves_holes_marking_and_rear_opening_source():
     assert updated.manual == proposal.manual
     assert {feature.layer for _, features in updated.manual for feature in features} >= {"CUTTING", "MARKING"}
     assert len(updated_renders) == 4
-    assert result.diagnostics.warnings == ("WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED",)
+    assert result.diagnostics.warnings == ()
     assert candidate != snapshot
 
 

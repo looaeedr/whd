@@ -42,9 +42,8 @@ def test_four_scoped_contexts_and_edit_save_reload(tmp_path):
     assert proposal.members == original.members
     assert mark in dict(proposal.manual)["box_body"]
     assert api.wire_pull_rear_opening_bounds(proposal) == (400, 150, 500, 210)
-    blocker = "WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED"
     current = api.inspect_wire_pull_saved_export(path)
-    assert current.manufacturing_blocker == blocker
+    assert current.manufacturing_blocker is None
     eligible = api.set_wire_pull_rear_opening(original, flat_bounds=None)
     eligible_path = write_project(tmp_path / "eligible.p6fold", {
         "schema": PROJECT_SCHEMA, "snapshot": api.build_wire_pull_project_snapshot(eligible.spec, eligible),
@@ -61,9 +60,12 @@ def test_four_scoped_contexts_and_edit_save_reload(tmp_path):
                 for f in output.glob("*.dxf")}
 
     before = originals()
-    with pytest.raises(ValueError, match=blocker):
+    assert len(api.save_wire_pull_saved_project_dxf(
+        path, tmp_path / "edited-dxf", expected_source_sha256=current.source_sha256,
+    )) == 4
+    with pytest.raises(ValueError, match="WIRE_PULL_SAVED_SOURCE_CHANGED"):
         api.save_wire_pull_saved_project_dxf(
-            path, output, expected_source_sha256=current.source_sha256, overwrite=True,
+            path, output, expected_source_sha256=proof.source_sha256, overwrite=True,
         )
     assert len(before) == 4 and originals() == before
 

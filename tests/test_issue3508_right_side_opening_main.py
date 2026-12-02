@@ -19,7 +19,6 @@ from phase6_project_file import PROJECT_SCHEMA, read_project, write_project
 RIGHT_OPENING = "WIRE_PULL:box_body:right:side_opening"
 REAR_OPENING = "WIRE_PULL:box_body:rear:cover_opening"
 LEFT_OPENING = "WIRE_PULL:box_body:left:side_opening"
-REAR_EXPORT_BLOCKER = "WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED"
 OLD_RIGHT_BOUNDS = (1000, 35, 1030, 135)
 NEW_RIGHT_BOUNDS = (900, 35, 950, 135)
 REAR_BOUNDS = (450, 80, 510, 180)
@@ -543,7 +542,7 @@ def test_main_left_face_cancel_same_round_replace_save_open_and_export_gate(
     old_fingerprints = _seed_existing_p1_dxfs(plain_source, old_dxfs)
 
     root = tk.Tk()
-    callback_errors, messages, directory_dialogs = [], [], []
+    callback_errors, messages = [], []
     root.report_callback_exception = lambda *_args: callback_errors.append(_args[1])
     monkeypatch.setattr(messagebox, "showerror", lambda *args, **_kw: messages.append(args))
     try:
@@ -649,20 +648,14 @@ def test_main_left_face_cancel_same_round_replace_save_open_and_export_gate(
             right_bounds, new_left_bounds, saved_manual, expected_height=421,
         )
 
-        monkeypatch.setattr(
-            filedialog, "askdirectory",
-            lambda **kw: directory_dialogs.append(kw) or str(old_dxfs),
-        )
-        designer.output_export_button.invoke()
-        root.update()
+        from tests.test_issue3508_rear_opening_gui import _assert_main_formal_four_dxfs
+        _assert_main_formal_four_dxfs(root, designer, monkeypatch, tmp_path / "formal-dxf")
         assert not callback_errors, callback_errors
-        assert messages and messages[-1][1] == REAR_EXPORT_BLOCKER, messages
-        assert not directory_dialogs, "unverified rear cover must block before the DXF picker"
         assert _fingerprints(old_dxfs) == old_fingerprints
         assert tuple(c for c in root.winfo_children() if isinstance(c, tk.Toplevel)) == original_toplevels
         print("MAIN SAVE/OPEN", saved_path, "H=421", "left", new_left_bounds,
               "right/rear and manual/mark preserved")
-        print("MAIN OUTPUT BLOCKER", messages[-1][1], "picker not opened; four DXFs unchanged",
+        print("MAIN OUTPUT", "four new DXFs; previous DXFs unchanged",
               old_fingerprints)
     finally:
         root.destroy()
@@ -809,7 +802,7 @@ def test_main_same_round_depth_shrink_replaces_right_opening_and_cancel_restores
     import gui
 
     root = tk.Tk()
-    callback_errors, messages, directory_dialogs = [], [], []
+    callback_errors, messages = [], []
     root.report_callback_exception = lambda *_args: callback_errors.append(_args[1])
     monkeypatch.setattr(messagebox, "showerror", lambda *args, **_kw: messages.append(args))
     try:
@@ -886,20 +879,14 @@ def test_main_same_round_depth_shrink_replaces_right_opening_and_cancel_restores
             NEW_RIGHT_BOUNDS, saved_manual,
         )
 
-        monkeypatch.setattr(
-            filedialog, "askdirectory",
-            lambda **kw: directory_dialogs.append(kw) or str(old_dxfs),
-        )
-        designer.output_export_button.invoke()
-        root.update()
+        from tests.test_issue3508_rear_opening_gui import _assert_main_formal_four_dxfs
+        _assert_main_formal_four_dxfs(root, designer, monkeypatch, tmp_path / "formal-dxf")
         assert not callback_errors, callback_errors
-        assert messages and messages[-1][1] == REAR_EXPORT_BLOCKER, messages
-        assert not directory_dialogs, "unverified rear cover must block before the DXF picker"
         assert _fingerprints(old_dxfs) == old_fingerprints
         assert tuple(c for c in root.winfo_children() if isinstance(c, tk.Toplevel)) == original_toplevels
         print("MAIN SAVE/OPEN", saved_path, "D=173", "right", NEW_RIGHT_BOUNDS,
               "rear preserved", REAR_BOUNDS)
-        print("MAIN OUTPUT BLOCKER", messages[-1][1], "picker not opened; four DXFs unchanged",
+        print("MAIN OUTPUT", "four new DXFs; previous DXFs unchanged",
               old_fingerprints)
     finally:
         root.destroy()
@@ -933,7 +920,7 @@ def test_main_paired_body_fold_applies_right_opening_replace_or_clear_in_one_rou
     import gui
 
     root = tk.Tk()
-    callback_errors, messages, directory_dialogs = [], [], []
+    callback_errors, messages = [], []
     root.report_callback_exception = lambda *_args: callback_errors.append(_args[1])
     monkeypatch.setattr(messagebox, "showerror", lambda *args, **_kw: messages.append(args))
     try:
@@ -1014,19 +1001,13 @@ def test_main_paired_body_fold_applies_right_opening_replace_or_clear_in_one_rou
             initial, controller.committed_snapshot(), REAR_BOUNDS, right_bounds, saved_manual,
         )
 
-        monkeypatch.setattr(
-            filedialog, "askdirectory",
-            lambda **kw: directory_dialogs.append(kw) or str(old_dxfs),
-        )
-        designer.output_export_button.invoke()
-        root.update()
+        from tests.test_issue3508_rear_opening_gui import _assert_main_formal_four_dxfs
+        _assert_main_formal_four_dxfs(root, designer, monkeypatch, tmp_path / "formal-dxf")
         assert not callback_errors, callback_errors
-        assert messages and messages[-1][1] == REAR_EXPORT_BLOCKER, messages
-        assert not directory_dialogs, "preserved rear gate must block before the DXF picker"
         assert _fingerprints(old_dxfs) == old_fingerprints
         print("MAIN PAIRED FOLD SAVE/OPEN", "D=173", "right", right_bounds,
               "rear preserved", REAR_BOUNDS)
-        print("MAIN EXPORT BLOCKER", messages[-1][1], "four DXFs unchanged", old_fingerprints)
+        print("MAIN EXPORT", "four new DXFs; previous DXFs unchanged", old_fingerprints)
     finally:
         root.destroy()
 

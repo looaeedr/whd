@@ -5,13 +5,14 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, messagebox
 
+import ezdxf
 import pytest
 
 from ae_engine import WirePullBoxSpec, manufacturing_api as api
 from ae_engine.contracts import EndCapPartSpec, ManufacturingContext
 from ae_engine.sheetmetal_feature_core import CircleFeature, FeatureAnchor
 from ae_engine.sheetmetal_geometry import Vec2
-from phase6_project_file import PROJECT_SCHEMA, write_project
+from phase6_project_file import PROJECT_SCHEMA, read_project, write_project
 
 
 def _files(path):
@@ -31,6 +32,23 @@ def _seed_real_dxfs(path):
         assert api.verify_saved_part_render_data_dxf(render, output).ok
 
 
+def _assert_main_formal_four_dxfs(root, designer, monkeypatch, dest):
+    dest.mkdir()
+    pickers, errors = [], []
+    with monkeypatch.context() as output_dialogs:
+        output_dialogs.setattr(filedialog, 'askdirectory', lambda **kw: pickers.append(kw) or str(dest))
+        output_dialogs.setattr(messagebox, 'showerror', lambda *a, **kw: errors.append(a))
+        output_dialogs.setattr(messagebox, 'showinfo', lambda *a, **kw: None)
+        designer.output_export_button.invoke()
+        root.update()
+    assert not errors, errors
+    assert len(pickers) == 1
+    assert {p.stem for p in dest.glob("*.dxf")} == {"box_body", "head", "tail", "lid"}
+    for path in dest.glob("*.dxf"):
+        doc = ezdxf.readfile(path)
+        assert doc.units == 4 and not doc.audit().errors
+
+
 def _main_open(root, monkeypatch, source):
     import gui
     host = gui.Phase6PrimaryApplication(root)
@@ -47,7 +65,7 @@ def _main_open(root, monkeypatch, source):
 
 
 @pytest.mark.requires_tk_display
-@pytest.mark.skipif(not os.environ.get('DISPLAY'), reason='requires Tk display')
+@pytest.mark.skipif(os.name != 'nt' and not os.environ.get('DISPLAY'), reason='requires Tk display')
 def test_rear_opening_gui_confirm_cancel_reopen_preserves_four_dxf(tmp_path, monkeypatch):
     spec = WirePullBoxSpec(637, 411, 223, 3)
     rear = next(face for face in api.resolve_standard_cabinet_topology(spec).part('box_body').mounting_faces
@@ -110,18 +128,15 @@ def test_rear_opening_gui_confirm_cancel_reopen_preserves_four_dxf(tmp_path, mon
         assert api.wire_pull_rear_opening_bounds(window.proposal) == pytest.approx(
             (cx - 50, cy - 40, cx + 50, cy + 40))
 
-        monkeypatch.setattr(filedialog, 'askdirectory', lambda **kwargs: str(dxf_dir))
-        messages = []
-        monkeypatch.setattr(messagebox, 'showerror', lambda *a, **kw: messages.append(a))
-        designer.output_export_button.invoke()
-        assert messages[-1][1] == 'WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED'
+        assert read_project(source)["snapshot"]["wire_pull_standard"]["version"] == 1
+        _assert_main_formal_four_dxfs(root, designer, monkeypatch, tmp_path / "formal-rear-without-cover")
         assert _files(dxf_dir) == before_dxf
     finally:
         root.destroy()
 
 
 @pytest.mark.requires_tk_display
-@pytest.mark.skipif(not os.environ.get('DISPLAY'), reason='requires Tk display')
+@pytest.mark.skipif(os.name != 'nt' and not os.environ.get('DISPLAY'), reason='requires Tk display')
 def test_rear_opening_gui_replaces_old_bounds_before_new_dimension_validation(tmp_path, monkeypatch):
     old_spec = WirePullBoxSpec(843, 411, 223, 3)
     old_bounds = (970, 150, 1030, 210)
@@ -166,7 +181,7 @@ def test_rear_opening_gui_replaces_old_bounds_before_new_dimension_validation(tm
 
 
 @pytest.mark.requires_tk_display
-@pytest.mark.skipif(not os.environ.get('DISPLAY'), reason='requires Tk display')
+@pytest.mark.skipif(os.name != 'nt' and not os.environ.get('DISPLAY'), reason='requires Tk display')
 def test_rear_opening_gui_labels_u_and_v_bounds_in_coordinate_order(tmp_path, monkeypatch):
     spec = WirePullBoxSpec(637, 411, 223, 3, left_return_material_mm=25, right_return_material_mm=25)
     proposal = api.propose_wire_pull_holes(spec)
