@@ -27,13 +27,19 @@ def export_multi_door_layout_dxfs(self, folder, val, *, draw_stock=False):
         "v_miter_gui_check_corners": getattr(self, "v_miter_gui_check_corners", {}),
     })
     context = self._manufacturing_context(draw_stock=draw_stock)
-    planned = []
-    for cell in self.get_door_layout_cells():
-        filename = manufacturing_api.door_layout_export_filename(cell)
-        spec = self._door_layout_part_spec(cell, val)
-        planned.append((filename, spec))
-    if not planned:
+    cells = self.get_door_layout_cells()
+    if not cells:
         return []
+    planned = manufacturing_api.plan_operator_multi_door_layout_export(
+        cells, val,
+        model_name=self._baseline_source_model(),
+        door_layout_features=self.door_layout_features,
+        door_layout_indicator_states=self.door_layout_indicator_states,
+        corner_policy=self._manual_corner_policy(
+            "door", self._door_material_frame_width(val["fw"], val["t"]),
+        ),
+        nameplate_center_datum_top=getattr(self, "door_nameplate_center_datum_top", None),
+    )
 
     output_names = tuple(filename for filename, _spec in planned)
     output_folder = os.fspath(folder)

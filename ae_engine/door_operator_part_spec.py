@@ -19,7 +19,12 @@ from .operator_settings_transactions import (
     normalize_operator_settings_boolean,
     normalize_operator_source_dimension,
 )
-from .sheetmetal_part_adapters import DoorFrameEdges
+from .sheetmetal_part_adapters import (
+    DoorFrameEdges,
+    door_layout_cell_source_features,
+    door_layout_export_filename,
+    door_layout_source_key,
+)
 
 
 def _finite_operator_number(raw: object, field: str) -> float:
@@ -228,3 +233,35 @@ def build_door_operator_part_spec(
         indicator_window_groups=groups,
         nameplate_center_datum_top=nameplate,
     )
+
+def plan_operator_multi_door_layout_export(
+    cells, values, *, model_name, door_layout_features,
+    door_layout_indicator_states, corner_policy=None,
+    nameplate_center_datum_top=None,
+) -> tuple[tuple[str, DoorPartSpec], ...]:
+    """Bind live committed cell sources to canonical PartSpecs and filenames.
+
+    This plan never reads or invents persisted part rows, nor stages files.
+    The saved-project resolver remains responsible for saved-row reconciliation.
+    """
+    base = dict(values)
+    features = dict(door_layout_features)
+    indicators = dict(door_layout_indicator_states)
+    plan = []
+    names = set()
+    for cell in cells:
+        filename = door_layout_export_filename(cell)
+        if filename in names:
+            raise ValueError("DOOR_LAYOUT_EXPORT_DUPLICATE_CELL")
+        names.add(filename)
+        spec = build_door_operator_part_spec(
+            dict(base, w=cell.start_width, h=cell.start_height),
+            model_name=model_name,
+            features=door_layout_cell_source_features(cell, features),
+            frame_edges=cell.edges,
+            indicator_source_state=indicators.get(door_layout_source_key(cell)),
+            corner_policy=corner_policy,
+            nameplate_center_datum_top=nameplate_center_datum_top,
+        )
+        plan.append((filename, spec))
+    return tuple(plan)

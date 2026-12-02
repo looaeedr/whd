@@ -248,32 +248,39 @@ def test_later_indicator_partspec_failure_is_rejected_before_earlier_dxf(tmp_pat
     assert writes == [] and list(tmp_path.iterdir()) == []
 
 
+def _legacy_door_export_host(cells, writes):
+    return SimpleNamespace(
+        get_door_layout_cells=lambda: cells,
+        _manufacturing_context=lambda *, draw_stock: None,
+        _baseline_source_model=lambda: "金庫型",
+        _manual_corner_policy=lambda *_: None,
+        _door_material_frame_width=lambda fw, _t: fw,
+        door_layout_features={},
+        door_layout_indicator_states={},
+        _export_authoritative_part=lambda *args: writes.append(args),
+    )
+
+
+def _legacy_door_export_values():
+    return dict(w=400, h=500, t=2, fw=25, door_gap_w=2, door_gap_h=2,
+                door_fold_l=10, door_fold_r=10, door_fold_t=10, door_fold_b=10)
+
+
 def test_later_invalid_door_cell_identity_preflights_all_before_dxf(tmp_path):
     cells = (_cells()[0], DoorLayoutCell(True, 1, 200.0, 500.0, DoorFrameEdges()))
     writes = []
-    host = SimpleNamespace(
-        get_door_layout_cells=lambda: cells,
-        _manufacturing_context=lambda *, draw_stock: None,
-        _door_layout_part_spec=lambda c, values: (c, values),
-        _export_authoritative_part=lambda *args: writes.append(args),
-    )
     with pytest.raises(ValueError, match="DOOR_LAYOUT_PHYSICAL_CELL_INDEX_INVALID"):
-        gui.export_multi_door_layout_dxfs(host, str(tmp_path), {"t": 2.0})
+        gui.export_multi_door_layout_dxfs(
+            _legacy_door_export_host(cells, writes), str(tmp_path), _legacy_door_export_values(),
+        )
     assert writes == [] and list(tmp_path.iterdir()) == []
 
 
 def test_later_door_partspec_failure_precedes_first_dxf(tmp_path):
+    cells = (_cells()[0], DoorLayoutCell(0, 1, float("nan"), 500.0, DoorFrameEdges()))
     writes = []
-    def spec(cell, _val):
-        if cell.row_index:
-            raise ValueError("LATER_DOOR_PARTSPEC_INVALID")
-        return ("valid",)
-    host = SimpleNamespace(
-        get_door_layout_cells=lambda: _cells()[:2],
-        _manufacturing_context=lambda *, draw_stock: None,
-        _door_layout_part_spec=spec,
-        _export_authoritative_part=lambda *args: writes.append(args),
-    )
-    with pytest.raises(ValueError, match="LATER_DOOR_PARTSPEC_INVALID"):
-        gui.export_multi_door_layout_dxfs(host, str(tmp_path), {"t": 2.0})
+    with pytest.raises(ValueError, match="W 包外尺寸"):
+        gui.export_multi_door_layout_dxfs(
+            _legacy_door_export_host(cells, writes), str(tmp_path), _legacy_door_export_values(),
+        )
     assert writes == [] and list(tmp_path.iterdir()) == []
