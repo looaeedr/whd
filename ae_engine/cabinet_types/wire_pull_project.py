@@ -258,8 +258,10 @@ def edit_rear_flat_cover_source(snapshot, *, enabled, cover_thickness_mm=None):
         raise ValueError('WIRE_PULL_REAR_COVER_PROJECT_EDIT_INVALID')
     decoded = _decode(snapshot)
     project_record = decoded.get(KEY)
-    if isinstance(project_record, dict) and project_record.get('version') == 3:
+    if isinstance(project_record, dict) and project_record.get('version') == 3 and enabled:
         raise ValueError('WIRE_PULL_REAR_FIXED_HOLES_PROJECT_EDIT_REQUIRED')
+    # Restore the complete v3 record, including pair owner and identity, before
+    # withdrawing the cover. Never strip its record to bypass validation.
     current, _, _ = _restore_project(decoded)
     prior_thickness = current.spec.rear_flat_cover_thickness_mm
     bare = _bare_proposal(current)
