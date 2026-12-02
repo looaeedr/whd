@@ -31,6 +31,7 @@ from ..manufacturing_render_data import (
 GAP_MM = 1.0  # confirmed first-type exterior lid in-plane gap, independent of T
 PART_KEYS = ("box_body", "head", "tail", "lid")
 REAR_FLAT_COVER_KEY = "rear_flat_cover"
+LEFT_FLAT_COVER_KEY = "left_flat_cover"
 BODY_FACES = ("front_left_return", "left", "rear", "right", "front_right_return")
 NORMALS = ((0,0,1), (-1,0,0), (0,0,-1), (1,0,0), (0,0,1))
 TOL = 1e-6
@@ -205,6 +206,44 @@ def _flat(key, width, height, t, dims, placement, *, outer_plane, z_center=0., r
         origin = (b[0][0],b[1][1 if sign>0 else 0],b[2][0])
         v, n = (0,0,1),(0,sign,0)
     face = MountFace(key, "outer", (0.,0.,width,height), origin, (1,0,0), v, n)
+    return PhysicalPart(key,data,x,y,mesh,(face,))
+
+
+def _flat_overlay_on_mount_face(key, width, height, t, dims, host_face, uv_bounds,
+                                *, render_transform=None):
+    """Build a flat exterior sheet from a real Engine MountFace and skin bounds."""
+    width, height = _number(width, key+"_width"), _number(height, key+"_height")
+    t = _number(t, key+"_thickness")
+    u0,v0,u1,v1 = tuple(_number(value, key+"_source_bound",allow_zero=True)
+                         if value >= 0 else -_number(-value,key+"_source_bound",allow_zero=True)
+                         for value in uv_bounds)
+    if (abs((u1-u0-2*GAP_MM)-width)>TOL
+            or abs((v1-v0-2*GAP_MM)-height)>TOL):
+        raise ValueError("WIRE_PULL_LEFT_COVER_SOURCE_DIMENSIONS_CHANGED")
+    if (host_face.part_key,host_face.face_id,host_face.outward_normal) != (
+            "box_body","left",(-1,0,0)):
+        raise ValueError("WIRE_PULL_LEFT_COVER_HOST_FACE_REQUIRED")
+    x=(FoldProfileSegment(width,phase6_key="flat"),)
+    y=(FoldProfileSegment(height,phase6_key="span"),)
+    data,exact=_render_with_features(key,x,y,height,render_transform)
+    mapped=_mapped(data,x,y,exact_material=exact)
+    mesh=thicken_orthogonal_inside_surface(tuple(m.local for m in mapped),((0,0,1),)*len(mapped),t)
+    # MountFace U points toward -Z. Reverse it for a right-handed local sheet
+    # frame while retaining the source's exact inset datum.
+    normal=tuple(float(v) for v in host_face.outward_normal)
+    u=tuple(float(v) for v in host_face.u_direction)
+    v=tuple(float(v) for v in host_face.v_direction)
+    base=tuple(host_face.world_origin[i] + u[i]*(u0+u1)/2
+               + v[i]*(v0+v1)/2 for i in range(3))
+    def world(point):
+        px,py,pz=(float(q) for q in point)
+        return tuple(base[i]-u[i]*px+v[i]*py+normal[i]*pz for i in range(3))
+    mesh=tuple(tuple(world(point) for point in tri) for tri in mesh)
+    _require_closed(mesh)
+    outer_origin=tuple(base[i]+u[i]*width/2-v[i]*height/2+normal[i]*t
+                       for i in range(3))
+    face=MountFace(key,"outer",(0.,0.,width,height),outer_origin,
+                   tuple(-value for value in u),v,host_face.outward_normal)
     return PhysicalPart(key,data,x,y,mesh,(face,))
 
 
@@ -411,11 +450,15 @@ def _folded_endcap(spec, key, body, inside, t, *, render_transform=None):
     return PhysicalPart(key,data,x,y,mesh,(face,))
 
 
-def resolve(spec, *, render_transform=None, rear_flat_cover=None):
+def resolve(spec, *, render_transform=None, rear_flat_cover=None, left_flat_cover=None):
     if not isinstance(spec,WirePullBoxSpec):
         raise TypeError("WIRE_PULL_EXPLICIT_SPEC_REQUIRED")
     if spec.rear_flat_cover_thickness_mm is not None:
         raise ValueError("WIRE_PULL_REAR_COVER_PROJECT_SOURCE_REQUIRED")
+    if spec.left_flat_cover_thickness_mm is not None:
+        raise ValueError("WIRE_PULL_LEFT_COVER_PROJECT_SOURCE_REQUIRED")
+    if rear_flat_cover is not None and left_flat_cover is not None:
+        raise ValueError("WIRE_PULL_MULTIPLE_FLAT_COVERS_UNSUPPORTED")
     w,h,d,t = tuple(_number(getattr(spec,name),name) for name in
                     ("width","height","depth","thickness"))
     left = _number(spec.left_return_material_mm,"left_return_material_mm")
@@ -475,7 +518,21 @@ def resolve(spec, *, render_transform=None, rear_flat_cover=None):
             source=AssemblyJointSource.FAMILY_GEOMETRY, direction="-Z"))
         parts += (rear_cover,)
         part_keys += (REAR_FLAT_COVER_KEY,)
+    if left_flat_cover is not None:
+        lw,lh,lt,source_bounds=left_flat_cover
+        left_face=next((face for face in body.mounting_faces if face.face_id=="left"),None)
+        if left_face is None:
+            raise ValueError("WIRE_PULL_LEFT_COVER_HOST_FACE_REQUIRED")
+        left_cover=_flat_overlay_on_mount_face(LEFT_FLAT_COVER_KEY,lw,lh,lt,dims,
+                                               left_face,source_bounds,
+                                               render_transform=render_transform)
+        joints.append(AssemblyJoint("left_flat_cover:left",LEFT_FLAT_COVER_KEY,
+            "box_body","inner","left",AssemblyJointRelation.OVERLAY,
+            source=AssemblyJointSource.FAMILY_GEOMETRY,direction="-X"))
+        parts += (left_cover,)
+        part_keys += (LEFT_FLAT_COVER_KEY,)
     bounds = triangle_bounds(tuple(tri for part in parts for tri in part.world_triangles))
-    if any(abs((hi-lo)-expected)>TOL for (lo,hi),expected in zip(bounds,dims)):
+    expected=(dims[0]+(left_flat_cover[2] if left_flat_cover is not None else 0.),dims[1],dims[2])
+    if any(abs((hi-lo)-size)>TOL for (lo,hi),size in zip(bounds,expected)):
         raise ValueError("WIRE_PULL_ASSEMBLED_OUTSIDE_MISMATCH")
     return StandardTopology(parts,ResolvedAssemblyGraph(part_keys,tuple(joints)),bounds)

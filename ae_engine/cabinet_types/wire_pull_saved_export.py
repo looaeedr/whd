@@ -248,6 +248,9 @@ def _validate_physical(proposal, renders):
 
 def _validate_saved_rows(proposal, renders, physical, fixed):
     """Use the established saved-source checks; do not admit detached previews."""
+    if (proposal.spec.left_flat_cover_thickness_mm is not None
+            or (physical is not None and any(p.part_key=='left_flat_cover' for p in physical.parts))):
+        raise ValueError('WIRE_PULL_LEFT_COVER_JOINT_UNVERIFIED')
     if fixed is None:
         # Restore has already distinguished a bare v1 project from an installed
         # cover. A rear opening alone is not an installed cover or a cover joint.
