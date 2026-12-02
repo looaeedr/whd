@@ -540,6 +540,7 @@ _ISSUE2517_ACCEPTANCE_PATHS = (
 # Fixed, measured-manifest-independent acceptance lanes; no fabricated times.
 # Keep original 304 historical files in their existing measured 18 lanes.
 _ISSUE2517_EXPLICIT_FOLLOWUP_OWNERS = {
+    "tests/test_issue2517_multi_door_indicator_plan.py": 16,
     "tests/test_issue2517_primary_endcap_marking_relief_source.py": 3,
     "tests/test_issue2517_primary_quantity_project_reopen.py": 4,
     "tests/test_issue2517_primary_saved_corner_source.py": 6,
@@ -576,6 +577,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_front_rear_live_combined.py": 2,
     # #3508: left flat-cover Main/Engine acceptance and malformed-joint guards.
     "tests/test_issue3508_left_flat_cover_main.py": 0,
+    "tests/test_issue3508_right_cover_projection.py": 9,
+    "tests/test_issue3508_right_flat_cover_main.py": 16,
     "tests/test_issue3508_rear_marking_corner.py": 4,
     "tests/test_issue3508_rear_opening.py": 6,
     "tests/test_issue3508_rear_opening_gui.py": 8,

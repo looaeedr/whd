@@ -57,6 +57,23 @@ def _left_overlay_face(geometry):
     return faces[0] if len(joints)==len(faces)==1 and cover.formed_world_triangles else None
 
 
+def _right_overlay_face(geometry):
+    from ..assembly_joint import AssemblyJointRelation, AssemblyJointSource
+    keys={part.part_key for part in geometry.parts}
+    if keys!={"box_body","head","tail","lid","right_flat_cover"}:
+        return None
+    joints=tuple(j for j in geometry.joints_for("right_flat_cover") if
+        (j.joint_id,j.subject_part,j.target_part,j.subject_region,j.target_region,
+         j.relation,j.source,j.direction)==
+        ("right_flat_cover:right","right_flat_cover","box_body","inner","right",
+         AssemblyJointRelation.OVERLAY,AssemblyJointSource.FAMILY_GEOMETRY,"+X"))
+    cover=geometry.part("right_flat_cover")
+    faces=tuple(f for f in cover.mounting_faces if
+        (f.part_key,f.face_id,f.outward_normal)==
+        ("right_flat_cover","outer",(1,0,0)))
+    return faces[0] if len(joints)==len(faces)==1 and cover.formed_world_triangles else None
+
+
 def _canonical_faces(geometry):
     if not isinstance(geometry, ResolvedManufacturingGeometry):
         raise TypeError("WIRE_PULL_FACE_SELECTION_REQUIRES_RESOLVED_GEOMETRY")
@@ -64,7 +81,8 @@ def _canonical_faces(geometry):
     base={"box_body","head","tail","lid"}
     if ({part.part_key for part in parts} != base
             and _rear_overlay_face(geometry) is None
-            and _left_overlay_face(geometry) is None):
+            and _left_overlay_face(geometry) is None
+            and _right_overlay_face(geometry) is None):
         return ()
     faces = []
     for part_key, face_id in _SELECTABLE_IDENTITIES:
@@ -92,6 +110,8 @@ def selectable_face_render_part(geometry, identity):
         return "rear_flat_cover"
     if identity == ("box_body","left") and _left_overlay_face(geometry) is not None:
         return "left_flat_cover"
+    if identity == ("box_body","right") and _right_overlay_face(geometry) is not None:
+        return "right_flat_cover"
     return identity[0]
 
 
@@ -295,51 +315,61 @@ def project_rear_flat_cover_nominal_dimensions(geometry, identity):
     return RearFlatCoverNominalDimensions(required, bounds, sizes, GAP_MM)
 
 
-def project_left_flat_cover_nominal_dimensions(geometry, identity):
+def _project_side_flat_cover_nominal_dimensions(geometry, identity, side):
     """Measure the real left outer skin for a planar CHECK overlay."""
     from shapely.geometry import Polygon, box
     from shapely.ops import unary_union
     from ..assembly_geometry import diagnose_world_mesh_triangle_edge_incidence
     from .wire_pull_topology import GAP_MM, MountFace
-    required=("box_body","left")
+    required=("box_body",side)
+    error_prefix="WIRE_PULL_"+side.upper()+"_COVER"
+    normal_x = -1 if side == "left" else 1
     if identity!=required:
-        raise ValueError("WIRE_PULL_LEFT_COVER_FACE_REQUIRED")
+        raise ValueError(error_prefix+"_FACE_REQUIRED")
     if (not isinstance(geometry,ResolvedManufacturingGeometry)
             or {p.part_key for p in geometry.parts}!={"box_body","head","tail","lid"}):
-        raise ValueError("WIRE_PULL_LEFT_COVER_OUTER_SOURCE_REQUIRED")
+        raise ValueError(error_prefix+"_OUTER_SOURCE_REQUIRED")
     face=dict(_canonical_faces(geometry)).get(required)
     if not isinstance(face,MountFace):
-        raise ValueError("WIRE_PULL_LEFT_COVER_OUTER_SOURCE_REQUIRED")
+        raise ValueError(error_prefix+"_OUTER_SOURCE_REQUIRED")
     body=geometry.part("box_body")
     metadata=getattr(body.render_data,"metadata",{})
     if (not isinstance(metadata,Mapping)
             or metadata.get("standard_cabinet_family")!="拉線箱"
             or metadata.get("stable_id")!="box_body"
-            or face.u_direction!=(0,0,-1) or face.v_direction!=(0,1,0)
-            or face.outward_normal!=(-1,0,0)):
-        raise ValueError("WIRE_PULL_LEFT_COVER_OUTER_SOURCE_REQUIRED")
+            or face.u_direction!=(0,0,normal_x) or face.v_direction!=(0,1,0)
+            or face.outward_normal!=(normal_x,0,0)):
+        raise ValueError(error_prefix+"_OUTER_SOURCE_REQUIRED")
     try:
         origin=_vector3(face.world_origin,"face_origin")
         closed=diagnose_world_mesh_triangle_edge_incidence(body.formed_world_triangles).edges_manifold_closed
         indices=body_outer_face_triangle_indices(geometry,required)
     except (TypeError,ValueError,OverflowError):
-        raise ValueError("WIRE_PULL_LEFT_COVER_OUTER_SOURCE_REQUIRED") from None
+        raise ValueError(error_prefix+"_OUTER_SOURCE_REQUIRED") from None
     if not closed or not indices:
-        raise ValueError("WIRE_PULL_LEFT_COVER_OUTER_SOURCE_REQUIRED")
+        raise ValueError(error_prefix+"_OUTER_SOURCE_REQUIRED")
     polygons=tuple(Polygon([(_dot(_subtract(p,origin),face.u_direction),
                              _dot(_subtract(p,origin),face.v_direction)) for p in body.formed_world_triangles[i]])
                    for i in indices)
     skin=unary_union(polygons)
     if skin.geom_type!="Polygon" or not skin.is_valid or skin.is_empty:
-        raise ValueError("WIRE_PULL_LEFT_COVER_OUTER_SOURCE_REQUIRED")
+        raise ValueError(error_prefix+"_OUTER_SOURCE_REQUIRED")
     exterior=Polygon(skin.exterior)
     bounds=exterior.bounds
     if not exterior.equals(box(*bounds)):
-        raise ValueError("WIRE_PULL_LEFT_COVER_OUTER_NOT_RECTANGULAR")
+        raise ValueError(error_prefix+"_OUTER_NOT_RECTANGULAR")
     sizes=(bounds[2]-bounds[0]-2*GAP_MM,bounds[3]-bounds[1]-2*GAP_MM)
     if min(sizes)<=0:
-        raise ValueError("WIRE_PULL_LEFT_COVER_NOMINAL_SIZE_INVALID")
+        raise ValueError(error_prefix+"_NOMINAL_SIZE_INVALID")
     return RearFlatCoverNominalDimensions(required,bounds,sizes,GAP_MM)
+
+
+def project_left_flat_cover_nominal_dimensions(geometry, identity):
+    return _project_side_flat_cover_nominal_dimensions(geometry, identity, 'left')
+
+
+def project_right_flat_cover_nominal_dimensions(geometry, identity):
+    return _project_side_flat_cover_nominal_dimensions(geometry, identity, 'right')
 
 
 def pick_selectable_face(geometry, ray_origin, ray_direction):
@@ -375,6 +405,9 @@ def pick_selectable_face(geometry, ray_origin, ray_direction):
     overlay = _left_overlay_face(geometry)
     if overlay is not None:
         faces += ((("box_body","left"),overlay),)
+    overlay = _right_overlay_face(geometry)
+    if overlay is not None:
+        faces += ((("box_body", "right"), overlay),)
     matches = tuple(dict.fromkeys(identity for identity, face in faces
                                   if _face_contains_point(face, point)))
     return matches[0] if len(matches) == 1 else None

@@ -220,16 +220,19 @@ def _flat_overlay_on_mount_face(key, width, height, t, dims, host_face, uv_bound
     if (abs((u1-u0-2*GAP_MM)-width)>TOL
             or abs((v1-v0-2*GAP_MM)-height)>TOL):
         raise ValueError("WIRE_PULL_LEFT_COVER_SOURCE_DIMENSIONS_CHANGED")
-    if (host_face.part_key,host_face.face_id,host_face.outward_normal) != (
-            "box_body","left",(-1,0,0)):
+    if (host_face.part_key != "box_body" or
+            (host_face.face_id, host_face.outward_normal) not in (
+                ("left", (-1,0,0)), ("right", (1,0,0))) or
+            host_face.u_direction != (0,0,host_face.outward_normal[0]) or
+            host_face.v_direction != (0,1,0)):
         raise ValueError("WIRE_PULL_LEFT_COVER_HOST_FACE_REQUIRED")
     x=(FoldProfileSegment(width,phase6_key="flat"),)
     y=(FoldProfileSegment(height,phase6_key="span"),)
     data,exact=_render_with_features(key,x,y,height,render_transform)
     mapped=_mapped(data,x,y,exact_material=exact)
     mesh=thicken_orthogonal_inside_surface(tuple(m.local for m in mapped),((0,0,1),)*len(mapped),t)
-    # MountFace U points toward -Z. Reverse it for a right-handed local sheet
-    # frame while retaining the source's exact inset datum.
+    # Reverse the actual host U to form a right-handed sheet frame while
+    # retaining the source face's exact inset datum.
     normal=tuple(float(v) for v in host_face.outward_normal)
     u=tuple(float(v) for v in host_face.u_direction)
     v=tuple(float(v) for v in host_face.v_direction)
@@ -457,6 +460,8 @@ def resolve(spec, *, render_transform=None, rear_flat_cover=None, left_flat_cove
         raise ValueError("WIRE_PULL_REAR_COVER_PROJECT_SOURCE_REQUIRED")
     if spec.left_flat_cover_thickness_mm is not None:
         raise ValueError("WIRE_PULL_LEFT_COVER_PROJECT_SOURCE_REQUIRED")
+    if spec.right_flat_cover_thickness_mm is not None:
+        raise ValueError("WIRE_PULL_RIGHT_COVER_PROJECT_SOURCE_REQUIRED")
     if rear_flat_cover is not None and left_flat_cover is not None:
         raise ValueError("WIRE_PULL_MULTIPLE_FLAT_COVERS_UNSUPPORTED")
     w,h,d,t = tuple(_number(getattr(spec,name),name) for name in

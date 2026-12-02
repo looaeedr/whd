@@ -263,6 +263,7 @@ class WirePullBoxSpec:
     # Project-owned left-side flat overlay. W/H/D remain the original box-body
     # envelope; this external sheet extends the finished assembly by its T.
     left_flat_cover_thickness_mm: float | None = None
+    right_flat_cover_thickness_mm: float | None = None
 
 
 PartSpec: TypeAlias = CustomFoldPartSpec | DoorPartSpec | BoxBodyPartSpec | EndCapPartSpec | BasePlatePartSpec | IndicatorBoxPartSpec
