@@ -612,7 +612,7 @@ def resolve_committed_manufacturing(request, snapshot):
             or (request.canonical_part_keys and request.canonical_part_keys != PART_KEYS)):
         raise ValueError("WIRE_PULL_COMMON_REQUEST_SOURCE_CONFLICT")
     source = _decode(snapshot)
-    proposal, _, physical = _restore_project(source)
+    proposal, renders, physical = _restore_project(source)
     installed = physical is not None
     if not installed:
         physical = confirm_topology(proposal.spec, proposal, manual=proposal.manual)
@@ -631,6 +631,15 @@ def resolve_committed_manufacturing(request, snapshot):
                      else ('WIRE_PULL_REAR_FLAT_COVER_CHECK_ONLY',))
     if source[KEY]['version']==4:
         warnings += ('WIRE_PULL_LEFT_COVER_JOINT_UNVERIFIED',)
+        from .wire_pull_saved_export import _saved_rows_blocker
+        blocker = _saved_rows_blocker(proposal, renders, physical, None)
+        if blocker is None:
+            qualified = {'WIRE_PULL_LEFT_FLAT_COVER_CHECK_ONLY',
+                         'WIRE_PULL_LEFT_COVER_JOINT_UNVERIFIED',
+                         'WIRE_PULL_LEFT_SIDE_OPENING_UNVERIFIED'}
+            warnings = tuple(warning for warning in warnings if warning not in qualified)
+        elif blocker not in warnings:
+            warnings += (blocker,)
     if source[KEY]['version'] == 3:
         warnings += ('WIRE_PULL_REAR_FIXED_HOLES_CHECK_ONLY',)
     return ManufacturingResolveResult(
@@ -774,21 +783,33 @@ def _verify_left_flat_cover_check(physical, body_thickness, cover_thickness,
         raise ValueError('WIRE_PULL_LEFT_COVER_JOINT_SOURCE_REQUIRED')
 
 
+def _left_flat_cover_source(proposal, cover_thickness_mm):
+    from .wire_pull_face_selection import project_left_flat_cover_nominal_dimensions
+    from .wire_pull_holes import confirm_topology
+    from .wire_pull_topology import _number
+    original=confirm_topology(proposal.spec, proposal, manual=proposal.manual)
+    nominal=project_left_flat_cover_nominal_dimensions(_resolved_geometry(original), ('box_body', 'left'))
+    thickness=_number(cover_thickness_mm, 'left_cover_thickness')
+    return (*nominal.nominal_size_uv_mm, thickness, nominal.source_outer_bounds_uv_mm)
+
+
+def _left_flat_cover_baseline(proposal, cover_thickness_mm):
+    """Resolve the uncut attachment using the authoritative host face."""
+    from .wire_pull_topology import resolve as resolve_physical
+    return resolve_physical(proposal.spec, left_flat_cover=_left_flat_cover_source(proposal, cover_thickness_mm))
+
+
 def _resolve_left_flat_cover_physical(proposal, cover_thickness_mm):
     """Resolve a left-side overlay from the saved four-part MountFace source."""
-    from .wire_pull_face_selection import project_left_flat_cover_nominal_dimensions
     from .wire_pull_holes import confirm_topology, left_opening_bounds, _build
     from .wire_pull_topology import resolve as resolve_physical, _number
     spec=proposal.spec
     if spec.rear_flat_cover_thickness_mm is not None:
         raise ValueError('WIRE_PULL_MULTIPLE_FLAT_COVERS_UNSUPPORTED')
     opening_bounds = left_opening_bounds(proposal)
-    original=confirm_topology(spec,proposal,manual=proposal.manual)
-    nominal=project_left_flat_cover_nominal_dimensions(
-        _resolved_geometry(original),('box_body','left'))
     thickness=_number(spec.thickness if cover_thickness_mm is None else cover_thickness_mm,
                       'left_cover_thickness')
-    cover_source=(*nominal.nominal_size_uv_mm,thickness,nominal.source_outer_bounds_uv_mm)
+    cover_source=_left_flat_cover_source(proposal, thickness)
     bare=resolve_physical(spec,left_flat_cover=cover_source)
     candidate=_build(spec,proposal.options,manual=proposal.manual,overrides=proposal.overrides,
         additions=proposal.additions,removed=proposal.removed,sizes=proposal.sizes,topology=bare)

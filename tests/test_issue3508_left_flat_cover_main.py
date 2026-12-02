@@ -166,7 +166,7 @@ def test_engine_left_external_flat_cover_check_save_open_selection_and_export_ga
     assert tuple(key for key, _ in renders) == ('box_body', 'head', 'tail', 'lid', 'left_flat_cover')
     receipt = api.inspect_wire_pull_saved_export(left_path, expected_snapshot=installed)
     assert receipt.part_keys == ('box_body', 'head', 'tail', 'lid', 'left_flat_cover')
-    assert receipt.manufacturing_blocker == BLOCKER
+    assert receipt.manufacturing_blocker is None
     old_dir = tmp_path / 'old-p1-dxf'
     old_dir.mkdir()
     base_receipt = api.inspect_wire_pull_saved_export(original_path)
@@ -175,10 +175,15 @@ def test_engine_left_external_flat_cover_check_save_open_selection_and_export_ga
     )
     old_files = _fingerprints(old_dir.glob('*.dxf'))
     assert len(old_files) == 4
-    with pytest.raises(ValueError, match=BLOCKER):
-        api.save_wire_pull_saved_project_dxf(
-            left_path, old_dir, expected_source_sha256=receipt.source_sha256, overwrite=True,
-        )
+    output = tmp_path / 'left-cover-dxf'
+    output.mkdir()
+    api.save_wire_pull_saved_project_dxf(left_path, output, expected_source_sha256=receipt.source_sha256)
+    import ezdxf
+    files = {p.stem: p for p in output.glob('*.dxf')}
+    assert set(files) == set(receipt.part_keys)
+    for path in files.values():
+        doc = ezdxf.readfile(path)
+        assert doc.header['$INSUNITS'] == 4 and not doc.audit().errors
     assert _fingerprints(old_dir.glob('*.dxf')) == old_files
 
 
@@ -201,12 +206,15 @@ def test_main_left_flat_cover_confirm_cancel_save_open_and_export_block(
         project, old_dir, expected_source_sha256=receipt.source_sha256,
     )
     old_files = _fingerprints(old_dir.glob('*.dxf'))
+    output_dir = tmp_path / 'main-cover-dxf'
+    output_dir.mkdir()
     root = tk.Tk()
     errors, messages, pickers = [], [], []
     root.report_callback_exception = lambda *_args: errors.append(_args[-1])
     monkeypatch.setattr(messagebox, 'showerror', lambda *args, **_kw: messages.append(args))
+    monkeypatch.setattr(messagebox, 'showinfo', lambda *args, **_kw: None)
     monkeypatch.setattr(filedialog, 'askdirectory',
-                        lambda **_kw: pickers.append(True) or str(old_dir))
+                        lambda **_kw: pickers.append(True) or str(output_dir))
     try:
         host = gui.Phase6PrimaryApplication(root)
         root.update()
@@ -273,8 +281,8 @@ def test_main_left_flat_cover_confirm_cancel_save_open_and_export_block(
         assert float(controls.left_cover_thickness.get()) == 4
         designer.output_export_button.invoke()
         root.update()
-        assert messages and BLOCKER in messages[-1][1]
-        assert not pickers and _fingerprints(old_dir.glob('*.dxf')) == old_files
+        assert pickers and (output_dir / 'left_flat_cover.dxf').is_file()
+        assert _fingerprints(old_dir.glob('*.dxf')) == old_files
 
         controls.left_cover_enabled.set(False)
         controls.confirm_button.invoke()
@@ -408,15 +416,21 @@ def test_engine_left_flat_cover_preserves_existing_opening_without_claiming_cont
     opening_receipt = api.inspect_wire_pull_saved_export(source_path)
     assert opening_receipt.manufacturing_blocker is None
     installed_receipt = api.inspect_wire_pull_saved_export(installed_path)
-    assert installed_receipt.manufacturing_blocker == BLOCKER
-    with pytest.raises(ValueError, match=BLOCKER):
-        api.save_wire_pull_saved_project_dxf(
-            installed_path, old_dir,
-            expected_source_sha256=installed_receipt.source_sha256, overwrite=True,
-        )
+    assert installed_receipt.manufacturing_blocker is None
+    output = tmp_path / 'left-cover-output'
+    output.mkdir()
+    api.save_wire_pull_saved_project_dxf(
+        installed_path, output, expected_source_sha256=installed_receipt.source_sha256,
+    )
+    import ezdxf
+    files = {p.stem: p for p in output.glob('*.dxf')}
+    assert set(files) == set(installed_receipt.part_keys)
+    assert 'left_flat_cover' in files
+    for path in files.values():
+        doc = ezdxf.readfile(path)
+        assert doc.header['$INSUNITS'] == 4
+        assert not doc.audit().errors
     assert _fingerprints(old_dir.glob('*.dxf')) == old_files
-    print('INSTALLED_COVER_GATE', installed_receipt.manufacturing_blocker,
-          'OLD_DXF_SNAPSHOT_UNCHANGED', old_files, flush=True)
     assert source_path.read_bytes() == source_bytes
     installed_snapshot = read_project(installed_path)['snapshot']
     reopened, renders = api.restore_wire_pull_project_snapshot(installed_snapshot)
@@ -449,12 +463,15 @@ def test_main_left_flat_cover_with_existing_opening_round_trips_and_stays_blocke
     assert len(old_files) == 4
     print('MAIN_LAWFUL_OPENING_DXF_SHA_MTIME', old_files, flush=True)
 
+    output_dir = tmp_path / 'main-cover-dxf'
+    output_dir.mkdir()
     root = tk.Tk()
     errors, messages, pickers = [], [], []
     root.report_callback_exception = lambda *_args: errors.append(_args[-1])
     monkeypatch.setattr(messagebox, 'showerror', lambda *args, **_kw: messages.append(args))
+    monkeypatch.setattr(messagebox, 'showinfo', lambda *args, **_kw: None)
     monkeypatch.setattr(filedialog, 'askdirectory',
-                        lambda **_kw: pickers.append(True) or str(old_dir))
+                        lambda **_kw: pickers.append(True) or str(output_dir))
     try:
         host = gui.Phase6PrimaryApplication(root)
         root.update()
@@ -546,10 +563,9 @@ def test_main_left_flat_cover_with_existing_opening_round_trips_and_stays_blocke
 
         designer.output_export_button.invoke()
         root.update()
-        assert messages and BLOCKER in messages[-1][1]
-        assert not pickers
+        assert pickers and (output_dir / 'left_flat_cover.dxf').is_file()
         assert _fingerprints(old_dir.glob('*.dxf')) == old_files
-        print('MAIN_INSTALLED_COVER_EXPORT_GATE', messages[-1][1],
+        print('MAIN_INSTALLED_COVER_EXPORT', str(output_dir),
               'OLD_DXF_SNAPSHOT_UNCHANGED', old_files, flush=True)
 
         controls.left_cover_enabled.set(False)
@@ -573,3 +589,79 @@ def test_main_left_flat_cover_with_existing_opening_round_trips_and_stays_blocke
               flush=True)
     finally:
         root.destroy()
+
+
+def test_saved_cover_rejects_drift_wrong_joint_and_foreign_part_before_staging(tmp_path, monkeypatch):
+    from ae_engine.cabinet_types import wire_pull_saved_export as saved_export
+    from ae_engine import manufacturing_export
+
+    source = _source()
+    installed = api.edit_wire_pull_left_flat_cover_source(source, enabled=True, cover_thickness_mm=4)
+    source_path = write_project(tmp_path / 'cover.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': installed})
+    old_dir = tmp_path / 'old'
+    old_dir.mkdir()
+    bare_path = write_project(tmp_path / 'bare.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': source})
+    bare_receipt = api.inspect_wire_pull_saved_export(bare_path)
+    api.save_wire_pull_saved_project_dxf(bare_path, old_dir, expected_source_sha256=bare_receipt.source_sha256)
+    old_files = tuple(old_dir.glob('*.dxf'))
+    assert old_files
+    before = _fingerprints(old_files)
+    receipt = api.inspect_wire_pull_saved_export(source_path)
+    assert receipt.manufacturing_blocker is None
+    original_read = saved_export._read
+    real = original_read(source_path)
+    stage_calls = []
+    monkeypatch.setattr(manufacturing_export, '_save_resolved_rows_atomic',
+                        lambda *a, **k: stage_calls.append(True))
+    with pytest.raises(ValueError, match='WIRE_PULL_SAVED_SOURCE_CHANGED'):
+        api.save_wire_pull_saved_project_dxf(source_path, old_dir, expected_source_sha256='0'*64, overwrite=True)
+    assert not stage_calls and _fingerprints(old_files) == before
+    source_bytes = source_path.read_bytes()
+    source_path.write_bytes(source_bytes + b' ')
+    try:
+        with pytest.raises(ValueError, match='WIRE_PULL_SAVED_SOURCE_CHANGED'):
+            api.save_wire_pull_saved_project_dxf(source_path, old_dir,
+                expected_source_sha256=receipt.source_sha256, overwrite=True)
+        assert not stage_calls and _fingerprints(old_files) == before
+    finally:
+        source_path.write_bytes(source_bytes)
+
+    digest, proposal, renders, snapshot, physical, fixed = real
+    joint = physical.joints[-1]
+    bad_joint = dc_replace(joint, target_region='right')
+    graph = dc_replace(physical.joint_graph, joints=(*physical.joints[:-1], bad_joint))
+    foreign = dc_replace(physical.parts[-1], part_key='foreign_attachment')
+    for bad in (dc_replace(physical, joint_graph=graph),
+                dc_replace(physical, parts=(*physical.parts, foreign))):
+        monkeypatch.setattr(saved_export, '_read', lambda *a, **k: (digest, proposal, renders, snapshot, bad, fixed))
+        with pytest.raises(ValueError, match='WIRE_PULL_SAVED_PHYSICAL_IDENTITY_CHANGED'):
+            api.save_wire_pull_saved_project_dxf(source_path, old_dir,
+                expected_source_sha256=receipt.source_sha256, overwrite=True)
+        assert not stage_calls and _fingerprints(old_files) == before
+
+
+@pytest.mark.parametrize('with_opening', (False, True))
+def test_saved_v4_diagnostics_share_formal_qualification(tmp_path, monkeypatch, with_opening):
+    from ae_engine.cabinet_types import wire_pull_saved_export
+    source = _left_opening_source() if with_opening else _source()
+    installed = api.edit_wire_pull_left_flat_cover_source(source, enabled=True, cover_thickness_mm=4)
+    path = write_project(tmp_path / 'confirmed.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': installed})
+    snapshot = read_project(path)['snapshot']
+    receipt = api.inspect_wire_pull_saved_export(path, expected_snapshot=snapshot)
+    assert receipt.manufacturing_blocker is None
+    request = api.ManufacturingResolveRequest(input_snapshot=snapshot)
+    result = api.resolve_manufacturing_request(request)
+    assert 'WIRE_PULL_LEFT_FLAT_COVER_CHECK_ONLY' not in result.diagnostics.warnings
+    assert 'WIRE_PULL_LEFT_COVER_JOINT_UNVERIFIED' not in result.diagnostics.warnings
+    assert 'WIRE_PULL_LEFT_SIDE_OPENING_UNVERIFIED' not in result.diagnostics.warnings
+    detached = api.resolve_wire_pull_left_flat_cover_check(source, cover_thickness_mm=4)
+    assert 'WIRE_PULL_LEFT_FLAT_COVER_CHECK_ONLY' in detached.diagnostics.warnings
+    assert 'WIRE_PULL_LEFT_COVER_JOINT_UNVERIFIED' in detached.diagnostics.warnings
+    def reject(*args, **kwargs):
+        raise ValueError('TEST_UNVERIFIED_ATTACHMENT')
+    monkeypatch.setattr(wire_pull_saved_export, '_validate_saved_rows', reject)
+    denied = api.resolve_manufacturing_request(request)
+    assert 'TEST_UNVERIFIED_ATTACHMENT' in denied.diagnostics.warnings
+    assert 'WIRE_PULL_LEFT_COVER_JOINT_UNVERIFIED' in denied.diagnostics.warnings
+    assert 'WIRE_PULL_LEFT_FLAT_COVER_CHECK_ONLY' in denied.diagnostics.warnings
+    assert api.inspect_wire_pull_saved_export(path).manufacturing_blocker == 'TEST_UNVERIFIED_ATTACHMENT'

@@ -80,15 +80,20 @@ def inspect(project_path, *, expected_snapshot=None):
                      if physical is not None else PART_KEYS)
     if tuple(key for key, _ in renders) != expected_keys:
         raise ValueError('WIRE_PULL_SAVED_PHYSICAL_IDENTITY_CHANGED')
-    blocker = _endcap_blocker(proposal.spec)
-    if blocker is None:
-        try:
-            _validate_saved_rows(proposal, renders, physical, fixed)
-        except ValueError as exc:
-            # Readback remains available for a valid saved source whose
-            # manufacturing process/physical contact is not admitted.
-            blocker = str(exc)
+    blocker = _saved_rows_blocker(proposal, renders, physical, fixed)
     return WirePullSavedExportSource(digest, expected_keys, blocker)
+
+
+def _saved_rows_blocker(proposal, renders, physical, fixed):
+    """One qualification decision for restored-source readback and export."""
+    blocker = _endcap_blocker(proposal.spec)
+    if blocker is not None:
+        return blocker
+    try:
+        _validate_saved_rows(proposal, renders, physical, fixed)
+    except ValueError as exc:
+        return str(exc)
+    return None
 
 
 def _validate_process_shapes(render, key):
@@ -246,11 +251,64 @@ def _validate_physical(proposal, renders):
     return tuple((key,key+'.dxf',render) for key,render in renders)
 
 
+def _validate_attached_cover_rows(physical, renders, bare, *, cover_joint, cover_thickness, body_thickness):
+    """Validate the actual attachment and its canonical physical output rows."""
+    keys = tuple(part.part_key for part in physical.parts)
+    if (keys != tuple(part.part_key for part in bare.parts)
+            or keys != tuple(key for key, _ in renders) or len(set(keys)) != len(keys)
+            or physical.joints != bare.joints or cover_joint not in physical.joints
+            or cover_joint.subject_part not in keys or cover_joint.target_part not in keys):
+        raise ValueError('WIRE_PULL_SAVED_PHYSICAL_IDENTITY_CHANGED')
+    def triangles(part):
+        return part.world_triangles if hasattr(part, 'world_triangles') else part.formed_world_triangles
+    for part, (key, render) in zip(physical.parts, renders):
+        original = bare.part(key)
+        material = render.material
+        if (part.render_data is not render or render.metadata.get('stable_id') != key
+                or render.unfolded_topology != original.render_data.unfolded_topology
+                or render.fold_guides != original.render_data.fold_guides
+                or render.fold_guides != fold_guides_from_final_scene(render.scene)
+                or render.metadata.get('wire_pull_corner_rules') != original.render_data.metadata.get('wire_pull_corner_rules')
+                or part.mounting_faces != original.mounting_faces
+                or not material.is_valid or material.is_empty
+                or not material.equals(material_polygon_from_final_scene(render.scene))
+                or not original.render_data.material.covers(material)
+                or not material.exterior.equals(original.render_data.material.exterior)
+                or any(p.layer not in ('CUTTING','BEND','MARKING','BLIND_HOLE') for p in render.scene.primitives)
+                or not diagnose_world_mesh_triangle_edge_incidence(triangles(part)).edges_manifold_closed):
+            raise ValueError('WIRE_PULL_SAVED_RENDER_SOURCE_CHANGED: '+key)
+        _validate_process_shapes(render, key)
+        thickness = cover_thickness if key == cover_joint.subject_part else body_thickness
+        volume = _volume(triangles(part))
+        expected = _volume(original.world_triangles) - (original.render_data.material.area-material.area)*thickness
+        if volume <= 0 or not isclose(volume, expected, rel_tol=1e-10, abs_tol=TOL):
+            raise ValueError('WIRE_PULL_SAVED_THICK_MATERIAL_MISMATCH: '+key)
+        verify_manual_marking_output(render)
+    return tuple((key, key+'.dxf', render) for key, render in renders)
+
+
+def _validate_left_cover_rows(proposal, renders, physical, fixed):
+    from .wire_pull_project import _bare_proposal, _resolve_left_flat_cover_physical, _left_flat_cover_baseline
+    spec = proposal.spec
+    if (physical is None or fixed is not None or spec.left_flat_cover_thickness_mm is None
+            or spec.rear_flat_cover_thickness_mm is not None or _endcap_blocker(spec) is not None
+            or spec.model_name != '拉線箱' or spec.head_form != 'folded'
+            or spec.tail_form != 'folded' or spec.head_clearance_mm != 0
+            or spec.tail_clearance_mm != 0):
+        raise ValueError('WIRE_PULL_SAVED_STANDARD_SCOPE_REQUIRED')
+    source = _bare_proposal(proposal)
+    checked = _resolve_left_flat_cover_physical(source, spec.left_flat_cover_thickness_mm)
+    if physical != checked:
+        raise ValueError('WIRE_PULL_SAVED_PHYSICAL_IDENTITY_CHANGED')
+    bare = _left_flat_cover_baseline(source, spec.left_flat_cover_thickness_mm)
+    return _validate_attached_cover_rows(physical, renders, bare,
+        cover_joint=checked.joints[-1], cover_thickness=spec.left_flat_cover_thickness_mm, body_thickness=spec.thickness)
+
+
 def _validate_saved_rows(proposal, renders, physical, fixed):
     """Use the established saved-source checks; do not admit detached previews."""
-    if (proposal.spec.left_flat_cover_thickness_mm is not None
-            or (physical is not None and any(p.part_key=='left_flat_cover' for p in physical.parts))):
-        raise ValueError('WIRE_PULL_LEFT_COVER_JOINT_UNVERIFIED')
+    if proposal.spec.left_flat_cover_thickness_mm is not None:
+        return _validate_left_cover_rows(proposal, renders, physical, fixed)
     if fixed is None:
         # Restore has already distinguished a bare v1 project from an installed
         # cover. A rear opening alone is not an installed cover or a cover joint.
@@ -293,36 +351,10 @@ def _validate_saved_rows(proposal, renders, physical, fixed):
     geometric_spec = _bare_proposal(proposal).spec
     x0,y0,x1,y1 = cover_face.flat_bounds
     bare = resolve(geometric_spec, rear_flat_cover=(x1-x0,y1-y0,spec.rear_flat_cover_thickness_mm))
-    keys = tuple(p.part_key for p in physical.parts)
-    if (keys != tuple(p.part_key for p in bare.parts)
-            or keys != tuple(key for key,_ in renders)
-            or physical.joints != bare.joints
-            or len(set(keys)) != len(keys)):
-        raise ValueError('WIRE_PULL_SAVED_PHYSICAL_IDENTITY_CHANGED')
+    return _validate_attached_cover_rows(physical, renders, bare,
+        cover_joint=next(j for j in physical.joints if j.subject_part == cover.part_key),
+        cover_thickness=spec.rear_flat_cover_thickness_mm, body_thickness=spec.thickness)
 
-    for part,(key,render) in zip(physical.parts,renders):
-        original = bare.part(key)
-        material = render.material
-        if (part.render_data is not render or render.metadata.get('stable_id') != key
-                or render.unfolded_topology != original.render_data.unfolded_topology
-                or render.fold_guides != original.render_data.fold_guides
-                or render.fold_guides != fold_guides_from_final_scene(render.scene)
-                or render.metadata.get('wire_pull_corner_rules') != original.render_data.metadata.get('wire_pull_corner_rules')
-                or part.mounting_faces != original.mounting_faces
-                or not material.is_valid or material.is_empty
-                or not material.equals(material_polygon_from_final_scene(render.scene))
-                or not original.render_data.material.covers(material)
-                or not material.exterior.equals(original.render_data.material.exterior)
-                or not diagnose_world_mesh_triangle_edge_incidence(part.formed_world_triangles).edges_manifold_closed):
-            raise ValueError('WIRE_PULL_SAVED_RENDER_SOURCE_CHANGED: '+key)
-        _validate_process_shapes(render,key)
-        thickness = spec.rear_flat_cover_thickness_mm if key == REAR_FLAT_COVER_KEY else spec.thickness
-        vol = _volume(part.formed_world_triangles)
-        expected = _volume(original.world_triangles) - (original.render_data.material.area - material.area)*thickness
-        if vol <= 0 or not isclose(vol,expected,rel_tol=1e-10,abs_tol=TOL):
-            raise ValueError('WIRE_PULL_SAVED_THICK_MATERIAL_MISMATCH: '+key)
-        verify_manual_marking_output(render)
-    return tuple((key,key+'.dxf',render) for key,render in renders)
 
 
 def _row_signature(rows):
