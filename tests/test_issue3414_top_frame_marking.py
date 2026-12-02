@@ -1134,6 +1134,7 @@ def test_native_top_frame_to_vault_head_copy_keeps_verified_relief(
         editor, state = open_marking_editor("head")
         assert state.manual_marking_draft.output_capability == "verified_normal"
         assert state.manual_mark_copy_button.winfo_ismapped(), "verified normal Vault Head copy control hidden"
+        assert state.manual_mark_copy_button.winfo_width() >= 70, "Vault Head copy button clipped"
         assert state.manual_mark_copy_button.winfo_width() > 1
         monkeypatch.setattr(filedialog, "askopenfilename", lambda **kw:str(donor_path))
         eligible = api.supports_saved_top_frame_copy_to_vault_head
