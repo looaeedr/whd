@@ -120,6 +120,16 @@ class WirePullSourceControls:
         ttk.Label(cover, text='蓋厚 mm（空白預設）').pack(side='left')
         self.cover_thickness_entry = ttk.Entry(cover, textvariable=self.cover_thickness, width=6)
         self.cover_thickness_entry.pack(side='left')
+        left_cover=ttk.Frame(self.frame)
+        left_cover.pack(fill='x')
+        self.left_cover_enabled=tk.BooleanVar(self.frame)
+        self.left_cover_thickness=tk.StringVar(self.frame)
+        self.left_cover_button=ttk.Checkbutton(left_cover,text='左側平板外貼蓋',
+                                                variable=self.left_cover_enabled)
+        self.left_cover_button.pack(side='left')
+        ttk.Label(left_cover,text='蓋厚 mm（空白預設）').pack(side='left')
+        self.left_cover_thickness_entry=ttk.Entry(left_cover,textvariable=self.left_cover_thickness,width=6)
+        self.left_cover_thickness_entry.pack(side='left')
         self._left_opening_widgets = tuple(w for w in left_side.winfo_children() if isinstance(w, (ttk.Entry, ttk.Checkbutton)))
         self._raw_widgets = [w for row in (rear, right, left_side, head, tail)
                              for w in row.winfo_children() if isinstance(w, (ttk.Entry, ttk.Checkbutton))]
@@ -204,15 +214,19 @@ class WirePullSourceControls:
         )
 
         self._traces.extend((var, var.trace_add('write', lambda *_: self._cover_changed()))
-                            for var in (self.cover_enabled, self.cover_thickness))
+                            for var in (self.cover_enabled, self.cover_thickness,
+                                        self.left_cover_enabled,self.left_cover_thickness))
         self._raw_widgets.extend((self.manual_holes_button, self.remove_fixed_groups_button,
                                   self.restore_fixed_groups_button))
 
     def _cover_transaction(self):
         committed = getattr(self, '_committed_proposal', None)
-        return bool(self.cover_enabled.get() or
+        return bool(self.cover_enabled.get() or self.left_cover_enabled.get() or
                     (committed is not None and committed.spec.rear_flat_cover_thickness_mm is not None) or
-                    (self._preview is not None and self._preview[0].spec.rear_flat_cover_thickness_mm is not None))
+                    (committed is not None and committed.spec.left_flat_cover_thickness_mm is not None) or
+                    (self._preview is not None and (
+                        self._preview[0].spec.rear_flat_cover_thickness_mm is not None
+                        or self._preview[0].spec.left_flat_cover_thickness_mm is not None)))
 
     def _lock_raw_controls(self):
         state = ('disabled',) if self._cover_transaction() else ('!disabled',)
@@ -223,13 +237,14 @@ class WirePullSourceControls:
             for widget in self._left_opening_widgets:
                 widget.state(('!disabled',))
         self.cover_thickness_entry.state(('!disabled',) if self.cover_enabled.get() else ('disabled',))
+        self.left_cover_thickness_entry.state(('!disabled',) if self.left_cover_enabled.get() else ('disabled',))
 
     def _cover_changed(self):
         if self._loading:
             return
         self._dirty = True
         self._lock_raw_controls()
-        self.status.set('後蓋來源已變更；預覽／確認或取消。')
+        self.status.set('外蓋來源已變更；預覽／確認或取消。')
 
     @property
     def axis(self):
@@ -305,8 +320,11 @@ class WirePullSourceControls:
                 var.set(str(float(getattr(self.proposal.spec, name))))
             bounds, right_bounds, left_bounds, head_bounds, tail_bounds = self._source_opening_bounds
             thickness = self.proposal.spec.rear_flat_cover_thickness_mm
+            left_thickness = self.proposal.spec.left_flat_cover_thickness_mm
             self.cover_enabled.set(thickness is not None)
             self.cover_thickness.set('' if thickness is None else str(thickness))
+            self.left_cover_enabled.set(left_thickness is not None)
+            self.left_cover_thickness.set('' if left_thickness is None else str(left_thickness))
             self.rear_opening_enabled.set(bounds is not None)
             self.right_opening_enabled.set(right_bounds is not None)
             self.left_opening_enabled.set(left_bounds is not None)
@@ -324,8 +342,15 @@ class WirePullSourceControls:
                 var.set(str(value))
         finally:
             self._loading = False
-        if self.proposal.spec.rear_flat_cover_thickness_mm is None:
+        if (self.proposal.spec.rear_flat_cover_thickness_mm is None
+                and self.proposal.spec.left_flat_cover_thickness_mm is None):
             self._show_bounds(self.proposal.spec)
+        elif self.proposal.spec.left_flat_cover_thickness_mm is not None:
+            self.rear_face_bounds.set('左外蓋使用原箱身面；左側開口與其他原板編輯鎖定。')
+            for var in (self.right_face_bounds,self.head_face_bounds,self.tail_face_bounds):
+                var.set('左外蓋來源：其他原板編輯鎖定')
+            self.left_face_bounds.set('Engine 左側外皮基準；W%.3f 箱身外貼 T%.3f 後包外 W%.3f。'
+                %(self.proposal.spec.width,left_thickness,self.proposal.spec.width+left_thickness))
         else:
             self.rear_face_bounds.set('後開口 U/V 為原專案來源；已裝蓋時鎖定原板編輯。')
             for var in (self.right_face_bounds, self.head_face_bounds, self.tail_face_bounds):
@@ -348,7 +373,7 @@ class WirePullSourceControls:
             else None
         )
         self._mesh_selected_face = selected
-        self._confirmed_face = None if thickness is not None else selected
+        self._confirmed_face = None if (thickness is not None or left_thickness is not None) else selected
         self._select(self._mesh_selected_face)
         self._refresh_fixed_group_list(self.proposal, snapshot=snapshot)
         self._lock_raw_controls()
@@ -501,8 +526,10 @@ class WirePullSourceControls:
             committed = self.controller.committed_snapshot()
             committed_spec = self._committed_proposal.spec
             unrelated_preview = (committed_spec.rear_flat_cover_thickness_mm is None
+                                 and committed_spec.left_flat_cover_thickness_mm is None
                                  and self._preview is not None
                                  and self._preview[0].spec.rear_flat_cover_thickness_mm is None
+                                 and self._preview[0].spec.left_flat_cover_thickness_mm is None
                                  and self._preview[1] != committed)
             if (self._pending_part_fold_edit is not None or self._dirty_fields
                     or unrelated_preview
@@ -511,6 +538,24 @@ class WirePullSourceControls:
                     or self._draft_removed != tuple(self._committed_proposal.removed)
                     or (bounds, right_bounds, head_bounds, tail_bounds) != tuple(self._source_opening_bounds[i] for i in (0, 1, 3, 4))):
                 raise ValueError('WIRE_PULL_REAR_COVER_PROJECT_SOURCE_REQUIRED')
+            if (self.left_cover_enabled.get()
+                    or committed_spec.left_flat_cover_thickness_mm is not None):
+                if (self.cover_enabled.get()
+                        or committed_spec.rear_flat_cover_thickness_mm is not None):
+                    raise ValueError('WIRE_PULL_MULTIPLE_FLAT_COVERS_UNSUPPORTED')
+                if left_bounds != self._source_opening_bounds[2]:
+                    raise ValueError('WIRE_PULL_LEFT_COVER_PROJECT_SOURCE_REQUIRED')
+                if self.left_cover_enabled.get():
+                    text=self.left_cover_thickness.get().strip()
+                    snapshot=api.edit_wire_pull_left_flat_cover_source(committed,enabled=True,
+                        cover_thickness_mm=float(text) if text else None)
+                else:
+                    snapshot=api.edit_wire_pull_left_flat_cover_source(committed,enabled=False)
+                proposal,_=api.restore_wire_pull_project_snapshot(snapshot)
+                result=api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=snapshot))
+                return proposal,snapshot,result
+            if self.cover_enabled.get() and self.left_cover_enabled.get():
+                raise ValueError('WIRE_PULL_MULTIPLE_FLAT_COVERS_UNSUPPORTED')
             if committed.get('wire_pull_standard', {}).get('version') == 3:
                 text = self.cover_thickness.get().strip()
                 if not self.cover_enabled.get():
@@ -685,7 +730,8 @@ class WirePullSourceControls:
             import fold_designer_bridge as bridge
             bridge._phase6_show_assembly(self.designer)
             identity = next((face for face in self._identities if face[0] == key), None)
-            self._select(_REAR_FACE if key == 'rear_flat_cover' else identity)
+            cover_faces={'rear_flat_cover':_REAR_FACE,'left_flat_cover':_LEFT_FACE}
+            self._select(cover_faces.get(key,identity))
             return True
         if self.designer._phase6_3d_display_mode == 'assembly':
             self._cancel_face()
@@ -699,7 +745,8 @@ class WirePullSourceControls:
         spec = proposal.spec
         self.designer._phase6_committed_source_result = result
         self.designer._phase6_committed_source_dimensions = (spec.width, spec.height, spec.depth, spec.thickness)
-        installed = spec.rear_flat_cover_thickness_mm is not None
+        installed = (spec.rear_flat_cover_thickness_mm is not None
+                     or spec.left_flat_cover_thickness_mm is not None)
         if installed:
             bounds = self._source_opening_bounds
         else:

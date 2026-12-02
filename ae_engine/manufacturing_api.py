@@ -950,6 +950,18 @@ def project_wire_pull_rear_flat_cover_nominal_dimensions(geometry, identity):
     return project_rear_flat_cover_nominal_dimensions(geometry, identity)
 
 
+def project_wire_pull_left_flat_cover_nominal_dimensions(geometry, identity):
+    """Read-only left flat-cover size from the existing physical MountFace."""
+    from .cabinet_types.wire_pull_face_selection import project_left_flat_cover_nominal_dimensions
+    return project_left_flat_cover_nominal_dimensions(geometry, identity)
+
+
+def resolve_wire_pull_left_flat_cover_check(snapshot, *, cover_thickness_mm=None):
+    """Source-owned left overlay geometry CHECK, never manufacturing admission."""
+    from .cabinet_types.wire_pull_project import resolve_left_flat_cover_check
+    return resolve_left_flat_cover_check(snapshot, cover_thickness_mm=cover_thickness_mm)
+
+
 def resolve_wire_pull_rear_flat_cover_check(snapshot, *, cover_thickness_mm=None):
     """Source-owned five-part rear overlay geometry CHECK, no save or DXF admission."""
     from .cabinet_types.wire_pull_project import resolve_rear_flat_cover_check
@@ -1111,6 +1123,13 @@ def edit_wire_pull_rear_flat_cover_source(snapshot, *, enabled, cover_thickness_
     """Build a detached, validated project-source candidate; never a DXF receipt."""
     from .cabinet_types.wire_pull_project import edit_rear_flat_cover_source
     return edit_rear_flat_cover_source(snapshot, enabled=enabled, cover_thickness_mm=cover_thickness_mm)
+
+
+def edit_wire_pull_left_flat_cover_source(snapshot, *, enabled, cover_thickness_mm=None):
+    """Build a detached left-cover project source candidate; no DXF receipt."""
+    from .cabinet_types.wire_pull_project import edit_left_flat_cover_source
+    return edit_left_flat_cover_source(snapshot, enabled=enabled,
+                                       cover_thickness_mm=cover_thickness_mm)
 
 
 def project_wire_pull_opening_controls(snapshot):

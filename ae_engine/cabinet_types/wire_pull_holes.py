@@ -855,13 +855,14 @@ def choose_alternative(spec, proposal, alternative, *, manual=()):
     return chosen
 
 
-def _confirmed_renders(spec, proposal, *, manual=(), rear_flat_cover=None):
+def _confirmed_renders(spec, proposal, *, manual=(), rear_flat_cover=None, left_flat_cover=None):
     """One source check and canonical render owner, independent of hole meshing."""
-    if rear_flat_cover is None:
+    if rear_flat_cover is None and left_flat_cover is None:
         source=resolve(spec)
     else:
         from .wire_pull_topology import resolve as resolve_physical
-        source=resolve_physical(spec, rear_flat_cover=rear_flat_cover)
+        source=resolve_physical(spec, rear_flat_cover=rear_flat_cover,
+                                left_flat_cover=left_flat_cover)
     fresh=_build(spec,proposal.options,manual=manual,overrides=proposal.overrides,
                  additions=proposal.additions,removed=proposal.removed,sizes=proposal.sizes,
                  topology=source)
@@ -883,15 +884,16 @@ def _confirmed_renders(spec, proposal, *, manual=(), rear_flat_cover=None):
     return source,renders
 
 
-def confirm_topology(spec, proposal, *, manual=(), rear_flat_cover=None):
+def confirm_topology(spec, proposal, *, manual=(), rear_flat_cover=None, left_flat_cover=None):
     """Atomic confirmed canonical scene + matching closed physical mesh."""
-    source,renders=_confirmed_renders(spec,proposal,manual=manual,rear_flat_cover=rear_flat_cover)
+    source,renders=_confirmed_renders(spec,proposal,manual=manual,
+        rear_flat_cover=rear_flat_cover,left_flat_cover=left_flat_cover)
     by_key=dict(renders)
     from .wire_pull_topology import resolve as resolve_physical
     # Consume the already-confirmed renders. The physical resolver retains
     # its own source identity, exact triangulation and closed-shell checks.
     result=resolve_physical(spec,render_transform=lambda key,render:by_key[key],
-                            rear_flat_cover=rear_flat_cover)
+                            rear_flat_cover=rear_flat_cover,left_flat_cover=left_flat_cover)
     if (result.joint_graph!=source.joint_graph or result.manufacturing_verified
             or any(a.mounting_faces!=b.mounting_faces for a,b in zip(result.parts,source.parts))
             or any(abs(a-b)>TOL for ab,bb in zip(result.outside_bounds,source.outside_bounds) for a,b in zip(ab,bb))):
