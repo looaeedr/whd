@@ -5,6 +5,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox
 
 import ezdxf
+import pytest
 from ae_engine import manufacturing_api as api
 from ae_engine.sheetmetal_geometry import Vec2
 from gui import Phase6PrimaryApplication
@@ -100,6 +101,19 @@ def test_primary_head_marking_uses_verified_relief_and_rejects_real_relief_chang
         assert api.read_workspace_marking_owner_record(read_project(saved)["snapshot"], owner) == record
         assert api.open_selected_ordinary_marking_modal_source(
             current_workspace_marking_source(app), geometry2, "head").source_sha256 == before_seal
+        saved_snapshot = read_project(saved)["snapshot"]
+        detached_receipt = api.open_selected_ordinary_marking_modal_source(
+            saved_snapshot, api.resolve_saved_endcap_copy_geometry(saved_snapshot, "head"), "head",
+        )
+        assert detached_receipt.source_sha256 == before_seal
+        assert api.open_workspace_owner_marking_draft(saved_snapshot, detached_receipt).saved_marks == (mark,)
+        stale = deepcopy(saved_snapshot)
+        stale["w"] += 1.0
+        stale_receipt = api.open_selected_ordinary_marking_modal_source(
+            stale, api.resolve_saved_endcap_copy_geometry(stale, "head"), "head",
+        )
+        with pytest.raises(ValueError, match="ROOT_MARKING_SOURCE_STALE"):
+            api.open_workspace_owner_marking_draft(stale, stale_receipt)
         flags = ("z", "head", "tail", "door", "base_plate", "ib", "ib_door")
         for key in flags:
             getattr(host, f"export_{key}_var").set(key == "head")
