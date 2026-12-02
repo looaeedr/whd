@@ -544,15 +544,29 @@ def _open_ordinary_saved_copy_target(
 
     from .receiving_upper_inner_top_frame_owner import TOP_FRAME_KEY
 
+    from .custom_part_catalog import is_custom_part
+    custom_target = is_custom_part(target_part_key)
     derived_target = (is_c_divider_source_guard_key(target_part_key) or target_part_key in (UPPER_PANEL_KEY, TOP_FRAME_KEY)
                       or _is_upper_side_frame_copy_target(target_part_key))
-    if not derived_target and target_part_key not in ("head", "tail", "door", "base_plate"):
+    if not custom_target and not derived_target and target_part_key not in ("head", "tail", "door", "base_plate"):
         raise ValueError("MANUAL_COPY_EXPLICIT_ORDINARY_TARGET_REQUIRED")
     path, raw = _file_identity(target_project_path, target_project_sha256, "TARGET")
     saved = _bound_project_snapshot(raw, target_snapshot, "TARGET")
     target_saved_geometry = _resolve_bound_saved_marking_geometry(
         saved, target_part_key, resolve_saved_geometry, target_version_id,
     )
+    if custom_target:
+        from .operator_custom_marking_stock import CustomMarkingStockWitness, open_custom_placement_draft
+        from .operator_root_marking_store import read_workspace_marking_owner_record
+        if target_version_id is not None or not isinstance(target_opened_receipt, CustomMarkingStockWitness):
+            raise ValueError("MANUAL_COPY_TARGET_EDITOR_SESSION_STALE")
+        saved_draft = open_custom_placement_draft(saved, target_part_key, target_saved_geometry)
+        live_draft = open_custom_placement_draft(target_live_snapshot, target_part_key, target_live_geometry)
+        if (target_opened_receipt != saved_draft.witness or target_opened_receipt != live_draft.witness
+                or read_workspace_marking_owner_record(saved, saved_draft.owner_id)
+                != read_workspace_marking_owner_record(target_live_snapshot, live_draft.owner_id)):
+            raise ValueError("MANUAL_COPY_TARGET_EDITOR_SESSION_STALE")
+        return path, live_draft
     saved_receipt, saved_marks = _read_ordinary_copy_owner(
         saved, target_saved_geometry, target_part_key, target_version_id, allow_unowned=not derived_target,
     )
@@ -757,6 +771,15 @@ def _verify_ordinary_saved_copy_sources(*, source_group_id, source, target):
     from .receiving_upper_inner_panel_owner import UPPER_PANEL_KEY
     from .receiving_upper_inner_side_frame_marking import is_upper_side_frame_marking_key
     from .custom_part_catalog import is_custom_part
+    if is_custom_part(target["target_part_key"]):
+        from .manufacturing_legacy_export_guard import has_submitted_nfb_in_current_snapshot
+        if source["source_part_key"] != "door":
+            raise ValueError("MANUAL_COPY_CUSTOM_DOOR_SOURCE_REQUIRED")
+        _require_c_copy_ordinary_part("door", source.get("source_version_id"),
+                                      (source["source_snapshot"],), "MANUAL_COPY_CUSTOM_DOOR_SOURCE_REQUIRED")
+        if any(has_submitted_nfb_in_current_snapshot(snapshot) for snapshot in
+               (source["source_snapshot"], target["target_snapshot"], target["target_live_snapshot"])):
+            raise ValueError("MANUAL_COPY_CUSTOM_NFB_UNSUPPORTED")
     if is_custom_part(source["source_part_key"]):
         _require_c_copy_ordinary_part(
             target["target_part_key"], target.get("target_version_id"),
@@ -855,6 +878,8 @@ def _verify_ordinary_saved_copy_sources(*, source_group_id, source, target):
                                             source["source_project_sha256"]) == source_group_id]
     if len(matches) != 1:
         raise ValueError("MANUAL_COPY_SOURCE_GROUP_AMBIGUOUS")
+    if is_custom_part(target["target_part_key"]) and is_manual_round_mark(matches[0]):
+        raise ValueError("MANUAL_COPY_CUSTOM_LINE_OR_GROUP_REQUIRED")
     if target["target_part_key"] == UPPER_PANEL_KEY and is_manual_round_mark(matches[0]):
         raise ValueError("MANUAL_COPY_UPPER_LINE_OR_GROUP_REQUIRED")
     if _is_upper_side_frame_copy_target(target["target_part_key"]) and is_manual_round_mark(matches[0]):

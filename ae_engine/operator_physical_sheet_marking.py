@@ -106,6 +106,9 @@ def _require_draft(draft):
 def validate_physical_sheet_marking_draft(draft, features):
     """Use the same existing full-stroke/material/hole validator for all receipts."""
     from .operator_selected_marking_receipt import SelectedPhysicalMarkingReceipt
+    from .operator_custom_marking_stock import CustomPlacementDraft
+    if isinstance(draft, CustomPlacementDraft):
+        return draft.validate(features)
     if isinstance(draft, SelectedPhysicalMarkingReceipt) and draft.output_capability == "verified_normal":
         from .operator_manual_marking import is_manual_mark
         parts = tuple(features)

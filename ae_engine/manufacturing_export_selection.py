@@ -125,12 +125,16 @@ def receiving_export_part_selected(part_key, flags):
     return validated_flags.get(resolved_export_intention_key(key), False)
 
 
-def select_resolved_export_geometry(resolved_geometry, flags):
+def select_resolved_export_geometry(resolved_geometry, flags, *, include_quantity_custom=False):
     """Filter actual physical inventory without manufacturing a missing part."""
     validated_flags = normalize_operator_selected_export_flags(flags)
+    from .custom_part_catalog import is_custom_part
+    if type(include_quantity_custom) is not bool:
+        raise ValueError("QUANTITY_CUSTOM_SELECTION_INVALID")
     selected = tuple(
         part for part in tuple(getattr(resolved_geometry, "parts", ()) or ())
         if receiving_export_part_selected(part.part_key, validated_flags)
+        or (include_quantity_custom and is_custom_part(part.part_key))
     )
     return replace(resolved_geometry, parts=selected)
 

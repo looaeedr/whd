@@ -289,7 +289,7 @@ def _export_selected_resolved_parts(self, folder, flags, *, owner_guard_sink=Non
     marking_source = mode_source
     if workspace is not None:
         from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
-        marking_source = current_workspace_marking_source(designer, host=self) or mode_source
+        marking_source = current_workspace_marking_source(designer, host=self, include_custom_workspace=True) or mode_source
     _require_selected_upper_panel_main_owner(self, marking_source, flags)
     group_mode = manufacturing_api.normalize_saved_c_selected_export_mode(marking_source, flags, group_mode)
     manufacturing_api.plan_scoped_base_plate_normal_output(mode_source, flags, group_mode)
@@ -306,7 +306,7 @@ def _export_selected_resolved_parts(self, folder, flags, *, owner_guard_sink=Non
             source_guard()
             if owner_session_guard is not None:
                 owner_session_guard()
-            return current_workspace_marking_source(designer, host=self), geometry
+            return current_workspace_marking_source(designer, host=self, include_custom_workspace=True), geometry
         from phase6_manufacturing_adapter import (
             build_manufacturing_request, build_scene_payload_for_app,
             operator_finished_dimensions_for_app,

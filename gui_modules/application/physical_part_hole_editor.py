@@ -67,6 +67,11 @@ def open_workspace_sheet_editor(host, key, *, verified_only=False):
             )
     owner = manufacturing_api.resolve_workspace_physical_root_owner(snapshot, key)
     claim = owner is not None and manufacturing_api.read_workspace_marking_owner_record(snapshot, owner)
+    if owner is not None and manufacturing_api.is_custom_part(key):
+        epoch = host.project_controller.project_load_epoch
+        def marking_entry(close_hole_editor):
+            _require_current_project(host, app, workspace, epoch)
+            return _open_custom_saved_marking_editor(host, key, owner, close_hole_editor)
     legacy_marks = any(manufacturing_api.is_manual_mark(row) for row in features)
     if claim and legacy_marks:
         raise ValueError("ROOT_MARKING_SOURCE_STALE")
@@ -120,10 +125,12 @@ def open_workspace_sheet_editor(host, key, *, verified_only=False):
                 raise
     if verified_only:
         return None
-    if claim:
+    if claim and not manufacturing_api.is_custom_part(key):
         raise ValueError("ROOT_MARKING_SOURCE_STALE")
 
     def commit(pending):
+        if claim and manufacturing_api.is_custom_part(key):
+            raise ValueError("ROOT_MARKING_SOURCE_STALE")
         if key not in workspace.available_parts:
             raise ValueError(f'板件已不存在：{key}')
         if opened is not None:
@@ -154,7 +161,7 @@ def open_workspace_sheet_editor(host, key, *, verified_only=False):
     )
 
 
-def current_workspace_marking_source(app, *, host=None, include_saved_c=True):
+def current_workspace_marking_source(app, *, host=None, include_saved_c=True, custom_part_key=None, include_custom_workspace=False):
     """Transport selected workspace authority; GUI does not classify records."""
     from collections.abc import Mapping
     from ae_engine import manufacturing_api as api
@@ -175,6 +182,15 @@ def current_workspace_marking_source(app, *, host=None, include_saved_c=True):
                 raise ValueError("ROOT_MARKING_PROJECT_SOURCE_REQUIRED")
         return {}
     snapshot = dict(source)
+    if custom_part_key is not None or include_custom_workspace:
+        if custom_part_key is not None and not api.is_custom_part(custom_part_key):
+            raise ValueError("PHYSICAL_MARKING_CUSTOM_SOURCE_REQUIRED")
+        nested = dict(snapshot.get("workspace") or {})
+        for field in ("part_profiles", "custom_parts", "part_features"):
+            if field in state:
+                snapshot[field] = state[field]
+                nested[field] = state[field]
+        snapshot["workspace"] = nested
     for field in ("existing_parts", "part_features", "box_body_structure", "active_mode", "quantity", api.ROOT_PHYSICAL_OCCUPANCY_KEY, api.ROOT_MARKING_STORE_KEY):
         if field in state:
             snapshot[field] = state[field]
@@ -244,6 +260,36 @@ def _open_structural_sheet_marking_editor(host, key, payload, context, features)
         host, key, operator_part_label(key, snapshot=payload), context,
         (*role_features, *opened.saved_marks), receipt, confirm,
     )
+
+
+
+def _open_custom_saved_marking_editor(host, key, expected_owner, before_present):
+    from ae_engine import manufacturing_api as api
+    from phase6_part_navigation import operator_part_label
+    app = host.fold_designer_app
+    workspace = app.designer_workspace
+    epoch = host.project_controller.project_load_epoch
+    def read_current():
+        _require_current_project(host, app, workspace, epoch)
+        if key not in workspace.available_parts:
+            raise ValueError("ROOT_MARKING_SELECTION_STALE")
+        snapshot = current_workspace_marking_source(app, custom_part_key=key)
+        if api.resolve_workspace_physical_root_owner(snapshot, key) != expected_owner:
+            raise ValueError("ROOT_MARKING_OWNER_STALE")
+        return snapshot, api.open_custom_placement_draft(snapshot, key, _workspace_marking_geometry(host, key))
+    snapshot, opened = read_current()
+    draft = api.open_workspace_owner_marking_draft(snapshot, opened)
+    def confirm(pending):
+        current, fresh = read_current()
+        accepted = api.validate_physical_sheet_marking_draft(opened, pending)
+        update = api.prepare_workspace_owner_marking_commit(current, draft, fresh, accepted)
+        if workspace.commit_owner_marking_update(update, model=current["model"],
+                read_current_receipt=lambda: read_current()[1],
+                read_current_source=lambda: read_current()[0]):
+            app._phase6_publish_live_state(force=True)
+    before_present()
+    return _present_physical_sheet_editor(host, key, operator_part_label(key, snapshot=snapshot),
+                                          opened.context, draft.saved_marks, opened, confirm)
 
 
 def _open_saved_c_divider_marking_editor(host, key, *, before_present, expected_owner):
