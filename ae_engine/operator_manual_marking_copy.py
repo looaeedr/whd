@@ -704,6 +704,37 @@ def _require_c_copy_ordinary_part(key, version_id, snapshots, error):
             raise ValueError(error)
 
 
+def supports_saved_top_frame_copy_to_vault_head(snapshot, receipt, *, version_id=None):
+    """Bounded picker capability for a verified ordinary Vault Head only."""
+    from .cabinet_types.policy import canonical_family_name
+    from .manufacturing_legacy_export_guard import has_submitted_nfb_in_current_snapshot
+    from .operator_selected_marking_receipt import SelectedPhysicalMarkingReceipt
+    from .receiving_layout import normalize_receiving_layout
+    from .receiving_quantity_versions import QuantityModel
+
+    if (not isinstance(receipt, SelectedPhysicalMarkingReceipt)
+            or receipt.part_key != "head" or receipt.output_capability != "verified_normal"
+            or version_id is not None or not isinstance(snapshot, Mapping)):
+        return False
+    try:
+        if (canonical_family_name(snapshot) != "金庫型"
+                or snapshot.get("receiving_quantity_box")
+                or has_submitted_nfb_in_current_snapshot(snapshot)
+                or list_ordinary_marking_copy_versions(snapshot, "head")):
+            return False
+        if snapshot.get("receiving_layout") is not None:
+            sets = normalize_receiving_layout(snapshot["receiving_layout"])["sets"]
+            if len(sets) != 1 or len(sets[0]["bays"]) != 1:
+                return False
+        if snapshot.get("quantity") is not None:
+            rows = QuantityModel.from_payload(snapshot["quantity"]).snapshot()["versions"]
+            if len(rows) != 1 or rows[0]["piece_count"] != 1:
+                return False
+    except (KeyError, TypeError, ValueError):
+        return False
+    return True
+
+
 def _require_c_copy_ordinary_target(target):
     _require_c_copy_ordinary_part(
         target["target_part_key"], target.get("target_version_id"),
@@ -756,10 +787,18 @@ def _verify_ordinary_saved_copy_sources(*, source_group_id, source, target):
     from .receiving_upper_inner_top_frame_owner import TOP_FRAME_KEY
     if source["source_part_key"] == TOP_FRAME_KEY:
         error = "MANUAL_COPY_TOP_FRAME_ORDINARY_DOOR_TARGET_REQUIRED"
-        _require_c_copy_ordinary_part(
-            target["target_part_key"], target.get("target_version_id"),
-            (target["target_snapshot"], target["target_live_snapshot"]), error,
-        )
+        target_snapshots = (target["target_snapshot"], target["target_live_snapshot"])
+        if target["target_part_key"] == "head":
+            if not all(supports_saved_top_frame_copy_to_vault_head(
+                snapshot, target.get("target_opened_receipt"),
+                version_id=target.get("target_version_id"),
+            ) for snapshot in target_snapshots):
+                raise ValueError(error)
+        else:
+            _require_c_copy_ordinary_part(
+                target["target_part_key"], target.get("target_version_id"),
+                target_snapshots, error,
+            )
     if target["target_part_key"] == TOP_FRAME_KEY:
         _require_c_copy_ordinary_part(
             source["source_part_key"], source.get("source_version_id"),
@@ -767,6 +806,11 @@ def _verify_ordinary_saved_copy_sources(*, source_group_id, source, target):
         )
     source_file, source_receipt, source_marks = _open_ordinary_saved_copy_source(**source)
     target_file, target_receipt = _open_ordinary_saved_copy_target(**target)
+    if source["source_part_key"] == TOP_FRAME_KEY and target["target_part_key"] == "head":
+        opened = target["target_opened_receipt"]
+        if (opened.owner_id != target_receipt.owner_id
+                or opened.source_sha256 != target_receipt.source_sha256):
+            raise ValueError("MANUAL_COPY_TARGET_EDITOR_SESSION_STALE")
     same_file = Path(source_file).samefile(target_file)
     same_root = source_receipt.owner_id == target_receipt.owner_id
     if same_file and source["source_part_key"] == target["target_part_key"]:

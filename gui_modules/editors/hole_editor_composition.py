@@ -1524,6 +1524,10 @@ def _install_manual_marking_actions(s):
     copy_versions = api.list_ordinary_marking_copy_versions(copy_opening_snapshot, s.part_key)
     copy_version = (api.project_operator_quantity_version_controls(copy_opening_snapshot["quantity"])["selected_version_id"]
                     if copy_versions else None)
+    top_frame_to_head = api.supports_saved_top_frame_copy_to_vault_head(
+        copy_opening_snapshot, s.manual_marking_draft, version_id=copy_version,
+    )
+    offer_top_frame_source = s.part_key in ("door", "base_plate") or top_frame_to_head
     # A C editor already owns a verified durable receipt. Use the same full
     # current-source transport as its Confirm, never the raw divider preview.
     c_copy_target = api.resolve_saved_c_marking_owner(copy_opening_snapshot, s.part_key) is not None
@@ -1576,9 +1580,9 @@ def _install_manual_marking_actions(s):
                     )
                 geometry = copy_app._phase6_resolve_manufacturing_geometry()
             else:
-                payload = build_scene_payload_for_app(copy_app, s.part_key)
-                render = copy_host._query_fold_designer_render_data(s.part_key, payload)
-                geometry = api.selected_normal_marking_inventory(s.part_key, render)
+                from gui_modules.application.physical_part_hole_editor import _workspace_marking_geometry
+
+                geometry = _workspace_marking_geometry(copy_host, s.part_key)
             if copy_version is not None:
                 version_receipt = api.open_quantity_physical_marking(live, geometry, s.part_key)
                 if version_receipt.owner.version_id != copy_version:
@@ -1785,7 +1789,7 @@ def _install_manual_marking_actions(s):
                     choices = [(label, None) for label in (
                         "封頭", "封尾", "門板", "底板", "C 水平中隔", "上層內門面板",
                         "上層內門左側框", "上層內門右側框",
-                    )] + ([("上層內門上框", None)] if s.part_key in ("door", "base_plate") else []) + [(f"自訂板件：{' '.join(name.split())}（{key}）", key) for key, name in custom_parts]
+                    )] + ([("上層內門上框", None)] if offer_top_frame_source else []) + [(f"自訂板件：{' '.join(name.split())}（{key}）", key) for key, name in custom_parts]
                     choice = simpledialog.askinteger(
                         "選擇來源板件", "選擇已存來源板件：\n" + "\n".join(
                             f"{i}. {label}" for i, (label, _) in enumerate(choices, 1)
@@ -1798,7 +1802,7 @@ def _install_manual_marking_actions(s):
                     source_label = simpledialog.askstring(
                         "選擇來源板件",
                         "輸入封頭、封尾、門板、底板、C 水平中隔、上層內門面板、上層內門左側框或上層內門右側框"
-                        + ("、上層內門上框" if s.part_key in ("door", "base_plate") else "") + "：",
+                        + ("、上層內門上框" if offer_top_frame_source else "") + "：",
                         parent=s.editor,
                     )
                     if source_label is None:
@@ -1880,7 +1884,8 @@ def _install_manual_marking_actions(s):
                     target_project_sha256=target_sha, target_part_key=s.part_key,
                     target_version_id=copy_version,
                     resolve_saved_geometry=api.resolve_saved_ordinary_copy_geometry,
-                    **({"target_opened_receipt": s.manual_marking_draft} if derived_copy_target else {}),
+                    **({"target_opened_receipt": s.manual_marking_draft}
+                       if derived_copy_target or top_frame_to_head else {}),
                 ))
                 group, _ = api.verify_saved_endcap_marking_copy(**verified_copy_args(receipt))
             else:
