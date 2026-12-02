@@ -3831,3 +3831,9 @@ from .receiving_upper_inner_side_frame_marking import (
     require_current_saved_upper_side_frame_occupant, selected_saved_upper_side_frame_marking_keys,
     require_saved_receiving_upper_side_frame_source,
 )
+
+
+from .operator_tail_v_first_article import (
+    requires_tail_v_first_article_confirmation,
+    save_tail_v_first_article_dxf,
+)

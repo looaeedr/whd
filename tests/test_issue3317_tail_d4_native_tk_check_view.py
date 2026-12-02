@@ -1288,3 +1288,121 @@ def test_real_tk_d4_check_top_fold_raw_factory_mismatch_rejected():
             try:designer.root.destroy()
             except tk.TclError:pass
         root.destroy()
+
+
+def test_native_selected_dxf_exports_one_confirmed_tail_trial(tmp_path, monkeypatch):
+    """Real Main button, real V source, no mocked resolver or DXF writer."""
+    from collections import Counter
+    from tkinter import filedialog, messagebox
+
+    if os.name != "nt" and not os.environ.get("DISPLAY"):
+        pytest.skip("requires real Tk/Xvfb GUI")
+    root = tk.Tk()
+    root.withdraw()
+    errors = []
+    info = []
+    dialogs = []
+    accepted = False
+
+    def pump():
+        root.update_idletasks()
+        root.update()
+
+    def consent(title, _message, **_kw):
+        dialogs.append(title)
+        return accepted
+
+    def directory(**_kw):
+        dialogs.append("directory")
+        return str(tmp_path)
+
+    monkeypatch.setattr(messagebox, "askyesno", consent)
+    monkeypatch.setattr(messagebox, "showinfo", lambda title, text: info.append((title, text)))
+    monkeypatch.setattr(messagebox, "showerror", lambda title, text: errors.append((title, text)))
+    monkeypatch.setattr(filedialog, "askdirectory", directory)
+    try:
+        main = gui.Phase6PrimaryApplication(root)
+        d = main.fold_designer_app
+        menu = d.baseline_model_combo._phase6_menu
+        model = next(i for i in range(menu.index("end") + 1)
+                     if menu.entrycget(i, "label") == "金庫型")
+        menu.invoke(model)
+        for var, val in ((main.w_var, 400), (main.d_var, 250), (main.h_var, 600), (main.t_var, 2)):
+            var.set(str(val))
+        d.activate_part("tail")
+        pump()
+        editor = d.bend_ui
+        editor.nb.select(editor.tabs.index("Y"))
+        editor.on_tab(None)
+        editor.render()
+        pump()
+        rows = [dict(seg) for seg in editor.get_active_dict()["Y"]]
+        idx = next(i for i, seg in enumerate(rows) if seg.get("phase6_key") == "ybottom1")
+        rows[idx]["len"] = 48.
+        display = api.project_operator_fold_editor_display_rows(rows, 2.)
+        editor.controls[idx]["len"].set(str(display[idx]["len"]))
+        editor.save()
+        d._save_current_part(notify=False)
+        pump()
+        d._phase6_update_scheduler.flush_now()
+        pump()
+        state = d.settings_panel.render_context("tail")["extension_state"]
+        state["tail_lower_v_choice_widget"]._phase6_menu.invoke(1)
+        pump()
+        state = d.settings_panel.render_context("tail")["extension_state"]
+        for key in ("bottom_left", "bottom_right"):
+            state["tail_lower_v_first_" + key + "_widget"]._phase6_menu.invoke(1)
+        state["tail_lower_v_first_confirm_widget"].invoke()
+        pump()
+        assert d._phase6_input_snapshot[api.TAIL_LOWER_V_SNAPSHOT_KEY] == "v90"
+
+        def widgets(w):
+            for child in w.winfo_children():
+                yield child
+                yield from widgets(child)
+
+        button, = (w for w in widgets(root) if w.winfo_class() in ("Button", "TButton")
+                   and w.cget("text") == "輸出選取的 DXF 檔案")
+        flags = d._phase6_external_export_vars
+        for key, var in flags.items():
+            var.set(key in {"head", "tail"})
+        button.invoke()
+        assert errors and "單獨選取一片封尾" in errors[-1][1]
+        assert not dialogs and not list(tmp_path.iterdir())
+        flags["head"].set(False)
+        button.invoke()
+        assert dialogs == ["封尾 V 型單件試產"]
+        assert not list(tmp_path.iterdir())
+
+        accepted = True
+
+        def changed_during_folder_dialog(**_kw):
+            flags["head"].set(True)
+            return str(tmp_path)
+
+        monkeypatch.setattr(filedialog, "askdirectory", changed_during_folder_dialog)
+        button.invoke()
+        assert "即時操作來源已變更" in errors[-1][1]
+        assert not list(tmp_path.iterdir())
+        flags["head"].set(False)
+        monkeypatch.setattr(filedialog, "askdirectory", directory)
+
+        button.invoke()
+        assert info and info[-1][0] == "封尾 V 型單件試產 DXF", errors
+        out, = tmp_path.glob("*.dxf")
+        assert out.name == "tail_T2_V15_FIRST_ARTICLE_1PC.dxf"
+        saved = ezdxf.readfile(out)
+        assert saved.units == 4 and not saved.audit().errors
+        assert Counter((row.dxf.layer, row.dxftype()) for row in saved.modelspace()) == {
+            ("CUTTING", "LWPOLYLINE"): 2, ("CUTTING", "CIRCLE"): 3,
+            ("BEND", "LINE"): 5, ("MARKING", "LINE"): 14,
+        }
+        assert all(p.closed for p in saved.modelspace().query("LWPOLYLINE"))
+        assert all(line.dxf.start.distance(line.dxf.end) == pytest.approx(20.)
+                   for line in saved.modelspace().query('LINE[layer=="MARKING"]'))
+        preview = d._phase6_resolve_manufacturing_geometry().part("tail").render_data
+        with pytest.raises(ValueError, match="只能預覽"):
+            api.save_part_render_data_dxf(preview, tmp_path / "ordinary.dxf")
+        assert list(tmp_path.glob("*.dxf")) == [out]
+    finally:
+        root.destroy()

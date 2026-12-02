@@ -1,0 +1,153 @@
+"""The #3317 one-sheet trial exception; ordinary production remains blocked."""
+
+from dataclasses import replace
+from hashlib import sha256
+from pathlib import Path
+
+from .cabinet_types.policy import canonical_family_name
+from .contracts import EndCapPartSpec
+from .dxf_serialization import save_scene_dxf
+from .manufacturing_contracts import (
+    ManufacturingResolveRequest, manufacturing_request_fingerprint, thaw_manufacturing_value,
+)
+from .manufacturing_export import (
+    _save_resolved_rows_atomic, publish_staged_project_dxf_files,
+    save_part_render_data_dxf, verified_dxf_content_digest,
+)
+from .manufacturing_export_selection import normalize_operator_selected_export_flags
+from .manufacturing_render_data import (
+    PartRenderData, fold_guides_from_final_scene, material_polygon_from_final_scene,
+)
+from .operator_tail_lower_v import TAIL_LOWER_V_SNAPSHOT_KEY, TAIL_LOWER_V_FIRST_BENDS_KEY
+from .operator_tail_lower_v_first_bends import validate_operator_tail_lower_v_first_bends
+from .sheetmetal_drawing import DrawingScene, LinePrimitive, TextPrimitive
+from .v_miter_bend_marking import with_v_miter_bend_markings
+from .v_miter_tail_d4_delivery import build_tail_d4_check_from_original
+
+# Geometry the operator reviewed for the one-sheet trial; not a Family rule.
+_STOCK_SHA = "e22c7e3fd6c4bb6d0796d21c46c98f9cafa78b4fdc848ebe0d4549cf5c175832"
+_EXACT_BENDS = frozenset((
+    ((15., 0.), (15., 290.)), ((407., 0.), (407., 290.)),
+    ((16., 48.), (406., 48.)), ((16., 292.), (406., 292.)),
+    ((40., 317.), (382., 317.)),
+))
+_V_BENDS = _EXACT_BENDS - {((16., 292.), (406., 292.)), ((40., 317.), (382., 317.))}
+_FILENAME = "tail_T2_V15_FIRST_ARTICLE_1PC.dxf"
+
+
+def requires_tail_v_first_article_confirmation(snapshot, flags, *, draw_stock, group_mode):
+    """Route the existing selected export only; this never grants eligibility."""
+    selected = {key for key, yes in normalize_operator_selected_export_flags(flags).items() if yes}
+    if (snapshot.get(TAIL_LOWER_V_SNAPSHOT_KEY) != "v90"
+            or "tail" not in selected or canonical_family_name(snapshot) != "金庫型"):
+        return False
+    if (selected != {"tail"} or draw_stock is not False or group_mode is not None
+            or snapshot.get("active_mode") == "quantity"):
+        raise ValueError("V 首件試產只接受單獨選取一片封尾，不支援批次、組合圖或 STOCK。")
+    return True
+
+
+def save_tail_v_first_article_dxf(
+    request, flags, output_dir, *, draw_stock, group_mode, confirmed, pre_commit_guard,
+):
+    """Save one explicitly confirmed source through the shared verified DXF sink."""
+    if confirmed is not True or not callable(pre_commit_guard):
+        raise ValueError("V_FIRST_ARTICLE_CONFIRMATION_AND_SOURCE_GUARD_REQUIRED")
+    if not isinstance(request, ManufacturingResolveRequest):
+        raise TypeError("V_FIRST_ARTICLE_CANONICAL_REQUEST_REQUIRED")
+    snap = thaw_manufacturing_value(request.input_snapshot)
+    if not requires_tail_v_first_article_confirmation(
+        snap, flags, draw_stock=draw_stock, group_mode=group_mode,
+    ):
+        raise ValueError("V_FIRST_ARTICLE_SCOPE_REQUIRED")
+    if request.source_fingerprint != manufacturing_request_fingerprint(request):
+        raise ValueError("V_FIRST_ARTICLE_REQUEST_CHANGED")
+
+    from .manufacturing_resolver import _request_part, resolve as resolve_manufacturing_request
+
+    if "tail" not in request.canonical_part_keys:
+        raise ValueError("V_FIRST_ARTICLE_RESOLVED_TAIL_REQUIRED")
+    source = _request_part(request, "tail")
+    spec = source.part_spec
+    if (
+        not isinstance(spec, EndCapPartSpec) or not spec.is_tail
+        or (spec.width, spec.depth, spec.height, spec.thickness, spec.frame_width,
+            spec.fold_left, spec.fold_right, spec.fold_bottom, spec.fold_top)
+        != (400., 250., 600., 2., 25., 15., 15., 48., 16.)
+        or not isinstance(source.render_data, PartRenderData)
+    ):
+        raise ValueError("V_FIRST_ARTICLE_ONLY_APPROVED_TAIL_T2_V15")
+    profiles = tuple(tuple(
+        (row.phase6_key, row.length, row.angle) for row in profile
+    ) for profile in (spec.fold_profile_x, spec.fold_profile_y))
+    if profiles != (
+        (("yl1", 15., -90.), ("endcap_w_core", 392., -90.), ("yr1", 15., None)),
+        (("ybottom1", 48., -90.), ("endcap_d_core", 244., -90.),
+         ("fw", 25., -90.), ("ytop1", 16., None)),
+    ):
+        raise ValueError("V_FIRST_ARTICLE_APPROVED_FOLD_CHANGED")
+    pre_commit_guard()
+    raw = source.render_data
+    first_bends = snap.pop(TAIL_LOWER_V_FIRST_BENDS_KEY, None)
+    if validate_operator_tail_lower_v_first_bends(first_bends, spec=spec, render_data=raw) != "x":
+        raise ValueError("V_FIRST_ARTICLE_BOTH_X_FIRST_SOURCE_REQUIRED")
+    snap.pop(TAIL_LOWER_V_SNAPSHOT_KEY)
+    plain = replace(request, input_snapshot=snap)
+    plain = replace(plain, source_fingerprint=manufacturing_request_fingerprint(plain))
+    baseline = resolve_manufacturing_request(plain).geometry.part("tail")
+    if baseline is None:
+        raise ValueError("V_FIRST_ARTICLE_RESOLVED_TAIL_REQUIRED")
+    render = baseline.render_data
+    if (render.metadata or {}).get("baseline_fit_error"):
+        raise ValueError(str(render.metadata["baseline_fit_error"]))
+    flat, _ = build_tail_d4_check_from_original(
+        spec, original_render_data=raw, resolved_render_data=render,
+    )
+    # Omit the Factory's display annotation, not any machining primitive.
+    scene = DrawingScene(tuple(
+        primitive for primitive in flat.result_scene.primitives
+        if not (isinstance(primitive, TextPrimitive) and primitive.layer == "CHECK")
+    ))
+    stock = material_polygon_from_final_scene(scene)
+    if sha256(stock.normalize().wkb).hexdigest() != _STOCK_SHA:
+        raise ValueError("V_FIRST_ARTICLE_APPROVED_CUTTING_CHANGED")
+
+    bends = {}
+    for p in scene.primitives:
+        if p.layer not in ("CUTTING", "BEND"):
+            raise ValueError(f"V_FIRST_ARTICLE_UNAPPROVED_FEATURE: {p.layer}")
+        if p.layer == "BEND":
+            if not isinstance(p, LinePrimitive):
+                raise ValueError("V_FIRST_ARTICLE_APPROVED_BEND_CHANGED")
+            key = tuple(sorted(((p.p1.x, p.p1.y), (p.p2.x, p.p2.y))))
+            if key in bends:
+                raise ValueError("V_FIRST_ARTICLE_APPROVED_BEND_CHANGED")
+            bends[key] = p
+    if bends.keys() != _EXACT_BENDS:
+        raise ValueError("V_FIRST_ARTICLE_APPROVED_BEND_CHANGED")
+    for key in sorted(_V_BENDS):
+        scene = with_v_miter_bend_markings(scene, bends[key])
+
+    # Kept preview-only at every ordinary export boundary. The only writer
+    # that consumes this exact scene is the explicit trial transaction here.
+    part = PartRenderData(
+        scene=scene, material=stock, fold_guides=fold_guides_from_final_scene(scene),
+        metadata={"tail_lower_v_preview_only": True},
+    )
+    def publish(staged, root):
+        candidate = staged["tail"]
+        publish_staged_project_dxf_files(
+            candidate.parent, root, (_FILENAME,), overwrite=False,
+            pre_commit_guard=pre_commit_guard,
+            verified_byte_seals={_FILENAME: verified_dxf_content_digest(candidate)},
+        )
+        return {"tail": str(Path(root) / _FILENAME)}
+
+    return _save_resolved_rows_atomic(
+        (("tail", _FILENAME, part),), output_dir,
+        save_part_render_data_dxf=lambda value, path, *, overwrite:
+            save_part_render_data_dxf(value.scene, path, serializer=save_scene_dxf,
+                                      overwrite=overwrite),
+        overwrite=False, verify_all_staged=True, pre_commit_guard=pre_commit_guard,
+        durable_stage_commit=publish,
+    )

@@ -997,6 +997,43 @@ def _export_primary_wire_pull_saved_dxf(self, designer, source):
     return outputs
 
 
+def _export_confirmed_tail_v_first_article(designer, flags, draw_stock, group_mode, guard):
+    """Collect consent and forward the live source to Engine, not a CHECK DXF."""
+    from phase6_manufacturing_adapter import (
+        build_manufacturing_request, build_scene_payload_for_app,
+        operator_finished_dimensions_for_app,
+    )
+    try:
+        guard()
+        request = build_manufacturing_request(
+            designer,
+            scene_payload_builder=lambda key: build_scene_payload_for_app(designer, key),
+            render_data_provider=designer._scene_query_callback,
+            part_spec_provider=designer._part_spec_query_callback,
+            finished_dimensions_provider=lambda key=None: operator_finished_dimensions_for_app(designer, key),
+        )
+        guard()
+        accepted = messagebox.askyesno(
+            "封尾 V 型單件試產",
+            "只輸出已確認的 T2／尖點 15 封尾一片，含切割、折線與打標。"
+            "\n只供首件試折，不開放量產。是否繼續？",
+            default="no",
+        )
+        if not accepted:
+            return
+        folder = filedialog.askdirectory(title="選擇首件 DXF 儲存資料夾")
+        if not folder:
+            return
+        paths = manufacturing_api.save_tail_v_first_article_dxf(
+            request, flags, folder, draw_stock=draw_stock, group_mode=group_mode,
+            confirmed=True, pre_commit_guard=guard,
+        )
+    except Exception as exc:
+        messagebox.showerror("V 首件無法輸出", str(exc))
+        return
+    messagebox.showinfo("封尾 V 型單件試產 DXF", "\n".join(paths.values()))
+
+
 def export_selected_dxf(self):
     """Batch export selected existing parts through authoritative manufacturing APIs."""
     designer = getattr(self, "fold_designer_app", None)
@@ -1094,6 +1131,19 @@ def export_selected_dxf(self):
     else:
         # Compatibility callers without Phase6 have no Workspace source.
         final_publish_guard = None
+
+    if isinstance(source_snapshot, Mapping):
+        try:
+            first_article = manufacturing_api.requires_tail_v_first_article_confirmation(
+                source_snapshot, flags, draw_stock=draw_stock, group_mode=group_mode,
+            )
+        except ValueError as exc:
+            messagebox.showerror("V 首件無法輸出", str(exc))
+            return
+        if first_article:
+            return _export_confirmed_tail_v_first_article(
+                designer, flags, draw_stock, group_mode, final_publish_guard,
+            )
 
     owner_transport = []
     owner_session_guard = None
