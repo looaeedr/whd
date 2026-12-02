@@ -26,7 +26,10 @@ from .v_miter_bend_marking import with_v_miter_bend_markings
 from .v_miter_tail_d4_delivery import build_tail_d4_check_from_original
 
 # Geometry the operator reviewed for the one-sheet trial; not a Family rule.
-_STOCK_SHA = "e22c7e3fd6c4bb6d0796d21c46c98f9cafa78b4fdc848ebe0d4549cf5c175832"
+# Native Win32 and Linux differ at two vertices by <2e-15 mm.
+# Normalize only the fingerprint, never the machining scene or material.
+_STOCK_SHA = "74b9eec32377a8a79f656abccc72659499549d85fdfa8127e9456f9d52afba5d"
+_STOCK_FINGERPRINT_GRID_MM = 1e-12
 _EXACT_BENDS = frozenset((
     ((15., 0.), (15., 290.)), ((407., 0.), (407., 290.)),
     ((16., 48.), (406., 48.)), ((16., 292.), (406., 292.)),
@@ -147,7 +150,12 @@ def save_tail_v_first_article_dxf(
         if not (isinstance(primitive, TextPrimitive) and primitive.layer == "CHECK")
     ))
     stock = material_polygon_from_final_scene(scene)
-    if sha256(stock.normalize().wkb).hexdigest() != _STOCK_SHA:
+    from shapely import set_precision
+    # Pointwise preserves vertex and ring inventory rather than repairing
+    # topology. Actual source validation, export and reread use raw stock.
+    if (stock.geom_type != "Polygon" or not stock.is_valid
+            or sha256(set_precision(stock, _STOCK_FINGERPRINT_GRID_MM,
+                                   mode="pointwise").normalize().wkb).hexdigest() != _STOCK_SHA):
         raise ValueError("V_FIRST_ARTICLE_APPROVED_CUTTING_CHANGED")
 
     bends = {}

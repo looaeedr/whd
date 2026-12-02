@@ -1428,9 +1428,19 @@ def test_native_selected_dxf_exports_one_confirmed_tail_trial(tmp_path, monkeypa
         assert "V_FIRST_ARTICLE_MARKING_ENDPOINTS_CHANGED" in errors[-1][1]
         assert out.read_bytes() == good_bytes
 
+        # A measurable change to the verified stock must still be refused.
+        from shapely.affinity import translate
+        monkeypatch.setattr(trial, "save_scene_dxf", original_serializer)
+        unshifted_stock = trial.material_polygon_from_final_scene
+        monkeypatch.setattr(trial, "material_polygon_from_final_scene",
+                            lambda scene: translate(unshifted_stock(scene), xoff=1e-6))
+        button.invoke()
+        assert not list(invalid_output.iterdir())
+        assert "V_FIRST_ARTICLE_APPROVED_CUTTING_CHANGED" in errors[-1][1]
+        monkeypatch.setattr(trial, "material_polygon_from_final_scene", unshifted_stock)
+
         # Primary Main persists a fresh Vault as Quantity mode. Reopen the
         # same single-version/single-piece source using the real File menu.
-        monkeypatch.setattr(trial, "save_scene_dxf", original_serializer)
         original_bends = d._phase6_input_snapshot[api.TAIL_LOWER_V_FIRST_BENDS_KEY]
         project = tmp_path / "verified-trial.p6fold"
         monkeypatch.setattr(filedialog, "asksaveasfilename", lambda **_kw: str(project))
