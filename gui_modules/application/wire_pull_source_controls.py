@@ -513,9 +513,13 @@ class WirePullSourceControls:
                 raise ValueError('WIRE_PULL_REAR_COVER_PROJECT_SOURCE_REQUIRED')
             if committed.get('wire_pull_standard', {}).get('version') == 3:
                 text = self.cover_thickness.get().strip()
-                if not self.cover_enabled.get() or (text and float(text) != committed_spec.rear_flat_cover_thickness_mm):
+                if not self.cover_enabled.get():
+                    if left_bounds != self._source_opening_bounds[2]:
+                        raise ValueError('WIRE_PULL_REAR_COVER_PROJECT_SOURCE_REQUIRED')
+                    snapshot = api.edit_wire_pull_rear_flat_cover_source(committed, enabled=False)
+                elif text and float(text) != committed_spec.rear_flat_cover_thickness_mm:
                     raise ValueError('WIRE_PULL_REAR_FIXED_HOLES_PROJECT_EDIT_REQUIRED')
-                if left_bounds == self._source_opening_bounds[2]:
+                elif left_bounds == self._source_opening_bounds[2]:
                     snapshot = committed
                 else:
                     snapshot = api.edit_wire_pull_rear_fixed_left_opening_source(

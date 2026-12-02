@@ -456,3 +456,46 @@ def test_reverse_left_source_keeps_world_datum_and_rejects_existing_ink():
         print('REJECTED', label, str(exc.value), coords)
     assert V3_FIXTURE.read_bytes() == original_bytes
     print('SOURCE_WORLD', expected, 'INSTALLED_WORLD', actual, 'SOURCE_UNCHANGED', sha256(original_bytes).hexdigest())
+
+
+@pytest.mark.parametrize('with_left', [False, True])
+def test_remove_confirmed_rear_cover_keeps_unrelated_source(tmp_path, with_left):
+    from copy import deepcopy
+    from ae_engine.cabinet_types.wire_pull_holes import REAR_OPENING, LEFT_OPENING
+    original = read_project(V3_FIXTURE)['snapshot']
+    if with_left:
+        original = api.edit_wire_pull_rear_fixed_left_opening_source(
+            original, identity=('box_body','left'), bounds=(45,270,105,320))
+    saved = write_project(tmp_path / 'before.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': original})
+    original_bytes = saved.read_bytes()
+    standard = original['wire_pull_standard']
+    assert standard['version'] == 3 and len(standard['identity']['holes']) == 24
+    bad = deepcopy(original)
+    bad['wire_pull_standard']['rear_fixed_holes']['group_ids'].pop()
+    with pytest.raises(ValueError, match='WIRE_PULL_REAR_FIXED_HOLES_SOURCE_CHANGED'):
+        api.edit_wire_pull_rear_flat_cover_source(bad, enabled=False)
+    bad = deepcopy(original)
+    bad['wire_pull_standard']['rear_flat_cover']['host_face'] = 'left'
+    with pytest.raises(ValueError, match='WIRE_PULL_REAR_COVER_PROJECT_OWNER_INVALID'):
+        api.edit_wire_pull_rear_flat_cover_source(bad, enabled=False)
+    with pytest.raises(ValueError, match='WIRE_PULL_REAR_FIXED_HOLES_PROJECT_EDIT_REQUIRED'):
+        api.edit_wire_pull_rear_flat_cover_source(original, enabled=True, cover_thickness_mm=5)
+    result = api.edit_wire_pull_rear_flat_cover_source(original, enabled=False)
+    row = result['wire_pull_standard']
+    assert row['version'] == 1 and 'rear_flat_cover' not in row and 'rear_fixed_holes' not in row
+    assert row['identity']['holes'] == standard['identity']['holes'][:16]
+    assert all(REAR_OPENING != f.source_type for _, features in row['manual'] for f in features)
+    assert _without_manual_sources(row['manual'], {REAR_OPENING}) == _without_manual_sources(standard['manual'], {REAR_OPENING})
+    proposal, _ = api.restore_wire_pull_project_snapshot(result)
+    assert api.wire_pull_rear_opening_bounds(proposal) is None
+    assert api.wire_pull_left_opening_bounds(proposal) == ((45.,270.,105.,320.) if with_left else None)
+    result_path = write_project(tmp_path / 'removed.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': result})
+    assert read_project(result_path)['snapshot'] == result
+    receipt = api.inspect_wire_pull_saved_export(result_path)
+    print('REMOVAL', 'left', with_left, 'members', len(row['identity']['holes']), 'blocker', receipt.manufacturing_blocker)
+    if with_left:
+        assert receipt.manufacturing_blocker == 'WIRE_PULL_LEFT_SIDE_OPENING_UNVERIFIED'
+        with pytest.raises(ValueError, match='WIRE_PULL_LEFT_SIDE_OPENING_UNVERIFIED'):
+            api.save_wire_pull_saved_project_dxf(result_path, tmp_path / 'no-output', expected_source_sha256=receipt.source_sha256)
+        assert not (tmp_path / 'no-output').exists()
+    assert saved.read_bytes() == original_bytes
