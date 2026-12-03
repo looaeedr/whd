@@ -67,7 +67,7 @@ def fingerprint(path):
     return sha256(path.read_bytes()).hexdigest(), path.stat().st_mtime_ns
 
 
-@pytest.mark.parametrize('target_key,kind', [('door','l'),('base_plate','line')])
+@pytest.mark.parametrize('target_key,kind', [('door','l'),('door','line'),('base_plate','line')])
 def test_c_saved_source_native_ordinary_copy_and_reopen(donor, target_key, kind, tmp_path, monkeypatch):
     from gui import Phase6PrimaryApplication
     from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
@@ -145,7 +145,7 @@ def test_c_saved_source_native_ordinary_copy_and_reopen(donor, target_key, kind,
                                  {**target,'target_version_id':'quantity-v1'}):
             with pytest.raises(ValueError,match='MANUAL_COPY_C_ORDINARY_TARGET_REQUIRED'):
                 verify(destination=forbidden_target)
-        if kind=='l':
+        if target_key=='door':
             # Delete/recreate through the actual Bay owner transaction, not by
             # inventing a UUID. Explicitly confirm identical literal ink on the
             # new occupant, so rejection cannot be explained by missing ink.
