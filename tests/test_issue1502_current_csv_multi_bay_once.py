@@ -186,7 +186,9 @@ def test_original_main_operator_action_not_extra_dxf_button():
         manufacturing_api.resolve_receiving_bay_local_export_geometry
     )
     assert "receiving_bay_assembly_offsets" not in source
-    assert "resolve_receiving_bay_local_export_geometry" in source
+    assert "resolve_receiving_bound_bay_export_geometry" in source
+    bound_source = inspect.getsource(manufacturing_api.resolve_receiving_bound_bay_export_geometry)
+    assert "resolve_receiving_bay_local_export_geometry" in bound_source
     assert "receiving_bay_assembly_offsets" in engine_source
     manufacturing_source = inspect.getsource(
         manufacturing_api.save_selected_resolved_manufacturing_dxf

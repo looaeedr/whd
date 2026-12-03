@@ -100,7 +100,7 @@ def test_multibay_gui_actual_head_export_valid_roundtrip_and_bad_xyz_atomic_reje
         box_body=False, head=True, tail=False, door=False,
         base_plate=False, indicator_box=False, indicator_door=False,
     )
-    corrupt = {"on": False}
+    corrupt = {"offset": "valid"}
 
     class CurrentPhysicalBay:
         def receiving_bay_preview_request(self, namespace, si, bi, *, preview_layout=None):
@@ -116,14 +116,17 @@ def test_multibay_gui_actual_head_export_valid_roundtrip_and_bad_xyz_atomic_reje
             physical = []
             for part in source.parts:
                 world = tuple(a + b for a, b in zip(part.offset, anchor))
-                if corrupt["on"] and bi == 1 and part.part_key == "head":
-                    world = world[:2]  # damaged physical source, never a valid XY-only sheet
+                if corrupt["offset"] != "valid" and bi == 1 and part.part_key == "head":
+                    world = corrupt["offset"]
                 physical.append(AssemblyScenePart(
                     part_key=part.part_key, render_data=part.render_data,
                     x_profile=part.x_profile, y_profile=part.y_profile,
                     placement=part.placement, offset=world,
                 ))
+            group = snapshot["receiving_layout"]["sets"][si]
             return SimpleNamespace(
+                receiving_collision_geometry=source,
+                receiving_collision_identity=(group["stable_id"], group["bays"][bi]["stable_id"]),
                 render_data=SimpleNamespace(assembly_parts=tuple(physical)),
             )
 
@@ -137,9 +140,10 @@ def test_multibay_gui_actual_head_export_valid_roundtrip_and_bad_xyz_atomic_reje
     for path in folder.glob("*.dxf"):
         assert ezdxf.readfile(path).modelspace() is not None
 
-    corrupt["on"] = True
-    blocked = tmp_path / "blocked"
-    with pytest.raises(ValueError, match="RECEIVING_BAY_EXPORT_WORLD_OFFSET_INVALID"):
-        actions._export_selected_resolved_parts(host, str(blocked), flags)
-    assert not list(blocked.glob("*.dxf"))
+    for i, offset in enumerate((None, (1., 2.), (nan, 0., 0.), (0., inf, 0.))):
+        corrupt["offset"] = offset
+        blocked = tmp_path / f"blocked-{i}"
+        with pytest.raises(ValueError, match="RECEIVING_BAY_EXPORT_WORLD_OFFSET_INVALID"):
+            actions._export_selected_resolved_parts(host, str(blocked), flags)
+        assert not list(blocked.glob("*.dxf"))
     assert snapshot == original

@@ -221,12 +221,14 @@ def resolve_receiving_bound_bay_export_geometry(request, saved_layout, *, set_in
     world = tuple(request.render_data.assembly_parts)
     if len(world) != len(projected.part_placements):
         raise ValueError('RECEIVING_BAY_EXPORT_SCENE_MISMATCH')
+    # Preserve the public localizer's physical XYZ diagnostics before
+    # comparing the scene to its same-operation source.
+    geometry = resolve_receiving_bay_local_export_geometry(world, layout, set_index=set_index, bay_index=bay_index)
     for observed, (part, offset) in zip(world, projected.part_placements):
         if (observed.part_key != part.part_key or observed.render_data is not part.render_data
                 or observed.placement != part.placement or tuple(observed.offset) != tuple(offset)
                 or observed.x_profile != part.x_profile or observed.y_profile != part.y_profile):
             raise ValueError('RECEIVING_BAY_EXPORT_SCENE_MISMATCH')
-    geometry = resolve_receiving_bay_local_export_geometry(world, layout, set_index=set_index, bay_index=bay_index)
     handoff = ReceivingBayExportHandoff(*ids, deepcopy(bay.get('horizontal_divider_occupancy')), deepcopy(layout), geometry)
     key = id(handoff)
     _receiving_bay_handoffs[key] = (ref(handoff, lambda _, k=key: _receiving_bay_handoffs.pop(k, None)), geometry)
