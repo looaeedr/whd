@@ -52,6 +52,9 @@ def _context(proposal, part_key):
 
 
 def open_editor(snapshot, part_key):
+    if snapshot.get('wire_pull_standard',{}).get('version')==9:
+        restore_wire_pull_project_snapshot(snapshot)
+        raise ValueError('WIRE_PULL_LEFT_PAIR_PROJECT_EDIT_REQUIRED')
     if part_key not in PART_KEYS:
         raise ValueError("WIRE_PULL_MANUAL_HOLE_PART_UNKNOWN")
     proposal, _ = restore_wire_pull_project_snapshot(snapshot)
@@ -60,6 +63,9 @@ def open_editor(snapshot, part_key):
 
 
 def apply_editor(snapshot, part_key, opened, features):
+    if snapshot.get('wire_pull_standard',{}).get('version')==9:
+        restore_wire_pull_project_snapshot(snapshot)
+        raise ValueError('WIRE_PULL_LEFT_PAIR_PROJECT_EDIT_REQUIRED')
     if (not isinstance(opened, WirePullManualHoleEditorSource)
             or part_key not in PART_KEYS or opened.part_key != part_key):
         raise ValueError("WIRE_PULL_MANUAL_HOLE_PART_STALE")

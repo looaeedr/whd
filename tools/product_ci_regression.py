@@ -552,6 +552,8 @@ _ISSUE2517_EXPLICIT_FOLLOWUP_OWNERS = {
     "tests/test_issue2517_formal_multidoor_indicator_source_identity.py": 4,
     "tests/test_issue2517_main_selected_export_door_cell_sources.py": 12,
     "tests/test_issue2517_primary_saved_door_indicator_selected_export_tk.py": 5,
+    "tests/test_issue2517_owned_custom_component_main.py": 5,
+    "tests/test_issue2517_owned_component_seal_ledger.py": 16,
 }
 # Assign explicit follow-up files without rotating existing issue2517 selectors.
 _ISSUE2517_ACCEPTANCE_OWNERS = {
@@ -564,6 +566,9 @@ _ISSUE2517_ACCEPTANCE_OWNERS = {
 # New acceptance files do not have timings in the historical manifest.
 # Keep its measured lanes intact and assign these whole files explicitly.
 _ADDITIONAL_ACCEPTANCE_OWNERS = {
+    "tests/test_issue3508_left_fixed_pair_check.py": 7,
+    "tests/test_issue3508_left_fixed_pair_main.py": 8,
+    "tests/test_issue3508_left_fixed_pair_drift_main.py": 4,
     "tests/test_issue3508_folded_cover_edge_check.py": 2,
     "tests/test_issue3508_folded_cover_project.py": 2,
     "tests/test_issue3508_folded_cover_check_main.py": 13,
@@ -579,6 +584,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3414_receiving_horizontal_divider_owner.py": 3,
     "tests/test_issue3414_saved_c_copy_source.py": 5,
     "tests/test_issue3414_saved_c_copy_target.py": 7,
+    "tests/test_issue3414_added_head_saved_marking.py": 7,
     "tests/test_issue3414_saved_c_divider_marking.py": 9,
     "tests/test_issue3414_saved_c_divider_source.py": 11,
     "tests/test_issue3414_ordinary_endcap_copy_candidate.py": 14,
@@ -605,7 +611,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_primary_fixed_group_batch.py": 5,
     "tests/test_issue3508_primary_source_workspace.py": 7,
     "tests/test_issue3508_wire_pull_physical_face_selection_engine_api.py": 9,
-    "tests/test_issue3508_rear_fixed_pairs_project_persistence.py": 9,
+    "tests/test_issue3508_rear_fixed_pairs_project_persistence.py": 1,
     "tests/test_issue3508_remove_confirmed_rear_cover_main.py": 12,
     "tests/test_issue3511_primary_wire_pull_main_export.py": 11,
     "tests/test_issue3508_primary_part_dimensions_and_angles.py": 13,

@@ -196,6 +196,28 @@ class WirePullSourceControls:
         for button in (self.fold_add_preview_button,self.fold_remove_preview_button,self.fold_confirm_button,self.fold_cancel_button):
             button.pack(side='left')
         self._fold_check_pending=None
+        pairs=ttk.LabelFrame(self.frame,text='左平蓋配對孔 CHECK（僅檢視）')
+        pairs.pack(fill='x',pady=(4,0))
+        self.left_pair_fields={name:tk.StringVar(self.frame) for name in
+            ('group','host_type','host_diameter','host_u','host_v','cover_type','cover_diameter','cover_u','cover_v')}
+        for side,label in (('host','箱身左面'),('cover','左蓋外面')):
+            row=ttk.Frame(pairs);row.pack(fill='x')
+            ttk.Label(row,text=label).pack(side='left')
+            ttk.Label(row,text='孔型').pack(side='left')
+            ttk.Combobox(row,textvariable=self.left_pair_fields[side+'_type'],values=('圓孔',),state='readonly',width=5).pack(side='left')
+            for suffix,text in (('diameter','直徑'),('u','U'),('v','V')):
+                ttk.Label(row,text=text).pack(side='left')
+                ttk.Entry(row,textvariable=self.left_pair_fields[side+'_'+suffix],width=6).pack(side='left')
+        row=ttk.Frame(pairs);row.pack(fill='x')
+        ttk.Label(row,text='配對識別').pack(side='left')
+        ttk.Entry(row,textvariable=self.left_pair_fields['group'],width=12).pack(side='left')
+        self.left_pair_preview_button=ttk.Button(row,text='預覽配對',command=self.preview_left_pair)
+        self.left_pair_remove_button=ttk.Button(row,text='預覽撤配對',command=self.preview_left_pair_withdraw)
+        self.left_pair_confirm_button=ttk.Button(row,text='確認配對變更',command=self.confirm_left_pair)
+        self.left_pair_cancel_button=ttk.Button(row,text='取消配對變更',command=self.cancel_left_pair)
+        for button in (self.left_pair_preview_button,self.left_pair_remove_button,self.left_pair_confirm_button,self.left_pair_cancel_button):
+            button.pack(side='left')
+        self._left_pair_pending=None
         self._check_banner = tk.Label(self.frame, text='折邊蓋 CHECK：僅供檢視，未授權正式 DXF 出圖。',
                                       fg='#a00000', font=('TkDefaultFont', 11, 'bold'), wraplength=480)
         ttk.Label(self.frame, textvariable=self.status, wraplength=480).pack(anchor='w')
@@ -347,6 +369,7 @@ class WirePullSourceControls:
 
     def restore(self, snapshot):
         is_fold_check = snapshot.get('wire_pull_standard', {}).get('version') == 8
+        is_left_pair = snapshot.get('wire_pull_standard', {}).get('version') == 9
         if is_fold_check:
             self.proposal, _, self._source_opening_bounds = api.project_wire_pull_folded_cover_check_view(snapshot)
         else:
@@ -417,6 +440,7 @@ class WirePullSourceControls:
         self._edited_opening_face = None
         self._preview = None
         self._fold_check_pending = None
+        self._left_pair_pending = None
         self._pending_part_fold_edit = None
         self._face_selection_opening_draft = None
         self._dirty_fields.clear()
@@ -434,18 +458,115 @@ class WirePullSourceControls:
         self._refresh_fixed_group_list(self.proposal, snapshot=snapshot)
         self._lock_raw_controls()
         if is_fold_check:
+            self._check_banner.configure(text='折邊蓋 CHECK：僅供檢視，未授權正式 DXF 出圖。')
             self._check_banner.pack(anchor='w')
             for widget in (*self._raw_widgets, self.preview_button, self.confirm_button, self.cancel_button,
                            self.cover_button, self.left_cover_button, self.right_cover_button,
                            self.cover_thickness_entry, self.left_cover_thickness_entry, self.right_cover_thickness_entry):
                 widget.state(('disabled',))
             self.status.set('折邊蓋 CHECK：僅供檢視，未授權正式 DXF 出圖。')
+        elif is_left_pair:
+            for widget in (self.preview_button,self.confirm_button,self.cancel_button,
+                           self.cover_button,self.left_cover_button,self.right_cover_button):
+                widget.state(('!disabled',))
+            self._check_banner.configure(text='左蓋配對孔 CHECK：僅供檢視，未授權正式 DXF 出圖。')
+            self._check_banner.pack(anchor='w')
+            self.status.set('左蓋配對孔 CHECK：僅供檢視，未授權正式 DXF 出圖。')
         else:
             self._check_banner.pack_forget()
             for widget in (self.preview_button,self.confirm_button,self.cancel_button,
                            self.cover_button,self.left_cover_button,self.right_cover_button):
                 widget.state(('!disabled',))
             self.status.set('已還原確認的專案來源。')
+
+    def _left_pair_inputs(self):
+        f=self.left_pair_fields
+        try:
+            if f['host_type'].get()!='圓孔' or f['cover_type'].get()!='圓孔' or not f['group'].get().strip():
+                raise ValueError('請明示兩側孔型與配對識別。')
+            def feature(side):
+                return api.CircleFeature(float(f[side+'_diameter'].get()), api.FeatureAnchor.ABSOLUTE_FINISHED_FACE,
+                                         api.Vec2(float(f[side+'_u'].get()),float(f[side+'_v'].get())))
+            return dict(identity=_LEFT_FACE,group_id=f['group'].get(),axis=(1,0,0),
+                        host_feature=feature('host'),cover_feature=feature('cover'))
+        except (ValueError,OverflowError):
+            raise ValueError('請明示兩側圓孔直徑、各自 U/V 與配對識別。') from None
+
+    def _left_pair_preview(self, remove):
+        from pathlib import Path
+        try:
+            self._require_current_source()
+            if self._dirty or self.controller.has_draft or self._preview is not None:
+                raise ValueError('請先確認或取消目前變更。')
+            source=self.controller.committed_snapshot()
+            epoch=self.controller.project_load_epoch
+            path=self.controller.project_path
+            inputs=None if remove else self._left_pair_inputs()
+            digest=None
+            if remove:
+                candidate=api.withdraw_wire_pull_left_fixed_pair_source(source)
+            else:
+                if not path:
+                    raise ValueError('請先保存左蓋專案。')
+                path=str(Path(path).absolute())
+                digest=api.inspect_wire_pull_saved_export(path,expected_snapshot=source).source_sha256
+                candidate=api.confirm_wire_pull_left_fixed_pair_source(path,expected_source_sha256=digest,**inputs)
+            proposal,result=self._fold_preview_result(candidate)
+            self._left_pair_pending=(deepcopy(source),candidate,inputs,remove,epoch,path,digest)
+            self._preview=(proposal,candidate,result)
+            self._display(proposal,result)
+            self._check_banner.configure(text='左蓋配對孔 CHECK：僅供檢視，未授權正式 DXF 出圖。')
+            self._check_banner.pack(anchor='w')
+            self.status.set('撤配對預覽；未確認。' if remove else '左蓋配對孔 CHECK 預覽；未確認，不能出圖。')
+            return True
+        except (OSError,ValueError,TypeError,OverflowError,KeyError) as exc:
+            self.status.set(str(exc));return False
+
+    def preview_left_pair(self):
+        return self._left_pair_preview(False)
+
+    def preview_left_pair_withdraw(self):
+        return self._left_pair_preview(True)
+
+    def confirm_left_pair(self):
+        from pathlib import Path
+        from hashlib import sha256
+        try:
+            self._require_current_source()
+            if self._left_pair_pending is None:
+                raise ValueError('請先預覽配對變更。')
+            source,candidate,inputs,remove,epoch,path,digest=self._left_pair_pending
+            if (self.controller.has_draft or self.controller.project_load_epoch!=epoch or self.controller.committed_snapshot()!=source
+                    or self._source_snapshot!=source or (not remove and str(Path(self.controller.project_path or '').absolute())!=path)):
+                raise ValueError('WIRE_PULL_LEFT_PAIR_SOURCE_CHANGED')
+            if not remove and self._left_pair_inputs()!=inputs:
+                raise ValueError('配對輸入已變更；請重新預覽。')
+            again=(api.withdraw_wire_pull_left_fixed_pair_source(source) if remove else
+                   api.confirm_wire_pull_left_fixed_pair_source(path,expected_source_sha256=digest,**inputs))
+            if again!=candidate:
+                raise ValueError('WIRE_PULL_LEFT_PAIR_SOURCE_CHANGED')
+            proposal,result=self._fold_preview_result(again)
+            self._require_current_source()
+            if (self.controller.has_draft or self.controller.project_load_epoch != epoch
+                    or (not remove and (str(Path(self.controller.project_path or '').absolute()) != path
+                                        or sha256(Path(path).read_bytes()).hexdigest() != digest))):
+                raise ValueError('WIRE_PULL_LEFT_PAIR_SOURCE_CHANGED')
+            self.controller.confirm_designer(again)
+            self.designer._phase6_input_snapshot.clear()
+            self.designer._phase6_input_snapshot.update(deepcopy(again))
+            self.designer._phase6_committed_source_result=result
+            self.restore(again)
+            self._display(proposal,result,confirmed=True)
+            self.status.set('已撤除配對。' if remove else '已確認左蓋配對孔 CHECK；未授權出圖。')
+            return True
+        except (OSError,ValueError,TypeError,OverflowError,KeyError) as exc:
+            self.status.set(str(exc));return False
+
+    def cancel_left_pair(self):
+        result=self.cancel_fold_check()
+        if result:
+            self.status.set('已取消配對變更。')
+        return result
 
     def _fold_inputs(self):
         f=self.fold_check_fields
@@ -970,6 +1091,8 @@ class WirePullSourceControls:
 
     def preview(self):
         try:
+            if self._left_pair_pending is not None:
+                raise ValueError('請先確認或取消配對預覽。')
             cover_transaction = self._cover_transaction()
             candidate = self._candidate()
             self._preview = candidate

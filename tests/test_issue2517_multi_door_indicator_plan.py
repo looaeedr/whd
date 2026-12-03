@@ -54,6 +54,58 @@ def test_duplicate_physical_cell_rejected():
         _plan((cells[0], cells[0]), values, states)
 
 
+def test_saved_component_plan_uses_saved_dimensions_and_rejects_invalid_source():
+    from copy import deepcopy
+    _cells, values, states = _case()
+    snapshot = dict(values, multi_door_enabled=True,
+                    door_layout_columns=[[440., [580.]], [480., [580.]]],
+                    door_layout_indicator_states=states, part_features={})
+    live = dict(values, t=3., fw=35., door_gap_w=8.)
+    before = deepcopy(snapshot)
+    plan = api.plan_operator_multi_door_indicator_export(
+        snapshot, live, model_name="金庫型",
+    )
+    assert len(plan) == 4
+    assert all(spec.thickness == 2. for _, spec in plan)
+    assert [spec.frame_width for name, spec in plan if name.startswith("indicator_door")] == [25., 25.]
+    assert snapshot == before
+    snapshot["t"] = True
+    with pytest.raises(ValueError):
+        api.plan_operator_multi_door_indicator_export(snapshot, live, model_name="金庫型")
+
+
+def test_saved_component_fit_uses_saved_corner_not_live(monkeypatch):
+    from ae_engine import door_operator_part_spec as owner
+    _cells, values, states = _case()
+    corners = ("top_left", "top_right", "bottom_left", "bottom_right")
+    saved_state = {"door": {key: {"type_id": "CROSS"} for key in corners}}
+    live_state = {"door": {key: {"type_id": "OVERLAY"} for key in corners}}
+    snapshot = dict(values, multi_door_enabled=True,
+                    door_layout_columns=[[440., [580.]], [480., [580.]]],
+                    door_layout_indicator_states=states, part_features={},
+                    corner_state=saved_state)
+    saved_policy = api.resolve_operator_fold_designer_payload_corner_policy(
+        saved_state, "door", values["fw"], family_source=snapshot, thickness=values["t"])
+    live_policy = api.resolve_operator_fold_designer_payload_corner_policy(
+        live_state, "door", values["fw"], family_source=snapshot, thickness=values["t"])
+    assert saved_policy != live_policy
+    seen = []
+    original = owner._validate_door_cell_indicator_parent_fit
+    def capture(*args, **kwargs):
+        seen.append(kwargs["corner_policy"])
+        return original(*args, **kwargs)
+    monkeypatch.setattr(owner, "_validate_door_cell_indicator_parent_fit", capture)
+    api.plan_operator_multi_door_indicator_export(
+        snapshot, values, model_name="金庫型", corner_policy=live_policy)
+    api.validate_operator_multi_door_indicator_export_fit(
+        snapshot, values, model_name="金庫型", corner_policy=live_policy)
+    assert seen == [saved_policy] * 4
+    snapshot["corner_state"]["door"]["top_left"]["rotation_quadrants"] = True
+    with pytest.raises(ValueError):
+        api.plan_operator_multi_door_indicator_export(
+            snapshot, values, model_name="金庫型", corner_policy=live_policy)
+
+
 def test_main_engine_preflight_keeps_whole_layout_qualification():
     from copy import deepcopy
 
