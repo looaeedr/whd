@@ -48,6 +48,37 @@ def logical_part_present(existing_parts, logical_key):
     return key in existing
 
 
+def _saved_multi_door_indicator_component_kinds(snapshot):
+    """Return component kinds owned by saved physical Door-cell sources.
+
+    The Main GUI's legacy presence list has only logical ``door`` rows. A
+    saved multi-door IndicatorBox is a per-cell component source and is not a
+    Workspace root part. Resolve its cells and states here so checkboxes are
+    enabled by the same saved identity the Engine component planner consumes,
+    never by a stale GUI presence mirror.
+    """
+    if not isinstance(snapshot, Mapping):
+        return frozenset()
+    if not normalize_operator_settings_boolean(
+        snapshot.get("multi_door_enabled", False)
+    ):
+        return frozenset()
+
+    from .door_operator_part_spec import _saved_multi_door_indicator_export_inputs
+    cells, _door_features, states, _box_features, _small_door_features = (
+        _saved_multi_door_indicator_export_inputs(snapshot)
+    )
+    from .sheetmetal_part_adapters import door_layout_source_key
+    for cell in cells:
+        state = states.get(door_layout_source_key(cell))
+        if state is not None and state["mode"] == "indicator_box":
+            # Both exported physical components are children of this exact
+            # saved IndicatorBox cell; direct Door indicators do not create
+            # either independent component.
+            return frozenset(("indicator_box", "indicator_door"))
+    return frozenset()
+
+
 def selected_project_export_flags(
     input_snapshot, existing_parts, workspace_parts, requested_flags,
     *, has_indicator_box=False,
@@ -80,10 +111,24 @@ def selected_project_export_flags(
         result[key] = bool(
             flags.get(key) and logical_part_present(real_parts, key)
         )
-    for key in ("indicator_box", "indicator_door"):
-        result[key] = bool(
-            flags.get(key) and key in existing and indicator_present
+    saved_multi_door = (
+        isinstance(input_snapshot, Mapping)
+        and normalize_operator_settings_boolean(
+            input_snapshot.get("multi_door_enabled", False)
         )
+    )
+    if saved_multi_door:
+        indicator_components = _saved_multi_door_indicator_component_kinds(
+            input_snapshot,
+        )
+        for key in ("indicator_box", "indicator_door"):
+            result[key] = bool(flags.get(key) and key in indicator_components)
+    else:
+        # Preserve the legacy single-Door checkbox/presence contract.
+        for key in ("indicator_box", "indicator_door"):
+            result[key] = bool(
+                flags.get(key) and key in existing and indicator_present
+            )
     return result
 
 

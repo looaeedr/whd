@@ -1795,6 +1795,7 @@ def save_verified_resolved_manufacturing_geometry_batch_dxf(
 
 
 publish_staged_project_dxf_files = _manufacturing_export.publish_staged_project_dxf_files
+reconcile_verified_project_dxf_seals = _manufacturing_export.reconcile_verified_project_dxf_seals
 snapshot_existing_staged_project_dxf_destinations = (
     _manufacturing_export.snapshot_existing_staged_project_dxf_destinations
 )

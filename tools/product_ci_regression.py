@@ -552,6 +552,8 @@ _ISSUE2517_EXPLICIT_FOLLOWUP_OWNERS = {
     "tests/test_issue2517_formal_multidoor_indicator_source_identity.py": 4,
     "tests/test_issue2517_main_selected_export_door_cell_sources.py": 12,
     "tests/test_issue2517_primary_saved_door_indicator_selected_export_tk.py": 5,
+    "tests/test_issue2517_owned_custom_component_main.py": 5,
+    "tests/test_issue2517_owned_component_seal_ledger.py": 16,
 }
 # Assign explicit follow-up files without rotating existing issue2517 selectors.
 _ISSUE2517_ACCEPTANCE_OWNERS = {

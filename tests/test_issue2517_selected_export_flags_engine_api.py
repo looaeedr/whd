@@ -89,6 +89,80 @@ def test_old_primary_checkbox_root_and_indicator_checks_unchanged():
     assert not flags["base_plate"]
 
 
+def _saved_multi_door_indicator_snapshot(states):
+    return {
+        "model": "金庫型",
+        "multi_door_enabled": True,
+        "door_layout_columns": [[440.0, [530.0, 580.0]]],
+        "door_layout_indicator_states": states,
+        "part_features": {"door_c1_r1": (), "door_c1_r2": ()},
+    }
+
+
+def _indicator_state(mode="indicator_box", groups=(2, 2)):
+    return {
+        "mode": mode, "layers": len(groups),
+        "groups": list(groups), "offset_x": 0.0, "offset_y": 0.0,
+        "is_box_dist": False,
+    }
+
+
+def test_saved_multi_door_component_source_enables_checks_without_root_inventory():
+    snapshot = _saved_multi_door_indicator_snapshot({
+        "0:0": _indicator_state(groups=(2,)),
+        "0:1": _indicator_state(groups=(3,)),
+    })
+    before = {key: value.copy() if isinstance(value, dict) else value
+              for key, value in snapshot.items()}
+    flags = manufacturing_api.selected_project_export_flags(
+        snapshot, {"box_body", "door"}, (), _requested(),
+        has_indicator_box=False,
+    )
+    assert flags["indicator_box"] and flags["indicator_door"]
+    assert flags["door"]
+    assert snapshot == before
+
+
+@pytest.mark.parametrize("requested,expected", [
+    (_requested(indicator_box=False), (False, True)),
+    (_requested(indicator_door=False), (True, False)),
+])
+def test_saved_multi_door_components_keep_independent_checkbox_intent(requested, expected):
+    snapshot = _saved_multi_door_indicator_snapshot({
+        "0:0": _indicator_state(groups=(2,)),
+    })
+    flags = manufacturing_api.selected_project_export_flags(
+        snapshot, {"box_body", "door"}, (), requested,
+        has_indicator_box=False,
+    )
+    assert (flags["indicator_box"], flags["indicator_door"]) == expected
+
+
+def test_saved_direct_door_or_missing_indicator_map_cannot_borrow_stale_gui_presence():
+    direct = _saved_multi_door_indicator_snapshot({
+        "0:0": _indicator_state(mode="indicator", groups=(2,)),
+    })
+    absent = _saved_multi_door_indicator_snapshot({})
+    for snapshot in (direct, absent):
+        flags = manufacturing_api.selected_project_export_flags(
+            snapshot, {"box_body", "door"}, (), _requested(),
+            has_indicator_box=True,
+        )
+        assert not flags["indicator_box"]
+        assert not flags["indicator_door"]
+
+
+def test_invalid_saved_indicator_source_fails_closed_instead_of_gui_fallback():
+    snapshot = _saved_multi_door_indicator_snapshot({
+        "0:0": _indicator_state(groups=(True,)),
+    })
+    with pytest.raises(ValueError):
+        manufacturing_api.selected_project_export_flags(
+            snapshot, {"box_body", "door"}, (), _requested(),
+            has_indicator_box=True,
+        )
+
+
 def test_original_gui_action_forwards_only_selections_to_engine(monkeypatch):
     class V:
         def __init__(self, flag):
