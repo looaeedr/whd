@@ -174,6 +174,30 @@ class WirePullSourceControls:
         )
         self.restore_fixed_groups_button.pack(fill='x')
         self._fixed_group_rows = ()
+        folded = ttk.LabelFrame(self.frame, text='左面折邊蓋 CHECK（僅檢視）')
+        folded.pack(fill='x', pady=(4,0))
+        self.fold_check_fields = {name: tk.StringVar(self.frame) for name in
+                                  ('face','edge','axis','angle','relation','fold_length','core_length','span','thickness')}
+        for name,label,choices in (('face','面',('left','right')),('edge','邊',('u_min','v_max')),
+                                   ('axis','軸',('X','Y')),('angle','角度',('-90','90')),
+                                   ('relation','接合',('OVERLAY','INSERT'))):
+            ttk.Label(folded,text=label).pack(side='left')
+            ttk.Combobox(folded,textvariable=self.fold_check_fields[name],values=choices,
+                         state='readonly',width=7).pack(side='left')
+        dims = ttk.Frame(self.frame); dims.pack(fill='x')
+        for name,label in (('fold_length','折料'),('core_length','主料'),('span','跨度'),('thickness','厚度')):
+            ttk.Label(dims,text=label).pack(side='left')
+            ttk.Entry(dims,textvariable=self.fold_check_fields[name],width=6).pack(side='left')
+        actions=ttk.Frame(self.frame);actions.pack(fill='x')
+        self.fold_add_preview_button=ttk.Button(actions,text='預覽折蓋',command=self.preview_fold_check)
+        self.fold_remove_preview_button=ttk.Button(actions,text='預覽撤蓋',command=self.preview_fold_withdraw)
+        self.fold_confirm_button=ttk.Button(actions,text='確認折蓋變更',command=self.confirm_fold_check)
+        self.fold_cancel_button=ttk.Button(actions,text='取消折蓋變更',command=self.cancel_fold_check)
+        for button in (self.fold_add_preview_button,self.fold_remove_preview_button,self.fold_confirm_button,self.fold_cancel_button):
+            button.pack(side='left')
+        self._fold_check_pending=None
+        self._check_banner = tk.Label(self.frame, text='折邊蓋 CHECK：僅供檢視，未授權正式 DXF 出圖。',
+                                      fg='#a00000', font=('TkDefaultFont', 11, 'bold'), wraplength=480)
         ttk.Label(self.frame, textvariable=self.status, wraplength=480).pack(anchor='w')
         selection = ttk.Frame(self.frame)
         selection.pack(fill='x')
@@ -322,7 +346,11 @@ class WirePullSourceControls:
             )
 
     def restore(self, snapshot):
-        self.proposal, self._source_opening_bounds = api.project_wire_pull_opening_controls(snapshot)
+        is_fold_check = snapshot.get('wire_pull_standard', {}).get('version') == 8
+        if is_fold_check:
+            self.proposal, _, self._source_opening_bounds = api.project_wire_pull_folded_cover_check_view(snapshot)
+        else:
+            self.proposal, self._source_opening_bounds = api.project_wire_pull_opening_controls(snapshot)
         self._source_snapshot = deepcopy(snapshot)
         self._source_epoch = self.controller.project_load_epoch
         self._draft_removed = tuple(self.proposal.removed)
@@ -388,6 +416,7 @@ class WirePullSourceControls:
                 self.left_face_bounds.set('單後蓋來源：原板編輯鎖定')
         self._edited_opening_face = None
         self._preview = None
+        self._fold_check_pending = None
         self._pending_part_fold_edit = None
         self._face_selection_opening_draft = None
         self._dirty_fields.clear()
@@ -404,7 +433,100 @@ class WirePullSourceControls:
         self._select(self._mesh_selected_face)
         self._refresh_fixed_group_list(self.proposal, snapshot=snapshot)
         self._lock_raw_controls()
-        self.status.set('已還原確認的專案來源。')
+        if is_fold_check:
+            self._check_banner.pack(anchor='w')
+            for widget in (*self._raw_widgets, self.preview_button, self.confirm_button, self.cancel_button,
+                           self.cover_button, self.left_cover_button, self.right_cover_button,
+                           self.cover_thickness_entry, self.left_cover_thickness_entry, self.right_cover_thickness_entry):
+                widget.state(('disabled',))
+            self.status.set('折邊蓋 CHECK：僅供檢視，未授權正式 DXF 出圖。')
+        else:
+            self._check_banner.pack_forget()
+            for widget in (self.preview_button,self.confirm_button,self.cancel_button,
+                           self.cover_button,self.left_cover_button,self.right_cover_button):
+                widget.state(('!disabled',))
+            self.status.set('已還原確認的專案來源。')
+
+    def _fold_inputs(self):
+        f=self.fold_check_fields
+        try:
+            return dict(face=f['face'].get(),edge=f['edge'].get(),axis=f['axis'].get(),
+                angle=float(f['angle'].get()),relation=f['relation'].get(),
+                fold_length=float(f['fold_length'].get()),core_length=float(f['core_length'].get()),
+                span=float(f['span'].get()),thickness=float(f['thickness'].get()))
+        except (ValueError,OverflowError):
+            raise ValueError('請明示折料、主料、跨度、厚度及角度。') from None
+
+    def _fold_preview_result(self, candidate):
+        if candidate['wire_pull_standard']['version']==8:
+            proposal,result,_=api.project_wire_pull_folded_cover_check_view(candidate)
+        else:
+            proposal,_=api.restore_wire_pull_project_snapshot(candidate)
+            result=api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=candidate))
+        return proposal,result
+
+    def _fold_preview(self, remove):
+        try:
+            self._require_current_source()
+            if self._dirty or self.controller.has_draft or self._preview is not None:
+                raise ValueError('請先確認或取消目前變更。')
+            source=self.controller.committed_snapshot()
+            inputs=None if remove else self._fold_inputs()
+            candidate=(api.withdraw_wire_pull_folded_cover_check_source(source) if remove else
+                       api.confirm_wire_pull_operator_folded_cover_check(source,**inputs))
+            proposal,result=self._fold_preview_result(candidate)
+            self._fold_check_pending=(deepcopy(source),candidate,inputs,remove)
+            self._preview=(proposal,candidate,result)
+            self._display(proposal,result)
+            self._check_banner.pack(anchor='w')
+            self.status.set('撤蓋預覽；未確認。' if remove else '折邊蓋 CHECK 預覽；未確認，不能出圖。')
+            return True
+        except (ValueError,TypeError,OverflowError,KeyError) as exc:
+            self.status.set(str(exc));return False
+
+    def preview_fold_check(self):
+        return self._fold_preview(False)
+
+    def preview_fold_withdraw(self):
+        return self._fold_preview(True)
+
+    def confirm_fold_check(self):
+        try:
+            self._require_current_source()
+            if self._fold_check_pending is None:
+                raise ValueError('請先預覽折蓋變更。')
+            source,candidate,inputs,remove=self._fold_check_pending
+            if self.controller.committed_snapshot()!=source or self._source_snapshot!=source:
+                raise ValueError('WIRE_PULL_FOLD_CHECK_SOURCE_CHANGED')
+            if not remove and self._fold_inputs()!=inputs:
+                raise ValueError('折蓋輸入已變更；請重新預覽。')
+            again=(api.withdraw_wire_pull_folded_cover_check_source(source) if remove else
+                   api.confirm_wire_pull_operator_folded_cover_check(source,**inputs))
+            if again!=candidate:
+                raise ValueError('WIRE_PULL_FOLD_CHECK_SOURCE_CHANGED')
+            proposal,result=self._fold_preview_result(again)
+            self.controller.confirm_designer(again)
+            self.designer._phase6_input_snapshot.clear()
+            self.designer._phase6_input_snapshot.update(deepcopy(again))
+            self.designer._phase6_committed_source_result=result
+            self.restore(again)
+            self._display(proposal,result,confirmed=True)
+            self.status.set('已撤除折蓋。' if remove else '已確認折邊蓋 CHECK；未授權出圖。')
+            return True
+        except (ValueError,TypeError,OverflowError,KeyError) as exc:
+            self.status.set(str(exc));return False
+
+    def cancel_fold_check(self):
+        source=self.controller.committed_snapshot()
+        try:
+            proposal,result=self._fold_preview_result(source)
+            self.designer._phase6_committed_source_result=result
+            self.restore(source)
+            self._display(proposal,result,confirmed=True)
+            self.status.set('已取消折蓋變更。')
+            return True
+        except (ValueError,TypeError,KeyError) as exc:
+            self.status.set(str(exc));return False
 
     def _require_current_source(self):
         snapshot = self.controller.committed_snapshot()
@@ -696,6 +818,9 @@ class WirePullSourceControls:
         return result
 
     def stage_part_fold_inputs(self, axis, controls):
+        if (self.controller.committed_snapshot() or {}).get('wire_pull_standard', {}).get('version') == 8:
+            self.status.set('折邊蓋 CHECK 僅供檢視；請先使用撤蓋交易。')
+            return
         if self._cover_transaction():
             self.status.set('WIRE_PULL_REAR_COVER_PROJECT_SOURCE_REQUIRED')
             return
@@ -720,7 +845,11 @@ class WirePullSourceControls:
             self._loading = was_loading
 
     def _project_active_part_profiles(self, key, result):
-        if key not in ('box_body', 'head', 'tail', 'lid'):
+        snapshot = self.controller.committed_snapshot() or {}
+        check = snapshot.get('wire_pull_standard', {})
+        check_part = (check.get('folded_cover_check', {}).get('joint', {}).get('subject_part')
+                      if check.get('version') == 8 else None)
+        if key not in ('box_body', 'head', 'tail', 'lid') and key != check_part:
             return False
         result = result or (self._preview[2] if self._preview is not None
                             else self.designer._phase6_committed_source_result)
