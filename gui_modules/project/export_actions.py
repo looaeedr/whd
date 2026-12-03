@@ -526,7 +526,7 @@ def _export_selected_parts(self, folder, val, flags, draw_stock, *, owner_guard_
     else:
         multi_door = None
     component_flags = bool(
-        multi_door and (flags["indicator_box"] or flags["indicator_door"])
+        multi_door and (flags.get("indicator_box", False) or flags.get("indicator_door", False))
     )
     canonical_flags = dict(flags)
     if component_flags:
@@ -554,8 +554,8 @@ def _export_selected_parts(self, folder, val, flags, draw_stock, *, owner_guard_
             try:
                 component_outputs = self.export_multi_door_indicator_box_parts(
                     folder, val, draw_stock=draw_stock,
-                    export_box=flags["indicator_box"],
-                    export_door=flags["indicator_door"],
+                    export_box=flags.get("indicator_box", False),
+                    export_door=flags.get("indicator_door", False),
                     **({"verified_seals_sink": component_seals_sink}
                        if component_seals_sink is not None else {}),
                 )
