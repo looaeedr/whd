@@ -267,6 +267,56 @@ def plan_operator_multi_door_layout_export(
     return tuple(plan)
 
 
+def _validate_door_cell_indicator_parent_fit(
+    cell, values, state, *, model_name, features, corner_policy,
+    nameplate_center_datum_top,
+):
+    """Validate fit against the same physical parent used for component output."""
+    from .manufacturing_door_indicator import (
+        door_finished_face_size,
+        validate_operator_indicator_state_fit,
+    )
+
+    parent = build_door_operator_part_spec(
+        dict(values, w=cell.start_width, h=cell.start_height),
+        model_name=model_name, frame_edges=cell.edges, features=features,
+        indicator_source_state=state, corner_policy=corner_policy,
+        nameplate_center_datum_top=nameplate_center_datum_top,
+    )
+    width, height = door_finished_face_size(parent)
+    validate_operator_indicator_state_fit(
+        state, finished_width=width, finished_height=height, thickness=values["t"],
+    )
+
+
+def validate_operator_multi_door_indicator_export_fit(
+    cells, values, *, model_name, door_layout_features,
+    door_layout_indicator_states, corner_policy=None,
+    nameplate_center_datum_top=None,
+):
+    """Preserve the whole-layout safety gate before Main opens a file picker.
+
+    This is deliberately broader than the component export plan: Main also
+    rejects an invalid direct indicator on an otherwise unselected parent door.
+    """
+    from .fold_designer_snapshot_dimensions import (
+        project_operator_door_cell_indicator_manufacturing_source,
+    )
+
+    for cell in cells:
+        key = door_layout_source_key(cell)
+        state = project_operator_door_cell_indicator_manufacturing_source(
+            door_layout_indicator_states.get(key),
+        )
+        if state["mode"] == "none":
+            continue
+        _validate_door_cell_indicator_parent_fit(
+            cell, values, state, model_name=model_name,
+            features=door_layout_features.get(key, ()), corner_policy=corner_policy,
+            nameplate_center_datum_top=nameplate_center_datum_top,
+        )
+
+
 def plan_operator_multi_door_indicator_export(
     cells, values, *, model_name, door_layout_features,
     door_layout_indicator_states, indicator_box_features, indicator_door_features,
@@ -276,10 +326,7 @@ def plan_operator_multi_door_indicator_export(
     from .fold_designer_snapshot_dimensions import (
         project_operator_door_cell_indicator_manufacturing_source,
     )
-    from .manufacturing_door_indicator import (
-        door_finished_face_size, indicator_small_door_operator_spec,
-        validate_operator_indicator_state_fit,
-    )
+    from .manufacturing_door_indicator import indicator_small_door_operator_spec
     from .operator_auxiliary_part_specs import build_indicator_box_operator_part_spec
     from .sheetmetal_part_adapters import door_layout_indicator_export_filename
 
@@ -295,16 +342,10 @@ def plan_operator_multi_door_indicator_export(
         if filename in names:
             raise ValueError("DOOR_LAYOUT_EXPORT_DUPLICATE_CELL")
         names.add(filename)
-        parent = build_door_operator_part_spec(
-            dict(values, w=cell.start_width, h=cell.start_height),
-            model_name=model_name, frame_edges=cell.edges,
-            features=door_layout_features.get(key, ()),
-            indicator_source_state=state, corner_policy=corner_policy,
+        _validate_door_cell_indicator_parent_fit(
+            cell, values, state, model_name=model_name,
+            features=door_layout_features.get(key, ()), corner_policy=corner_policy,
             nameplate_center_datum_top=nameplate_center_datum_top,
-        )
-        width, height = door_finished_face_size(parent)
-        validate_operator_indicator_state_fit(
-            state, finished_width=width, finished_height=height, thickness=values["t"],
         )
         groups = tuple(state["groups"][:state["layers"]])
         if export_box:
