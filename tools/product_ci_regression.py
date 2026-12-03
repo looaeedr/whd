@@ -579,6 +579,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3414_receiving_horizontal_divider_owner.py": 3,
     "tests/test_issue3414_saved_c_copy_source.py": 5,
     "tests/test_issue3414_saved_c_copy_target.py": 7,
+    "tests/test_issue3414_added_head_saved_marking.py": 7,
     "tests/test_issue3414_saved_c_divider_marking.py": 9,
     "tests/test_issue3414_saved_c_divider_source.py": 11,
     "tests/test_issue3414_receiving_bay_export_identity.py": 11,
