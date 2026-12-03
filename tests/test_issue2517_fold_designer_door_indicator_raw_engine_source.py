@@ -250,7 +250,7 @@ def test_present_corrupt_saved_indicator_inventory_does_not_use_gui_mirror(
     assert calls == []
 
 
-def test_absent_legacy_indicator_field_still_uses_authored_live_editor_source():
+def test_absent_legacy_indicator_field_does_not_use_live_editor_fallback():
     live = {"0:0": {
         "mode": "indicator", "layers": 1, "groups": [2],
         "offset_x": 1.25, "offset_y": -2.5, "is_box_dist": False,
@@ -261,8 +261,10 @@ def test_absent_legacy_indicator_field_still_uses_authored_live_editor_source():
         _gui_host(calls, live), {}, 800, 1600, 2, 25,
         "金庫型", False, (), None, cell,
     )
-    assert calls[0][1]["indicator_source_state"] is live["0:0"]
-    assert spec.door_indicator == (2,)
+    assert calls[0][1]["indicator_source_state"] == {"mode": "none"}
+    assert spec.door_indicator is None
+    assert spec.indicator_hole is None
+    assert live["0:0"]["mode"] == "indicator"
 
 
 def test_reloaded_empty_door_inventory_keeps_headless_scene_and_real_dxf(
