@@ -124,7 +124,7 @@ def test_ac09_original_gui_selected_head_uses_isolated_current_bay_preview(tmp_p
                 snapshot["receiving_layout"],set_index=si,
             )[bi]
             calls.append((si,bi))
-            return SimpleNamespace(render_data=SimpleNamespace(
+            return SimpleNamespace(receiving_collision_geometry=actual, receiving_collision_identity=(snapshot["receiving_layout"]["sets"][si]["stable_id"], snapshot["receiving_layout"]["sets"][si]["bays"][bi]["stable_id"]), render_data=SimpleNamespace(
                 assembly_parts=tuple(AssemblyScenePart(
                     part_key=p.part_key,render_data=p.render_data,
                     x_profile=p.x_profile,y_profile=p.y_profile,
@@ -157,14 +157,14 @@ def test_ac24_original_gui_nfb_dependent_selection_does_not_mask_current_bay(tmp
     snapshot=_source_with_missing_second_model()
     host=_native_callback_host(monkeypatch,snapshot,[])
     visited=[]
+    source_composition=bridge._phase6_composition(host.fold_designer_app)
     class MustUseActualNfb:
         def receiving_bay_preview_request(self,namespace,si,bi,*,preview_layout=None):
             visited.append((si,bi,preview_layout))
             assert preview_layout is None
             if bi==1:
                 raise ValueError("CURRENT_CSV_NFB_SOURCE_INVALID")
-            return __import__("types").SimpleNamespace(render_data=__import__(
-                "types").SimpleNamespace(assembly_parts=()))
+            return source_composition.receiving_bay_preview_request(namespace,si,bi)
     monkeypatch.setattr(bridge,"_phase6_composition",lambda _:MustUseActualNfb())
     with pytest.raises(ValueError,match="CURRENT_CSV_NFB_SOURCE_INVALID|FINALSCENE"):
         actions._export_selected_resolved_parts(

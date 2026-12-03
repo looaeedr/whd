@@ -366,8 +366,8 @@ def _export_selected_resolved_parts(self, folder, flags, *, owner_guard_sink=Non
                 current = composition.receiving_bay_preview_request(
                     vars(receiving_bridge), set_index, bay_index,
                 )
-            return manufacturing_api.resolve_receiving_bay_local_export_geometry(
-                current.render_data.assembly_parts, source_plan.layout,
+            return manufacturing_api.resolve_receiving_bound_bay_export_geometry(
+                current, source_plan.layout,
                 set_index=set_index, bay_index=bay_index,
             )
 
@@ -375,7 +375,7 @@ def _export_selected_resolved_parts(self, folder, flags, *, owner_guard_sink=Non
             outputs = manufacturing_api.export_grouped_receiving_multibay_dxf(
                 receiving_live,
                 physical_bay_geometry_provider=actual_bay_geometry,
-                flags=flags, output_dir=folder, group_mode=group_mode,
+                require_bay_identity=True, flags=flags, output_dir=folder, group_mode=group_mode,
                 pre_commit_guard=source_guard, overwrite=True,
                 # Engine builds approved per-Bay NFB pair Requests from the
                 # saved source; GUI supplies neither hole X nor PartSpecs.
@@ -385,7 +385,7 @@ def _export_selected_resolved_parts(self, folder, flags, *, owner_guard_sink=Non
             outputs = manufacturing_api.export_current_receiving_multibay_dxf(
                 receiving_live,
                 physical_bay_geometry_provider=actual_bay_geometry,
-                flags=flags, output_dir=folder, overwrite=True,
+                require_bay_identity=True, flags=flags, output_dir=folder, overwrite=True,
                 pre_commit_guard=source_guard,
             )
         return ([os.path.basename(path) for path in outputs.values()], [])
