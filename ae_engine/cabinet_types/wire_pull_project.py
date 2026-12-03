@@ -171,6 +171,8 @@ def _restore_project(snapshot, *, include_rear_fixed_holes=True, return_fixed_ho
     raw = snapshot[KEY]
     if isinstance(raw,dict) and raw.get('version')==7:
         return _restore_rear_left_project(snapshot, return_fixed_holes=return_fixed_holes)
+    if isinstance(raw, dict) and raw.get('version') == 8:
+        raise ValueError('WIRE_PULL_FOLDED_COVER_CHECK_ONLY')
     if not isinstance(raw, dict) or type(raw.get('version')) is not int or raw['version'] not in (1, 2, 3, 4, 5, 6):
         raise ValueError('WIRE_PULL_PROJECT_VERSION_UNSUPPORTED')
     installed = raw['version'] in (2, 3, 4, 5, 6)
@@ -583,6 +585,10 @@ def edit_part_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bo
 
 
 def normalize_wire_pull_project_snapshot(snapshot):
+    if isinstance(snapshot.get(KEY),dict) and snapshot[KEY].get('version') == 8:
+        from .wire_pull_folded_cover_project import validate
+        validate(snapshot)
+        return deepcopy(snapshot)
     proposal, _, physical, fixed_holes = _restore_project(
         snapshot, include_rear_fixed_holes=False, return_fixed_holes=True,
     )

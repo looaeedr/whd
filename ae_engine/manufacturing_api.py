@@ -1161,6 +1161,51 @@ def restore_wire_pull_project_snapshot(snapshot):
     return restore(snapshot)
 
 
+def resolve_wire_pull_left_u_min_folded_cover_check(snapshot, *, host_identity, host_edge,
+        fold_axis, profile, span, thickness, joint):
+    """Return a detached CHECK only; not a saved or manufacturing source."""
+    from .cabinet_types.wire_pull_folded_cover_check import resolve_left_u_min_fold_check
+    return resolve_left_u_min_fold_check(snapshot, host_identity=host_identity, host_edge=host_edge,
+        fold_axis=fold_axis, profile=profile, span=span, thickness=thickness, joint=joint)
+
+
+def confirm_wire_pull_folded_cover_check_source(snapshot, *, host_identity, host_edge, fold_axis,
+                                                  profile, span, thickness, joint):
+    from .cabinet_types.wire_pull_folded_cover_project import confirm
+    return confirm(snapshot,host_identity=host_identity,host_edge=host_edge,fold_axis=fold_axis,
+                   profile=profile,span=span,thickness=thickness,joint=joint)
+
+
+def confirm_wire_pull_operator_folded_cover_check(snapshot, *, face, edge, axis, angle,
+                                                     relation, fold_length, core_length, span, thickness):
+    """Build a source CHECK from explicit operator choices; no defaults."""
+    from .assembly_joint import AssemblyJoint, AssemblyJointRelation, AssemblyJointSource
+    if (face,edge,axis,angle,relation) != ('left','u_min','X',-90,'OVERLAY'):
+        raise ValueError('WIRE_PULL_FOLD_CHECK_EXPLICIT_SELECTION_UNSUPPORTED')
+    profile=(FoldProfileSegment(fold_length,angle,phase6_key='fold'),
+             FoldProfileSegment(core_length,None,core='core',phase6_key='core'))
+    joint=AssemblyJoint('left-folded-cover:left','left-folded-cover','box_body','inner','left',
+                        AssemblyJointRelation.OVERLAY,source=AssemblyJointSource.USER_ADDED,direction='-X')
+    return confirm_wire_pull_folded_cover_check_source(snapshot,host_identity=('box_body',face),
+        host_edge=edge,fold_axis=axis,profile=profile,span=span,thickness=thickness,joint=joint)
+
+
+def replay_wire_pull_folded_cover_check_source(snapshot):
+    from .cabinet_types.wire_pull_folded_cover_project import validate
+    return validate(snapshot)[1]
+
+
+def project_wire_pull_folded_cover_check_view(snapshot):
+    """Replay the CHECK into a display-only Engine projection."""
+    from .cabinet_types.wire_pull_folded_cover_project import project_check_view
+    return project_check_view(snapshot)
+
+
+def withdraw_wire_pull_folded_cover_check_source(snapshot):
+    from .cabinet_types.wire_pull_folded_cover_project import withdraw
+    return withdraw(snapshot)
+
+
 def edit_wire_pull_part_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bounds=None):
     """Build a P1 candidate from the existing single-part Fold inputs.
 

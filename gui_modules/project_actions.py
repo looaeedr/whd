@@ -208,8 +208,11 @@ def load_phase6_project(self, path, *, open_designer=True):
 
 def _source_view_result(host, snapshot):
     from ae_engine import manufacturing_api as api
-    proposal, _ = api.restore_wire_pull_project_snapshot(snapshot)
-    result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=snapshot))
+    if snapshot.get('wire_pull_standard', {}).get('version') == 8:
+        proposal, result, _ = api.project_wire_pull_folded_cover_check_view(snapshot)
+    else:
+        proposal, _ = api.restore_wire_pull_project_snapshot(snapshot)
+        result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=snapshot))
     spec = proposal.spec
     return result, (spec.width, spec.height, spec.depth, spec.thickness)
 

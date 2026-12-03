@@ -561,6 +561,11 @@ _ISSUE2517_ACCEPTANCE_OWNERS = {
 # New acceptance files do not have timings in the historical manifest.
 # Keep its measured lanes intact and assign these whole files explicitly.
 _ADDITIONAL_ACCEPTANCE_OWNERS = {
+    "tests/test_issue3508_folded_cover_edge_check.py": 2,
+    "tests/test_issue3508_folded_cover_project.py": 2,
+    "tests/test_issue3508_folded_cover_check_main.py": 13,
+    "tests/test_issue3508_folded_cover_transaction_main.py": 13,
+    "tests/test_issue3508_folded_preview_drift_main.py": 13,
     "tests/test_issue3414_custom_project_open_native.py": 4,
     "tests/test_issue3414_custom_source_owner.py": 6,
     "tests/test_issue3414_custom_source_owner_transaction.py": 8,
