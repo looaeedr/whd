@@ -608,9 +608,15 @@ def normalize_wire_pull_project_snapshot(snapshot):
         from .wire_pull_folded_cover_project import validate
         validate(snapshot)
         return deepcopy(snapshot)
-    proposal, _, physical, fixed_holes = _restore_project(
+    restored = _restore_project(
         snapshot, include_rear_fixed_holes=False, return_fixed_holes=True,
     )
+    return _normalized_snapshot_from_restored_project(snapshot, restored)
+
+
+def _normalized_snapshot_from_restored_project(snapshot, restored):
+    # Callers reuse only the result of restoring this exact input snapshot.
+    proposal, _, physical, fixed_holes = restored
     return deepcopy(_source_snapshot(
         proposal.spec, proposal,
         physical=physical if fixed_holes is None or snapshot[KEY]['version']==7 else fixed_holes.geometry,

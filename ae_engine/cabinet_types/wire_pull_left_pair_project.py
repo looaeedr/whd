@@ -3,7 +3,9 @@ from copy import deepcopy
 from pathlib import Path
 from ..project_feature_codec import _encode, _decode
 from .wire_pull_folded_cover_project import _digest
-from .wire_pull_project import KEY, _strict_record, _restore_project, normalize_wire_pull_project_snapshot
+from .wire_pull_project import (
+    KEY, _normalized_snapshot_from_restored_project, _restore_project, _strict_record,
+)
 from .wire_pull_left_pair_check import _from_source
 from .wire_pull_saved_export import _read
 
@@ -22,13 +24,14 @@ def _base(snapshot):
         raise ValueError('WIRE_PULL_LEFT_PAIR_RECORD_CHANGED')
     raw['version']=4
     base={'model':snapshot['model'],KEY:raw}
-    normalized=normalize_wire_pull_project_snapshot(base)
+    restored=_restore_project(base,include_rear_fixed_holes=False,return_fixed_holes=True)
+    normalized=_normalized_snapshot_from_restored_project(base,restored)
     if _encode(normalized)!=_encode(base) or row['base_sha256']!=_digest(normalized):
         raise ValueError('WIRE_PULL_LEFT_PAIR_SOURCE_CHANGED')
-    return normalized,row
+    return normalized,row,restored
 
 
-def _replay(base,row):
+def _replay(base,row,restored):
     if row['host_identity'] != ['box_body','left'] or row['cover_identity'] != ['left_flat_cover','outer']:
         raise ValueError('WIRE_PULL_LEFT_PAIR_IDENTITY_INVALID')
     if row['joint_id'] != 'left_flat_cover:left':
@@ -36,7 +39,7 @@ def _replay(base,row):
     group=row['group_id']
     if not isinstance(group,str) or not group.strip() or row['members'] != [group+':host',group+':cover']:
         raise ValueError('WIRE_PULL_LEFT_PAIR_MEMBERS_INVALID')
-    proposal,_,physical,fixed=_restore_project(base,return_fixed_holes=True)
+    proposal,_,physical,fixed=restored
     check,cut=_from_source(row['base_sha256'],proposal,base,physical,fixed,
         identity=('box_body','left'),group_id=group,axis=tuple(row['axis']),
         host_feature=_decode(row['host_feature']),cover_feature=_decode(row['cover_feature']))
@@ -46,8 +49,8 @@ def _replay(base,row):
 
 
 def validate(snapshot):
-    base,row=_base(snapshot)
-    proposal,check,cut=_replay(base,row)
+    base,row,restored=_base(snapshot)
+    proposal,check,cut=_replay(base,row,restored)
     return base,proposal,check,cut
 
 
