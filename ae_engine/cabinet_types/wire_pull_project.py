@@ -110,8 +110,10 @@ def _source_snapshot(spec, proposal, *, physical=None, rear_fixed_holes=None):
     cover = None if cover_t is None else _cover_record(cover_t)
     left_cover = None if left_cover_t is None else _left_cover_record(left_cover_t)
     right_cover = None if right_cover_t is None else _right_cover_record(right_cover_t)
-    if cover is not None and (left_cover is not None or right_cover is not None):
+    if cover is not None and (right_cover is not None or (left_cover is not None and rear_fixed_holes is None)):
         raise ValueError('WIRE_PULL_MULTIPLE_FLAT_COVERS_UNSUPPORTED')
+    if cover is not None and left_cover is not None and physical is None:
+        raise ValueError('WIRE_PULL_REAR_LEFT_PHYSICAL_SOURCE_REQUIRED')
     if cover is not None and physical is None:
         physical = _resolve_rear_flat_cover_physical(_bare_proposal(proposal), cover['thickness_mm'])
     if left_cover is not None and right_cover is not None and physical is None:
@@ -123,7 +125,7 @@ def _source_snapshot(spec, proposal, *, physical=None, rear_fixed_holes=None):
     if rear_fixed_holes is not None and cover is None:
         raise ValueError('WIRE_PULL_REAR_FIXED_HOLES_COVER_SOURCE_REQUIRED')
     raw = {
-        'version': (6 if left_cover is not None and right_cover is not None else 5 if right_cover is not None else 4 if left_cover is not None else
+        'version': (7 if cover is not None and left_cover is not None and rear_fixed_holes is not None else 6 if left_cover is not None and right_cover is not None else 5 if right_cover is not None else 4 if left_cover is not None else
                     3 if rear_fixed_holes is not None else
                     1 if cover is None else 2),
         'spec': spec_data, 'options': asdict(proposal.options),
@@ -167,6 +169,8 @@ def _restore_project(snapshot, *, include_rear_fixed_holes=True, return_fixed_ho
     if snapshot['model'] != FAMILY:
         raise ValueError('WIRE_PULL_PROJECT_FAMILY_INVALID')
     raw = snapshot[KEY]
+    if isinstance(raw,dict) and raw.get('version')==7:
+        return _restore_rear_left_project(snapshot, return_fixed_holes=return_fixed_holes)
     if not isinstance(raw, dict) or type(raw.get('version')) is not int or raw['version'] not in (1, 2, 3, 4, 5, 6):
         raise ValueError('WIRE_PULL_PROJECT_VERSION_UNSUPPORTED')
     installed = raw['version'] in (2, 3, 4, 5, 6)
@@ -297,6 +301,9 @@ def edit_rear_fixed_left_opening_source(snapshot, *, identity, bounds):
     if identity != ('box_body', 'left'):
         raise ValueError('WIRE_PULL_LEFT_OPENING_FACE_REQUIRED')
     decoded = _decode(snapshot)
+    if decoded.get(KEY,{}).get('version')==7:
+        _restore_project(decoded)
+        raise ValueError('WIRE_PULL_REAR_LEFT_PROJECT_EDIT_REQUIRED')
     proposal, _, _, old_check = _restore_project(
         decoded, include_rear_fixed_holes=False, return_fixed_holes=True)
     if old_check is None:
@@ -327,6 +334,9 @@ def edit_rear_flat_cover_source(snapshot, *, enabled, cover_thickness_mm=None):
         raise ValueError('WIRE_PULL_REAR_COVER_PROJECT_EDIT_INVALID')
     decoded = _decode(snapshot)
     project_record = decoded.get(KEY)
+    if isinstance(project_record, dict) and project_record.get('version') == 7:
+        _restore_project(decoded)
+        raise ValueError('WIRE_PULL_REAR_LEFT_PROJECT_EDIT_REQUIRED')
     if isinstance(project_record, dict) and project_record.get('version') == 3 and enabled:
         raise ValueError('WIRE_PULL_REAR_FIXED_HOLES_PROJECT_EDIT_REQUIRED')
     # Restore the complete v3 record, including pair owner and identity, before
@@ -352,7 +362,11 @@ def _edit_side_cover_source(snapshot, *, side, enabled, cover_thickness_mm=None)
     from ..project_feature_codec import _decode
     if side not in ('left','right') or type(enabled) is not bool or (not enabled and cover_thickness_mm is not None):
         raise ValueError('WIRE_PULL_'+side.upper()+'_COVER_PROJECT_EDIT_INVALID')
-    current,_,_=_restore_project(_decode(snapshot))
+    decoded=_decode(snapshot)
+    raw=decoded.get(KEY,{})
+    if side=='left' and isinstance(raw,dict) and raw.get('version') in (3,7):
+        return _edit_rear_left_source(decoded,enabled=enabled,cover_thickness_mm=cover_thickness_mm)
+    current,_,_=_restore_project(decoded)
     if current.spec.rear_flat_cover_thickness_mm is not None:
         raise ValueError('WIRE_PULL_MULTIPLE_FLAT_COVERS_UNSUPPORTED')
     field=side+'_flat_cover_thickness_mm'
@@ -574,7 +588,7 @@ def normalize_wire_pull_project_snapshot(snapshot):
     )
     return deepcopy(_source_snapshot(
         proposal.spec, proposal,
-        physical=physical if fixed_holes is None else fixed_holes.geometry,
+        physical=physical if fixed_holes is None or snapshot[KEY]['version']==7 else fixed_holes.geometry,
         rear_fixed_holes=fixed_holes,
     ))
 
@@ -586,8 +600,12 @@ def confirm_rear_flat_cover_fixed_holes(snapshot, *, identity, selected_group_id
 
     if identity != ("box_body", "rear"):
         raise ValueError("WIRE_PULL_REAR_FIXED_FACE_REQUIRED")
+    decoded=_decode(snapshot)
+    if decoded.get(KEY,{}).get('version')==7:
+        _restore_project(decoded)
+        raise ValueError('WIRE_PULL_REAR_LEFT_PROJECT_EDIT_REQUIRED')
     proposal, _, physical, saved_check = _restore_project(
-        _decode(snapshot), include_rear_fixed_holes=False, return_fixed_holes=True,
+        decoded, include_rear_fixed_holes=False, return_fixed_holes=True,
     )
     check = saved_check or _propose_rear_flat_cover_fixed_holes_check_from_source(
         proposal, physical, identity,
@@ -783,6 +801,151 @@ def _side_flat_cover_contact_skins(body, cover, plane, host_normal_x):
                     polygons.append(Polygon([(p[1],p[2]) for p in tri]))
         return unary_union(polygons)
     return skin(body,host_normal_x),skin(cover,-host_normal_x)
+
+
+def _verified_manual_side_circle_gaps(proposal, host, face, inner_skin):
+    """Map only source-matched manual CUTTING rings from the restored host."""
+    from shapely.geometry import Point, Polygon
+    from shapely.ops import unary_union
+    from ..sheetmetal_feature_core import CircleFeature, FeatureAnchor
+    from ..sheetmetal_drawing import CirclePrimitive
+    from .wire_pull_holes import _world
+    from .wire_pull_topology import TOL
+    manual=tuple(feature for key,features in proposal.manual if key==host.part_key for feature in features)
+    scene=tuple(host.render_data.scene.primitives)
+    rings=tuple(Polygon(ring) for ring in host.render_data.material.interiors)
+    accepted=[]
+    u0,v0,u1,v1=face.flat_bounds
+    for feature in manual:
+        if not (isinstance(feature,CircleFeature) and feature.anchor==FeatureAnchor.ABSOLUTE_FINISHED_FACE
+                and feature.layer=='CUTTING' and feature.source_type=='MANUAL_body'):
+            continue
+        x,y,r=feature.offset.x,feature.offset.y,feature.diameter/2
+        if not (u0+ r < x < u1-r and v0+r < y < v1-r):
+            continue
+        matches=[p for p in scene if isinstance(p,CirclePrimitive) and p.layer=='CUTTING'
+                 and p.source_type==feature.source_type and p.center==feature.offset and abs(p.radius-r)<=TOL]
+        if len(matches)!=1:
+            raise ValueError('WIRE_PULL_SIDE_COVER_MANUAL_SOURCE_CHANGED')
+        expected=Point(x,y).buffer(r,quad_segs=32)
+        matching=[ring for ring in rings if ring.equals(expected)]
+        if len(matching)!=1:
+            raise ValueError('WIRE_PULL_SIDE_COVER_MANUAL_CONTOUR_CHANGED')
+        projected=Polygon([(_world(face,u,v)[1],_world(face,u,v)[2])
+                           for u,v in matching[0].exterior.coords])
+        accepted.append(projected.intersection(inner_skin))
+    return unary_union(accepted)
+
+
+def _verify_manual_side_contact_gaps(proposal, host, face, host_skin, inner_skin):
+    from .wire_pull_topology import TOL
+    legal=_verified_manual_side_circle_gaps(proposal,host,face,inner_skin)
+    uncovered=inner_skin.difference(host_skin)
+    if (not host_skin.is_valid or not inner_skin.is_valid or inner_skin.is_empty
+            or host_skin.intersection(inner_skin).area<=TOL
+            or uncovered.difference(legal).area>TOL or legal.difference(uncovered).area>TOL):
+        raise ValueError('WIRE_PULL_SIDE_COVER_CONTACT_AREA_REQUIRED')
+
+
+def _rear_left_base_snapshot(snapshot):
+    raw=deepcopy(snapshot[KEY])
+    _strict_record(raw,(*_RECORD_FIELDS,_COVER_KEY,_LEFT_COVER_KEY,_FIXED_HOLES_KEY))
+    _strict_record(raw[_LEFT_COVER_KEY],('part_key','host_part','host_face','form','thickness_mm'))
+    if raw[_LEFT_COVER_KEY] != _left_cover_record(raw[_LEFT_COVER_KEY]['thickness_mm']):
+        raise ValueError('WIRE_PULL_LEFT_COVER_PROJECT_OWNER_INVALID')
+    identity=raw.get('identity')
+    if not isinstance(identity,dict) or not isinstance(identity.get('parts'),list):
+        raise ValueError('WIRE_PULL_PROJECT_PHYSICAL_IDENTITY_CHANGED')
+    left=[row for row in identity['parts'] if row and row[0]=='left_flat_cover']
+    if len(left)!=1:
+        raise ValueError('WIRE_PULL_PROJECT_PHYSICAL_IDENTITY_CHANGED')
+    identity['parts']=[row for row in identity['parts'] if row and row[0]!='left_flat_cover']
+    raw.pop(_LEFT_COVER_KEY)
+    raw['version']=3
+    return {'model':FAMILY,KEY:raw}
+
+
+def _left_flat_cover_joint():
+    """Canonical family-owned attachment for the left flat overlay."""
+    from ..assembly_joint import AssemblyJoint, AssemblyJointRelation, AssemblyJointSource
+    return AssemblyJoint('left_flat_cover:left', 'left_flat_cover', 'box_body', 'inner', 'left',
+                         AssemblyJointRelation.OVERLAY, source=AssemblyJointSource.FAMILY_GEOMETRY,
+                         direction='-X')
+
+
+def _rear_left_physical(proposal, base, thickness):
+    from types import SimpleNamespace
+    from ..contracts import ResolvedManufacturingGeometry
+    from ..assembly_geometry_primitives import triangle_bounds
+    from .wire_pull_face_selection import project_left_flat_cover_nominal_dimensions
+    from .wire_pull_topology import _flat_overlay_on_mount_face, _number, StandardTopology
+    from ..assembly_joint import ResolvedAssemblyGraph
+    from .wire_pull_holes import left_opening_bounds
+    thickness=_number(thickness,'left_cover_thickness')
+    if left_opening_bounds(_bare_proposal(proposal)) is not None:
+        raise ValueError('WIRE_PULL_REAR_LEFT_OPENING_UNSUPPORTED')
+    body=base.part('box_body')
+    face=next((f for f in body.mounting_faces if f.face_id=='left'),None)
+    if face is None:
+        raise ValueError('WIRE_PULL_LEFT_COVER_HOST_FACE_REQUIRED')
+    subset=ResolvedManufacturingGeometry(parts=tuple(base.part(k) for k in ('box_body','head','tail','lid')),
+                                         joints=tuple(base.joints[:4]))
+    witness=project_left_flat_cover_nominal_dimensions(subset,('box_body','left'))
+    spec=proposal.spec
+    cover=_flat_overlay_on_mount_face('left_flat_cover',*witness.nominal_size_uv_mm,thickness,
+        (spec.width,spec.height,spec.depth),face,witness.source_outer_bounds_uv_mm)
+    host=SimpleNamespace(world_triangles=body.formed_world_triangles)
+    host_skin,inner=_side_flat_cover_contact_skins(host,cover,face.world_origin[0],-1)
+    _verify_manual_side_contact_gaps(proposal,body,face,host_skin,inner)
+    rear=base.part('rear_flat_cover')
+    left_x=triangle_bounds(cover.world_triangles)[0]
+    from .wire_pull_topology import TOL
+    if any(triangle_bounds(part.formed_world_triangles)[0][0] < left_x[1]-TOL for part in base.parts):
+        raise ValueError('WIRE_PULL_REAR_LEFT_COVERS_INTERSECT')
+    rear_x=triangle_bounds(rear.formed_world_triangles)[0]
+    if left_x[1] >= rear_x[0]:
+        raise ValueError('WIRE_PULL_REAR_LEFT_COVERS_INTERSECT')
+    key='left_flat_cover'
+    isolated=StandardTopology((cover,),ResolvedAssemblyGraph((key,),()),triangle_bounds(cover.world_triangles))
+    resolved_cover=_resolved_geometry(isolated).part(key)
+    joint=_left_flat_cover_joint()
+    return replace(base,parts=(*base.parts,resolved_cover),joints=(*base.joints,joint))
+
+
+def _restore_rear_left_project(snapshot, *, return_fixed_holes=False):
+    base_snapshot=_rear_left_base_snapshot(snapshot)
+    proposal,_,base,fixed=_restore_project(base_snapshot,return_fixed_holes=True)
+    thickness=snapshot[KEY][_LEFT_COVER_KEY]['thickness_mm']
+    physical=_rear_left_physical(proposal,base,thickness)
+    spec=replace(proposal.spec,left_flat_cover_thickness_mm=thickness)
+    proposal=replace(proposal,spec=spec)
+    canonical=_source_snapshot(spec,proposal,physical=physical,rear_fixed_holes=fixed)
+    if snapshot != canonical:
+        raise ValueError('WIRE_PULL_PROJECT_PHYSICAL_IDENTITY_CHANGED')
+    renders=tuple((part.part_key,part.render_data) for part in physical.parts)
+    result=(proposal,renders,physical)
+    return (*result,fixed) if return_fixed_holes else result
+
+
+def _edit_rear_left_source(snapshot, *, enabled, cover_thickness_mm):
+    raw=snapshot[KEY]
+    if raw['version']==7:
+        _restore_rear_left_project(snapshot,return_fixed_holes=True)
+        base_snapshot=_rear_left_base_snapshot(snapshot)
+        if not enabled:
+            return base_snapshot
+    else:
+        if not enabled:
+            raise ValueError('WIRE_PULL_LEFT_COVER_PROJECT_SOURCE_REQUIRED')
+        base_snapshot=snapshot
+    proposal,_,base,fixed=_restore_project(base_snapshot,return_fixed_holes=True)
+    if fixed is None:
+        raise ValueError('WIRE_PULL_REAR_FIXED_HOLES_PROJECT_EDIT_REQUIRED')
+    prior=raw[_LEFT_COVER_KEY]['thickness_mm'] if raw['version']==7 else proposal.spec.thickness
+    thickness=_left_cover_record(cover_thickness_mm if cover_thickness_mm is not None else prior)['thickness_mm']
+    physical=_rear_left_physical(proposal,base,thickness)
+    spec=replace(proposal.spec,left_flat_cover_thickness_mm=thickness)
+    return _source_snapshot(spec,replace(proposal,spec=spec),physical=physical,rear_fixed_holes=fixed)
 
 
 def _left_flat_cover_contact_skins(physical, plane):
