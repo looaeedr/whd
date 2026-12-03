@@ -111,6 +111,44 @@ def _install_dialog_captures(monkeypatch, folder):
     return errors, infos, warnings
 
 
+def test_saved_component_main_rejects_live_thickness_change_during_dialog(tmp_path, monkeypatch):
+    from gui import Phase6PrimaryApplication
+    root = tk.Tk()
+    root.geometry("1400x900+0+0")
+    try:
+        host = Phase6PrimaryApplication(root)
+        root.update()
+        source = _saved_two_cell_snapshot(host)
+        source["door_layout_indicator_states"]["0:1"]["mode"] = "indicator_box"
+        source_path = write_project(tmp_path / "source.p6fold", {"schema": PROJECT_SCHEMA, "snapshot": source})
+        host.load_phase6_project(source_path, open_designer=True)
+        root.update()
+        saved = tmp_path / "saved.p6fold"
+        monkeypatch.setattr(filedialog, "asksaveasfilename", lambda **_: str(saved))
+        assert host.save_phase6_project_as() == str(saved)
+        host.load_phase6_project(saved, open_designer=True)
+        root.update()
+        designer = host.fold_designer_app
+        assert designer._phase6_input_snapshot["t"] == 2.0
+        for key, check in designer.output_export_checks.items():
+            selected = key in {"indicator_box", "indicator_door"}
+            if selected != ("selected" in check.state()):
+                check.invoke()
+        output = tmp_path / "output"
+        output.mkdir()
+        errors, infos, warnings = _install_dialog_captures(monkeypatch, output)
+        def change(**_kwargs):
+            host.t_var.set("3")
+            return str(output)
+        monkeypatch.setattr(export_actions.filedialog, "askdirectory", change)
+        designer.output_export_button.invoke()
+        root.update()
+        assert errors and not infos and not warnings
+        assert not list(output.glob("*.dxf"))
+    finally:
+        root.destroy()
+
+
 def test_primary_saved_indicator_map_reaches_attached_designer_and_real_selected_export(
     tmp_path, monkeypatch,
 ):
