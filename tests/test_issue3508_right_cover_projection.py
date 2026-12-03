@@ -114,7 +114,7 @@ def test_right_check_rejects_foreign_joint_and_unsupported_opening():
     bad = replace(geometry.joints[-1], target_region='left')
     altered = replace(geometry, joints=(*geometry.joints[:-1], bad))
     assert api.pick_wire_pull_selectable_face(altered, (330,0,0), (-1,0,0)) is None
-    proposal = api.set_wire_pull_rear_opening(proposal, flat_bounds=(450,80,510,180))
+    proposal = api.set_wire_pull_left_opening(proposal, flat_bounds=(45,270,105,320))
     other = api.build_wire_pull_project_snapshot(spec, proposal)
     with pytest.raises(ValueError, match='WIRE_PULL_RIGHT_COVER_OTHER_OPENINGS_UNSUPPORTED'):
         api.resolve_wire_pull_right_flat_cover_check(other, cover_thickness_mm=4)

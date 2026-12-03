@@ -967,11 +967,14 @@ def resolve_left_flat_cover_check(snapshot, *, cover_thickness_mm=None):
 
 def resolve_right_flat_cover_check(snapshot, *, cover_thickness_mm=None):
     from ..project_feature_codec import _decode
+    from .wire_pull_holes import left_opening_bounds
     from ..manufacturing_contracts import (ManufacturingResolveResult, ManufacturingDiagnosticsResult,
         ManufacturingMutationResult, ManufacturingEffects, ManufacturingCacheReceipt)
     proposal,_,installed=_restore_project(_decode(snapshot))
     if installed is not None:
         raise ValueError('WIRE_PULL_MULTIPLE_FLAT_COVERS_UNSUPPORTED')
+    if left_opening_bounds(proposal) is not None:
+        raise ValueError('WIRE_PULL_RIGHT_COVER_OTHER_OPENINGS_UNSUPPORTED')
     physical=_resolve_right_flat_cover_physical(proposal,cover_thickness_mm)
     return ManufacturingResolveResult(_resolved_geometry(physical),
         ManufacturingDiagnosticsResult(warnings=('WIRE_PULL_RIGHT_COVER_JOINT_UNVERIFIED',
