@@ -519,10 +519,10 @@ def _export_selected_parts(self, folder, val, flags, draw_stock, *, owner_guard_
                 # same physical indicator inputs. Never turn a failed enabled
                 # opening/group source into an apparently valid blank Door.
                 indicator_hole = None
-                box_enabled = manufacturing_api.normalize_operator_settings_boolean(
-                    self.is_indicator_box_var.get()
+                mode = manufacturing_api.project_operator_single_door_indicator_mode(
+                    self.is_indicator_box_var.get(), self.is_door_indicator_var.get(),
                 )
-                if box_enabled:
+                if mode in {"indicator_box", "both"}:
                     box_groups = _collect_live_indicator_groups(
                         self.indicator_l_var, self.indicator_layer_g_vars,
                         label="指示燈盒",
@@ -531,9 +531,7 @@ def _export_selected_parts(self, folder, val, flags, draw_stock, *, owner_guard_
                         box_groups, thickness=val["t"]
                     )
                 door_indicator = None
-                if manufacturing_api.normalize_operator_settings_boolean(
-                    self.is_door_indicator_var.get()
-                ):
+                if mode in {"indicator", "both"}:
                     door_indicator = _collect_live_indicator_groups(
                         self.door_indicator_l_var, self.door_indicator_layer_g_vars,
                         label="門上指示燈",
