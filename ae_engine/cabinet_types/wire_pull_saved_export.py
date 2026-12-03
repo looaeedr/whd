@@ -3,7 +3,7 @@
 No caller-supplied render, qualification flag or legacy PartSpec is accepted.
 The project file is the operator source; no saved derived scene is authority.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
 import json
 from math import fsum, isclose, isfinite
@@ -72,7 +72,7 @@ def inspect(project_path, *, expected_snapshot=None):
     if expected_snapshot is not None:
         # V3 replay already validates the persisted rear-hole identity against
         # current geometry; rebuilding from the bare proposal loses it.
-        current_source = (snapshot if snapshot['wire_pull_standard']['version'] == 3
+        current_source = (snapshot if snapshot['wire_pull_standard']['version'] in (3,7)
                           else _source_snapshot(proposal.spec, proposal))
         if expected_snapshot != current_source:
             raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
@@ -351,8 +351,57 @@ def _validate_opposed_covers_rows(proposal, renders, physical, fixed):
         body_thickness=spec.thickness)
 
 
+def _validate_rear_left_cover_rows(proposal, renders, physical, fixed):
+    """Qualify the already-replayed v3 rear before adding the left overlay."""
+    from ..assembly_joint import ResolvedAssemblyGraph
+    from .wire_pull_face_selection import _left_overlay_face, project_left_flat_cover_nominal_dimensions
+    from .wire_pull_holes import _face
+    from .wire_pull_project import _bare_proposal, _resolved_geometry, _left_flat_cover_joint
+    from .wire_pull_topology import _flat_overlay_on_mount_face
+
+    spec = proposal.spec
+    if (physical is None or fixed is None or spec.right_flat_cover_thickness_mm is not None
+            or spec.rear_flat_cover_thickness_mm is None or spec.left_flat_cover_thickness_mm is None
+            or physical.parts[-1].part_key != 'left_flat_cover'):
+        raise ValueError('WIRE_PULL_SAVED_STANDARD_SCOPE_REQUIRED')
+    if _left_overlay_face(physical) is None:
+        raise ValueError('WIRE_PULL_SAVED_PHYSICAL_IDENTITY_CHANGED')
+    # Replay validated the original v3 before constructing this physical scene.
+    # Retain all of its established source, alignment and export checks.
+    rear = replace(physical, parts=physical.parts[:-1], joints=physical.joints[:-1])
+    rear_proposal = replace(proposal, spec=replace(spec, left_flat_cover_thickness_mm=None))
+    _validate_saved_rows(rear_proposal, renders[:-1], rear, fixed)
+    rf = _face(rear.part('rear_flat_cover'), 'outer')
+    x0, y0, x1, y1 = rf.flat_bounds
+    bare = resolve(_bare_proposal(proposal).spec,
+        rear_flat_cover=(x1-x0, y1-y0, spec.rear_flat_cover_thickness_mm))
+    geometry = _resolved_geometry(bare)
+    subset = replace(geometry, parts=geometry.parts[:4], joints=geometry.joints[:4])
+    witness = project_left_flat_cover_nominal_dimensions(subset, ('box_body', 'left'))
+    left = _flat_overlay_on_mount_face('left_flat_cover', *witness.nominal_size_uv_mm,
+        spec.left_flat_cover_thickness_mm, (spec.width, spec.height, spec.depth),
+        _face(subset.part('box_body'), 'left'), witness.source_outer_bounds_uv_mm)
+    parts = (*bare.parts, left)
+    expected = triangle_bounds(tuple(t for part in parts for t in part.world_triangles))
+    actual = triangle_bounds(tuple(t for part in physical.parts for t in part.formed_world_triangles))
+    if not all(_close(a,b) for axis, expected_axis in zip(actual,expected)
+               for a,b in zip(axis,expected_axis)):
+        raise ValueError('WIRE_PULL_SAVED_OUTSIDE_MISMATCH')
+    baseline = replace(bare, parts=parts,
+        joint_graph=ResolvedAssemblyGraph(tuple(p.part_key for p in parts),
+                                          (*bare.joints, _left_flat_cover_joint())),
+        outside_bounds=expected)
+    return _validate_attached_cover_rows(physical, renders, baseline,
+        cover_joint=physical.joints[-2], cover_thickness=spec.rear_flat_cover_thickness_mm,
+        additional_covers=((physical.joints[-1], spec.left_flat_cover_thickness_mm),),
+        body_thickness=spec.thickness)
+
+
 def _validate_saved_rows(proposal, renders, physical, fixed):
     """Use the established saved-source checks; do not admit detached previews."""
+    if (proposal.spec.rear_flat_cover_thickness_mm is not None
+            and proposal.spec.left_flat_cover_thickness_mm is not None):
+        return _validate_rear_left_cover_rows(proposal, renders, physical, fixed)
     if proposal.spec.right_flat_cover_thickness_mm is not None and proposal.spec.left_flat_cover_thickness_mm is not None:
         return _validate_opposed_covers_rows(proposal, renders, physical, fixed)
     if proposal.spec.right_flat_cover_thickness_mm is not None:

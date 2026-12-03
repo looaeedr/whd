@@ -24,7 +24,8 @@ _FACE_TOLERANCE_MM = 1e-5
 def _rear_overlay_face(geometry):
     from ..assembly_joint import AssemblyJointRelation, AssemblyJointSource
     keys = {part.part_key for part in geometry.parts}
-    if keys != {"box_body", "head", "tail", "lid", "rear_flat_cover"}:
+    if keys not in ({"box_body", "head", "tail", "lid", "rear_flat_cover"},
+                    {"box_body", "head", "tail", "lid", "rear_flat_cover", "left_flat_cover"}):
         return None
     joints = tuple(j for j in geometry.joints_for("rear_flat_cover") if
                    (j.joint_id, j.subject_part, j.target_part, j.subject_region,
@@ -44,7 +45,8 @@ def _left_overlay_face(geometry):
     from ..assembly_joint import AssemblyJointRelation, AssemblyJointSource
     keys={part.part_key for part in geometry.parts}
     if keys not in ({"box_body","head","tail","lid","left_flat_cover"},
-                    {"box_body","head","tail","lid","left_flat_cover","right_flat_cover"}):
+                    {"box_body","head","tail","lid","left_flat_cover","right_flat_cover"},
+                    {"box_body","head","tail","lid","left_flat_cover","rear_flat_cover"}):
         return None
     joints=tuple(j for j in geometry.joints_for("left_flat_cover") if
         (j.joint_id,j.subject_part,j.target_part,j.subject_region,j.target_region,
@@ -82,6 +84,9 @@ def _canonical_faces(geometry):
     parts = tuple(geometry.parts or ())
     base={"box_body","head","tail","lid"}
     keys={part.part_key for part in parts}
+    if keys == base | {"left_flat_cover","rear_flat_cover"} and (
+            _left_overlay_face(geometry) is None or _rear_overlay_face(geometry) is None):
+        return ()
     if keys == base | {"left_flat_cover","right_flat_cover"} and (
             _left_overlay_face(geometry) is None or _right_overlay_face(geometry) is None):
         return ()

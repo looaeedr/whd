@@ -567,6 +567,21 @@ class WirePullSourceControls:
                     or self._draft_removed != tuple(self._committed_proposal.removed)
                     or (bounds, right_bounds, head_bounds, tail_bounds) != tuple(self._source_opening_bounds[i] for i in (0, 1, 3, 4))):
                 raise ValueError('WIRE_PULL_REAR_COVER_PROJECT_SOURCE_REQUIRED')
+            version=committed.get('wire_pull_standard',{}).get('version')
+            if version in (3,7) and (self.left_cover_enabled.get()
+                                      or committed_spec.left_flat_cover_thickness_mm is not None):
+                if (not self.cover_enabled.get() or self.right_cover_enabled.get()
+                        or left_bounds != self._source_opening_bounds[2]):
+                    raise ValueError('WIRE_PULL_REAR_LEFT_PROJECT_EDIT_REQUIRED')
+                if self.left_cover_enabled.get():
+                    text=self.left_cover_thickness.get().strip()
+                    snapshot=api.edit_wire_pull_left_flat_cover_source(committed,enabled=True,
+                        cover_thickness_mm=float(text) if text else None)
+                else:
+                    snapshot=api.edit_wire_pull_left_flat_cover_source(committed,enabled=False)
+                proposal,_=api.restore_wire_pull_project_snapshot(snapshot)
+                result=api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=snapshot))
+                return proposal,snapshot,result
             if (self.right_cover_enabled.get() or self.left_cover_enabled.get()
                     or committed_spec.right_flat_cover_thickness_mm is not None
                     or committed_spec.left_flat_cover_thickness_mm is not None):
