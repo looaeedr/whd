@@ -581,6 +581,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3414_saved_c_copy_target.py": 7,
     "tests/test_issue3414_saved_c_divider_marking.py": 9,
     "tests/test_issue3414_saved_c_divider_source.py": 11,
+    "tests/test_issue3414_ordinary_endcap_copy_candidate.py": 14,
+    "tests/test_issue3414_nfb_endcap_dependencies.py": 14,
     "tests/test_issue3414_receiving_bay_export_identity.py": 11,
     "tests/test_endcap_insert_world_height_native.py": 12,
     "tests/test_issue3508_front_rear_live_combined.py": 2,

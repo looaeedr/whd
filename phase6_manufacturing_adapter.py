@@ -520,7 +520,8 @@ def build_manufacturing_request(
     canonical_part_keys = _canonical_part_keys(app)
     if isinstance(scene_payload_builder, SelectedEndcapMarkingSceneSource):
         canonical_part_keys = manufacturing_api.selected_endcap_marking_request_part_keys(
-            snapshot, canonical_part_keys, scene_payload_builder.part_key,
+            snapshot, tuple(getattr(workspace, "available_parts", ()) or ()),
+            scene_payload_builder.part_key,
         )
     part_inputs: list[ManufacturingPartInput] = []
     scene_values_by_part = {}
