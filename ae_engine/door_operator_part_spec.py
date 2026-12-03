@@ -14,6 +14,7 @@ from .contracts import DoorPartSpec
 from .fold_designer_snapshot_dimensions import (
     normalize_fold_designer_indicator_groups,
     normalize_fold_designer_indicator_offsets,
+    project_operator_door_layout_indicator_snapshot_states,
 )
 from .operator_settings_transactions import (
     normalize_operator_settings_boolean,
@@ -234,6 +235,27 @@ def build_door_operator_part_spec(
         nameplate_center_datum_top=nameplate,
     )
 
+
+def project_operator_door_layout_cell_indicator_source(cell, states):
+    """Resolve one physical cell's original indicator source by Engine ID.
+
+    Validate the complete saved inventory and aliases through the canonical
+    snapshot projection, then return the authored row unchanged. GUI callers
+    must pass the saved payload; an editor mirror is not a manufacturing
+    fallback.
+    """
+    projected = project_operator_door_layout_indicator_snapshot_states(states)
+    key = door_layout_source_key(cell)
+    if key not in projected:
+        return None
+
+    from .door_layout_physical_remap import _canonical_remap_cell_key
+    for source_key, source in states.items():
+        if _canonical_remap_cell_key(source_key) == key:
+            return source
+    raise ValueError("DOOR_LAYOUT_INDICATOR_SOURCE_IDENTITY_LOST")
+
+
 def plan_operator_multi_door_layout_export(
     cells, values, *, model_name, door_layout_features,
     door_layout_indicator_states, corner_policy=None,
@@ -246,7 +268,7 @@ def plan_operator_multi_door_layout_export(
     """
     base = dict(values)
     features = dict(door_layout_features)
-    indicators = dict(door_layout_indicator_states)
+    indicators = door_layout_indicator_states
     plan = []
     names = set()
     for cell in cells:
@@ -259,7 +281,9 @@ def plan_operator_multi_door_layout_export(
             model_name=model_name,
             features=door_layout_cell_source_features(cell, features),
             frame_edges=cell.edges,
-            indicator_source_state=indicators.get(door_layout_source_key(cell)),
+            indicator_source_state=project_operator_door_layout_cell_indicator_source(
+                cell, indicators,
+            ),
             corner_policy=corner_policy,
             nameplate_center_datum_top=nameplate_center_datum_top,
         )

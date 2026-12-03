@@ -18,6 +18,125 @@ def test_legacy_vault_and_derived_part_inputs_stay_identical():
     assert keys == ("box_body", "box_body:left_side", "head", "base_plate:nfb_layer:0", "nfb_pad:1", "door")
 
 
+def test_enabled_saved_door_grid_replaces_the_logical_request_part_with_engine_cells():
+    snapshot = {
+        "model": "金庫型", "w": 970.0, "h": 1110.0, "t": 2.0, "fw": 25.0,
+        "multi_door_enabled": True,
+        "door_layout_columns": [[970.0, [550.0, 560.0]]],
+        "door_layout_indicator_states": {
+            "0:0": {"mode": "indicator_box", "layers": 1, "groups": [2]},
+            "0:1": {"mode": "indicator", "layers": 1, "groups": [3]},
+        },
+    }
+    before = deepcopy(snapshot)
+    available = ("box_body", "door", "head")
+
+    result = manufacturing_api.canonical_manufacturing_request_part_keys(
+        snapshot, available,
+    )
+
+    assert result == ("box_body", "door_c1_r1", "door_c1_r2", "head")
+    cells = manufacturing_api.door_layout_cells(
+        snapshot["door_layout_columns"], total_width=970.0, total_height=1110.0,
+    )
+    assert result[1:3] == tuple(manufacturing_api.door_layout_part_key(cell) for cell in cells)
+    assert snapshot == before
+
+
+def test_legacy_missing_indicator_map_keeps_grid_cells_plain_and_disabled_grid_keeps_root_door():
+    snapshot = {
+        "model": "金庫型", "w": 970.0, "h": 1110.0, "t": 2.0, "fw": 25.0,
+        "multi_door_enabled": True,
+        "door_layout_columns": [[970.0, [550.0, 560.0]]],
+        # A legacy saved project has no indicator map. No ambient GUI state is
+        # available to this Engine-only projection.
+    }
+    keys = manufacturing_api.canonical_manufacturing_request_part_keys(
+        snapshot, ("box_body", "door"),
+    )
+    assert keys == ("box_body", "door_c1_r1", "door_c1_r2")
+    cells = manufacturing_api.door_layout_cells(
+        snapshot["door_layout_columns"], total_width=970.0, total_height=1110.0,
+    )
+    planned = manufacturing_api.plan_operator_multi_door_layout_export(
+        cells,
+        {"w": 970.0, "h": 1110.0, "d": 350.0, "t": 2.0, "fw": 25.0,
+         "door_gap_w": 3.5, "door_gap_h": 3.5,
+         "door_fold_l": 12.0, "door_fold_r": 12.0,
+         "door_fold_t": 12.0, "door_fold_b": 12.0},
+        model_name="金庫型", door_layout_features={},
+        door_layout_indicator_states=snapshot.get("door_layout_indicator_states", {}),
+    )
+    assert tuple(name for name, _spec in planned) == (
+        "door_c1_r1.dxf", "door_c1_r2.dxf",
+    )
+    assert all(spec.indicator_hole is None and spec.door_indicator is None
+               for _name, spec in planned)
+
+    disabled = {**snapshot, "multi_door_enabled": False}
+    assert manufacturing_api.canonical_manufacturing_request_part_keys(
+        disabled, ("box_body", "door"),
+    ) == ("box_body", "door")
+
+
+def test_receiving_multi_door_layout_does_not_replace_its_existing_door_inventory():
+    snapshot = {
+        "model": "受電箱", "multi_door_enabled": True,
+        "door_layout_columns": [[970.0, [550.0, 560.0]]],
+    }
+    assert manufacturing_api.canonical_manufacturing_request_part_keys(
+        snapshot, ("box_body", "door"),
+    ) == ("box_body", "door")
+
+
+def test_saved_grid_preserves_explicit_and_unknown_door_ids_and_order():
+    snapshot = {
+        "model": "金庫型", "w": 970.0, "h": 1110.0, "t": 2.0, "fw": 25.0,
+        "multi_door_enabled": True,
+        "door_layout_columns": [[970.0, [550.0, 560.0]]],
+    }
+    canonical = manufacturing_api.canonical_manufacturing_request_part_keys
+
+    assert canonical(snapshot, ("door_c1_r2",)) == ("door_c1_r2",)
+    mixed = canonical(snapshot, ("head", "door_c1_r2", "door", "tail"))
+    assert mixed == (
+        "head", "door_c1_r2", "door_c1_r1", "door_c1_r2", "tail",
+    )
+    assert canonical(snapshot, ("door_c9_r9",)) == ("door_c9_r9",)
+    mixed_unknown = canonical(snapshot, ("door", "door_c9_r9"))
+    assert mixed_unknown == ("door_c1_r1", "door_c1_r2", "door_c9_r9")
+    with pytest.raises(ValueError, match="stable_id"):
+        manufacturing_api.resolve_fold_designer_payload_topology(
+            "door_c9_r9", snapshot,
+        )
+
+    duplicate_selection = canonical(snapshot, ("door", "door"))
+    assert duplicate_selection == (
+        "door_c1_r1", "door_c1_r2", "door_c1_r1", "door_c1_r2",
+    )
+
+    # The existing immutable Request contract keeps first-seen order while
+    # de-duplicating canonical IDs; duplicate physical DTOs remain fail-closed.
+    request = manufacturing_api.ManufacturingResolveRequest(
+        canonical_part_keys=mixed,
+        parts=tuple(
+            manufacturing_api.ManufacturingPartInput(part_key=key)
+            for key in ("head", "door_c1_r2", "door_c1_r1", "tail")
+        ),
+    )
+    assert request.canonical_part_keys == (
+        "head", "door_c1_r2", "door_c1_r1", "tail",
+    )
+    duplicate_parts = tuple(
+        manufacturing_api.ManufacturingPartInput(part_key=key)
+        for key in duplicate_selection
+    )
+    with pytest.raises(ValueError, match="duplicate ManufacturingPartInput.part_key"):
+        manufacturing_api.ManufacturingResolveRequest(
+            canonical_part_keys=duplicate_selection, parts=duplicate_parts,
+        )
+
+
 def test_actual_committed_receiving_without_manual_workspace_base_adds_source_proven_root():
     from tests.test_receiving_base_physical_3d_z_assembly import _assembled
     snapshot = _assembled()

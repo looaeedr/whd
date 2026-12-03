@@ -2484,6 +2484,7 @@ from .door_operator_part_spec import (
     plan_operator_multi_door_indicator_export,
     validate_operator_multi_door_indicator_export_fit,
     plan_operator_multi_door_layout_export,
+    project_operator_door_layout_cell_indicator_source,
     project_operator_single_door_indicator_mode,
 )
 
