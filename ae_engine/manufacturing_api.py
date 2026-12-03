@@ -981,6 +981,14 @@ def resolve_wire_pull_rear_flat_cover_check(snapshot, *, cover_thickness_mm=None
     return resolve_rear_flat_cover_check(snapshot, cover_thickness_mm=cover_thickness_mm)
 
 
+def propose_wire_pull_left_flat_cover_fixed_pair_check(project_path, *, expected_source_sha256,
+        identity, group_id, axis, host_feature, cover_feature):
+    """Detached source-bound left fixed pair CHECK; no save or export authority."""
+    from .cabinet_types.wire_pull_left_pair_check import propose
+    return propose(project_path,expected_source_sha256=expected_source_sha256,identity=identity,
+        group_id=group_id,axis=axis,host_feature=host_feature,cover_feature=cover_feature)
+
+
 def propose_wire_pull_rear_flat_cover_fixed_holes_check(snapshot, identity):
     """Detached single-rear fixed pair CHECK, no save or DXF authorization."""
     from .cabinet_types.wire_pull_holes import propose_rear_flat_cover_fixed_holes_check
@@ -3945,3 +3953,13 @@ from .operator_tail_v_first_article import (
 
 # Independent source proof only; it is not an editor or export grant.
 from .operator_custom_marking_stock import verify_custom_marking_stock, open_custom_placement_draft, supports_custom_placement_draft
+
+
+def confirm_wire_pull_left_fixed_pair_source(project_path, *, expected_source_sha256, identity, group_id, axis, host_feature, cover_feature):
+    from .cabinet_types.wire_pull_left_pair_project import confirm
+    return confirm(project_path, expected_source_sha256=expected_source_sha256, identity=identity, group_id=group_id, axis=axis, host_feature=host_feature, cover_feature=cover_feature)
+
+
+def withdraw_wire_pull_left_fixed_pair_source(snapshot):
+    from .cabinet_types.wire_pull_left_pair_project import withdraw
+    return withdraw(snapshot)

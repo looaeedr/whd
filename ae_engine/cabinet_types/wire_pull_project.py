@@ -173,6 +173,12 @@ def _restore_project(snapshot, *, include_rear_fixed_holes=True, return_fixed_ho
         return _restore_rear_left_project(snapshot, return_fixed_holes=return_fixed_holes)
     if isinstance(raw, dict) and raw.get('version') == 8:
         raise ValueError('WIRE_PULL_FOLDED_COVER_CHECK_ONLY')
+    if isinstance(raw, dict) and raw.get('version') == 9:
+        from .wire_pull_left_pair_project import validate
+        _,proposal,_,physical=validate(snapshot)
+        renders=tuple((part.part_key,part.render_data) for part in physical.parts)
+        result=(proposal,renders,physical)
+        return (*result,None) if return_fixed_holes else result
     if not isinstance(raw, dict) or type(raw.get('version')) is not int or raw['version'] not in (1, 2, 3, 4, 5, 6):
         raise ValueError('WIRE_PULL_PROJECT_VERSION_UNSUPPORTED')
     installed = raw['version'] in (2, 3, 4, 5, 6)
@@ -366,6 +372,11 @@ def _edit_side_cover_source(snapshot, *, side, enabled, cover_thickness_mm=None)
         raise ValueError('WIRE_PULL_'+side.upper()+'_COVER_PROJECT_EDIT_INVALID')
     decoded=_decode(snapshot)
     raw=decoded.get(KEY,{})
+    if isinstance(raw,dict) and raw.get('version')==9:
+        if side!='left' or enabled:
+            raise ValueError('WIRE_PULL_LEFT_PAIR_PROJECT_EDIT_REQUIRED')
+        from .wire_pull_left_pair_project import withdraw
+        return _edit_side_cover_source(withdraw(decoded),side='left',enabled=False)
     if side=='left' and isinstance(raw,dict) and raw.get('version') in (3,7):
         return _edit_rear_left_source(decoded,enabled=enabled,cover_thickness_mm=cover_thickness_mm)
     current,_,_=_restore_project(decoded)
@@ -411,6 +422,10 @@ def edit_part_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bo
     )
     from .policy import resolve_standard_cabinet_topology
     from .wire_pull_holes import propose, propose_with_openings
+
+    if snapshot.get(KEY,{}).get('version')==9:
+        _restore_project(snapshot)
+        raise ValueError('WIRE_PULL_LEFT_PAIR_PROJECT_EDIT_REQUIRED')
 
     if opening_bounds is not None:
         if (not isinstance(opening_bounds, (tuple, list))
@@ -585,13 +600,23 @@ def edit_part_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bo
 
 
 def normalize_wire_pull_project_snapshot(snapshot):
+    if isinstance(snapshot.get(KEY),dict) and snapshot[KEY].get('version') == 9:
+        from .wire_pull_left_pair_project import validate
+        validate(snapshot)
+        return deepcopy(snapshot)
     if isinstance(snapshot.get(KEY),dict) and snapshot[KEY].get('version') == 8:
         from .wire_pull_folded_cover_project import validate
         validate(snapshot)
         return deepcopy(snapshot)
-    proposal, _, physical, fixed_holes = _restore_project(
+    restored = _restore_project(
         snapshot, include_rear_fixed_holes=False, return_fixed_holes=True,
     )
+    return _normalized_snapshot_from_restored_project(snapshot, restored)
+
+
+def _normalized_snapshot_from_restored_project(snapshot, restored):
+    # Callers reuse only the result of restoring this exact input snapshot.
+    proposal, _, physical, fixed_holes = restored
     return deepcopy(_source_snapshot(
         proposal.spec, proposal,
         physical=physical if fixed_holes is None or snapshot[KEY]['version']==7 else fixed_holes.geometry,
@@ -692,7 +717,8 @@ def resolve_committed_manufacturing(request, snapshot):
         and any(f.source_type == source_type for _, features in proposal.manual for f in features)
     )
     if installed:
-        warnings += (('WIRE_PULL_OPPOSED_SIDE_COVERS_CHECK_ONLY',) if source[KEY]['version']==6
+        warnings += (('WIRE_PULL_LEFT_PAIR_CHECK_ONLY',) if source[KEY]['version']==9
+                     else ('WIRE_PULL_OPPOSED_SIDE_COVERS_CHECK_ONLY',) if source[KEY]['version']==6
                      else ('WIRE_PULL_RIGHT_FLAT_COVER_CHECK_ONLY',) if source[KEY]['version']==5
                      else ('WIRE_PULL_LEFT_FLAT_COVER_CHECK_ONLY',) if source[KEY]['version']==4
                      else ('WIRE_PULL_REAR_FLAT_COVER_CHECK_ONLY',))
@@ -809,7 +835,7 @@ def _side_flat_cover_contact_skins(body, cover, plane, host_normal_x):
     return skin(body,host_normal_x),skin(cover,-host_normal_x)
 
 
-def _verified_manual_side_circle_gaps(proposal, host, face, inner_skin):
+def _verified_manual_side_circle_gaps(proposal, host, face, inner_skin, *, allow_untyped=False):
     """Map only source-matched manual CUTTING rings from the restored host."""
     from shapely.geometry import Point, Polygon
     from shapely.ops import unary_union
@@ -824,7 +850,8 @@ def _verified_manual_side_circle_gaps(proposal, host, face, inner_skin):
     u0,v0,u1,v1=face.flat_bounds
     for feature in manual:
         if not (isinstance(feature,CircleFeature) and feature.anchor==FeatureAnchor.ABSOLUTE_FINISHED_FACE
-                and feature.layer=='CUTTING' and feature.source_type=='MANUAL_body'):
+                and feature.layer=='CUTTING' and (feature.source_type=='MANUAL_body'
+                     or (allow_untyped and feature.source_type is None))):
             continue
         x,y,r=feature.offset.x,feature.offset.y,feature.diameter/2
         if not (u0+ r < x < u1-r and v0+r < y < v1-r):
@@ -959,7 +986,7 @@ def _left_flat_cover_contact_skins(physical, plane):
                                           physical.part('left_flat_cover'), plane, -1)
 
 
-def _verify_side_flat_cover(physical, body_thickness, cover_thickness, side, *, opening_bounds=None):
+def _verify_side_flat_cover(physical, body_thickness, cover_thickness, side, *, opening_bounds=None, proposal=None):
     """Validate the same physical side-overlay contract for either host face."""
     from shapely.geometry import Polygon
     from ..assembly_geometry_primitives import triangle_bounds
@@ -1003,6 +1030,8 @@ def _verify_side_flat_cover(physical, body_thickness, cover_thickness, side, *, 
         if not opening.is_valid or opening.is_empty or opening.area<=TOL or not inner_skin.buffer(TOL).covers(opening):
             raise ValueError(error+'OPENING_NOT_COVERED')
         gap=inner_skin.intersection(opening)
+    if side == 'left' and proposal is not None:
+        gap=gap.union(_verified_manual_side_circle_gaps(proposal,body,face,inner_skin,allow_untyped=True))
     uncovered=inner_skin.difference(host_skin.buffer(TOL))
     if (not host_skin.is_valid or not inner_skin.is_valid or inner_skin.is_empty
             or host_skin.intersection(inner_skin).area<=TOL
@@ -1084,7 +1113,7 @@ def _resolve_side_flat_cover_physical(proposal, cover_thickness_mm, side):
     else:
         base=confirm_topology(spec,proposal,manual=proposal.manual)
         physical=_attach_right_flat_cover(base,spec,thickness)
-    _verify_side_flat_cover(physical,spec.thickness,thickness,side,opening_bounds=opening)
+    _verify_side_flat_cover(physical,spec.thickness,thickness,side,opening_bounds=opening,proposal=proposal)
     return physical
 
 

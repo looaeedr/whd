@@ -62,6 +62,8 @@ def _read(path, expected=None):
     # Validate through the same persisted source authority as Main Open.
     payload = project_operator_project_for_read(payload)
     snapshot = payload['snapshot']
+    if isinstance(snapshot.get('wire_pull_standard'),dict) and snapshot['wire_pull_standard'].get('version') == 9:
+        raise ValueError('WIRE_PULL_LEFT_PAIR_CHECK_ONLY')
     proposal, renders, physical, fixed = _restore_project(snapshot, return_fixed_holes=True)
     return digest, proposal, renders, snapshot, physical, fixed
 
@@ -399,6 +401,15 @@ def _validate_rear_left_cover_rows(proposal, renders, physical, fixed):
 
 def _validate_saved_rows(proposal, renders, physical, fixed):
     """Use the established saved-source checks; do not admit detached previews."""
+    if (physical is not None and proposal.spec.left_flat_cover_thickness_mm is not None
+            and proposal.spec.rear_flat_cover_thickness_mm is None):
+        from .wire_pull_project import _side_flat_cover_contact_skins, _verified_manual_side_circle_gaps
+        from .wire_pull_holes import _face
+        body=physical.part('box_body')
+        face=_face(body,'left')
+        _,inner=_side_flat_cover_contact_skins(body,physical.part('left_flat_cover'),face.world_origin[0],-1)
+        if _verified_manual_side_circle_gaps(proposal,body,face,inner,allow_untyped=True).area > TOL:
+            raise ValueError('WIRE_PULL_LEFT_COVER_JOINT_UNVERIFIED')
     if (proposal.spec.rear_flat_cover_thickness_mm is not None
             and proposal.spec.left_flat_cover_thickness_mm is not None):
         return _validate_rear_left_cover_rows(proposal, renders, physical, fixed)
