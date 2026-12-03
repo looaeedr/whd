@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from ae_engine import manufacturing_api
+from gui_modules.application.render_snapshots import single_door_render_snapshot
 from gui_modules.project import export_actions as export
 
 
@@ -135,3 +136,62 @@ def test_other_selected_part_keeps_own_error_boundary(tmp_path):
     assert names == ["base_plate.dxf"]
     assert len(errors) == 1 and "door_unfold.dxf" in errors[0]
     assert called == [("export", "base-spec")]
+
+
+def test_door_preview_and_export_reject_same_invalid_mode_before_reading_groups(tmp_path):
+    host, called = _host(box=True, door="malformed", box_groups=("invalid",))
+    for name, value in {
+        "w": 600, "h": 800, "t": 2, "fw_z": 28,
+        "door_gap_w": 0, "door_gap_h": 0,
+        "door_fold_l": 14, "door_fold_r": 14, "door_fold_t": 14, "door_fold_b": 14,
+    }.items():
+        setattr(host, name + "_var", Var(value))
+    with pytest.raises(ValueError) as no_preview:
+        single_door_render_snapshot(host)
+    names, errors = export._export_selected_parts(
+        host, str(tmp_path), {"t": 2.0}, _flags("door"), False,
+    )
+    assert not names and not list(tmp_path.glob("*.dxf"))
+    assert errors == [f"door_unfold.dxf: {no_preview.value}"]
+    assert not called
+
+
+@pytest.mark.parametrize("box,direct", [(True, False), (False, True), (True, True)])
+def test_live_door_preview_and_legacy_export_share_real_cutting(tmp_path, box, direct):
+    import ezdxf
+    from ae_engine.contracts import ManufacturingContext
+
+    host, _ = _host(box=box, door=direct)
+    for name, value in {
+        "w": 900, "h": 1000, "t": 2, "fw_z": 25,
+        "door_gap_w": 3.5, "door_gap_h": 3.5,
+        "door_fold_l": 15, "door_fold_r": 15, "door_fold_t": 15, "door_fold_b": 15,
+    }.items():
+        setattr(host, name + "_var", Var(value))
+    host.door_indicator_offset_x, host.door_indicator_offset_y = 40, -180
+    host._manufacturing_context = lambda **_: ManufacturingContext()
+    host._authoritative_render_data = manufacturing_api.build_operator_part_render_data
+    host._single_door_part_spec = lambda values, **inputs: (
+        manufacturing_api.build_door_operator_part_spec(
+            values, model_name="金庫型", door_indicator_offset=(40, -180), **inputs,
+        )
+    )
+    exports = []
+
+    def save(spec, path, context):
+        render = manufacturing_api.build_operator_part_render_data(spec, context)
+        exports.append(render)
+        return manufacturing_api.save_part_render_data_dxf(render, path, verify_reopen=True)
+
+    host._export_authoritative_part = save
+    preview = single_door_render_snapshot(host)
+    names, errors = export._export_selected_parts(
+        host, str(tmp_path), preview["door_val"], _flags("door"), False,
+    )
+    assert not errors and names == ["door_unfold.dxf"]
+    assert len(exports) == 1
+    rendered = preview["render_data"]
+    assert rendered.material.equals(exports[0].material)
+    assert rendered.scene.primitives == exports[0].scene.primitives
+    doc = ezdxf.readfile(tmp_path / names[0])
+    assert doc.header["$INSUNITS"] == 4 and not doc.audit().errors
