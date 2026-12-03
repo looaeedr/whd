@@ -52,3 +52,86 @@ def test_duplicate_physical_cell_rejected():
     cells, values, states = _case()
     with pytest.raises(ValueError, match="DOOR_LAYOUT_EXPORT_DUPLICATE_CELL"):
         _plan((cells[0], cells[0]), values, states)
+
+
+def test_main_engine_preflight_keeps_whole_layout_qualification():
+    from copy import deepcopy
+
+    cells, values, states = _case()
+    states["1:0"] = dict(states["1:0"], mode="indicator", offset_x=1000.0)
+    before = deepcopy(states)
+    with pytest.raises(ValueError, match="指示燈排列超出門板範圍"):
+        api.validate_operator_multi_door_indicator_export_fit(
+            cells, values, model_name="金庫型", door_layout_features={},
+            door_layout_indicator_states=states,
+        )
+    assert states == before
+    assert [name for name, _ in _plan(cells, values, states, export_door=False)] == [
+        "indicator_box_c1_r1.dxf",
+    ]
+
+    states["1:0"] = dict(states["1:0"], offset_x=0.0)
+    api.validate_operator_multi_door_indicator_export_fit(
+        cells, values, model_name="金庫型", door_layout_features={},
+        door_layout_indicator_states=states,
+    )
+
+
+@pytest.mark.requires_tk_display
+def test_main_component_export_retains_whole_layout_preflight(tmp_path, monkeypatch):
+    import os
+
+    if os.name != "nt" and not os.environ.get("DISPLAY"):
+        pytest.skip("requires a live Tk display")
+
+    import ezdxf
+    from hashlib import sha256
+    from tkinter import filedialog,messagebox
+    from tests.test_multi_door_gui import make_app
+    root,app=make_app()
+    errors=[];choosers=[];callbacks=[]
+    root.report_callback_exception=lambda *a:callbacks.append(a)
+    monkeypatch.setattr(messagebox, 'showerror', lambda *a, **k: errors.append(a))
+    monkeypatch.setattr(messagebox, 'showwarning', lambda *a, **k: errors.append(a))
+    monkeypatch.setattr(messagebox, 'showinfo', lambda *a, **k: None)
+    monkeypatch.setattr(messagebox, 'askyesno', lambda *a, **k: True)
+    out=tmp_path / 'existing-output'; out.mkdir()
+    monkeypatch.setattr(filedialog, 'askdirectory', lambda **k: choosers.append(True) or str(out))
+    def find_buttons(w):
+      for child in w.winfo_children():
+        try:
+          if child.cget('text')=='輸出選取的 DXF 檔案' and hasattr(child,'invoke'): yield child
+        except Exception: pass
+        yield from find_buttons(child)
+    try:
+      app.multi_door_enabled_var.set(True)
+      app.set_door_layout_columns([(440,[580]),(480,[580])])
+      app.w_var.set('920');app.h_var.set('580')
+      app.update_calculations(); root.update()
+      assert getattr(app,'fold_designer_app',None) is None
+      app.is_indicator_box_var.set(True);app.on_indicator_box_toggle();root.update()
+      box=dict(mode='indicator_box',layers=1,groups=[2],offset_x=0.,offset_y=0.,is_box_dist=False)
+      direct=dict(box,mode='indicator',offset_x=0.)
+      app._apply_multi_door_indicator_state('0:0',box)
+      app._apply_multi_door_indicator_state('1:0',direct)
+      for key in ('export_z_var','export_head_var','export_tail_var','export_door_var','export_base_plate_var'):
+        getattr(app,key).set(False)
+      app.export_ib_var.set(True);app.export_ib_door_var.set(True)
+      buttons=list(find_buttons(root)); assert len(buttons)==1,len(buttons)
+      btn=buttons[0]
+      btn.invoke();root.update()
+      assert not errors
+      expected={'indicator_box_c1_r1.dxf','indicator_door_c1_r1.dxf'}
+      assert len(choosers)==1 and {f.name for f in out.iterdir()}==expected and not errors
+      for f in out.iterdir():
+        d=ezdxf.readfile(f)
+        assert d.header['$INSUNITS']==4 and not d.audit().errors
+      def fp():return {f.name:(sha256(f.read_bytes()).hexdigest(),f.stat().st_mtime_ns) for f in out.iterdir()}
+      before=fp()
+      app._apply_multi_door_indicator_state('1:0',dict(direct,offset_x=1000.))
+      for selected in (False,True):
+        app.export_door_var.set(selected)
+        btn.invoke();root.update()
+        assert '指示燈排列超出門板範圍' in errors[-1][1] and len(choosers)==1 and fp()==before and not callbacks
+        assert {f.name for f in out.iterdir()} == expected
+    finally:root.destroy()

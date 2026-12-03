@@ -145,14 +145,26 @@ def _validate_selected_indicator_exports(self, flags, val):
     if manufacturing_api.normalize_operator_settings_boolean(
         self.multi_door_enabled_var.get()
     ):
-        for cell in self.get_door_layout_cells():
-            key = self._door_layout_cell_key(cell)
-            states = getattr(self, "door_layout_indicator_states", None)
-            raw = (states.get(key) if isinstance(states, Mapping)
-                   else self._door_layout_indicator_state_for_key(key))
-            state = manufacturing_api.project_operator_door_cell_indicator_manufacturing_source(raw)
-            if state["mode"] != "none":
-                self._validate_door_layout_indicator_fit(cell, state, val)
+        cells = tuple(self.get_door_layout_cells())
+        if not cells:
+            return
+        states = getattr(self, "door_layout_indicator_states", None)
+        if not isinstance(states, Mapping):
+            states = {
+                self._door_layout_cell_key(cell): self._door_layout_indicator_state_for_key(
+                    self._door_layout_cell_key(cell),
+                )
+                for cell in cells
+            }
+        manufacturing_api.validate_operator_multi_door_indicator_export_fit(
+            cells, val, model_name=self._baseline_source_model(),
+            door_layout_features=self.door_layout_features,
+            door_layout_indicator_states=states,
+            corner_policy=self._manual_corner_policy(
+                "door", self._door_material_frame_width(val["fw"], val["t"]),
+            ),
+            nameplate_center_datum_top=getattr(self, "door_nameplate_center_datum_top", None),
+        )
     else:
         self._validate_single_door_indicator_fit(val)
 
