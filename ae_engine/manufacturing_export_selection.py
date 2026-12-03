@@ -185,3 +185,63 @@ def resolve_receiving_bay_local_export_geometry(
             offset=local,
         ))
     return ResolvedManufacturingGeometry(parts=tuple(physical))
+
+
+# This handoff is only a same-operation source identity, not marking or
+# manufacturing qualification. Legacy headless calls keep their old contract.
+from dataclasses import dataclass
+from copy import deepcopy
+from weakref import ref
+
+# Process-local issued-object registry prevents ordinary dataclass replacement
+# from pairing a foreign scene with a valid carrier. This is not cryptography.
+_receiving_bay_handoffs = {}
+
+@dataclass(frozen=True)
+class ReceivingBayExportHandoff:
+    set_id: str
+    bay_id: str
+    owner: object
+    layout: object
+    geometry: ResolvedManufacturingGeometry
+
+def resolve_receiving_bound_bay_export_geometry(request, saved_layout, *, set_index, bay_index):
+    from .receiving_layout import normalize_receiving_layout
+    from .receiving_bay_preview_source import project_receiving_bay_preview_assembly_members
+    layout = normalize_receiving_layout(saved_layout)
+    group = layout['sets'][set_index]
+    bay = group['bays'][bay_index]
+    ids = (str(group['stable_id']), str(bay['stable_id']))
+    if getattr(request, 'receiving_collision_identity', None) != ids:
+        raise ValueError('RECEIVING_BAY_EXPORT_IDENTITY_MISMATCH')
+    resolved = getattr(request, 'receiving_collision_geometry', None)
+    if not isinstance(resolved, ResolvedManufacturingGeometry):
+        raise ValueError('RECEIVING_BAY_EXPORT_SOURCE_REQUIRED')
+    projected = project_receiving_bay_preview_assembly_members(layout, resolved.parts, set_index=set_index, bay_index=bay_index)
+    world = tuple(request.render_data.assembly_parts)
+    if len(world) != len(projected.part_placements):
+        raise ValueError('RECEIVING_BAY_EXPORT_SCENE_MISMATCH')
+    # Preserve the public localizer's physical XYZ diagnostics before
+    # comparing the scene to its same-operation source.
+    geometry = resolve_receiving_bay_local_export_geometry(world, layout, set_index=set_index, bay_index=bay_index)
+    for observed, (part, offset) in zip(world, projected.part_placements):
+        if (observed.part_key != part.part_key or observed.render_data is not part.render_data
+                or observed.placement != part.placement or tuple(observed.offset) != tuple(offset)
+                or observed.x_profile != part.x_profile or observed.y_profile != part.y_profile):
+            raise ValueError('RECEIVING_BAY_EXPORT_SCENE_MISMATCH')
+    handoff = ReceivingBayExportHandoff(*ids, deepcopy(bay.get('horizontal_divider_occupancy')), deepcopy(layout), geometry)
+    key = id(handoff)
+    _receiving_bay_handoffs[key] = (ref(handoff, lambda _, k=key: _receiving_bay_handoffs.pop(k, None)), geometry)
+    return handoff
+
+def require_receiving_bound_bay_export_geometry(handoff, saved_layout, *, set_index, bay_index):
+    from .receiving_layout import normalize_receiving_layout
+    layout = normalize_receiving_layout(saved_layout)
+    group = layout['sets'][set_index]; bay = group['bays'][bay_index]
+    issued = _receiving_bay_handoffs.get(id(handoff))
+    if (not isinstance(handoff, ReceivingBayExportHandoff)
+            or issued is None or issued[0]() is not handoff or issued[1] is not handoff.geometry
+            or handoff.set_id != str(group['stable_id']) or handoff.bay_id != str(bay['stable_id'])
+            or handoff.owner != bay.get('horizontal_divider_occupancy') or handoff.layout != layout):
+        raise ValueError('RECEIVING_BAY_EXPORT_IDENTITY_MISMATCH')
+    return handoff.geometry

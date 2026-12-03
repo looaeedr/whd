@@ -427,6 +427,7 @@ from .manufacturing_export_selection import (
     resolved_export_intention_key,
     select_resolved_export_geometry,
     resolve_receiving_bay_local_export_geometry,
+    resolve_receiving_bound_bay_export_geometry,
     logical_part_present,
     selected_project_export_flags,
 )
@@ -3070,7 +3071,7 @@ def export_current_csv_quantity_manufacturing(
 
 def export_current_receiving_multibay_dxf(
     saved_snapshot, *, physical_bay_geometry_provider,
-    flags, output_dir, overwrite=False, pre_commit_guard=None,
+    flags, output_dir, overwrite=False, pre_commit_guard=None, require_bay_identity=False,
 ):
     """Every physical Set/Bay uses the same staged source witness as grouped DXF.
 
@@ -3082,6 +3083,8 @@ def export_current_receiving_multibay_dxf(
         {"pre_commit_guard": pre_commit_guard}
         if pre_commit_guard is not None else {}
     )
+    if require_bay_identity:
+        options["require_bay_identity"] = True
     return execute(saved_snapshot, physical_bay_geometry_provider=physical_bay_geometry_provider,
                    flags=flags, output_dir=output_dir, overwrite=overwrite,
                    **options)
@@ -3097,6 +3100,7 @@ def export_grouped_receiving_multibay_dxf(
     saved_snapshot, *, physical_bay_geometry_provider,
     flags, output_dir, group_mode, pre_commit_guard, overwrite=False,
     nfb_pair_requests=None, include_saved_nfb_pairs=False, emit_debug=False,
+    require_bay_identity=False,
 ):
     """Source-verified current Bay flats -> group DXFs (no MFG-2 release).
 
@@ -3111,7 +3115,7 @@ def export_grouped_receiving_multibay_dxf(
         group_mode=group_mode, pre_commit_guard=pre_commit_guard,
         nfb_pair_requests=nfb_pair_requests,
         include_saved_nfb_pairs=include_saved_nfb_pairs,
-        emit_debug=emit_debug,
+        emit_debug=emit_debug, require_bay_identity=require_bay_identity,
     )
 
 
