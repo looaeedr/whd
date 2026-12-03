@@ -552,6 +552,8 @@ _ISSUE2517_EXPLICIT_FOLLOWUP_OWNERS = {
     "tests/test_issue2517_formal_multidoor_indicator_source_identity.py": 4,
     "tests/test_issue2517_main_selected_export_door_cell_sources.py": 12,
     "tests/test_issue2517_primary_saved_door_indicator_selected_export_tk.py": 5,
+    "tests/test_issue2517_owned_custom_component_main.py": 5,
+    "tests/test_issue2517_owned_component_seal_ledger.py": 16,
 }
 # Assign explicit follow-up files without rotating existing issue2517 selectors.
 _ISSUE2517_ACCEPTANCE_OWNERS = {
@@ -564,6 +566,9 @@ _ISSUE2517_ACCEPTANCE_OWNERS = {
 # New acceptance files do not have timings in the historical manifest.
 # Keep its measured lanes intact and assign these whole files explicitly.
 _ADDITIONAL_ACCEPTANCE_OWNERS = {
+    "tests/test_issue3508_left_fixed_pair_check.py": 7,
+    "tests/test_issue3508_left_fixed_pair_main.py": 8,
+    "tests/test_issue3508_left_fixed_pair_drift_main.py": 4,
     "tests/test_issue3508_folded_cover_edge_check.py": 2,
     "tests/test_issue3508_folded_cover_project.py": 2,
     "tests/test_issue3508_folded_cover_check_main.py": 13,

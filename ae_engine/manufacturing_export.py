@@ -198,6 +198,27 @@ def _assert_verified_dxf_bytes(path, expected):
         raise ValueError("WHD_STAGED_DXF_VERIFIED_BYTES_CHANGED: " + Path(path).name)
 
 
+def reconcile_verified_project_dxf_seals(stage_folder, partitions):
+    """Verify disjoint writer seals against the entire current staging directory."""
+    stage = Path(stage_folder)
+    if stage.is_symlink() or not stage.is_dir():
+        raise ValueError("WHD_STAGED_DXF_VERIFIED_ROWS_CHANGED")
+    combined = {}
+    for partition in partitions:
+        for name, digest in partition:
+            if (not isinstance(name, str) or Path(name).name != name
+                    or not name or name in combined
+                    or not isinstance(digest, str)
+                    or re.fullmatch(r"[0-9a-f]{64}", digest) is None):
+                raise ValueError("WHD_STAGED_DXF_VERIFIED_ROWS_CHANGED")
+            combined[name] = digest
+    if not combined or set(combined) != {path.name for path in stage.iterdir()}:
+        raise ValueError("WHD_STAGED_DXF_VERIFIED_ROWS_CHANGED")
+    for name, digest in combined.items():
+        _assert_verified_dxf_bytes(stage / name, digest)
+    return tuple(sorted(combined.items()))
+
+
 def _existing_destination_seal(path):
     from hashlib import file_digest
     import stat
