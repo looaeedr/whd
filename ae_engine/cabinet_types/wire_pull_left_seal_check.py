@@ -40,6 +40,12 @@ def _solve(snapshot, *, expected_snapshot, identity, positions, enabled=True):
     owner finds the matching cover coordinates, actual contact and closed solids.
     This preview cannot save or authorize manufacturing.
     """
+    source, record = _source(snapshot, expected_snapshot, identity, enabled)
+    _validate_positions(positions)
+    return _solve_prepared(_prepare(source, record), positions, enabled)
+
+
+def _source(snapshot, expected_snapshot, identity, enabled):
     if identity != ('box_body', 'left'):
         raise ValueError('WIRE_PULL_LEFT_SEAL_FACE_REQUIRED')
     if not isinstance(snapshot, dict) or expected_snapshot is None or _encode(snapshot)!=_encode(expected_snapshot):
@@ -50,6 +56,10 @@ def _solve(snapshot, *, expected_snapshot, identity, positions, enabled=True):
     record=source.get(KEY)
     if not isinstance(record,dict) or record.get('version') not in (4,9):
         raise ValueError('WIRE_PULL_LEFT_SEAL_SINGLE_LEFT_COVER_REQUIRED')
+    return source, record
+
+
+def _validate_positions(positions):
     if not isinstance(positions,(list,tuple)) or not positions:
         raise ValueError('WIRE_PULL_LEFT_SEAL_POSITIONS_REQUIRED')
     seen=set()
@@ -61,6 +71,9 @@ def _solve(snapshot, *, expected_snapshot, identity, positions, enabled=True):
         if row[0] in seen:
             raise ValueError('WIRE_PULL_LEFT_SEAL_GROUP_DUPLICATE')
         seen.add(row[0])
+
+
+def _prepare(source, record):
     restored=_restore_project(source,return_fixed_holes=True)
     # v9 restore has already validated its saved fixed-pair digest and its
     # canonical v4 base; serializing its physical result as v4 would erase
@@ -73,6 +86,11 @@ def _solve(snapshot, *, expected_snapshot, identity, positions, enabled=True):
     if physical is None or fixed is not None:
         raise ValueError('WIRE_PULL_LEFT_SEAL_SINGLE_LEFT_COVER_REQUIRED')
     parts,faces,contact=_left_pair_context(physical)
+    return record, proposal, physical, parts, faces, contact
+
+
+def _solve_prepared(prepared, positions, enabled):
+    record, proposal, physical, parts, faces, contact = prepared
     host,cover=faces
     prior_footprints=([],[])
     typed_features=([],[])
@@ -116,14 +134,13 @@ class LeftSealDefaultPreview:
     check: LeftSealPairsCheck
 
 
-def _rectangular_left_seal_rail_source(proposal, physical):
+def _rectangular_left_seal_rail_source(proposal, host, contact):
     # This operation only has an authority for a single confirmed rectangular
     # aperture. A flat contact patch without a cut does not name a frame.
     opening_bounds = left_opening_bounds(_bare_proposal(proposal))
     if opening_bounds is None:
         raise ValueError('WIRE_PULL_LEFT_SEAL_RETAINED_RIM_REQUIRED')
     opening = box(*opening_bounds)
-    _, (host, _), contact = _left_pair_context(physical)
     if contact.geom_type != 'Polygon' or not contact.is_valid:
         raise ValueError('WIRE_PULL_LEFT_SEAL_RETAINED_RIM_REQUIRED')
 
@@ -148,21 +165,10 @@ def _rectangular_left_seal_rail_source(proposal, physical):
     return ((u0 + a) / 2, (u1 + c) / 2), ((v0 + b) / 2, (v1 + d) / 2)
 
 
-def _default_layout(snapshot, *, expected_snapshot, identity,
-                    rail_offset_mm=None, opposite_diagonal=None):
+def _default_layout(prepared, rail_offset_mm, opposite_diagonal):
     """Derive exactly two positions on a confirmed left-opening rim."""
-    if identity != ('box_body', 'left'):
-        raise ValueError('WIRE_PULL_LEFT_SEAL_FACE_REQUIRED')
-    if not isinstance(snapshot, dict) or expected_snapshot is None or _encode(snapshot) != _encode(expected_snapshot):
-        raise ValueError('WIRE_PULL_LEFT_SEAL_SOURCE_CHANGED')
-    source = _decode(snapshot)
-    record = source.get(KEY)
-    if not isinstance(record, dict) or record.get('version') not in (4, 9):
-        raise ValueError('WIRE_PULL_LEFT_SEAL_SINGLE_LEFT_COVER_REQUIRED')
-    proposal, _, physical, fixed = _restore_project(source, return_fixed_holes=True)
-    if physical is None or fixed is not None:
-        raise ValueError('WIRE_PULL_LEFT_SEAL_SINGLE_LEFT_COVER_REQUIRED')
-    rails, ends = _rectangular_left_seal_rail_source(proposal, physical)
+    _, proposal, _, _, (host, _), contact = prepared
+    rails, ends = _rectangular_left_seal_rail_source(proposal, host, contact)
     try:
         offset = _positive(proposal.options.defaults.seal_offset if rail_offset_mm is None else rail_offset_mm)
     except (ValueError, OverflowError):
@@ -180,12 +186,24 @@ def _default_layout(snapshot, *, expected_snapshot, identity,
     return positions, rails, ends, offset, opposite
 
 
-def preview_default(snapshot, *, expected_snapshot, identity, rail_offset_mm=None, opposite_diagonal=None):
+def _solve_default(snapshot, *, expected_snapshot, identity, enabled=True,
+                   rail_offset_mm=None, opposite_diagonal=None, saved_positions=None):
+    # Reuse evidence within this request only. A new preview, confirm, or
+    # reopen always validates current source independently.
+    source, record = _source(snapshot, expected_snapshot, identity, enabled)
+    prepared = _prepare(source, record)
     positions, rails, ends, offset, opposite = _default_layout(
+        prepared, rail_offset_mm, opposite_diagonal,
+    )
+    if saved_positions is not None and saved_positions != [list(item) for item in positions]:
+        raise ValueError('WIRE_PULL_LEFT_SEAL_DEFAULT_SOURCE_CHANGED')
+    _validate_positions(positions)
+    proposal, physical, check = _solve_prepared(prepared, positions, enabled)
+    return proposal, physical, LeftSealDefaultPreview(positions, rails, ends, offset, opposite, check)
+
+
+def preview_default(snapshot, *, expected_snapshot, identity, rail_offset_mm=None, opposite_diagonal=None):
+    return _solve_default(
         snapshot, expected_snapshot=expected_snapshot, identity=identity,
         rail_offset_mm=rail_offset_mm, opposite_diagonal=opposite_diagonal,
-    )
-    # The existing explicit path owns both full hole footprints, coaxial
-    # cutting, marking guards, current snapshot binding and solid proof.
-    check = preview(snapshot, expected_snapshot=expected_snapshot, identity=identity, positions=positions)
-    return LeftSealDefaultPreview(positions, rails, ends, offset, opposite, check)
+    )[2]

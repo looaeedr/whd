@@ -3,7 +3,7 @@ from copy import deepcopy
 
 from ..project_feature_codec import _decode, _encode
 from .wire_pull_folded_cover_project import _digest
-from .wire_pull_left_seal_check import _default_layout, _solve
+from .wire_pull_left_seal_check import _solve, _solve_default
 from .wire_pull_project import KEY, _strict_record
 
 _VERSION=12
@@ -46,12 +46,18 @@ def saved_manufacturing_base(snapshot):
 def validate(snapshot):
     base,row=_base(_decode(snapshot))
     if _DEFAULT_PLACEMENT in row:
-        positions,_,_,_,_=_default_layout(base,expected_snapshot=base,identity=_IDENTITY,
-                                          **row[_DEFAULT_PLACEMENT])
-        if row['positions'] != [list(item) for item in positions]:
+        if not isinstance(row['positions'], list):
             raise ValueError('WIRE_PULL_LEFT_SEAL_DEFAULT_SOURCE_CHANGED')
-    proposal,physical,check=_solve(base,expected_snapshot=base,identity=_IDENTITY,
-        positions=row['positions'],enabled=row['enabled'])
+        proposal, physical, automatic = _solve_default(
+            base, expected_snapshot=base, identity=_IDENTITY, enabled=row['enabled'],
+            saved_positions=row['positions'], **row[_DEFAULT_PLACEMENT],
+        )
+        check = automatic.check
+    else:
+        proposal, physical, check = _solve(
+            base, expected_snapshot=base, identity=_IDENTITY,
+            positions=row['positions'], enabled=row['enabled'],
+        )
     return base,proposal,physical,check
 
 
@@ -68,10 +74,8 @@ def _configure_base(snapshot, expected_snapshot, identity, enabled):
     return source,{}
 
 
-def _configure_row(base, identity, enabled, positions, placement):
+def _configure_row(base, enabled, positions, placement, view):
     # Disabled records retain validated dormant settings and never create cuts.
-    _,_,view=_solve(base,expected_snapshot=base,identity=identity,
-                   positions=positions,enabled=enabled)
     row={'base_version':base[KEY]['version'],'base_sha256':_digest(base),
          'cover_id':'left_flat_cover','enabled':enabled,
          'positions':[list(item) for item in positions]}
@@ -88,16 +92,21 @@ def configure(snapshot, *, expected_snapshot, identity, enabled, positions=None)
     placement=old.get(_DEFAULT_PLACEMENT) if positions is None else None
     if positions is None:
         positions=old.get('positions')
-    return _configure_row(base,identity,enabled,positions,placement)
+    _, _, view = _solve(base, expected_snapshot=base, identity=identity,
+                       positions=positions, enabled=enabled)
+    return _configure_row(base, enabled, positions, placement, view)
 
 
 def configure_default(snapshot, *, expected_snapshot, identity, enabled,
                       rail_offset_mm=None, opposite_diagonal=None):
     base,_=_configure_base(snapshot,expected_snapshot,identity,enabled)
-    positions,_,_,offset,opposite=_default_layout(base,expected_snapshot=base,identity=identity,
-        rail_offset_mm=rail_offset_mm,opposite_diagonal=opposite_diagonal)
-    placement={'rail_offset_mm':offset,'opposite_diagonal':opposite}
-    return _configure_row(base,identity,enabled,positions,placement)
+    _, _, automatic = _solve_default(
+        base, expected_snapshot=base, identity=identity, enabled=enabled,
+        rail_offset_mm=rail_offset_mm, opposite_diagonal=opposite_diagonal,
+    )
+    placement={'rail_offset_mm':automatic.rail_offset_mm,
+               'opposite_diagonal':automatic.opposite_diagonal}
+    return _configure_row(base, enabled, automatic.positions, placement, automatic.check)
 
 
 def withdraw(snapshot, *, expected_snapshot):
