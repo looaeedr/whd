@@ -1293,7 +1293,7 @@ def inspect_wire_pull_saved_export(project_path, *, expected_snapshot=None):
 
 
 def save_wire_pull_saved_project_dxf(project_path, output_dir, *, expected_source_sha256, overwrite=False, pre_commit_guard=None):
-    """Re-resolve a confirmed saved standard project and export all four sheets."""
+    """Re-resolve a confirmed saved standard project and export its validated physical rows."""
     from .cabinet_types.wire_pull_saved_export import save
     return save(project_path, output_dir, expected_source_sha256=expected_source_sha256,
                 overwrite=overwrite, pre_commit_guard=pre_commit_guard)
@@ -3954,6 +3954,13 @@ from .operator_tail_v_first_article import (
 
 # Independent source proof only; it is not an editor or export grant.
 from .operator_custom_marking_stock import verify_custom_marking_stock, open_custom_placement_draft, supports_custom_placement_draft
+
+
+def build_wire_pull_left_pair_cover_slot_feature(*, u, v, width_mm, length_mm, rotation_deg):
+    from .cabinet_types.wire_pull_left_pair_check import build_cover_slot_feature
+    return build_cover_slot_feature(
+        u=u, v=v, width_mm=width_mm, length_mm=length_mm, rotation_deg=rotation_deg,
+    )
 
 
 def confirm_wire_pull_left_fixed_pair_source(project_path, *, expected_source_sha256, identity, group_id, axis, host_feature, cover_feature):

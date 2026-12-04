@@ -199,15 +199,24 @@ class WirePullSourceControls:
         pairs=ttk.LabelFrame(self.frame,text='左平蓋配對孔 CHECK（僅檢視）')
         pairs.pack(fill='x',pady=(4,0))
         self.left_pair_fields={name:tk.StringVar(self.frame) for name in
-            ('group','host_type','host_diameter','host_u','host_v','cover_type','cover_diameter','cover_u','cover_v')}
+            ('group','host_type','host_diameter','host_u','host_v','cover_type','cover_diameter',
+             'cover_u','cover_v','cover_slot_width','cover_slot_length','cover_slot_direction')}
         for side,label in (('host','箱身左面'),('cover','左蓋外面')):
             row=ttk.Frame(pairs);row.pack(fill='x')
             ttk.Label(row,text=label).pack(side='left')
             ttk.Label(row,text='孔型').pack(side='left')
-            ttk.Combobox(row,textvariable=self.left_pair_fields[side+'_type'],values=('圓孔',),state='readonly',width=5).pack(side='left')
+            choices = ('圓孔',) if side == 'host' else ('圓孔', '長條孔')
+            ttk.Combobox(row,textvariable=self.left_pair_fields[side+'_type'],values=choices,state='readonly',width=6).pack(side='left')
             for suffix,text in (('diameter','直徑'),('u','U'),('v','V')):
                 ttk.Label(row,text=text).pack(side='left')
                 ttk.Entry(row,textvariable=self.left_pair_fields[side+'_'+suffix],width=6).pack(side='left')
+        slot=ttk.Frame(pairs);slot.pack(fill='x')
+        for name,label in (('cover_slot_width','長條孔寬'),('cover_slot_length','長')):
+            ttk.Label(slot,text=label).pack(side='left')
+            ttk.Entry(slot,textvariable=self.left_pair_fields[name],width=6).pack(side='left')
+        ttk.Label(slot,text='方向').pack(side='left')
+        ttk.Combobox(slot,textvariable=self.left_pair_fields['cover_slot_direction'],
+                     values=('沿 U','沿 V'),state='readonly',width=6).pack(side='left')
         row=ttk.Frame(pairs);row.pack(fill='x')
         ttk.Label(row,text='配對識別').pack(side='left')
         ttk.Entry(row,textvariable=self.left_pair_fields['group'],width=12).pack(side='left')
@@ -482,15 +491,30 @@ class WirePullSourceControls:
     def _left_pair_inputs(self):
         f=self.left_pair_fields
         try:
-            if f['host_type'].get()!='圓孔' or f['cover_type'].get()!='圓孔' or not f['group'].get().strip():
-                raise ValueError('請明示兩側孔型與配對識別。')
-            def feature(side):
-                return api.CircleFeature(float(f[side+'_diameter'].get()), api.FeatureAnchor.ABSOLUTE_FINISHED_FACE,
-                                         api.Vec2(float(f[side+'_u'].get()),float(f[side+'_v'].get())))
-            return dict(identity=_LEFT_FACE,group_id=f['group'].get(),axis=(1,0,0),
-                        host_feature=feature('host'),cover_feature=feature('cover'))
-        except (ValueError,OverflowError):
-            raise ValueError('請明示兩側圓孔直徑、各自 U/V 與配對識別。') from None
+            cover_type=f['cover_type'].get()
+            group=f['group'].get()
+            if f['host_type'].get()!='圓孔' or cover_type not in ('圓孔','長條孔') or not group.strip():
+                raise ValueError('配對的孔型或識別未指定。')
+
+            def number(name):
+                return float(f[name].get())
+
+            def circle(side):
+                return api.CircleFeature(number(side+'_diameter'), api.FeatureAnchor.ABSOLUTE_FINISHED_FACE,
+                                         api.Vec2(number(side+'_u'),number(side+'_v')))
+
+            if cover_type == '長條孔':
+                rotation = {'沿 U': 0, '沿 V': 90}[f['cover_slot_direction'].get()]
+                cover = api.build_wire_pull_left_pair_cover_slot_feature(
+                    u=number('cover_u'), v=number('cover_v'), width_mm=number('cover_slot_width'),
+                    length_mm=number('cover_slot_length'), rotation_deg=rotation,
+                )
+            else:
+                cover = circle('cover')
+            return dict(identity=_LEFT_FACE,group_id=group,axis=(1,0,0),
+                        host_feature=circle('host'),cover_feature=cover)
+        except (KeyError,ValueError,OverflowError):
+            raise ValueError('請明示兩側孔型、尺寸、各自 U/V 與配對識別；長條孔須選方向。') from None
 
     def _left_pair_preview(self, remove):
         from pathlib import Path
