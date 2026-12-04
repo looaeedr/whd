@@ -31,8 +31,12 @@ class WirePullSourceControls:
         self.host = host
         self.designer = designer = host.fold_designer_app
         self.controller = host.project_controller
-        self.frame = ttk.Frame(designer.left_global_controls)
-        self.frame.grid(row=2, column=0, columnspan=5, sticky='ew')
+        from gui_modules.application.receiving_scroll_view import make_scrollable_frame
+        self._scroll_host, self.frame, self._scroll_viewport = make_scrollable_frame(
+            designer.parameter_settings_window, tk=tk, ttk=ttk, width=620, height=480,
+        )
+        self.show_in_parameter_window()
+        designer.parameter_lock_button.state(("!disabled",))
         self.fields = {name: designer.left_global_vars[key] for name, key in
                        zip(('width', 'height', 'depth', 'thickness'), ('w', 'h', 'd', 't'))}
         self._parked_dimensions = tuple(var.get() for var in self.fields.values())
@@ -117,9 +121,7 @@ class WirePullSourceControls:
         self.cover_thickness = tk.StringVar(self.frame)
         self.cover_button = ttk.Checkbutton(cover, text='後面平板外貼蓋', variable=self.cover_enabled)
         self.cover_button.pack(side='left')
-        ttk.Label(cover, text='蓋厚 mm（空白預設）').pack(side='left')
         self.cover_thickness_entry = ttk.Entry(cover, textvariable=self.cover_thickness, width=6)
-        self.cover_thickness_entry.pack(side='left')
         left_cover=ttk.Frame(self.frame)
         left_cover.pack(fill='x')
         self.left_cover_enabled=tk.BooleanVar(self.frame)
@@ -127,9 +129,7 @@ class WirePullSourceControls:
         self.left_cover_button=ttk.Checkbutton(left_cover,text='左側平板外貼蓋',
                                                 variable=self.left_cover_enabled)
         self.left_cover_button.pack(side='left')
-        ttk.Label(left_cover,text='蓋厚 mm（空白預設）').pack(side='left')
         self.left_cover_thickness_entry=ttk.Entry(left_cover,textvariable=self.left_cover_thickness,width=6)
-        self.left_cover_thickness_entry.pack(side='left')
         right_cover=ttk.Frame(self.frame)
         right_cover.pack(fill='x')
         self.right_cover_enabled=tk.BooleanVar(self.frame)
@@ -137,9 +137,7 @@ class WirePullSourceControls:
         self.right_cover_button=ttk.Checkbutton(right_cover,text='右側平板外貼蓋',
                                                  variable=self.right_cover_enabled)
         self.right_cover_button.pack(side='left')
-        ttk.Label(right_cover,text='蓋厚 mm（空白預設）').pack(side='left')
         self.right_cover_thickness_entry=ttk.Entry(right_cover,textvariable=self.right_cover_thickness,width=6)
-        self.right_cover_thickness_entry.pack(side='left')
         self._left_opening_widgets = tuple(w for w in left_side.winfo_children() if isinstance(w, (ttk.Entry, ttk.Checkbutton)))
         self._raw_widgets = [w for row in (rear, right, left_side, head, tail)
                              for w in row.winfo_children() if isinstance(w, (ttk.Entry, ttk.Checkbutton))]
@@ -227,7 +225,7 @@ class WirePullSourceControls:
         for button in (self.left_pair_preview_button,self.left_pair_remove_button,self.left_pair_confirm_button,self.left_pair_cancel_button):
             button.pack(side='left')
         self._left_pair_pending=None
-        self._check_banner = tk.Label(self.frame, text='折邊蓋 CHECK：僅供檢視，未授權正式 DXF 出圖。',
+        self._check_banner = tk.Label(designer.left_global_controls, text='折邊蓋 CHECK：僅供檢視，未授權正式 DXF 出圖。',
                                       fg='#a00000', font=('TkDefaultFont', 11, 'bold'), wraplength=480)
         ttk.Label(self.frame, textvariable=self.status, wraplength=480).pack(anchor='w')
         selection = ttk.Frame(self.frame)
@@ -319,15 +317,27 @@ class WirePullSourceControls:
     def axis(self):
         return self.designer.final_scene_view.renderer.ax3d
 
+    def show_in_parameter_window(self):
+        for name in ("settings_center", "assembly_diagnostics_frame"):
+            widget = getattr(self.designer, name, None)
+            if widget is not None and widget.winfo_manager() == "pack":
+                widget.pack_forget()
+        if not self._scroll_host.winfo_manager():
+            self._scroll_host.pack(fill="both", expand=True, padx=10, pady=(2, 8))
+        self.designer.parameter_settings_window.title("3D 參數設定｜拉線箱")
+
     def close(self):
         self._select(None)
+        if getattr(self.designer, "_phase6_parameters_unlocked", False):
+            self.designer.parameter_settings_close_button.invoke()
         for var, trace in self._traces:
             var.trace_remove('write', trace)
         for cid in self._connections:
             self.axis.figure.canvas.mpl_disconnect(cid)
         for var, value in zip(self.fields.values(), self._parked_dimensions):
             var.set(value)
-        self.frame.destroy()
+        self._check_banner.destroy()
+        self._scroll_host.destroy()
 
     def _changed(self, field=None, *, opening_face=None):
         if self._loading:
@@ -468,7 +478,7 @@ class WirePullSourceControls:
         self._lock_raw_controls()
         if is_fold_check:
             self._check_banner.configure(text='折邊蓋 CHECK：僅供檢視，未授權正式 DXF 出圖。')
-            self._check_banner.pack(anchor='w')
+            self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
             for widget in (*self._raw_widgets, self.preview_button, self.confirm_button, self.cancel_button,
                            self.cover_button, self.left_cover_button, self.right_cover_button,
                            self.cover_thickness_entry, self.left_cover_thickness_entry, self.right_cover_thickness_entry):
@@ -479,10 +489,10 @@ class WirePullSourceControls:
                            self.cover_button,self.left_cover_button,self.right_cover_button):
                 widget.state(('!disabled',))
             self._check_banner.configure(text='左蓋配對孔 CHECK：僅供檢視，未授權正式 DXF 出圖。')
-            self._check_banner.pack(anchor='w')
+            self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
             self.status.set('左蓋配對孔 CHECK：僅供檢視，未授權正式 DXF 出圖。')
         else:
-            self._check_banner.pack_forget()
+            self._check_banner.grid_remove()
             for widget in (self.preview_button,self.confirm_button,self.cancel_button,
                            self.cover_button,self.left_cover_button,self.right_cover_button):
                 widget.state(('!disabled',))
@@ -540,7 +550,7 @@ class WirePullSourceControls:
             self._preview=(proposal,candidate,result)
             self._display(proposal,result)
             self._check_banner.configure(text='左蓋配對孔 CHECK：僅供檢視，未授權正式 DXF 出圖。')
-            self._check_banner.pack(anchor='w')
+            self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
             self.status.set('撤配對預覽；未確認。' if remove else '左蓋配對孔 CHECK 預覽；未確認，不能出圖。')
             return True
         except (OSError,ValueError,TypeError,OverflowError,KeyError) as exc:
@@ -623,7 +633,7 @@ class WirePullSourceControls:
             self._fold_check_pending=(deepcopy(source),candidate,inputs,remove)
             self._preview=(proposal,candidate,result)
             self._display(proposal,result)
-            self._check_banner.pack(anchor='w')
+            self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
             self.status.set('撤蓋預覽；未確認。' if remove else '折邊蓋 CHECK 預覽；未確認，不能出圖。')
             return True
         except (ValueError,TypeError,OverflowError,KeyError) as exc:

@@ -65,3 +65,58 @@ def test_main_open_fold_check_replay_export_denied_and_bad_source(tmp_path,monke
         assert d._wire_pull_source_controls.preview_button.instate(('!disabled',))
         assert not callbacks
     finally:root.destroy()
+
+
+@pytest.mark.requires_tk_display
+@pytest.mark.skipif(sys.platform.startswith("linux") and not os.environ.get("DISPLAY"),
+                    reason="requires Tk display")
+def test_wire_pull_source_panel_keeps_plot_visible_in_small_main(tmp_path, monkeypatch):
+    import gui
+
+    snapshot = _source()
+    path = write_project(tmp_path / "wire-pull.p6fold",
+                         {"schema": PROJECT_SCHEMA, "snapshot": snapshot})
+    original = path.read_bytes()
+    errors = []
+    root = tk.Tk()
+    root.geometry("1280x800+0+0")
+    root.report_callback_exception = lambda *_args: errors.append(_args[-1])
+    monkeypatch.setattr(messagebox, "showerror", lambda *args, **kw: errors.append(args))
+    monkeypatch.setattr(filedialog, "askopenfilename", lambda **_kw: str(path))
+    try:
+        host = gui.Phase6PrimaryApplication(root)
+        root.update()
+        designer = host.fold_designer_app
+        designer.project_file_menu.invoke(0)
+        root.update()
+        source = designer._wire_pull_source_controls
+        plot = source.axis.figure.canvas.get_tk_widget()
+        assert host.project_controller.committed_snapshot() == snapshot
+        assert "box_body" in {key for _, key in designer.final_scene_view._hole_pick_artists}
+        assert plot.winfo_ismapped() and plot.winfo_height() >= 180
+        assert plot.winfo_rooty() + plot.winfo_height() <= root.winfo_rooty() + root.winfo_height()
+        parameter_window = designer.parameter_settings_window
+        assert source.frame.winfo_toplevel() is parameter_window
+        assert not source._scroll_viewport.winfo_viewable()
+        assert not any(widget.winfo_manager() for widget in (
+            source.cover_thickness_entry, source.left_cover_thickness_entry,
+            source.right_cover_thickness_entry,
+        ))
+        designer.parameter_lock_button.invoke()
+        root.update()
+        assert source._scroll_viewport.winfo_viewable()
+        assert source._scroll_viewport.yview()[1] < 1.0
+        source._scroll_viewport.yview_moveto(1)
+        root.update()
+        assert source._scroll_viewport.yview()[0] > 0.0
+        assert plot.winfo_ismapped() and plot.winfo_height() >= 180
+        designer.parameter_settings_close_button.invoke()
+        root.update()
+        assert not source._scroll_viewport.winfo_viewable()
+        assert source.activate_part("box_body")
+        root.update()
+        assert designer._phase6_3d_display_mode == "single"
+        assert plot.winfo_ismapped() and plot.winfo_height() >= 180
+        assert path.read_bytes() == original and not errors
+    finally:
+        root.destroy()

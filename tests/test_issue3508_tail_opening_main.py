@@ -196,6 +196,9 @@ def test_main_tail_opening_cancel_confirm_save_open_and_formal_export(tmp_path, 
         designer.project_file_menu.invoke(0)
         root.update()
         controls = designer._wire_pull_source_controls
+        if not designer.parameter_settings_window.winfo_viewable():
+            designer.parameter_lock_button.invoke()
+            root.update()
         assert controls.frame.winfo_viewable()
         assert controls.controller is controller
         assert controller.committed_snapshot() == snapshot

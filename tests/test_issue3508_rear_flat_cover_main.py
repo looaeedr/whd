@@ -88,6 +88,9 @@ def exercise_main(source, original, opened, old_dxfs, tmp_path, monkeypatch):
 
         controls = open_main(source)
         assert not messages, messages
+        if not designer.parameter_settings_window.winfo_viewable():
+            designer.parameter_lock_button.invoke()
+            root.update()
         assert controls.frame.winfo_viewable() and controls.cover_button.winfo_viewable()
         assert controls.cover_enabled.get() and float(controls.cover_thickness.get()) == 2
         assert controls.rear_button.instate(('disabled',))

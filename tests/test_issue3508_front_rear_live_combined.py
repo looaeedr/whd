@@ -54,6 +54,9 @@ def test_front_and_rear_share_true_main_window_without_crossing_sources(tmp_path
         controller = host.project_controller
         workspace = designer.designer_workspace
         win = designer._wire_pull_source_controls
+        if not designer.parameter_settings_window.winfo_viewable():
+            designer.parameter_lock_button.invoke()
+            root.update()
         assert win.frame.winfo_viewable()
         assert win.controller is controller
         assert tuple(c for c in root.winfo_children() if isinstance(c, tk.Toplevel)) == toplevels
@@ -122,6 +125,9 @@ def test_front_and_rear_share_true_main_window_without_crossing_sources(tmp_path
         host.fold_designer_app.project_file_menu.invoke(0)
         root.update()
         loaded = designer._wire_pull_source_controls
+        if not designer.parameter_settings_window.winfo_viewable():
+            designer.parameter_lock_button.invoke()
+            root.update()
         assert loaded is win and loaded.frame.winfo_viewable()
         assert host.project_controller is controller and host.fold_designer_app is designer
         assert designer.designer_workspace is workspace

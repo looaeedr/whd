@@ -46,6 +46,9 @@ def test_main_right_cover_save_open_export_withdraw(tmp_path, monkeypatch, with_
             designer.project_file_menu.invoke(0); root.update()
             return designer._wire_pull_source_controls
         controls=open_main(project)
+        if not designer.parameter_settings_window.winfo_viewable():
+            designer.parameter_lock_button.invoke()
+            root.update()
         assert controls.right_cover_button.winfo_viewable()
         controls.right_cover_enabled.set(True); controls.right_cover_thickness.set('4')
         assert controls.preview_button.invoke(), controls.status.get(); root.update()
