@@ -51,6 +51,12 @@ class WirePullSourceControls:
         ttk.Checkbutton(self.frame, text="進階：手動開口 U/V（預設用 FW）",
                         variable=self._opening_manual_override,
                         command=self._sync_opening_override_visibility).pack(anchor="w")
+        self.front_seal_enabled = tk.BooleanVar(self.frame)
+        self.front_seal_button = ttk.Checkbutton(
+            self.frame, text='前蓋封印孔', variable=self.front_seal_enabled,
+            command=self._front_seal_changed,
+        )
+        self.front_seal_button.pack(anchor='w')
         self.rear_opening_enabled = tk.BooleanVar(self.frame)
         self.rear_face_bounds = tk.StringVar(self.frame)
         self.status = tk.StringVar(self.frame)
@@ -372,12 +378,18 @@ class WirePullSourceControls:
         for widget in self._raw_widgets:
             widget.state(state)
         raw = self.controller.committed_snapshot().get('wire_pull_standard', {})
+        editable_seal = raw.get('version') == 1 and not self._cover_transaction()
+        self.front_seal_button.state(('!disabled',) if editable_seal else ('disabled',))
         if self._cover_transaction() and raw.get('version') == 3:
             for widget in self._left_opening_widgets:
                 widget.state(('!disabled',))
         self.cover_thickness_entry.state(('!disabled',) if self.cover_enabled.get() else ('disabled',))
         self.left_cover_thickness_entry.state(('!disabled',) if self.left_cover_enabled.get() else ('disabled',))
         self.right_cover_thickness_entry.state(('!disabled',) if self.right_cover_enabled.get() else ('disabled',))
+
+    def _front_seal_changed(self):
+        self._dirty = True
+        self.status.set('前蓋封印孔設定已變更；請預覽、確認或取消。')
 
     def _cover_changed(self):
         if self._loading:
@@ -682,6 +694,7 @@ class WirePullSourceControls:
             thickness = self.proposal.spec.rear_flat_cover_thickness_mm
             left_thickness = self.proposal.spec.left_flat_cover_thickness_mm
             right_thickness = self.proposal.spec.right_flat_cover_thickness_mm
+            self.front_seal_enabled.set(self.proposal.options.seal)
             self.cover_enabled.set(thickness is not None)
             self.cover_thickness.set('' if thickness is None else str(thickness))
             self.left_cover_enabled.set(left_thickness is not None)
@@ -1094,6 +1107,12 @@ class WirePullSourceControls:
 
     def _candidate(self):
         self._require_current_source()
+        seal = self.front_seal_enabled.get()
+        if seal != self._committed_proposal.options.seal and (
+            self._cover_transaction()
+            or self.controller.committed_snapshot().get('wire_pull_standard', {}).get('version') != 1
+        ):
+            raise ValueError('請先確認或取消外蓋變更，再調整標準前蓋封印孔。')
         defaults = []
         explicit = []
         for identity, name, enabled, fields in (
@@ -1228,7 +1247,7 @@ class WirePullSourceControls:
         def propose(current):
             rear, right, left, head, tail = current
             return api.propose_wire_pull_holes_with_openings(
-                spec, base.options, rear_bounds=rear, right_bounds=right,
+                spec, replace(base.options, seal=seal), rear_bounds=rear, right_bounds=right,
                 left_bounds=left, head_bounds=head, tail_bounds=tail,
                 **{key: getattr(base, key) for key in ("manual", "overrides", "additions", "sizes")},
                 removed=self._draft_removed,
