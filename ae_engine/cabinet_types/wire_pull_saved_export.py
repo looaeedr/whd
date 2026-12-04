@@ -41,6 +41,14 @@ def _endcap_blocker(spec):
     return None
 
 
+def _has_left_split_opening_source(proposal):
+    from .wire_pull_holes import LEFT_SPLIT_OPENING
+    return any(
+        feature.source_type == LEFT_SPLIT_OPENING
+        for _, features in proposal.manual for feature in features
+    )
+
+
 def _volume(triangles):
     return fsum(a[0]*(b[1]*c[2]-b[2]*c[1]) + a[1]*(b[2]*c[0]-b[0]*c[2])
                 + a[2]*(b[0]*c[1]-b[1]*c[0]) for a,b,c in triangles)/6.
@@ -90,6 +98,8 @@ def _saved_rows_blocker(proposal, renders, physical, fixed, *, snapshot=None):
     blocker = _endcap_blocker(proposal.spec)
     if blocker is not None:
         return blocker
+    if _has_left_split_opening_source(proposal):
+        return "WIRE_PULL_LEFT_SPLIT_OPENINGS_CHECK_ONLY"
     try:
         _validate_saved_rows(proposal, renders, physical, fixed, snapshot=snapshot)
     except ValueError as exc:
@@ -456,6 +466,8 @@ def _validate_rear_left_cover_rows(proposal, renders, physical, fixed):
 
 def _validate_saved_rows(proposal, renders, physical, fixed, *, snapshot=None):
     """Use the established saved-source checks; do not admit detached previews."""
+    if _has_left_split_opening_source(proposal):
+        raise ValueError("WIRE_PULL_LEFT_SPLIT_OPENINGS_CHECK_ONLY")
     # _read has already authenticated and replayed this persisted v9 source.
     # Circular cover pairs remain CHECK-only; do not misclassify their cut
     # as an unverified overlay contact gap.

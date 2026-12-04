@@ -302,6 +302,44 @@ def project_wire_pull_opening_controls(snapshot):
                                                    left_opening_bounds, head_opening_bounds, tail_opening_bounds))
 
 
+def project_wire_pull_left_split_openings(snapshot):
+    """Read explicit left split-opening IDs and UV bounds from a saved source."""
+    from ..project_feature_codec import _decode
+    from .wire_pull_holes import left_split_openings
+    proposal, _, _ = _restore_project(_decode(snapshot))
+    return left_split_openings(_bare_proposal(proposal))
+
+
+def edit_wire_pull_left_split_openings_source(
+        snapshot, *, identity, openings, expected_snapshot):
+    """Return a validated left-face split-opening Project transaction.
+
+    The expected source snapshot is mandatory: a stale Project view cannot
+    replace newer committed input. This first slice edits only source version
+    1; installed cover and pair-check Project owners remain unchanged.
+    """
+    from ..project_feature_codec import _decode
+    from .wire_pull_holes import set_left_split_openings
+    if identity != ("box_body", "left"):
+        raise ValueError("WIRE_PULL_LEFT_SPLIT_OPENING_FACE_REQUIRED")
+    if expected_snapshot is None:
+        raise ValueError("WIRE_PULL_LEFT_SPLIT_OPENING_EXPECTED_SOURCE_REQUIRED")
+    decoded = _decode(snapshot)
+    expected = _decode(expected_snapshot)
+    if decoded != expected:
+        raise ValueError("WIRE_PULL_PROJECT_SOURCE_CHANGED")
+    record = decoded.get(KEY)
+    if not isinstance(record, dict) or record.get("version") != 1:
+        raise ValueError("WIRE_PULL_LEFT_SPLIT_OPENING_PROJECT_VERSION_UNSUPPORTED")
+    proposal, _, physical = _restore_project(decoded)
+    if physical is not None:
+        raise ValueError("WIRE_PULL_LEFT_SPLIT_OPENING_PROJECT_VERSION_UNSUPPORTED")
+    updated = set_left_split_openings(_bare_proposal(proposal), openings)
+    result = _source_snapshot(updated.spec, updated)
+    _restore_project(result)
+    return result
+
+
 def edit_rear_fixed_left_opening_source(snapshot, *, identity, bounds):
     """Edit only the left source of an already confirmed rear-pair project."""
     from ..project_feature_codec import _decode
@@ -690,7 +728,8 @@ def resolve_committed_manufacturing(request, snapshot):
         ManufacturingMutationResult, ManufacturingEffects, ManufacturingCacheReceipt,
     )
     from .wire_pull_holes import (
-        confirm_topology, REAR_OPENING, RIGHT_OPENING, LEFT_OPENING, HEAD_OPENING, TAIL_OPENING,
+        confirm_topology, REAR_OPENING, RIGHT_OPENING, LEFT_OPENING,
+        LEFT_SPLIT_OPENING, HEAD_OPENING, TAIL_OPENING,
     )
     from .wire_pull_topology import PART_KEYS
 
@@ -716,6 +755,9 @@ def resolve_committed_manufacturing(request, snapshot):
         ) if (source_type != REAR_OPENING or installed)
         and any(f.source_type == source_type for _, features in proposal.manual for f in features)
     )
+    if any(feature.source_type == LEFT_SPLIT_OPENING
+           for _, features in proposal.manual for feature in features):
+        warnings += ("WIRE_PULL_LEFT_SPLIT_OPENINGS_CHECK_ONLY",)
     if installed:
         warnings += (('WIRE_PULL_LEFT_PAIR_CHECK_ONLY',) if source[KEY]['version']==9
                      else ('WIRE_PULL_OPPOSED_SIDE_COVERS_CHECK_ONLY',) if source[KEY]['version']==6

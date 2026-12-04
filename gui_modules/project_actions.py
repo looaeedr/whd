@@ -292,6 +292,13 @@ def _adopt_primary_source(host, snapshot, path):
     if editor is None:
         editor = designer._wire_pull_source_controls = WirePullSourceControls(host)
     editor.restore(committed)
+    from gui_modules.application.wire_pull_split_controls import WirePullSplitControls
+    split_editor = getattr(designer, "_wire_pull_split_controls", None)
+    if split_editor is None or split_editor.source_controls is not editor:
+        if split_editor is not None:
+            split_editor.close()
+        split_editor = designer._wire_pull_split_controls = WirePullSplitControls(host, editor)
+    split_editor.restore(committed)
     bridge._phase6_show_assembly(designer)
     return designer
 
@@ -304,6 +311,10 @@ def _leave_primary_source(host, *, capture):
     import fold_designer_bridge as bridge
     source, workspace, old_model = designer._phase6_parked_editor
     editor = getattr(designer, "_wire_pull_source_controls", None)
+    split_editor = getattr(designer, "_wire_pull_split_controls", None)
+    if split_editor is not None:
+        split_editor.close()
+        designer._wire_pull_split_controls = None
     if editor is not None:
         editor.close()
         designer._wire_pull_source_controls = None

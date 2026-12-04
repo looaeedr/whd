@@ -1045,6 +1045,24 @@ def wire_pull_left_opening_bounds(proposal):
     return left_opening_bounds(proposal)
 
 
+def set_wire_pull_left_split_openings(proposal, *, openings):
+    """Replace explicit stable-ID rectangles on the actual left MountFace."""
+    from .cabinet_types.wire_pull_holes import set_left_split_openings
+    return set_left_split_openings(proposal, openings)
+
+
+def wire_pull_left_split_openings(proposal):
+    """Return Engine-owned left split-opening IDs and canonical UV bounds."""
+    from .cabinet_types.wire_pull_holes import left_split_openings
+    return left_split_openings(proposal)
+
+
+def remove_wire_pull_left_split_opening(proposal, *, opening_id):
+    """Remove one named split opening without changing other source features."""
+    from .cabinet_types.wire_pull_holes import remove_left_split_opening
+    return remove_left_split_opening(proposal, opening_id)
+
+
 def set_wire_pull_head_opening(proposal, *, flat_bounds):
     """Replace the operator-entered CUTTING rectangle on canonical head/outer."""
     from .cabinet_types.wire_pull_holes import set_head_opening
@@ -1162,6 +1180,20 @@ def project_wire_pull_opening_controls(snapshot):
     """Project confirmed opening controls from the original project source."""
     from .cabinet_types.wire_pull_project import project_wire_pull_opening_controls as project
     return project(snapshot)
+
+
+def project_wire_pull_left_split_openings(snapshot):
+    """Read stable-ID left split-opening sources from a saved Project."""
+    from .cabinet_types.wire_pull_project import project_wire_pull_left_split_openings as project
+    return project(snapshot)
+
+
+def edit_wire_pull_left_split_openings_source(
+        snapshot, *, identity, openings, expected_snapshot):
+    """Return a source-only, stale-snapshot-guarded left split transaction."""
+    from .cabinet_types.wire_pull_project import edit_wire_pull_left_split_openings_source as edit
+    return edit(snapshot, identity=identity, openings=openings,
+                expected_snapshot=expected_snapshot)
 
 
 def restore_wire_pull_project_snapshot(snapshot):
