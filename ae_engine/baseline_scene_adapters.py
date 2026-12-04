@@ -363,7 +363,7 @@ def get_stretched_end_cap_data(
     }
 
     # 5.1 手動加入公式化產生的新外輪廓與新折彎線
-    scene.add_polyline(pts_new, layer='CUTTING', closed=True)
+    scene.add_polyline(pts_new, layer='CUTTING', closed=True, semantic_id='OUTER_BOUNDARY')
 
     # 新折彎線也由 geometry engine 產生，確保不穿過二級截角
     new_geometry = EndCapGeometry(

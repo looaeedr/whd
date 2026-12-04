@@ -8,7 +8,7 @@ import ezdxf
 import pytest
 from ae_engine import manufacturing_api as api
 from ae_engine.sheetmetal_geometry import Vec2
-from gui import Phase6PrimaryApplication
+from gui import BoxCalculatorGUI, Phase6PrimaryApplication
 from gui_modules.project.export_actions import export_selected_dxf
 from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
 from phase6_project_file import read_project
@@ -57,6 +57,11 @@ def test_primary_head_marking_uses_verified_relief_and_rejects_real_relief_chang
         app.activate_part("head")
         root.update()
         raw, resolved, solution, geometry = _head_request(app)
+        unmarked = tmp_path / "unmarked.p6fold"
+        monkeypatch.setattr(filedialog, "asksaveasfilename", lambda **kw: str(unmarked))
+        app.project_file_menu.invoke(2)
+        root.update()
+        assert unmarked.is_file() and not failures, failures
         assert raw.material.wkb != resolved.material.wkb
         editor = host.open_part_hole_editor("head")
         root.update()
@@ -115,6 +120,47 @@ def test_primary_head_marking_uses_verified_relief_and_rejects_real_relief_chang
         with pytest.raises(ValueError, match="ROOT_MARKING_SOURCE_STALE"):
             api.open_workspace_owner_marking_draft(stale, stale_receipt)
         flags = ("z", "head", "tail", "door", "base_plate", "ib", "ib_door")
+        legacy_root = tk.Toplevel(root)
+        legacy_root.withdraw()
+        try:
+            legacy = BoxCalculatorGUI(legacy_root)
+            legacy.load_phase6_project(unmarked, open_designer=False)
+            assert getattr(legacy, "fold_designer_app", None) is None
+            assert legacy.assembly_relief_state.get("enabled") is True
+            for key in flags:
+                getattr(legacy, f"export_{key}_var").set(key == "head")
+            legacy_out = tmp_path / "legacy"
+            legacy_out.mkdir()
+            monkeypatch.setattr(filedialog, "askdirectory", lambda **kw: str(legacy_out))
+            export_selected_dxf(legacy)
+            assert not failures, failures
+            legacy_path, = legacy_out.glob("*.dxf")
+            legacy_dxf = ezdxf.readfile(legacy_path)
+            assert legacy_dxf.units == 4 and not legacy_dxf.audit().errors
+            msp = legacy_dxf.modelspace()
+            exterior, hole = sorted(
+                msp.query('LWPOLYLINE[layer=="CUTTING"]'), key=len, reverse=True,
+            )
+            assert exterior.closed and len(exterior) == 17
+            assert hole.closed and len(hole) == 4
+            assert len(msp.query('CIRCLE[layer=="CUTTING"]')) == 3
+            assert len(msp.query('LINE[layer=="BEND"]')) == 5
+            before = (hashlib.sha256(legacy_path.read_bytes()).hexdigest(), legacy_path.stat().st_mtime_ns)
+
+            legacy.load_phase6_project(saved, open_designer=False)
+            for key in flags:
+                getattr(legacy, f"export_{key}_var").set(key == "head")
+            requested = []
+            monkeypatch.setattr(filedialog, "askdirectory", lambda **kw: requested.append(kw) or str(legacy_out))
+            export_selected_dxf(legacy)
+            assert not requested
+            assert any("ROOT_MARKING_EXISTING_NORMAL_ROUTE_REQUIRED" in text for _, text in failures)
+            assert list(legacy_out.iterdir()) == [legacy_path]
+            assert (hashlib.sha256(legacy_path.read_bytes()).hexdigest(), legacy_path.stat().st_mtime_ns) == before
+            assert hashlib.sha256(saved.read_bytes()).hexdigest() == saved_sha
+            failures.clear()
+        finally:
+            legacy_root.destroy()
         for key in flags:
             getattr(host, f"export_{key}_var").set(key == "head")
         out = tmp_path / "out"
