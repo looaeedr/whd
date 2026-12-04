@@ -13,7 +13,7 @@ from phase6_corner_dimension_display import (
 )
 
 from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from phase6_sync_envelope import (
     materialize_sync_value,
     plan_live_sync_envelope,
@@ -168,7 +168,6 @@ from phase6_diagnostics import (
     write_diagnostic_json as _phase6_write_diagnostic_json,
 )
 
-from phase6_final_scene_contracts import FinalSceneViewRequest
 from phase6_final_scene_projection import (
     _phase6_profile_base_index,
     _phase6_profile_geometry,
@@ -1887,49 +1886,8 @@ def _phase6_mesh_profiles_for_part(self, part_key, material):
 
 def _phase6_final_scene_view_request(self):
     """Compatibility delegate for final-scene request construction."""
-    source = getattr(self, "_phase6_committed_source_result", None)
-    if source is not None:
-        from phase6_final_scene_projection import make_assembly_scene_render_data
-        w, h, d, t = self._phase6_committed_source_dimensions
-        key = self.designer_workspace.active_part
-        if self._phase6_3d_display_mode == "assembly":
-            panel = getattr(self, "_phase6_assembly_panel_owner", None)
-            visible = panel.resolve_visibility(source.geometry.parts)[0] if panel is not None else None
-        else:
-            visible = (key,)
-        return FinalSceneViewRequest(
-            make_assembly_scene_render_data(assembly_parts=source.geometry.parts,
-                                            visible_part_keys=visible,
-                                            warnings=source.diagnostics.warnings),
-            (), (), "assembly", finished_dimensions=(w, h, d), thickness=t,
-        )
-    request = _phase6_final_scene_adapter(self).build_request()
-    if request is None:
-        return None
-    visibility = getattr(self, "show_operator_marking_3d_var", None)
-    if visibility is not None and not visibility.get():
-        return replace(request, show_operator_marking=False)
-    from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
-
-    snapshot = current_workspace_marking_source(self)
-    reader = getattr(self, "_phase6_marking_view_workspace_reader", None)
-    current_workspace = reader() if callable(reader) else None
-    resolve_geometry = getattr(self, "_phase6_resolve_manufacturing_geometry", None)
-    if request.part_key == "assembly":
-        assembly = request.render_data
-        views = manufacturing_api.project_workspace_owner_marking_assembly_views(
-            snapshot, assembly.assembly_parts, assembly.visible_part_keys, resolve_geometry=resolve_geometry,
-            current_workspace=current_workspace,
-        )
-        if views:
-            return replace(request, render_data=replace(assembly, owner_marking_views=views))
-        return request
-    render = manufacturing_api.project_workspace_owner_marking_display(
-        snapshot, request.part_key, request.render_data,
-        standalone_3d=True, resolve_geometry=resolve_geometry, current_workspace=current_workspace,
-    )
-    return request if render is request.render_data else replace(request, render_data=render)
-
+    from gui_modules.application.fold_designer_final_scene_request import build_final_scene_view_request
+    return build_final_scene_view_request(self, _phase6_final_scene_adapter)
 
 
 def _phase6_on_3d_scroll(self, event):

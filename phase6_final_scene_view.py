@@ -65,6 +65,20 @@ from phase6_final_scene_renderer import (
 )
 
 
+def build_wire_pull_committed_view_request(source, dimensions, visible_part_keys):
+    """Project a resolved WirePull source into its assembly display request."""
+    width, height, depth, thickness = dimensions
+    render_data = _project_assembly_scene_render_data(
+        assembly_parts=source.geometry.parts,
+        visible_part_keys=visible_part_keys,
+        warnings=source.diagnostics.warnings,
+    )
+    return FinalSceneViewRequest(
+        render_data, (), (), "assembly",
+        finished_dimensions=(width, height, depth), thickness=thickness,
+    )
+
+
 def receiving_base_source_display_warnings(snapshot, cabinet_family):
     """UI text only; Engine decides true physical Base Plate source status."""
     evidence = manufacturing_api.inspect_receiving_base_plate_display_source(
