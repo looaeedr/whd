@@ -213,6 +213,10 @@ def test_main_tail_opening_cancel_confirm_save_open_and_formal_export(tmp_path, 
         assert controls.tail_opening_enabled.get()
         assert not controls.head_opening_enabled.get()
         assert tuple(var.get() for var in controls.tail_opening_fields.values()) == ("",) * 4
+        # All blanks now use FW; a partial manual override still fails closed.
+        controls._opening_manual_override.set(True)
+        controls._sync_opening_override_visibility()
+        controls.tail_opening_fields["left"].set("40")
         controls.preview_button.invoke()
         root.update()
         assert "WIRE_PULL_TAIL_OPENING_BOUNDS_REQUIRED" in controls.status.get()
