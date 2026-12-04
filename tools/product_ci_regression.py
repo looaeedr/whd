@@ -544,6 +544,7 @@ _ISSUE2517_EXPLICIT_FOLLOWUP_OWNERS = {
     "tests/test_issue2517_primary_endcap_marking_relief_source.py": 3,
     "tests/test_issue2517_primary_quantity_project_reopen.py": 4,
     "tests/test_issue2517_primary_saved_corner_source.py": 6,
+    "tests/test_issue2517_vault_receiving_endcap_corner_native.py": 6,
     # #2517: keep existing lanes stable when adding verified lifecycle/owner tests.
     "tests/test_issue2517_main_corner_lifecycle.py": 6,
     "tests/test_issue2517_primary_reopen_corner_owner_parity.py": 5,

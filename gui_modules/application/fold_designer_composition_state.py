@@ -151,6 +151,10 @@ def corner_transaction_payload(self, namespace):
                 getattr(app, "_phase6_input_snapshot", {}) or {}
             )
         ),
+        "endcap_bottom_wrap": deepcopy(
+            getattr(app, "_phase6_endcap_bottom_wrap_state", None)
+            or normalize_endcap_bottom_wrap_state(source)
+        ),
         "corner_state": deepcopy(
             getattr(app, "_phase6_corner_state", {})
         ),
