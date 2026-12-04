@@ -225,6 +225,8 @@ def _source_view_result(host, snapshot):
         proposal, result, _ = api.project_wire_pull_folded_cover_check_view(snapshot)
     elif snapshot.get('wire_pull_standard', {}).get('version') == 10:
         proposal, result, _, _ = api.project_wire_pull_head_rear_corner_check_view(snapshot)
+    elif snapshot.get('wire_pull_standard', {}).get('version') == 11:
+        proposal, result, _ = api.project_wire_pull_left_shared_opening_strip_workspace(snapshot)
     else:
         proposal, _ = api.restore_wire_pull_project_snapshot(snapshot)
         result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=snapshot))
