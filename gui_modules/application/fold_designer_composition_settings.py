@@ -266,6 +266,9 @@ def settings_context_extension_projection(self, namespace, context):
         mode_labels = required("_CORNER_MODE_LABEL")
         pair_rows = []
         for pair_key in ("top", "bottom"):
+            if pair_key == "bottom" and bottom_wrap_projection(part_key) is not None:
+                # WRAP's own Engine-backed U/V controls are shown separately.
+                continue
             targets = (
                 (pair_key,)
                 if pairs[pair_key]

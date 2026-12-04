@@ -1558,6 +1558,7 @@ def _phase6_commit_receiving_bottom_wrap_controls(self, part_key, reserve_u_var,
     self._phase6_last_resolved_manufacturing_signature = None
     for key in ENDCAP_FW_PARTS:
         _phase6_invalidate_settings_page(self, key)
+    _phase6_publish_live_state(self)
     self.do_update()
     return committed
 
