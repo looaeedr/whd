@@ -71,6 +71,39 @@ class WirePullSourceControls:
         ttk.Button(corner_row, text='預覽還原原截角',
                    command=lambda: self.preview_head_corner(withdraw=True)).pack(side='left')
         ttk.Button(corner_row, text='取消截角預覽', command=self.cancel_head_corner).pack(side='left')
+        self._strip_pending = None
+        self._strip_frame = ttk.LabelFrame(self.frame, text='左側共用開口｜折邊固定條 CHECK')
+        self._strip_input_row = ttk.Frame(self._strip_frame)
+        self._strip_input_row.pack(anchor='w')
+        self.strip_fields = {}
+        for key, label in (('seam', '分割 U'), ('thickness', '固定條厚度 mm')):
+            ttk.Label(self._strip_input_row, text=label).pack(side='left')
+            var = self.strip_fields[key] = tk.StringVar(self.frame)
+            ttk.Entry(self._strip_input_row, textvariable=var, width=7).pack(side='left')
+        self._strip_screw_frame = ttk.Frame(self._strip_frame)
+        self._strip_screw_frame.pack(anchor='w')
+        self.strip_screw_fields = []
+        for i in range(2):
+            row = ttk.Frame(self._strip_screw_frame)
+            row.pack(anchor='w')
+            ttk.Label(row, text=f'第 {i+1} 片蓋板').pack(side='left')
+            fields = {}
+            for key, label in (('u', 'U'), ('v', 'V'), ('slot_width', '長孔寬'),
+                               ('slot_length', '長孔長'), ('angle', '角度'), ('diameter', '固定條孔徑')):
+                ttk.Label(row, text=label).pack(side='left')
+                var = fields[key] = tk.StringVar(self.frame)
+                ttk.Entry(row, textvariable=var, width=5).pack(side='left')
+            self.strip_screw_fields.append(fields)
+        ttk.Label(self._strip_frame, text='從組合體選左面；蓋板厚度用原箱體 TH。每片先指定一組配對孔。').pack(anchor='w')
+        row = ttk.Frame(self._strip_frame)
+        row.pack(anchor='w')
+        self.strip_preview_button = ttk.Button(row, text='預覽固定條', command=self.preview_strip)
+        self.strip_remove_button = ttk.Button(row, text='預覽撤除固定條', command=lambda: self.preview_strip(remove=True))
+        self.strip_confirm_button = ttk.Button(row, text='確認固定條變更', command=self.confirm_strip)
+        self.strip_cancel_button = ttk.Button(row, text='取消固定條預覽', command=self.cancel_strip)
+        for widget in (self.strip_preview_button, self.strip_remove_button,
+                       self.strip_confirm_button, self.strip_cancel_button):
+            widget.pack(side='left')
         self.rear_opening_fields = {}
         rear = ttk.Frame(self.frame)
         rear.pack(fill='x')
@@ -453,6 +486,114 @@ class WirePullSourceControls:
             self.status.set('已取消截角預覽，還原原幾何。')
 
 
+    def _refresh_strip_controls(self):
+        version = (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version')
+        available = version == 1 and self._source_opening_bounds[2] is not None
+        if (version == 11 or available) and not self._strip_frame.winfo_manager():
+            self._strip_frame.pack(fill='x', before=self.frame.pack_slaves()[0])
+        elif version != 11 and not available:
+            self._strip_frame.pack_forget()
+        self.strip_preview_button.state(('!disabled',) if available else ('disabled',))
+        self.strip_remove_button.state(('!disabled',) if version == 11 else ('disabled',))
+        for frame in (self._strip_input_row, self._strip_screw_frame):
+            for widget in frame.winfo_children():
+                for entry in ([widget] if isinstance(widget, ttk.Entry) else widget.winfo_children()):
+                    if isinstance(entry, ttk.Entry):
+                        entry.state(('!disabled',) if available else ('disabled',))
+
+    def _strip_inputs(self):
+        return (
+            float(self.strip_fields['seam'].get()), float(self.strip_fields['thickness'].get()),
+            tuple(tuple((int if field == 'angle' else float)(fields[field].get())
+                        for field in ('u', 'v', 'slot_width', 'slot_length', 'angle', 'diameter'))
+                  for fields in self.strip_screw_fields),
+        )
+
+    def _solve_strip(self, source, inputs, *, identity):
+        if inputs is None:
+            candidate = api.withdraw_wire_pull_left_shared_opening_strip_check(source)
+            proposal, _ = api.restore_wire_pull_project_snapshot(candidate)
+            result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=candidate))
+        else:
+            seam, thickness, rows = inputs
+            keys = ('host_u', 'host_v', 'cover_slot_width_mm', 'cover_slot_length_mm',
+                    'cover_slot_rotation_deg', 'strip_diameter_mm')
+            screws = tuple(dict(group_id=f'operator-{i+1}', cover_index=i, **dict(zip(keys, values)))
+                           for i, values in enumerate(rows))
+            candidate, _ = api.confirm_wire_pull_operator_left_shared_opening_strip_check(
+                source, expected_snapshot=self._source_snapshot, identity=identity,
+                seam_u=seam, strip_thickness_mm=thickness, screw_rows=screws,
+            )
+            proposal, result, _ = api.project_wire_pull_left_shared_opening_strip_workspace(candidate)
+        return candidate, proposal, result
+
+    def preview_strip(self, *, remove=False):
+        try:
+            self._require_current_source()
+            if self._dirty or self.controller.has_draft or self._preview is not None:
+                raise ValueError('請先確認或取消目前變更。')
+            source = self.controller.committed_snapshot()
+            if not remove and (source['wire_pull_standard']['version'] != 1
+                               or self._mesh_selected_face != _LEFT_FACE
+                               or self._confirmed_face != _LEFT_FACE):
+                raise ValueError('請先在組合體確認已保存的左側開口面。')
+            inputs = None if remove else self._strip_inputs()
+            identity = self._mesh_selected_face
+            candidate, proposal, result = self._solve_strip(source, inputs, identity=identity)
+            self._strip_pending = (source, candidate, inputs, identity)
+            self._preview = (proposal, candidate, result)
+            self._display(proposal, result, keep_selected_opening=True)
+            self._check_banner.configure(text='固定條 CHECK 預覽：未確認，不可正式出圖。')
+            self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
+            self.status.set('固定條預覽已更新；尚未修改專案。')
+            return True
+        except (ValueError, TypeError, KeyError, OverflowError) as exc:
+            self.status.set(str(exc))
+            return False
+
+    def confirm_strip(self):
+        try:
+            self._require_current_source()
+            if self._strip_pending is None or self._dirty or self.controller.has_draft:
+                raise ValueError('請先重新預覽固定條。')
+            source, candidate, inputs, identity = self._strip_pending
+            if source != self.controller.committed_snapshot():
+                raise ValueError('WIRE_PULL_SHARED_STRIP_PROJECT_SOURCE_CHANGED')
+            # The additional CHECK parts intentionally have no production selection identities.
+            # After rendering them, keep the already-validated source face pinned for replay.
+            if inputs is not None and (self._strip_inputs() != inputs
+                                       or self._mesh_selected_face not in (None, identity)):
+                raise ValueError('固定條輸入或所選面已變更，請重新預覽。')
+            again, proposal, result = self._solve_strip(source, inputs, identity=identity)
+            if again != candidate:
+                raise ValueError('WIRE_PULL_SHARED_STRIP_PROJECT_SOURCE_CHANGED')
+            self.controller.confirm_designer(again)
+            self.designer._phase6_input_snapshot.clear()
+            self.designer._phase6_input_snapshot.update(deepcopy(again))
+            self.designer._phase6_committed_source_result = result
+            self.restore(again)
+            self._display(proposal, result, confirmed=True)
+            self.status.set('已撤除固定條及分割蓋板。' if inputs is None
+                            else '固定條 CHECK 已確認並可存檔；未授權正式出圖。')
+            return True
+        except (ValueError, TypeError, KeyError, OverflowError) as exc:
+            self.status.set(str(exc))
+            return False
+
+    def cancel_strip(self):
+        if self._strip_pending is None:
+            return False
+        try:
+            self._require_current_source()
+            self.designer._phase6_committed_source_result = self._committed_result
+            self.restore(self.controller.committed_snapshot())
+            self._display(self.proposal, self._committed_result, confirmed=True)
+            self.status.set('已取消固定條預覽。')
+            return True
+        except (ValueError, TypeError, KeyError) as exc:
+            self.status.set(str(exc))
+            return False
+
     def close(self):
         self._select(None)
         if getattr(self.designer, "_phase6_parameters_unlocked", False):
@@ -518,9 +659,12 @@ class WirePullSourceControls:
         is_fold_check = snapshot.get('wire_pull_standard', {}).get('version') == 8
         is_left_pair = snapshot.get('wire_pull_standard', {}).get('version') == 9
         is_corner_check = snapshot.get('wire_pull_standard', {}).get('version') == 10
+        is_strip_check = snapshot.get('wire_pull_standard', {}).get('version') == 11
         corner_amount = ''
         if is_corner_check:
             self.proposal, _, self._source_opening_bounds, corner_amount = api.project_wire_pull_head_rear_corner_check_view(snapshot)
+        elif is_strip_check:
+            self.proposal, _, self._source_opening_bounds = api.project_wire_pull_left_shared_opening_strip_workspace(snapshot)
         elif is_fold_check:
             self.proposal, _, self._source_opening_bounds = api.project_wire_pull_folded_cover_check_view(snapshot)
         else:
@@ -593,6 +737,8 @@ class WirePullSourceControls:
         self._fold_check_pending = None
         self._corner_preview_active = False
         self._head_corner_pending = None
+        self._strip_pending = None
+        self._refresh_strip_controls()
         self.head_corner_amount.set(str(corner_amount))
         self._refresh_head_corner_controls()
         self._left_pair_pending = None
@@ -612,7 +758,16 @@ class WirePullSourceControls:
         self._select(self._mesh_selected_face)
         self._refresh_fixed_group_list(self.proposal, snapshot=snapshot)
         self._lock_raw_controls()
-        if is_fold_check:
+        if is_strip_check:
+            warning = '固定條組件 CHECK：只供檢視與存檔，未授權正式 DXF 出圖。'
+            self._check_banner.configure(text=warning)
+            self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
+            for widget in (*self._raw_widgets, self.preview_button, self.confirm_button, self.cancel_button,
+                           self.cover_button, self.left_cover_button, self.right_cover_button,
+                           self.cover_thickness_entry, self.left_cover_thickness_entry, self.right_cover_thickness_entry):
+                widget.state(('disabled',))
+            self.status.set(warning)
+        elif is_fold_check:
             self._check_banner.configure(text='折邊蓋 CHECK：僅供檢視，未授權正式 DXF 出圖。')
             self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
             for widget in (*self._raw_widgets, self.preview_button, self.confirm_button, self.cancel_button,
@@ -1126,6 +1281,9 @@ class WirePullSourceControls:
         return result
 
     def stage_part_fold_inputs(self, axis, controls):
+        if self._strip_pending is not None or (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') == 11:
+            self.status.set('已儲存的固定條 CHECK 只供檢視。')
+            return
         if self._corner_preview_active or (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') == 10:
             self.status.set('請先取消預覽或還原原截角。')
             return
@@ -1160,12 +1318,13 @@ class WirePullSourceControls:
         check = snapshot.get('wire_pull_standard', {})
         check_part = (check.get('folded_cover_check', {}).get('joint', {}).get('subject_part')
                       if check.get('version') == 8 else None)
-        if key not in ('box_body', 'head', 'tail', 'lid') and key != check_part:
-            return False
         result = result or (self._preview[2] if self._preview is not None
                             else self.designer._phase6_committed_source_result)
         geometry = getattr(result, 'geometry', None)
         if geometry is None:
+            return False
+        if key not in ('box_body','head','tail','lid') and key != check_part and (
+                check.get('version') != 11 or key not in {p.part_key for p in geometry.parts}):
             return False
         import fold_designer_bridge as bridge
 
@@ -1282,6 +1441,10 @@ class WirePullSourceControls:
 
     def preview(self):
         try:
+            if self._strip_pending is not None:
+                raise ValueError('請先確認或取消固定條預覽。')
+            if (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') == 11:
+                raise ValueError('已儲存的固定條 CHECK 只供檢視。')
             if (self._corner_preview_active
                     or (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') == 10):
                 raise ValueError('請先取消預覽或還原原截角。')
@@ -1319,6 +1482,9 @@ class WirePullSourceControls:
         return self.preview()
 
     def confirm(self):
+        if self._strip_pending is not None:
+            self.status.set('請使用固定條的確認按鈕。')
+            return False
         if self._corner_preview_active:
             self.status.set('截角 CHECK 不能確認；請先取消預覽。')
             return False
@@ -1446,6 +1612,8 @@ class WirePullSourceControls:
         )
 
     def cancel(self):
+        if self._strip_pending is not None:
+            return self.cancel_strip()
         key = self.designer.designer_workspace.active_part
         self.fixed_group_list.selection_clear(0, 'end')
         self._preview = None
