@@ -2,6 +2,7 @@
 from dataclasses import replace
 from hashlib import sha256
 import os
+import sys
 from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, messagebox
@@ -17,7 +18,10 @@ from phase6_project_file import PROJECT_SCHEMA, read_project, write_project
 
 pytestmark = [
     pytest.mark.requires_tk_display,
-    pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="requires native Tk display"),
+    pytest.mark.skipif(
+        sys.platform.startswith("linux") and not os.environ.get("DISPLAY"),
+        reason="requires native Tk display",
+    ),
 ]
 
 

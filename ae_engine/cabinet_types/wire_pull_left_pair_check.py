@@ -8,8 +8,9 @@ from ..physical_sheet_features import with_physical_sheet_features
 from ..project_feature_codec import _encode
 from ..sheetmetal_feature_core import CircleFeature, ProfileFeature, FeatureAnchor
 from ..sheetmetal_feature_surface import _feature_footprint
+from ..sheetmetal_geometry import Vec2
 from .wire_pull_face_selection import _left_overlay_face
-from .wire_pull_holes import _face, _world, _protected_ink
+from .wire_pull_holes import _face, _world, _protected_ink, _slot
 from .wire_pull_project import _bare_proposal, _left_flat_cover_source, _resolved_geometry, _side_flat_cover_contact_skins
 from .wire_pull_saved_export import _read, _volume
 from .wire_pull_topology import resolve, TOL
@@ -25,6 +26,20 @@ class LeftFixedPairCheck:
     cover_world: tuple
     geometry: object
     warnings: tuple = ('WIRE_PULL_LEFT_FIXED_PAIR_CHECK_ONLY',)
+
+
+def build_cover_slot_feature(*, u, v, width_mm, length_mm, rotation_deg):
+    """Create one explicit finished-face slot input; not a manufacturing receipt."""
+    if (any(type(value) not in (int, float) or not isfinite(value)
+            for value in (u, v, width_mm, length_mm, rotation_deg))
+            or rotation_deg not in (0, 90)):
+        raise ValueError('WIRE_PULL_LEFT_PAIR_EXPLICIT_SLOT_INVALID')
+    return ProfileFeature(
+        points=_slot(width_mm, length_mm),
+        anchor=FeatureAnchor.ABSOLUTE_FINISHED_FACE,
+        offset=Vec2(u, v),
+        rotation_deg=rotation_deg,
+    )
 
 
 def _feature(feature, group, face):
