@@ -735,6 +735,18 @@ def toggle_parameter_panel(self, namespace):
     diagnostics = getattr(app, "assembly_diagnostics_frame", None)
     window = getattr(app, "parameter_settings_window", None)
     if window is not None and window.winfo_exists():
+        # Keep the shared lock and settings Toplevel; WirePull has its own
+        # source fields, not legacy part settings or a second owner.
+        wire_pull = getattr(app, "_wire_pull_source_controls", None)
+        if wire_pull is not None:
+            if unlocked:
+                wire_pull.show_in_parameter_window()
+                window.deiconify()
+                window.lift()
+                window.focus_set()
+            else:
+                window.withdraw()
+            return unlocked
         # Both views live under a single non-modal Toplevel. Never repack them
         # above the 3D canvas; the lock flag remains the only state owner.
         if unlocked and assembly_selected:
