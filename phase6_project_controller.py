@@ -146,6 +146,9 @@ class Phase6ProjectController:
         if snapshot.get('wire_pull_standard', {}).get('version') == 8:
             proposal, view, _ = manufacturing_api.project_wire_pull_folded_cover_check_view(snapshot)
             renders = tuple((part.part_key,part.render_data) for part in view.geometry.parts)
+        elif snapshot.get('wire_pull_standard', {}).get('version') == 10:
+            proposal, view, _, _ = manufacturing_api.project_wire_pull_head_rear_corner_check_view(snapshot)
+            renders = tuple((part.part_key, part.render_data) for part in view.geometry.parts)
         else:
             proposal, renders = manufacturing_api.restore_wire_pull_project_snapshot(snapshot)
         committed = self._session.load_project(path, snapshot)

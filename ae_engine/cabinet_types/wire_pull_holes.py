@@ -1028,7 +1028,8 @@ def _confirmed_renders(spec, proposal, *, manual=(), rear_flat_cover=None, left_
     return source,renders
 
 
-def confirm_topology(spec, proposal, *, manual=(), rear_flat_cover=None, left_flat_cover=None):
+def confirm_topology(spec, proposal, *, manual=(), rear_flat_cover=None, left_flat_cover=None,
+                     _head_rear_amount_check=None):
     """Atomic confirmed canonical scene + matching closed physical mesh."""
     source,renders=_confirmed_renders(spec,proposal,manual=manual,
         rear_flat_cover=rear_flat_cover,left_flat_cover=left_flat_cover)
@@ -1036,8 +1037,24 @@ def confirm_topology(spec, proposal, *, manual=(), rear_flat_cover=None, left_fl
     from .wire_pull_topology import resolve as resolve_physical
     # Consume the already-confirmed renders. The physical resolver retains
     # its own source identity, exact triangulation and closed-shell checks.
-    result=resolve_physical(spec,render_transform=lambda key,render:by_key[key],
-                            rear_flat_cover=rear_flat_cover,left_flat_cover=left_flat_cover)
+    def render_transform(key, render):
+        if key != "head" or _head_rear_amount_check is None:
+            return by_key[key]
+        # Apply the original feature sources to the new structural scene, not
+        # the old CUTTING. The shared feature owner rejects invalid stock.
+        features = (*dict(manual).get(key, ()),
+                    *(member.feature for member in proposal.members if member.part_key == key))
+        return with_physical_sheet_features(key, render, features)
+
+    result=resolve_physical(spec,render_transform=render_transform,
+                            rear_flat_cover=rear_flat_cover,left_flat_cover=left_flat_cover,
+                            _head_rear_amount_check=_head_rear_amount_check)
+    if _head_rear_amount_check is not None:
+        old_material = by_key["head"].material
+        new_material = result.part("head").render_data.material
+        if (new_material.difference(old_material).area > TOL
+                or not old_material.covers(new_material)):
+            raise ValueError("WIRE_PULL_HEAD_REAR_CORNER_CHECK_ADDS_MATERIAL")
     if (result.joint_graph!=source.joint_graph or result.manufacturing_verified
             or any(a.mounting_faces!=b.mounting_faces for a,b in zip(result.parts,source.parts))
             or any(abs(a-b)>TOL for ab,bb in zip(result.outside_bounds,source.outside_bounds) for a,b in zip(ab,bb))):
