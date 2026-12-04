@@ -603,6 +603,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3414_receiving_bay_export_identity.py": 11,
     "tests/test_endcap_insert_world_height_native.py": 12,
     "tests/test_issue3508_front_rear_live_combined.py": 2,
+    "tests/test_issue3508_front_seal_option_main.py": 2,
     # #3508: left flat-cover Main/Engine acceptance and malformed-joint guards.
     "tests/test_issue3508_left_flat_cover_main.py": 0,
     "tests/test_issue3508_right_cover_projection.py": 9,
