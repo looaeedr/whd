@@ -60,6 +60,9 @@ def _main_open(root, monkeypatch, source):
     root.update()
     assert tuple(c for c in root.winfo_children() if isinstance(c, tk.Toplevel)) == initial
     window = designer._wire_pull_source_controls
+    if not designer.parameter_settings_window.winfo_viewable():
+        designer.parameter_lock_button.invoke()
+        root.update()
     assert window.frame.winfo_viewable() and window.controller is host.project_controller
     return host, designer, window
 

@@ -93,6 +93,9 @@ def test_front_face_list_3d_cancel_and_p1_source_unchanged(tmp_path, monkeypatch
         root.update()
         designer = host.fold_designer_app
         win = designer._wire_pull_source_controls
+        if not designer.parameter_settings_window.winfo_viewable():
+            designer.parameter_lock_button.invoke()
+            root.update()
         assert win.frame.winfo_viewable()
         assert tuple(c for c in root.winfo_children() if isinstance(c, tk.Toplevel)) == toplevels
         assert win.controller is host.project_controller

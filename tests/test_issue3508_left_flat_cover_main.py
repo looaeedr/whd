@@ -227,6 +227,9 @@ def test_main_left_flat_cover_confirm_cancel_save_open_and_export_block(
             return designer._wire_pull_source_controls
 
         controls = open_main(project)
+        if not designer.parameter_settings_window.winfo_viewable():
+            designer.parameter_lock_button.invoke()
+            root.update()
         assert controls.left_cover_button.winfo_viewable()
         assert not controls.left_cover_enabled.get()
         controls.left_cover_enabled.set(True)
@@ -485,6 +488,9 @@ def test_main_left_flat_cover_with_existing_opening_round_trips_and_stays_blocke
 
         controls = open_main(project)
         assert controller.committed_snapshot() == source
+        if not designer.parameter_settings_window.winfo_viewable():
+            designer.parameter_lock_button.invoke()
+            root.update()
         assert controls.left_cover_button.winfo_viewable()
         controls.left_cover_enabled.set(True)
         controls.left_cover_thickness.set('4')
