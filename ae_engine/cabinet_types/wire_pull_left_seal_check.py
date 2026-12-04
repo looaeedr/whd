@@ -2,16 +2,19 @@
 from dataclasses import dataclass
 from math import isfinite
 
+from shapely.geometry import Polygon, box
+
 from ..project_feature_codec import _decode, _encode
 from ..sheetmetal_feature_core import CircleFeature, FeatureAnchor
 from ..sheetmetal_geometry import Vec2
-from .wire_pull_holes import _uv, _world
+from .wire_pull_holes import _positive, _uv, _world, left_opening_bounds
 from .wire_pull_left_pair_check import (
     _left_pair_context, _left_pair_cut, _validate_pair_on_left,
 )
 from .wire_pull_project import (
-    KEY, _normalized_snapshot_from_restored_project, _resolved_geometry, _restore_project,
+    KEY, _bare_proposal, _normalized_snapshot_from_restored_project, _resolved_geometry, _restore_project,
 )
+from .wire_pull_topology import TOL
 
 
 @dataclass(frozen=True)
@@ -101,3 +104,88 @@ def _solve(snapshot, *, expected_snapshot, identity, positions, enabled=True):
 
 def preview(snapshot, *, expected_snapshot, identity, positions):
     return _solve(snapshot,expected_snapshot=expected_snapshot,identity=identity,positions=positions)[2]
+
+
+@dataclass(frozen=True)
+class LeftSealDefaultPreview:
+    positions: tuple[tuple[str, float, float], ...]
+    rail_centerlines_u: tuple[float, float]
+    rail_corner_ends_v: tuple[float, float]
+    rail_offset_mm: float
+    opposite_diagonal: bool
+    check: LeftSealPairsCheck
+
+
+def _rectangular_left_seal_rail_source(proposal, physical):
+    # This operation only has an authority for a single confirmed rectangular
+    # aperture. A flat contact patch without a cut does not name a frame.
+    opening_bounds = left_opening_bounds(_bare_proposal(proposal))
+    if opening_bounds is None:
+        raise ValueError('WIRE_PULL_LEFT_SEAL_RETAINED_RIM_REQUIRED')
+    opening = box(*opening_bounds)
+    _, (host, _), contact = _left_pair_context(physical)
+    if contact.geom_type != 'Polygon' or not contact.is_valid:
+        raise ValueError('WIRE_PULL_LEFT_SEAL_RETAINED_RIM_REQUIRED')
+
+    def host_uv(ring):
+        return [_uv(host, (host.world_origin[0], y, z)) for y, z in ring.coords]
+
+    supported = Polygon(host_uv(contact.exterior), [host_uv(r) for r in contact.interiors])
+    supported = supported.intersection(box(*host.flat_bounds))
+    if supported.geom_type != 'Polygon' or not supported.is_valid:
+        raise ValueError('WIRE_PULL_LEFT_SEAL_RETAINED_RIM_REQUIRED')
+    outer = Polygon(supported.exterior)
+    if (not outer.equals(box(*outer.bounds)) or not outer.contains_properly(opening)
+            or supported.intersection(opening).area > TOL
+            or opening.boundary.difference(supported.boundary.buffer(TOL)).length > TOL):
+        raise ValueError('WIRE_PULL_LEFT_SEAL_RETAINED_RIM_REQUIRED')
+
+    # For a rectangular retained rim, side-rail corner ends are the
+    # intersections with the two cross-rail centerlines. Derive those rails
+    # from the proven actual contact and CUTTING opening, not nominal stock.
+    u0, v0, u1, v1 = outer.bounds
+    a, b, c, d = opening.bounds
+    return ((u0 + a) / 2, (u1 + c) / 2), ((v0 + b) / 2, (v1 + d) / 2)
+
+
+def _default_layout(snapshot, *, expected_snapshot, identity,
+                    rail_offset_mm=None, opposite_diagonal=None):
+    """Derive exactly two positions on a confirmed left-opening rim."""
+    if identity != ('box_body', 'left'):
+        raise ValueError('WIRE_PULL_LEFT_SEAL_FACE_REQUIRED')
+    if not isinstance(snapshot, dict) or expected_snapshot is None or _encode(snapshot) != _encode(expected_snapshot):
+        raise ValueError('WIRE_PULL_LEFT_SEAL_SOURCE_CHANGED')
+    source = _decode(snapshot)
+    record = source.get(KEY)
+    if not isinstance(record, dict) or record.get('version') not in (4, 9):
+        raise ValueError('WIRE_PULL_LEFT_SEAL_SINGLE_LEFT_COVER_REQUIRED')
+    proposal, _, physical, fixed = _restore_project(source, return_fixed_holes=True)
+    if physical is None or fixed is not None:
+        raise ValueError('WIRE_PULL_LEFT_SEAL_SINGLE_LEFT_COVER_REQUIRED')
+    rails, ends = _rectangular_left_seal_rail_source(proposal, physical)
+    try:
+        offset = _positive(proposal.options.defaults.seal_offset if rail_offset_mm is None else rail_offset_mm)
+    except (ValueError, OverflowError):
+        raise ValueError('WIRE_PULL_LEFT_SEAL_RAIL_OFFSET_INVALID') from None
+    opposite = proposal.options.opposite_diagonal if opposite_diagonal is None else opposite_diagonal
+    if type(opposite) is not bool:
+        raise ValueError('WIRE_PULL_LEFT_SEAL_DIAGONAL_INVALID')
+    lo, hi = ends
+    if offset >= hi - lo:
+        raise ValueError('WIRE_PULL_LEFT_SEAL_RAIL_OFFSET_EXCEEDS_SPAN')
+    left, right = rails
+    bottom, top = lo + offset, hi - offset
+    positions = (('default-low-u', left, bottom if opposite else top),
+                 ('default-high-u', right, top if opposite else bottom))
+    return positions, rails, ends, offset, opposite
+
+
+def preview_default(snapshot, *, expected_snapshot, identity, rail_offset_mm=None, opposite_diagonal=None):
+    positions, rails, ends, offset, opposite = _default_layout(
+        snapshot, expected_snapshot=expected_snapshot, identity=identity,
+        rail_offset_mm=rail_offset_mm, opposite_diagonal=opposite_diagonal,
+    )
+    # The existing explicit path owns both full hole footprints, coaxial
+    # cutting, marking guards, current snapshot binding and solid proof.
+    check = preview(snapshot, expected_snapshot=expected_snapshot, identity=identity, positions=positions)
+    return LeftSealDefaultPreview(positions, rails, ends, offset, opposite, check)
