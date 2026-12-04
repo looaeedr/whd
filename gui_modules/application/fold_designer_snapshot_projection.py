@@ -77,10 +77,8 @@ def current_operator_corner_source(host, model):
             pass
     state = getattr(designer, "_phase6_corner_state", None) if live else None
     receiving = manufacturing_api.receiving_family_supports_back_panel_mode({"model": model})
-    preserve_saved_absence = False
     if isinstance(state, Mapping) and (state or receiving):
         pairs = getattr(designer, "_phase6_corner_pair_same", None) or {}
-        preserve_saved_absence = receiving
     else:
         designer = None
         committed = committed_operator_corner_snapshot(host, scope)
@@ -88,14 +86,12 @@ def current_operator_corner_source(host, model):
                 and (isinstance(committed.get("corner_state"), Mapping) or receiving)):
             state = committed.get("corner_state") or {}
             pairs = committed.get("corner_pair_same") or {}
-            preserve_saved_absence = receiving
         else:
             state = host._serialize_manual_corner_state()
             pairs = host.manual_corner_pair_same
-    # A legacy Receiving file without an explicit part must stay that way:
-    # Registry defaults can render it, not become a saved-source receipt.
+    # A legacy Receiving source inherits the existing Registry defaults,
+    # never a stale Main draft from a different box type.
     return (
-        deepcopy(dict(state)) if preserve_saved_absence else
         manufacturing_api.project_operator_saved_project_corner_source(
             {"model": model, "corner_state": state},
             tuple((getattr(host, "manual_corner_state", {}) or {}).keys()),
