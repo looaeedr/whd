@@ -148,4 +148,11 @@ def selected_endcap_marking_request_part_keys(snapshot, available_parts, selecte
     canonical = canonical_manufacturing_request_part_keys(snapshot, available_parts)
     if selected_part not in canonical or "box_body" not in canonical:
         raise ValueError("selected endcap and box body sources are required")
-    return tuple(key for key in canonical if key in ("box_body", "head", "tail"))
+    dependencies = {"box_body", "head", "tail"}
+    if (canonical_family_name(snapshot) == "受電箱"
+            and snapshot.get("nfb_config_submitted") is True
+            and "base_plate" in tuple(available_parts or ())):
+        # The committed CSV resolver must validate its actual saved material.
+        # Only forward a base plate already present in the canonical inventory.
+        dependencies.add("base_plate")
+    return tuple(key for key in canonical if key in dependencies)
