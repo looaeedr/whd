@@ -184,6 +184,12 @@ def _restore_project(snapshot, *, include_rear_fixed_holes=True, return_fixed_ho
         raise ValueError('WIRE_PULL_HEAD_REAR_CORNER_CHECK_ONLY')
     if isinstance(raw, dict) and raw.get('version') == 11:
         raise ValueError('WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY')
+    if isinstance(raw, dict) and raw.get('version') == 12:
+        from .wire_pull_left_seal_project import validate
+        _,proposal,physical,_=validate(snapshot)
+        renders=tuple((part.part_key,part.render_data) for part in physical.parts)
+        result=(proposal,renders,physical)
+        return (*result,None) if return_fixed_holes else result
     if isinstance(raw, dict) and raw.get('version') == 9:
         from .wire_pull_left_pair_project import validate
         _,proposal,_,physical=validate(snapshot)
@@ -656,6 +662,10 @@ def edit_part_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bo
 
 
 def normalize_wire_pull_project_snapshot(snapshot):
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 12:
+        from .wire_pull_left_seal_project import validate
+        validate(snapshot)
+        return deepcopy(snapshot)
     if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 11:
         from .wire_pull_shared_opening_strip_project import project_view
         project_view(snapshot)
@@ -807,7 +817,8 @@ def resolve_committed_manufacturing(request, snapshot):
            for _, features in proposal.manual for feature in features):
         warnings += ("WIRE_PULL_LEFT_SPLIT_OPENINGS_CHECK_ONLY",)
     if installed:
-        warnings += (('WIRE_PULL_LEFT_PAIR_CHECK_ONLY',) if source[KEY]['version']==9
+        warnings += (('WIRE_PULL_LEFT_SEAL_CHECK_ONLY',) if source[KEY]['version']==12
+                     else ('WIRE_PULL_LEFT_PAIR_CHECK_ONLY',) if source[KEY]['version']==9
                      else ('WIRE_PULL_OPPOSED_SIDE_COVERS_CHECK_ONLY',) if source[KEY]['version']==6
                      else ('WIRE_PULL_RIGHT_FLAT_COVER_CHECK_ONLY',) if source[KEY]['version']==5
                      else ('WIRE_PULL_LEFT_FLAT_COVER_CHECK_ONLY',) if source[KEY]['version']==4
@@ -842,6 +853,16 @@ def resolve_committed_manufacturing(request, snapshot):
             warnings = tuple(warning for warning in warnings if warning not in qualified)
         elif blocker not in warnings:
             warnings += (blocker,)
+    if source[KEY]['version']==12:
+        from .wire_pull_saved_export import _saved_rows_blocker
+        blocker=_saved_rows_blocker(proposal,renders,physical,None,snapshot=source)
+        if blocker is None:
+            qualified={'WIRE_PULL_LEFT_SEAL_CHECK_ONLY','WIRE_PULL_LEFT_SIDE_OPENING_UNVERIFIED'}
+            warnings=tuple(warning for warning in warnings if warning not in qualified)
+        elif blocker!='WIRE_PULL_LEFT_SEAL_CHECK_ONLY':
+            warnings=tuple(warning for warning in warnings if warning!='WIRE_PULL_LEFT_SEAL_CHECK_ONLY')
+            if blocker not in warnings:
+                warnings+=(blocker,)
     if source[KEY]['version'] == 3:
         warnings += ('WIRE_PULL_REAR_FIXED_HOLES_CHECK_ONLY',)
     return ManufacturingResolveResult(
