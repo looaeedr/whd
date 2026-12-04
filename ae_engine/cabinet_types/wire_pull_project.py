@@ -10,7 +10,10 @@ from collections.abc import Mapping
 
 from ..contracts import WirePullBoxSpec
 from .policy import canonical_family_name, resolve_standard_cabinet_topology
-from .wire_pull_holes import HoleDefaults, HoleOptions, HoleAddition, HoleSizeOverride, propose, confirm
+from .wire_pull_holes import (
+    FIXED_LAYOUT_LEGACY, FIXED_LAYOUT_SPAN_TIERS,
+    HoleDefaults, HoleOptions, HoleAddition, HoleSizeOverride, propose, confirm,
+)
 
 KEY = 'wire_pull_standard'
 FAMILY = '拉線箱'
@@ -124,11 +127,15 @@ def _source_snapshot(spec, proposal, *, physical=None, rear_fixed_holes=None):
         physical = _resolve_right_flat_cover_physical(_bare_proposal(proposal), right_cover['thickness_mm'])
     if rear_fixed_holes is not None and cover is None:
         raise ValueError('WIRE_PULL_REAR_FIXED_HOLES_COVER_SOURCE_REQUIRED')
+    hole_options = asdict(proposal.options)
+    if proposal.options.fixed_layout == FIXED_LAYOUT_LEGACY:
+        # Keep legacy archives canonical, including exact identity/source hashes.
+        del hole_options["fixed_layout"]
     raw = {
         'version': (7 if cover is not None and left_cover is not None and rear_fixed_holes is not None else 6 if left_cover is not None and right_cover is not None else 5 if right_cover is not None else 4 if left_cover is not None else
                     3 if rear_fixed_holes is not None else
                     1 if cover is None else 2),
-        'spec': spec_data, 'options': asdict(proposal.options),
+        'spec': spec_data, 'options': hole_options,
         'manual': [[key, list(features)] for key, features in proposal.manual],
         'overrides': [[key, list(point)] for key, point in proposal.overrides],
         'additions': [{**asdict(a), 'xy': list(a.xy)} for a in proposal.additions],
@@ -222,7 +229,14 @@ def _restore_project(snapshot, *, include_rear_fixed_holes=True, return_fixed_ho
         spec = WirePullBoxSpec(**source)
     else:
         spec = WirePullBoxSpec(**_strict_record(source, all_fields))
-    options = dict(_strict_record(raw['options'], (f.name for f in fields(HoleOptions))))
+    option_keys = {f.name for f in fields(HoleOptions)}
+    raw_options = raw['options']
+    if isinstance(raw_options, dict) and 'fixed_layout' in raw_options:
+        options = dict(_strict_record(raw_options, option_keys))
+        if options['fixed_layout'] != FIXED_LAYOUT_SPAN_TIERS:
+            raise ValueError('WIRE_PULL_FIXED_LAYOUT_INVALID')
+    else:
+        options = dict(_strict_record(raw_options, option_keys - {'fixed_layout'}))
     options['defaults'] = _typed(HoleDefaults, options['defaults'])
     additions = []
     for record in raw['additions']:

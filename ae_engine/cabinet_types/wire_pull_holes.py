@@ -14,6 +14,10 @@ from .policy import resolve_standard_cabinet_topology as resolve
 from .wire_pull_topology import TOL
 
 
+FIXED_LAYOUT_LEGACY = "legacy_pitch"
+FIXED_LAYOUT_SPAN_TIERS = "span_tiers_600_1300_1900"
+
+
 @dataclass(frozen=True)
 class HoleDefaults:
     fixed_pitch: float = 500.
@@ -31,6 +35,19 @@ class HoleOptions:
     seal: bool = True
     anchor: bool = True
     opposite_diagonal: bool = False
+    # Legacy persisted snapshots omit this key and retain their exact pitch.
+    fixed_layout: str = FIXED_LAYOUT_LEGACY
+
+
+def _fixed_division_count(span, options):
+    if options.fixed_layout == FIXED_LAYOUT_SPAN_TIERS:
+        # Endpoints already belong to the support. Strict tiers add interior
+        # centers, not a cumulative number of holes or a maximum pitch.
+        return 1 + sum(span > limit for limit in (600., 1300., 1900.))
+    count = max(1, ceil(span / options.defaults.fixed_pitch))
+    if count > 10000:
+        raise ValueError("WIRE_PULL_HOLE_COUNT_EXCESSIVE")
+    return count
 
 
 @dataclass(frozen=True)
@@ -744,6 +761,8 @@ def _build(spec, options, *, manual=(), overrides=(), additions=(), removed=(), 
     for v in vars(options.defaults).values(): _positive(v)
     if any(type(v) is not bool for v in (options.fixed,options.seal,options.anchor,options.opposite_diagonal)):
         raise ValueError("WIRE_PULL_HOLE_ENABLE_INVALID")
+    if options.fixed_layout not in (FIXED_LAYOUT_LEGACY, FIXED_LAYOUT_SPAN_TIERS):
+        raise ValueError("WIRE_PULL_FIXED_LAYOUT_INVALID")
     d=options.defaults
     topology=resolve(spec) if topology is None else topology
     body=topology.part("box_body"); lid=topology.part("lid")
@@ -793,8 +812,7 @@ def _build(spec, options, *, manual=(), overrides=(), additions=(), removed=(), 
         high=min(b[1][1] for _,b in supports)-setback
         if high<=low: conflicts.append("WIRE_PULL_FIXED_MATERIAL_INSUFFICIENT")
         else:
-            n=max(1,ceil((high-low)/d.fixed_pitch))
-            if n>10000: raise ValueError("WIRE_PULL_HOLE_COUNT_EXCESSIVE")
+            n=_fixed_division_count(high-low,options)
             for side,(face,b) in enumerate(supports):
                 x=sum(b[0])/2
                 for i in range(n+1):
@@ -925,7 +943,8 @@ def _build(spec, options, *, manual=(), overrides=(), additions=(), removed=(), 
             rows=sorted((m.world[1] for m in members if m.kind=="fixed" and m.part_key=="box_body" and m.face_id==face.face_id))
             if len(rows)<2:
                 conflicts.append("WIRE_PULL_FIXED_SUPPORT_COUNT_INSUFFICIENT:"+face.face_id)
-            if any(b-a>d.fixed_pitch+TOL for a,b in zip(rows,rows[1:])):
+            if (options.fixed_layout == FIXED_LAYOUT_LEGACY
+                    and any(b-a>d.fixed_pitch+TOL for a,b in zip(rows,rows[1:]))):
                 conflicts.append("WIRE_PULL_FIXED_PITCH_EXCEEDED:"+face.face_id)
     return HoleProposal(spec,options,overrides,manual,tuple(members),tuple(dict.fromkeys(conflicts)),additions,removed,sizes=sizes)
 
@@ -1035,7 +1054,7 @@ def confirm(spec, proposal, *, manual=()):
 class RearFixedHoleCheck:
     """Detached paired-hole CHECK; neither saved state nor export authority."""
     joint_id: str
-    pitch_mm: float
+    pitch_mm: float | None
     support_bounds_xy: tuple
     opening_bounds_xy: tuple
     members: tuple
@@ -1045,7 +1064,7 @@ class RearFixedHoleCheck:
                        "WIRE_PULL_REAR_FIXED_HOLES_CHECK_ONLY")
 
 
-def _rear_fixed_ring(support, opening, pitch):
+def _rear_fixed_ring(support, opening, options):
     """PR-29: center of each real retained strip, corners shared once."""
     x0, y0, x1, y1 = support.bounds
     a, b, c, d = opening.bounds
@@ -1055,9 +1074,7 @@ def _rear_fixed_ring(support, opening, pitch):
     labels = ("bl", "br", "tr", "tl")
     for i, (x,y) in enumerate(corners):
         u,v = corners[(i+1)%4]
-        count = max(1, ceil(((u-x)**2+(v-y)**2)**.5/pitch))
-        if count > 10000:
-            raise ValueError("WIRE_PULL_HOLE_COUNT_EXCESSIVE")
+        count = _fixed_division_count(((u-x)**2+(v-y)**2)**.5, options)
         for j in range(count):
             label = labels[i] if j == 0 else labels[i]+":"+str(j)
             yield label, (x+(u-x)*j/count, y+(v-y)*j/count)
@@ -1101,9 +1118,11 @@ def _propose_rear_flat_cover_fixed_holes_check_from_source(proposal, physical, i
             or not opening.equals(box(*opening.bounds))
             or not support.contains_properly(opening)):
         raise ValueError("WIRE_PULL_REAR_FIXED_RIM_SOURCE_REQUIRED")
-    pitch = _positive(proposal.options.defaults.fixed_pitch)
+    options = proposal.options
+    pitch = (_positive(options.defaults.fixed_pitch)
+             if options.fixed_layout == FIXED_LAYOUT_LEGACY else None)
     members, footprints = [], {body.part_key: [], cover.part_key: []}
-    for index,(label,center) in enumerate(_rear_fixed_ring(support,opening,pitch)):
+    for index,(label,center) in enumerate(_rear_fixed_ring(support,opening,options)):
         group = "fixed:rear_flat_cover:"+label
         for part,face,diameter,rotation in ((body,host_face,5.3,None),
                                             (cover,cover_face,5.3,90*(index%2))):
