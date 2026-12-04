@@ -218,6 +218,7 @@ def _protected_ink(render):
 REAR_OPENING = "WIRE_PULL:box_body:rear:cover_opening"
 RIGHT_OPENING = "WIRE_PULL:box_body:right:side_opening"
 LEFT_OPENING = "WIRE_PULL:box_body:left:side_opening"
+LEFT_SPLIT_OPENING = "WIRE_PULL:box_body:left:split_opening:v1"
 HEAD_OPENING = "WIRE_PULL:head:outer:cover_opening"
 TAIL_OPENING = "WIRE_PULL:tail:outer:cover_opening"
 _UNSET_LEFT_OPENING_BOUNDS = object()
@@ -363,6 +364,104 @@ def left_opening_bounds(proposal):
     """Read the saved canonical left-side opening bounds, or None."""
     return _body_opening_bounds(
         proposal, LEFT_OPENING, _left_profile, "WIRE_PULL_LEFT_OPENING",
+    )
+
+
+def _left_split_opening_id(value):
+    if (not isinstance(value, str) or not value or len(value) > 64
+            or not value[0].isascii() or not value[0].isalnum()
+            or any(not (c.isascii() and (c.isalnum() or c in "._-")) for c in value)):
+        raise ValueError("WIRE_PULL_LEFT_SPLIT_OPENING_ID_INVALID")
+    return value
+
+
+def _left_split_profile(opening_id, bounds):
+    opening_id = _left_split_opening_id(opening_id)
+    feature = _left_profile(bounds)
+    return replace(
+        feature,
+        source_type=LEFT_SPLIT_OPENING,
+        source_params=(("face_id", "left"), ("opening_id", opening_id)),
+    )
+
+
+def _left_split_opening_record(feature):
+    if not isinstance(feature, ProfileFeature) or len(feature.points) != 4:
+        raise ValueError("WIRE_PULL_LEFT_SPLIT_OPENING_PROFILE_INVALID")
+    params = feature.source_params
+    if (not isinstance(params, tuple) or len(params) != 2
+            or params[0] != ("face_id", "left")
+            or not isinstance(params[1], tuple) or len(params[1]) != 2
+            or params[1][0] != "opening_id"):
+        raise ValueError("WIRE_PULL_LEFT_SPLIT_OPENING_FACE_SOURCE_INVALID")
+    opening_id = _left_split_opening_id(params[1][1])
+    x, y = feature.offset.x, feature.offset.y
+    corner = feature.points[2]
+    bounds = (x, y, x + corner.x, y + corner.y)
+    if feature != _left_split_profile(opening_id, bounds):
+        raise ValueError("WIRE_PULL_LEFT_SPLIT_OPENING_PROFILE_INVALID")
+    return opening_id, bounds
+
+
+def set_left_split_openings(proposal, openings):
+    """Replace only explicitly ID-tagged left-face split openings.
+
+    Each row is ``(opening_id, (left, bottom, right, top))`` in the actual
+    Engine left MountFace UV frame. No spacing, size, or cutout is inferred.
+    The legacy single-opening source remains an independent compatible owner.
+    """
+    confirm(proposal.spec, proposal, manual=proposal.manual)
+    if not isinstance(openings, (tuple, list)):
+        raise ValueError("WIRE_PULL_LEFT_SPLIT_OPENINGS_REQUIRED")
+    parsed = []
+    seen = set()
+    for row in openings:
+        if not isinstance(row, (tuple, list)) or len(row) != 2:
+            raise ValueError("WIRE_PULL_LEFT_SPLIT_OPENING_SOURCE_INVALID")
+        opening_id = _left_split_opening_id(row[0])
+        if opening_id in seen:
+            raise ValueError("WIRE_PULL_LEFT_SPLIT_OPENING_ID_DUPLICATE")
+        seen.add(opening_id)
+        parsed.append(_left_split_profile(opening_id, row[1]))
+
+    manual = dict(proposal.manual)
+    previous = tuple(manual.get("box_body", ()))
+    retained = tuple(f for f in previous if f.source_type != LEFT_SPLIT_OPENING)
+    updated = retained + tuple(parsed)
+    if updated:
+        manual["box_body"] = updated
+    else:
+        manual.pop("box_body", None)
+    fresh = propose(
+        proposal.spec, proposal.options, manual=manual.items(),
+        overrides=proposal.overrides, additions=proposal.additions,
+        removed=proposal.removed, sizes=proposal.sizes,
+    )
+    confirm(fresh.spec, fresh, manual=fresh.manual)
+    return fresh
+
+
+def left_split_openings(proposal):
+    """Return canonical stable IDs and bounds for saved left split openings."""
+    confirm(proposal.spec, proposal, manual=proposal.manual)
+    rows = []
+    for feature in dict(proposal.manual).get("box_body", ()):
+        if feature.source_type == LEFT_SPLIT_OPENING:
+            rows.append(_left_split_opening_record(feature))
+    ids = [opening_id for opening_id, _ in rows]
+    if len(ids) != len(set(ids)):
+        raise ValueError("WIRE_PULL_LEFT_SPLIT_OPENING_ID_DUPLICATE")
+    return tuple(sorted(rows, key=lambda row: row[0]))
+
+
+def remove_left_split_opening(proposal, opening_id):
+    """Remove exactly one saved split opening while preserving other sources."""
+    opening_id = _left_split_opening_id(opening_id)
+    rows = left_split_openings(proposal)
+    if not any(current_id == opening_id for current_id, _ in rows):
+        raise ValueError("WIRE_PULL_LEFT_SPLIT_OPENING_NOT_FOUND")
+    return set_left_split_openings(
+        proposal, tuple(row for row in rows if row[0] != opening_id),
     )
 
 
@@ -557,6 +656,32 @@ def _check_left_opening(part, features):
         part, features, LEFT_OPENING, "left", _left_profile,
         "WIRE_PULL_LEFT_OPENING",
     )
+    split_rows = [(index, feature) for index, feature in enumerate(features)
+                  if feature.source_type == LEFT_SPLIT_OPENING]
+    if not split_rows:
+        return
+    if part.part_key != "box_body":
+        raise ValueError("WIRE_PULL_LEFT_SPLIT_OPENING_OWNER_INVALID")
+    identifiers = []
+    for index, opening in split_rows:
+        opening_id, bounds = _left_split_opening_record(opening)
+        identifiers.append(opening_id)
+        footprint = box(*bounds)
+        face_region = box(*_face(part, "left").flat_bounds)
+        prior_features = tuple(features[:index]) + tuple(features[index + 1:])
+        prior = with_physical_sheet_features(
+            part.part_key, part.render_data, prior_features,
+        )
+        from ..operator_manual_marking import _circle_crosses_path
+        if (not face_region.contains_properly(footprint)
+                or not prior.material.contains_properly(footprint)
+                or any(ink.intersects(footprint) for ink in _protected_ink(prior))
+                or any(isinstance(p, CirclePrimitive) and p.layer == "MARKING"
+                       and _circle_crosses_path(p, footprint.exterior)
+                       for p in prior.scene.primitives)):
+            raise ValueError("WIRE_PULL_LEFT_SPLIT_OPENING_MATERIAL_CONFLICT")
+    if len(identifiers) != len(set(identifiers)):
+        raise ValueError("WIRE_PULL_LEFT_SPLIT_OPENING_ID_DUPLICATE")
 
 
 def _check_head_opening(part, features):
