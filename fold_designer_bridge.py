@@ -1892,7 +1892,11 @@ def _phase6_final_scene_view_request(self):
         from phase6_final_scene_projection import make_assembly_scene_render_data
         w, h, d, t = self._phase6_committed_source_dimensions
         key = self.designer_workspace.active_part
-        visible = None if self._phase6_3d_display_mode == "assembly" else (key,)
+        if self._phase6_3d_display_mode == "assembly":
+            panel = getattr(self, "_phase6_assembly_panel_owner", None)
+            visible = panel.resolve_visibility(source.geometry.parts)[0] if panel is not None else None
+        else:
+            visible = (key,)
         return FinalSceneViewRequest(
             make_assembly_scene_render_data(assembly_parts=source.geometry.parts,
                                             visible_part_keys=visible,
