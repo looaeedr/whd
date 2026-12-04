@@ -218,7 +218,7 @@ class Phase6SettingsPanelOwnedRenderMixin:
     def _render_owned_bottom_wrap(self, parent, context, start_row, projection, state):
         if not projection:
             return start_row
-        box = ttk.LabelFrame(parent, text="下方包覆貼外預留", padding=4)
+        box = ttk.LabelFrame(parent, text="下方截角｜包覆貼外預留", padding=4)
         box.grid(row=start_row, column=0, columnspan=5, sticky="ew", padx=3, pady=(6, 2))
         reserve_u_var = tk.StringVar(master=box, value=setting_number_text(projection.get("reserve_u")))
         reserve_v_var = tk.StringVar(master=box, value=setting_number_text(projection.get("reserve_v")))

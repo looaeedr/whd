@@ -76,18 +76,21 @@ def current_operator_corner_source(host, model):
         except tk.TclError:
             pass
     state = getattr(designer, "_phase6_corner_state", None) if live else None
-    if isinstance(state, Mapping) and state:
+    receiving = manufacturing_api.receiving_family_supports_back_panel_mode({"model": model})
+    if isinstance(state, Mapping) and (state or receiving):
         pairs = getattr(designer, "_phase6_corner_pair_same", None) or {}
     else:
         designer = None
         committed = committed_operator_corner_snapshot(host, scope)
         if (isinstance(committed, Mapping) and committed.get("model") == model
-                and isinstance(committed.get("corner_state"), Mapping)):
-            state = committed["corner_state"]
+                and (isinstance(committed.get("corner_state"), Mapping) or receiving)):
+            state = committed.get("corner_state") or {}
             pairs = committed.get("corner_pair_same") or {}
         else:
             state = host._serialize_manual_corner_state()
             pairs = host.manual_corner_pair_same
+    # A legacy Receiving source inherits the existing Registry defaults,
+    # never a stale Main draft from a different box type.
     return (
         manufacturing_api.project_operator_saved_project_corner_source(
             {"model": model, "corner_state": state},
