@@ -168,6 +168,8 @@ from phase6_diagnostics import (
     write_diagnostic_json as _phase6_write_diagnostic_json,
 )
 
+# Keep the legacy composition request factory available to the assembly adapter.
+from phase6_final_scene_contracts import FinalSceneViewRequest
 from phase6_final_scene_projection import (
     _phase6_profile_base_index,
     _phase6_profile_geometry,
