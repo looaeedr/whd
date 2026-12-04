@@ -369,7 +369,7 @@ def select_primary_source_family(host, model):
         box = api.normalize_operator_live_box_dimensions(designer._phase6_box_whd)
         t = api.normalize_operator_source_dimension(designer._settings_values["t"], field="t")
         spec = api.WirePullBoxSpec(box["w"], box["h"], box["d"], t)
-        proposal = api.propose_wire_pull_holes(spec)
+        proposal = api.propose_wire_pull_holes(spec, api.wire_pull_new_project_hole_options())
         snapshot = api.build_wire_pull_project_snapshot(spec, proposal)
         _adopt_primary_source(host, snapshot, None)
     except (ValueError, TypeError) as exc:

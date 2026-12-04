@@ -1142,6 +1142,13 @@ def wire_pull_default_hole_options():
     return HoleOptions()
 
 
+
+def wire_pull_new_project_hole_options():
+    """Engine defaults for new standard projects; legacy readers remain unchanged."""
+    from .cabinet_types.wire_pull_holes import FIXED_LAYOUT_SPAN_TIERS, HoleOptions
+    return HoleOptions(fixed_layout=FIXED_LAYOUT_SPAN_TIERS)
+
+
 def is_wire_pull_project_snapshot(snapshot):
     from .cabinet_types.wire_pull_project import is_wire_pull_project_snapshot as identify
     return identify(snapshot)
