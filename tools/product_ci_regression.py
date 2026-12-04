@@ -566,6 +566,7 @@ _ISSUE2517_ACCEPTANCE_OWNERS = {
 # New acceptance files do not have timings in the historical manifest.
 # Keep its measured lanes intact and assign these whole files explicitly.
 _ADDITIONAL_ACCEPTANCE_OWNERS = {
+    "tests/test_issue3508_assembly_cover_interaction.py": 11,
     "tests/test_issue3509_wire_pull_split_openings.py": 5,
     "tests/test_issue3509_wire_pull_split_main.py": 6,
     "tests/test_issue3509_wire_pull_split_view.py": 14,

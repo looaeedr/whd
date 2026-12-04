@@ -263,6 +263,24 @@ class WirePullSourceControls:
         self._source_snapshot = None
         self._source_epoch = None
         canvas = self.axis.figure.canvas
+        panel = designer._phase6_assembly_panel_owner
+        self._assembly_cover_actions = ttk.Frame(panel.host)
+        self._assembly_cover_actions.pack(fill='x', before=panel.canvas.master, pady=(0, 4))
+        mode_row = ttk.Frame(self._assembly_cover_actions)
+        mode_row.pack(fill='x')
+        action_row = ttk.Frame(self._assembly_cover_actions)
+        action_row.pack(fill='x')
+        self._assembly_face_mode = tk.StringVar(master=panel.host, value='opening')
+        self.assembly_opening_mode_button = ttk.Radiobutton(mode_row, text='開口選面', variable=self._assembly_face_mode, value='opening', command=self._assembly_face_mode_changed)
+        self.assembly_cover_mode_button = ttk.Radiobutton(mode_row, text='套蓋選面', variable=self._assembly_face_mode, value='cover', command=self._assembly_face_mode_changed)
+        for button in (self.assembly_opening_mode_button, self.assembly_cover_mode_button):
+            button.pack(side='left')
+        self.assembly_cover_preview_button = ttk.Button(action_row, text='預覽所選面蓋板', command=self._preview_assembly_cover)
+        self.assembly_cover_confirm_button = ttk.Button(action_row, text='確認蓋板', command=self.confirm)
+        self.assembly_cover_cancel_button = ttk.Button(action_row, text='取消預覽', command=self.cancel)
+        for button in (self.assembly_cover_preview_button, self.assembly_cover_confirm_button, self.assembly_cover_cancel_button):
+            button.pack(side='left')
+        ttk.Label(self._assembly_cover_actions, textvariable=self.status, wraplength=280).pack(fill='x')
         self._connections = [canvas.mpl_connect('button_press_event', self._on_press),
                              canvas.mpl_connect('button_release_event', self._on_release)]
         self._traces = [
@@ -350,6 +368,7 @@ class WirePullSourceControls:
         for var, value in zip(self.fields.values(), self._parked_dimensions):
             var.set(value)
         self._check_banner.destroy()
+        self._assembly_cover_actions.destroy()
         self._scroll_host.destroy()
 
     def _changed(self, field=None, *, opening_face=None):
@@ -1382,7 +1401,7 @@ class WirePullSourceControls:
                          if value is not None and self._geometry is not None else None)
         artists = {
             artist: key for artist, key in self.designer.final_scene_view._hole_pick_artists
-            if key in {'lid', 'head', 'tail', 'box_body', 'rear_flat_cover'}
+            if key in {'lid', 'head', 'tail', 'box_body', 'rear_flat_cover', 'left_flat_cover', 'right_flat_cover'}
         }
         self._artist_colors = {
             artist: self._artist_colors.get(artist, artist.get_facecolor()[0].copy())
@@ -1453,6 +1472,31 @@ class WirePullSourceControls:
         self._face_selection_opening_draft = None
         self._select(self._confirmed_face)
 
+    def _assembly_face_mode_changed(self):
+        self._select(None)
+        self.status.set('請在組合體 3D 選取蓋板面。' if self._assembly_face_mode.get() == 'cover'
+                        else '請在組合體 3D 選取開口面。')
+
+    def _preview_assembly_cover(self):
+        if self._assembly_face_mode.get() != 'cover':
+            self.status.set('請先選擇套蓋選面模式。')
+            return False
+        if self.designer._phase6_3d_display_mode != 'assembly':
+            self.status.set('請先回到組合體 3D。')
+            return False
+        face = self._mesh_selected_face
+        controls = {_LEFT_FACE: self.left_cover_enabled, _RIGHT_FACE: self.right_cover_enabled,
+                    _REAR_FACE: self.cover_enabled}
+        target = controls.get(face)
+        if target is None:
+            self.status.set('請先選擇支援的實體蓋板面。')
+            return False
+        if self._face_selection_opening_draft == face:
+            self._discard_blank_face_opening(face)
+            self._face_selection_opening_draft = None
+        target.set(True)
+        return self.preview()
+
     def _on_press(self, event):
         self._press = ((event.x, event.y) if event.inaxes is self.axis and event.button == 1 else None)
 
@@ -1476,16 +1520,23 @@ class WirePullSourceControls:
             identity = api.pick_wire_pull_selectable_face(geometry, clip_far, direction)
         except (TypeError, ValueError):
             identity = None
-        self._select(
-            identity, activate_rear=True, activate_right=True, activate_left=True,
-            activate_head=True, activate_tail=True,
-        )
+        if self.designer._phase6_3d_display_mode != 'assembly':
+            return
+        hit_part = self.designer.final_scene_view.pick_visible_part(event)
+        render_part = api.wire_pull_selectable_face_render_part(geometry, identity) if identity else None
+        if hit_part is None or hit_part != render_part:
+            identity = None
+        if self._assembly_face_mode.get() == 'cover':
+            self._select(identity)
+        else:
+            self._select(identity, activate_rear=True, activate_right=True, activate_left=True,
+                         activate_head=True, activate_tail=True)
         if identity == _REAR_FACE:
-            self.status.set('已選取箱身後面；輸入開口 U/V 範圍後可預覽。')
+            self.status.set('已選取箱身後面；可預覽所選面蓋板。' if self._assembly_face_mode.get() == 'cover' else '已選取箱身後面；輸入開口 U/V 範圍後可預覽。')
         elif identity == _RIGHT_FACE:
-            self.status.set('已選取箱身右側；輸入右側 CUTTING U/V 範圍後可預覽。')
+            self.status.set('已選取箱身右側；可預覽所選面蓋板。' if self._assembly_face_mode.get() == 'cover' else '已選取箱身右側；輸入右側 CUTTING U/V 範圍後可預覽。')
         elif identity == _LEFT_FACE:
-            self.status.set('已選取箱身左側；輸入左側 CUTTING U/V 範圍後可預覽。')
+            self.status.set('已選取箱身左側；可預覽所選面蓋板。' if self._assembly_face_mode.get() == 'cover' else '已選取箱身左側；輸入左側 CUTTING U/V 範圍後可預覽。')
         elif identity == _HEAD_FACE:
             self.status.set('已選取封頭上面；輸入 head/outer 開口 U/V 範圍後可預覽。')
         elif identity == _TAIL_FACE:
