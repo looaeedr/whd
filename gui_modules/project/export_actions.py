@@ -1220,6 +1220,15 @@ def export_selected_dxf(self):
     except ValueError as exc:
         messagebox.showerror("底板無法輸出", str(exc))
         return
+    if not callable(getattr(designer, "_phase6_resolve_manufacturing_geometry", None)):
+        if isinstance(scoped_mark_source, Mapping):
+            try:
+                manufacturing_api.require_existing_normal_owner_marking_route(
+                    scoped_mark_source, flags, ordinary=False,
+                )
+            except ValueError as exc:
+                messagebox.showerror("DXF", str(exc))
+                return
     if isinstance(source_snapshot, Mapping):
         try:
             final_publish_guard = _current_authoritative_export_guard(
