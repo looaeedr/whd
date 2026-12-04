@@ -575,6 +575,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_left_shared_opening_strip_project.py": 3,
     "tests/test_issue3509_left_shared_opening_strip_main.py": 6,
     "tests/test_issue3508_left_fixed_pair_check.py": 7,
+    "tests/test_issue3508_left_cover_seal_pairs_check.py": 6,
+    "tests/test_issue3508_left_cover_seal_main.py": 5,
     "tests/test_issue3508_left_fixed_pair_main.py": 8,
     "tests/test_issue3508_left_fixed_pair_formal_main.py": 11,
     "tests/test_issue3508_fw_opening_defaults.py": 11,

@@ -4078,3 +4078,23 @@ def confirm_wire_pull_left_fixed_pair_source(project_path, *, expected_source_sh
 def withdraw_wire_pull_left_fixed_pair_source(snapshot):
     from .cabinet_types.wire_pull_left_pair_project import withdraw
     return withdraw(snapshot)
+
+
+def preview_wire_pull_left_cover_seal_pairs(snapshot, *, expected_snapshot, identity, positions):
+    """Validate explicit left flat-cover seal pairs, without changing saved source."""
+    from .cabinet_types.wire_pull_left_seal_check import preview
+    return preview(snapshot,expected_snapshot=expected_snapshot,identity=identity,positions=positions)
+
+
+def configure_wire_pull_left_cover_seal_pairs_check(snapshot, *, expected_snapshot, identity,
+                                                   enabled, positions=None):
+    """Return checked project source for explicit left-seal positions."""
+    from .cabinet_types.wire_pull_left_seal_project import configure
+    return configure(snapshot,expected_snapshot=expected_snapshot,identity=identity,
+                     enabled=enabled,positions=positions)
+
+
+def withdraw_wire_pull_left_cover_seal_pairs_check(snapshot, *, expected_snapshot):
+    """Restore the previously confirmed left-cover source without its seal CHECK."""
+    from .cabinet_types.wire_pull_left_seal_project import withdraw
+    return withdraw(snapshot,expected_snapshot=expected_snapshot)

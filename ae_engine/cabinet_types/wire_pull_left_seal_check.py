@@ -1,0 +1,103 @@
+"""Independent left flat-cover seal placement, using the existing overlay cut owner."""
+from dataclasses import dataclass
+from math import isfinite
+
+from ..project_feature_codec import _decode, _encode
+from ..sheetmetal_feature_core import CircleFeature, FeatureAnchor
+from ..sheetmetal_geometry import Vec2
+from .wire_pull_holes import _uv, _world
+from .wire_pull_left_pair_check import (
+    _left_pair_context, _left_pair_cut, _validate_pair_on_left,
+)
+from .wire_pull_project import (
+    KEY, _normalized_snapshot_from_restored_project, _resolved_geometry, _restore_project,
+)
+
+
+@dataclass(frozen=True)
+class LeftSealMemberPair:
+    group_id: str
+    host_feature: CircleFeature
+    cover_feature: CircleFeature
+    host_world: tuple
+    cover_world: tuple
+
+
+@dataclass(frozen=True)
+class LeftSealPairsCheck:
+    geometry: object
+    pairs: tuple[LeftSealMemberPair, ...]
+    warnings: tuple = ('WIRE_PULL_LEFT_SEAL_CHECK_ONLY',)
+
+
+def _solve(snapshot, *, expected_snapshot, identity, positions, enabled=True):
+    """Prove explicit host U/V positions for one confirmed left flat cover.
+
+    Positions are (stable group_id, host_u, host_v) rows. The established overlay
+    owner finds the matching cover coordinates, actual contact and closed solids.
+    This preview cannot save or authorize manufacturing.
+    """
+    if identity != ('box_body', 'left'):
+        raise ValueError('WIRE_PULL_LEFT_SEAL_FACE_REQUIRED')
+    if not isinstance(snapshot, dict) or expected_snapshot is None or _encode(snapshot)!=_encode(expected_snapshot):
+        raise ValueError('WIRE_PULL_LEFT_SEAL_SOURCE_CHANGED')
+    if type(enabled) is not bool:
+        raise ValueError('WIRE_PULL_LEFT_SEAL_ENABLE_INVALID')
+    source=_decode(snapshot)
+    record=source.get(KEY)
+    if not isinstance(record,dict) or record.get('version') not in (4,9):
+        raise ValueError('WIRE_PULL_LEFT_SEAL_SINGLE_LEFT_COVER_REQUIRED')
+    if not isinstance(positions,(list,tuple)) or not positions:
+        raise ValueError('WIRE_PULL_LEFT_SEAL_POSITIONS_REQUIRED')
+    seen=set()
+    for row in positions:
+        if (not isinstance(row,(tuple,list)) or len(row)!=3 or type(row[0]) is not str
+                or not row[0].strip()
+                or any(type(v) not in (int,float) or not isfinite(v) for v in row[1:])):
+            raise ValueError('WIRE_PULL_LEFT_SEAL_POSITIONS_INVALID')
+        if row[0] in seen:
+            raise ValueError('WIRE_PULL_LEFT_SEAL_GROUP_DUPLICATE')
+        seen.add(row[0])
+    restored=_restore_project(source,return_fixed_holes=True)
+    # v9 restore has already validated its saved fixed-pair digest and its
+    # canonical v4 base; serializing its physical result as v4 would erase
+    # the existing fixed-pair source, so compare only ordinary v4 directly.
+    if record['version']==4:
+        canonical=_normalized_snapshot_from_restored_project(source,restored)
+        if _encode(canonical)!=_encode(source):
+            raise ValueError('WIRE_PULL_LEFT_SEAL_SOURCE_CHANGED')
+    proposal,_,physical,fixed=restored
+    if physical is None or fixed is not None:
+        raise ValueError('WIRE_PULL_LEFT_SEAL_SINGLE_LEFT_COVER_REQUIRED')
+    parts,faces,contact=_left_pair_context(physical)
+    host,cover=faces
+    prior_footprints=([],[])
+    typed_features=([],[])
+    results=[]
+    original_groups={member.group_id for member in proposal.members}
+    if record['version']==9:
+        original_groups.add(record['left_fixed_pair_check']['group_id'])
+    for group,u,v in positions:
+        group_id='seal:left_flat_cover:'+group
+        if group_id in original_groups:
+            raise ValueError('WIRE_PULL_LEFT_SEAL_GROUP_CONFLICT')
+        cu,cv=_uv(cover,_world(host,u,v))
+        features=tuple(CircleFeature(
+            diameter, FeatureAnchor.ABSOLUTE_FINISHED_FACE, Vec2(*center),
+            source_type='WIRE_PULL_SEAL',
+            source_params=(('group_id',group_id),('face_id',face.face_id)),
+        ) for diameter,center,face in ((13.,(u,v),host),(16.,(cu,cv),cover)))
+        worlds,footprints=_validate_pair_on_left(parts,faces,contact,features)
+        for i,(footprint,feature) in enumerate(zip(footprints,features)):
+            if any(footprint.intersects(other) for other in prior_footprints[i]):
+                raise ValueError('WIRE_PULL_LEFT_SEAL_GROUPS_OVERLAP')
+            prior_footprints[i].append(footprint)
+            typed_features[i].append(feature)
+        results.append(LeftSealMemberPair(group_id,*features,*worlds))
+    cut=_left_pair_cut(physical,proposal,parts,tuple(tuple(row) for row in typed_features)) if enabled else physical
+    pairs=tuple(results) if enabled else ()
+    return proposal,cut,LeftSealPairsCheck(_resolved_geometry(cut),pairs)
+
+
+def preview(snapshot, *, expected_snapshot, identity, positions):
+    return _solve(snapshot,expected_snapshot=expected_snapshot,identity=identity,positions=positions)[2]

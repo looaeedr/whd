@@ -10,7 +10,7 @@ from ..sheetmetal_feature_core import CircleFeature, ProfileFeature, FeatureAnch
 from ..sheetmetal_feature_surface import _feature_footprint
 from ..sheetmetal_geometry import Vec2
 from .wire_pull_face_selection import _left_overlay_face
-from .wire_pull_holes import _face, _world, _protected_ink, _slot
+from .wire_pull_holes import _face, _uv, _world, _protected_ink, _slot
 from .wire_pull_project import _bare_proposal, _left_flat_cover_source, _resolved_geometry, _side_flat_cover_contact_skins
 from .wire_pull_saved_export import _read, _volume
 from .wire_pull_topology import resolve, TOL
@@ -68,30 +68,25 @@ def propose(project_path, *, expected_source_sha256, identity, group_id, axis, h
     return _from_source(digest,proposal,snapshot,physical,fixed,identity=identity,group_id=group_id,axis=axis,host_feature=host_feature,cover_feature=cover_feature)[0]
 
 
-def _from_source(digest,proposal,snapshot,physical,fixed, *, identity,group_id,axis,host_feature,cover_feature):
-    if (identity!=('box_body','left') or not isinstance(axis,tuple)
-            or any(type(value) is not int for value in axis) or axis not in ((1,0,0),(-1,0,0))):
-        raise ValueError('WIRE_PULL_LEFT_PAIR_AXIS_OR_FACE_INVALID')
-    if not isinstance(group_id,str) or not group_id.strip():
-        raise ValueError('WIRE_PULL_LEFT_PAIR_GROUP_REQUIRED')
-    if snapshot['wire_pull_standard']['version']!=4 or physical is None or fixed is not None:
-        raise ValueError('WIRE_PULL_LEFT_PAIR_SINGLE_COVER_SOURCE_REQUIRED')
+def _left_pair_context(physical):
     geometry=_resolved_geometry(physical)
     body=physical.part('box_body');cover=physical.part('left_flat_cover')
     host_face=_face(body,'left');cover_face=_face(cover,'outer')
     if (_left_overlay_face(geometry)!=cover_face or host_face.outward_normal!=(-1,0,0)
             or cover_face.outward_normal!=(-1,0,0)):
         raise ValueError('WIRE_PULL_LEFT_PAIR_JOINT_SOURCE_REQUIRED')
-    if any(m.group_id==group_id for m in proposal.members):
-        raise ValueError('WIRE_PULL_LEFT_PAIR_GROUP_CONFLICT')
-    features=(_feature(host_feature,group_id,'left'),_feature(cover_feature,group_id,'outer'))
+    host,inner=_side_flat_cover_contact_skins(body,cover,host_face.world_origin[0],-1)
+    contact=host.intersection(inner)
+    return (body,cover),(host_face,cover_face),contact
+
+
+def _validate_pair_on_left(parts,faces,contact,features):
+    host_face,cover_face=faces
     worlds=tuple(_world(face,f.offset.x,f.offset.y) for face,f in zip((host_face,cover_face),features))
     if any(abs(a-b)>TOL for a,b in zip(worlds[0][1:],worlds[1][1:])):
         raise ValueError('WIRE_PULL_LEFT_PAIR_NOT_COAXIAL')
-    host,inner=_side_flat_cover_contact_skins(body,cover,host_face.world_origin[0],-1)
-    contact=host.intersection(inner)
-    cuts=[]
-    for part,face,feature in zip((body,cover),(host_face,cover_face),features):
+    footprints=[]
+    for part,face,feature in zip(parts,faces,features):
         footprint=_feature_footprint(feature,0.,0.)
         if (not footprint.is_empty and (abs(footprint.centroid.x-feature.offset.x)>TOL
                 or abs(footprint.centroid.y-feature.offset.y)>TOL)):
@@ -104,9 +99,15 @@ def _from_source(digest,proposal,snapshot,physical,fixed, *, identity,group_id,a
         projected=Polygon([(_world(face,u,v)[1],_world(face,u,v)[2]) for u,v in footprint.exterior.coords])
         if not contact.contains_properly(projected):
             raise ValueError('WIRE_PULL_LEFT_PAIR_CONTACT_INSUFFICIENT')
-        cuts.append(with_physical_sheet_features(part.part_key,part.render_data,(feature,)))
+        footprints.append(footprint)
+    return worlds,tuple(footprints)
+
+
+def _left_pair_cut(physical,proposal,parts,features_by_part):
     by_key={p.part_key:p.render_data for p in physical.parts}
-    by_key[body.part_key],by_key[cover.part_key]=cuts
+    body,cover=parts
+    for part,features in zip(parts,features_by_part):
+        by_key[part.part_key]=with_physical_sheet_features(part.part_key,part.render_data,features)
     bare=_bare_proposal(proposal)
     cut=resolve(bare.spec,left_flat_cover=_left_flat_cover_source(bare,proposal.spec.left_flat_cover_thickness_mm),
                 render_transform=lambda key,_:by_key[key])
@@ -120,4 +121,21 @@ def _from_source(digest,proposal,snapshot,physical,fixed, *, identity,group_id,a
         if (not diagnose_world_mesh_triangle_edge_incidence(new.world_triangles).edges_manifold_closed
                 or not isclose(_volume(new.world_triangles),expected,rel_tol=1e-10,abs_tol=TOL)):
             raise ValueError('WIRE_PULL_LEFT_PAIR_THROUGH_MATERIAL_UNVERIFIED')
+    return cut
+
+
+def _from_source(digest,proposal,snapshot,physical,fixed, *, identity,group_id,axis,host_feature,cover_feature):
+    if (identity!=('box_body','left') or not isinstance(axis,tuple)
+            or any(type(value) is not int for value in axis) or axis not in ((1,0,0),(-1,0,0))):
+        raise ValueError('WIRE_PULL_LEFT_PAIR_AXIS_OR_FACE_INVALID')
+    if not isinstance(group_id,str) or not group_id.strip():
+        raise ValueError('WIRE_PULL_LEFT_PAIR_GROUP_REQUIRED')
+    if snapshot['wire_pull_standard']['version']!=4 or physical is None or fixed is not None:
+        raise ValueError('WIRE_PULL_LEFT_PAIR_SINGLE_COVER_SOURCE_REQUIRED')
+    if any(m.group_id==group_id for m in proposal.members):
+        raise ValueError('WIRE_PULL_LEFT_PAIR_GROUP_CONFLICT')
+    features=(_feature(host_feature,group_id,'left'),_feature(cover_feature,group_id,'outer'))
+    parts,faces,contact=_left_pair_context(physical)
+    worlds,_=_validate_pair_on_left(parts,faces,contact,features)
+    cut=_left_pair_cut(physical,proposal,parts,tuple((feature,) for feature in features))
     return LeftFixedPairCheck(digest,group_id,*features,*worlds,_resolved_geometry(cut)),cut
