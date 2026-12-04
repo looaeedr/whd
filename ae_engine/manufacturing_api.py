@@ -1176,6 +1176,12 @@ def edit_wire_pull_left_flat_cover_source(snapshot, *, enabled, cover_thickness_
                                        cover_thickness_mm=cover_thickness_mm)
 
 
+def project_wire_pull_default_opening_bounds(snapshot, *, identity):
+    """Return existing UV or a source-validated default candidate for P1."""
+    from .cabinet_types.wire_pull_project import project_default_opening_bounds
+    return project_default_opening_bounds(snapshot, identity=identity)
+
+
 def project_wire_pull_opening_controls(snapshot):
     """Project confirmed opening controls from the original project source."""
     from .cabinet_types.wire_pull_project import project_wire_pull_opening_controls as project

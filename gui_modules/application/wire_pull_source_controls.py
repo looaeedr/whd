@@ -46,6 +46,11 @@ class WirePullSourceControls:
             for widget in cell.winfo_children():
                 if isinstance(widget, ttk.Entry):
                     widget.state(('!disabled',))
+        self._opening_override_widgets = []
+        self._opening_manual_override = tk.BooleanVar(self.frame, value=False)
+        ttk.Checkbutton(self.frame, text="進階：手動開口 U/V（預設用 FW）",
+                        variable=self._opening_manual_override,
+                        command=self._sync_opening_override_visibility).pack(anchor="w")
         self.rear_opening_enabled = tk.BooleanVar(self.frame)
         self.rear_face_bounds = tk.StringVar(self.frame)
         self.status = tk.StringVar(self.frame)
@@ -55,9 +60,9 @@ class WirePullSourceControls:
         self.rear_button = ttk.Checkbutton(rear, text='後側開口', variable=self.rear_opening_enabled)
         self.rear_button.pack(side='left')
         for key, label in zip(('left', 'bottom', 'right', 'top'), ('U左','V下','U右','V上')):
-            ttk.Label(rear, text=label).pack(side='left')
+            self._opening_override_widgets.append(ttk.Label(rear, text=label))
             var = self.rear_opening_fields[key] = tk.StringVar(self.frame)
-            ttk.Entry(rear, textvariable=var, width=6).pack(side='left')
+            self._opening_override_widgets.append(ttk.Entry(rear, textvariable=var, width=6))
         ttk.Label(self.frame, textvariable=self.rear_face_bounds).pack(anchor='w')
         self.right_opening_enabled = tk.BooleanVar(self.frame)
         self.right_face_bounds = tk.StringVar(self.frame)
@@ -69,9 +74,9 @@ class WirePullSourceControls:
         )
         self.right_button.pack(side='left')
         for key, label in zip(('left', 'bottom', 'right', 'top'), ('U左','V下','U右','V上')):
-            ttk.Label(right, text=label).pack(side='left')
+            self._opening_override_widgets.append(ttk.Label(right, text=label))
             var = self.right_opening_fields[key] = tk.StringVar(self.frame)
-            ttk.Entry(right, textvariable=var, width=6).pack(side='left')
+            self._opening_override_widgets.append(ttk.Entry(right, textvariable=var, width=6))
         ttk.Label(self.frame, textvariable=self.right_face_bounds).pack(anchor='w')
         self.left_opening_enabled = tk.BooleanVar(self.frame)
         self.left_face_bounds = tk.StringVar(self.frame)
@@ -83,9 +88,9 @@ class WirePullSourceControls:
         )
         self.left_button.pack(side='left')
         for key, label in zip(('left', 'bottom', 'right', 'top'), ('U左','V下','U右','V上')):
-            ttk.Label(left_side, text=label).pack(side='left')
+            self._opening_override_widgets.append(ttk.Label(left_side, text=label))
             var = self.left_opening_fields[key] = tk.StringVar(self.frame)
-            ttk.Entry(left_side, textvariable=var, width=6).pack(side='left')
+            self._opening_override_widgets.append(ttk.Entry(left_side, textvariable=var, width=6))
         ttk.Label(self.frame, textvariable=self.left_face_bounds).pack(anchor='w')
         self.head_opening_enabled = tk.BooleanVar(self.frame)
         self.head_face_bounds = tk.StringVar(self.frame)
@@ -97,9 +102,9 @@ class WirePullSourceControls:
         )
         self.head_opening_button.pack(side='left')
         for key, label in zip(('left', 'bottom', 'right', 'top'), ('U左','V下','U右','V上')):
-            ttk.Label(head, text=label).pack(side='left')
+            self._opening_override_widgets.append(ttk.Label(head, text=label))
             var = self.head_opening_fields[key] = tk.StringVar(self.frame)
-            ttk.Entry(head, textvariable=var, width=6).pack(side='left')
+            self._opening_override_widgets.append(ttk.Entry(head, textvariable=var, width=6))
         ttk.Label(self.frame, textvariable=self.head_face_bounds).pack(anchor='w')
         self.tail_opening_enabled = tk.BooleanVar(self.frame)
         self.tail_face_bounds = tk.StringVar(self.frame)
@@ -111,9 +116,9 @@ class WirePullSourceControls:
         )
         self.tail_opening_button.pack(side='left')
         for key, label in zip(('left', 'bottom', 'right', 'top'), ('U左','V下','U右','V上')):
-            ttk.Label(tail, text=label).pack(side='left')
+            self._opening_override_widgets.append(ttk.Label(tail, text=label))
             var = self.tail_opening_fields[key] = tk.StringVar(self.frame)
-            ttk.Entry(tail, textvariable=var, width=6).pack(side='left')
+            self._opening_override_widgets.append(ttk.Entry(tail, textvariable=var, width=6))
         ttk.Label(self.frame, textvariable=self.tail_face_bounds).pack(anchor='w')
         cover = ttk.Frame(self.frame)
         cover.pack(fill='x')
@@ -316,6 +321,14 @@ class WirePullSourceControls:
     @property
     def axis(self):
         return self.designer.final_scene_view.renderer.ax3d
+
+    def _sync_opening_override_visibility(self):
+        show = self._opening_manual_override.get()
+        for widget in self._opening_override_widgets:
+            if show:
+                widget.pack(side="left")
+            elif widget.winfo_manager() == "pack":
+                widget.pack_forget()
 
     def show_in_parameter_window(self):
         for name in ("settings_center", "assembly_diagnostics_frame"):
@@ -795,36 +808,32 @@ class WirePullSourceControls:
 
     def _candidate(self):
         self._require_current_source()
-        bounds = None
-        if self.rear_opening_enabled.get():
-            values = tuple(var.get().strip() for var in self.rear_opening_fields.values())
-            if not all(values):
-                raise ValueError('WIRE_PULL_REAR_OPENING_BOUNDS_REQUIRED')
-            bounds = tuple(float(value) for value in values)
-        right_bounds = None
-        if self.right_opening_enabled.get():
-            values = tuple(var.get().strip() for var in self.right_opening_fields.values())
-            if not all(values):
-                raise ValueError('WIRE_PULL_RIGHT_OPENING_BOUNDS_REQUIRED')
-            right_bounds = tuple(float(value) for value in values)
-        left_bounds = None
-        if self.left_opening_enabled.get():
-            values = tuple(var.get().strip() for var in self.left_opening_fields.values())
-            if not all(values):
-                raise ValueError('WIRE_PULL_LEFT_OPENING_BOUNDS_REQUIRED')
-            left_bounds = tuple(float(value) for value in values)
-        head_bounds = None
-        if self.head_opening_enabled.get():
-            values = tuple(var.get().strip() for var in self.head_opening_fields.values())
-            if not all(values):
-                raise ValueError('WIRE_PULL_HEAD_OPENING_BOUNDS_REQUIRED')
-            head_bounds = tuple(float(value) for value in values)
-        tail_bounds = None
-        if self.tail_opening_enabled.get():
-            values = tuple(var.get().strip() for var in self.tail_opening_fields.values())
-            if not all(values):
-                raise ValueError('WIRE_PULL_TAIL_OPENING_BOUNDS_REQUIRED')
-            tail_bounds = tuple(float(value) for value in values)
+        defaults = []
+        explicit = []
+        for identity, name, enabled, fields in (
+            (_REAR_FACE, "REAR", self.rear_opening_enabled, self.rear_opening_fields),
+            (_RIGHT_FACE, "RIGHT", self.right_opening_enabled, self.right_opening_fields),
+            (_LEFT_FACE, "LEFT", self.left_opening_enabled, self.left_opening_fields),
+            (_HEAD_FACE, "HEAD", self.head_opening_enabled, self.head_opening_fields),
+            (_TAIL_FACE, "TAIL", self.tail_opening_enabled, self.tail_opening_fields),
+        ):
+            values = tuple(var.get().strip() for var in fields.values())
+            if not enabled.get():
+                explicit.append(None)
+            elif all(values):
+                explicit.append(tuple(float(value) for value in values))
+            elif any(values):
+                raise ValueError(f"WIRE_PULL_{name}_OPENING_BOUNDS_REQUIRED")
+            elif self._source_opening_bounds[len(explicit)] is not None:
+                # A saved FW-derived opening need not occupy the hidden U/V
+                # inputs. Keep its confirmed Engine geometry on later edits.
+                explicit.append(self._source_opening_bounds[len(explicit)])
+            else:
+                defaults.append((len(explicit), identity))
+                explicit.append(None)
+        bounds, right_bounds, left_bounds, head_bounds, tail_bounds = explicit
+        if defaults and self._cover_transaction():
+            raise ValueError("WIRE_PULL_DEFAULT_OPENING_SOURCE_UNSUPPORTED")
         if self._cover_transaction():
             # The confirmed source owns the opening, not the shortened body's UV.
             committed = self.controller.committed_snapshot()
@@ -930,12 +939,25 @@ class WirePullSourceControls:
         }
         spec = replace(base.spec, **source_values) if source_values else base.spec
         self._show_bounds(spec)
-        proposal = api.propose_wire_pull_holes_with_openings(
-            spec, base.options, rear_bounds=bounds, right_bounds=right_bounds,
-            left_bounds=left_bounds, head_bounds=head_bounds, tail_bounds=tail_bounds,
-            **{key: getattr(base, key) for key in ('manual', 'overrides', 'additions', 'sizes')},
-            removed=self._draft_removed,
-        )
+        def propose(current):
+            rear, right, left, head, tail = current
+            return api.propose_wire_pull_holes_with_openings(
+                spec, base.options, rear_bounds=rear, right_bounds=right,
+                left_bounds=left, head_bounds=head, tail_bounds=tail,
+                **{key: getattr(base, key) for key in ("manual", "overrides", "additions", "sizes")},
+                removed=self._draft_removed,
+            )
+
+        proposal = propose(explicit)
+        if defaults:
+            # The same draft Fold and dimensions supply the default, not the
+            # previous project or a rectangle inferred in this widget.
+            seed = api.build_wire_pull_project_snapshot(spec, proposal)
+            for index, identity in defaults:
+                explicit[index] = api.project_wire_pull_default_opening_bounds(
+                    seed, identity=identity,
+                )
+            proposal = propose(explicit)
         if proposal.conflicts:
             raise ValueError('WIRE_PULL_HOLE_CONFLICT: ' + '; '.join(proposal.conflicts))
         snapshot = api.build_wire_pull_project_snapshot(spec, proposal)
