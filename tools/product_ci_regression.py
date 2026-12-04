@@ -572,6 +572,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_left_fixed_pair_check.py": 7,
     "tests/test_issue3508_left_fixed_pair_main.py": 8,
     "tests/test_issue3508_left_fixed_pair_formal_main.py": 11,
+    "tests/test_issue3508_fw_opening_defaults.py": 11,
     "tests/test_issue3508_left_fixed_pair_drift_main.py": 4,
     "tests/test_issue3508_folded_cover_edge_check.py": 2,
     "tests/test_issue3508_folded_cover_project.py": 2,

@@ -579,6 +579,10 @@ def test_main_left_face_cancel_same_round_replace_save_open_and_export_gate(
         print("MAIN LEFT SELECTION", controls._mesh_selected_face,
               "MountFace", left_face.flat_bounds)
 
+        # All blanks now use FW; a partial manual override still fails closed.
+        controls._opening_manual_override.set(True)
+        controls._sync_opening_override_visibility()
+        controls.left_opening_fields["left"].set("40")
         controls.preview_button.invoke()
         root.update()
         assert controls._preview is None
@@ -707,6 +711,10 @@ def test_main_right_3d_selection_cancel_confirm_save_open_and_formal_export(tmp_
               "MountFace", face.flat_bounds, "operator bounds", bounds)
 
         assert tuple(var.get() for var in controls.right_opening_fields.values()) == ("",) * 4
+        # All blanks now use FW; a partial manual override still fails closed.
+        controls._opening_manual_override.set(True)
+        controls._sync_opening_override_visibility()
+        controls.right_opening_fields["left"].set("40")
         controls.preview_button.invoke()
         root.update()
         assert controls._preview is None

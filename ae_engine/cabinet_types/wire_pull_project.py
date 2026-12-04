@@ -1321,3 +1321,55 @@ def resolve_rear_flat_cover_check(snapshot, *, cover_thickness_mm=None):
         ManufacturingDiagnosticsResult(warnings=warnings),
         ManufacturingMutationResult(), ManufacturingEffects(), ManufacturingCacheReceipt(),
     )
+
+
+def project_default_opening_bounds(snapshot, *, identity):
+    """Project a new P1 opening from its sole source-backed formed FW.
+
+    Existing openings keep their saved UV. Only the current uninstalled P1
+    topology with the two equal, directly linked front returns has one FW.
+    This produces a candidate only; the original opening owner validates it.
+    """
+    from math import isclose
+    from ..box_body_fold_profile import apply_outside_dimension_compensation
+    from ..project_feature_codec import _decode
+    from .wire_pull_holes import (confirm_topology, _face, left_opening_bounds,
+        right_opening_bounds, rear_opening_bounds, head_opening_bounds,
+        tail_opening_bounds, set_left_opening, set_right_opening,
+        set_rear_opening, set_head_opening, set_tail_opening)
+    targets = {
+        ('box_body','left'): (left_opening_bounds, set_left_opening),
+        ('box_body','right'): (right_opening_bounds, set_right_opening),
+        ('box_body','rear'): (rear_opening_bounds, set_rear_opening),
+        ('head','outer'): (head_opening_bounds, set_head_opening),
+        ('tail','outer'): (tail_opening_bounds, set_tail_opening),
+    }
+    if not isinstance(identity, tuple) or identity not in targets:
+        raise ValueError('WIRE_PULL_DEFAULT_OPENING_FACE_UNSUPPORTED')
+    decoded = _decode(snapshot)
+    proposal, _, physical = _restore_project(decoded)
+    read, edit = targets[identity]
+    existing = read(_bare_proposal(proposal))
+    if existing is not None:
+        return existing
+    if (not isinstance(decoded.get(KEY), dict) or decoded[KEY].get('version') != 1
+            or physical is not None):
+        raise ValueError('WIRE_PULL_DEFAULT_OPENING_SOURCE_UNSUPPORTED')
+    topology = confirm_topology(proposal.spec, proposal, manual=proposal.manual)
+    body = topology.part('box_body')
+    profile = body.x_profile
+    keys = tuple(row.phase6_key for row in profile)
+    if keys != ('front_left_return','left','rear','right','front_right_return'):
+        raise ValueError('WIRE_PULL_DEFAULT_OPENING_FW_SOURCE_UNSUPPORTED')
+    rows = [dict(len=row.length, phase6_key=row.phase6_key,
+                 **({'angle': row.angle} if row.angle is not None else {})) for row in profile]
+    rows = apply_outside_dimension_compensation(rows, proposal.spec.thickness)
+    widths = tuple(rows[i]['len'] + rows[i].get('ui_len_add',0.0) for i in (0,-1))
+    if not isclose(widths[0], widths[1], rel_tol=0.0, abs_tol=1e-6):
+        raise ValueError('WIRE_PULL_DEFAULT_OPENING_FW_SOURCE_AMBIGUOUS')
+    fw = widths[0]
+    face = _face(topology.part(identity[0]), identity[1])
+    u0,v0,u1,v1 = face.flat_bounds
+    bounds = (u0+fw,v0+fw,u1-fw,v1-fw)
+    edit(proposal, bounds)  # Existing owner rejects insufficient material/conflicts.
+    return bounds
