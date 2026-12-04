@@ -180,6 +180,8 @@ def _restore_project(snapshot, *, include_rear_fixed_holes=True, return_fixed_ho
         return _restore_rear_left_project(snapshot, return_fixed_holes=return_fixed_holes)
     if isinstance(raw, dict) and raw.get('version') == 8:
         raise ValueError('WIRE_PULL_FOLDED_COVER_CHECK_ONLY')
+    if isinstance(raw, dict) and raw.get('version') == 10:
+        raise ValueError('WIRE_PULL_HEAD_REAR_CORNER_CHECK_ONLY')
     if isinstance(raw, dict) and raw.get('version') == 9:
         from .wire_pull_left_pair_project import validate
         _,proposal,_,physical=validate(snapshot)
@@ -652,6 +654,10 @@ def edit_part_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bo
 
 
 def normalize_wire_pull_project_snapshot(snapshot):
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 10:
+        from .wire_pull_head_corner_project import project_view
+        project_view(snapshot)
+        return deepcopy(snapshot)
     if isinstance(snapshot.get(KEY),dict) and snapshot[KEY].get('version') == 9:
         from .wire_pull_left_pair_project import validate
         validate(snapshot)
@@ -728,6 +734,28 @@ def _resolved_geometry(physical):
         ) for p in physical.parts
     ))
     return ResolvedManufacturingGeometry(parts=parts, joints=physical.joints)
+
+
+def preview_head_rear_corner_check(snapshot, *, amount_t):
+    """Replay exact saved v1 features on a detached, non-exportable head CHECK."""
+    from ..manufacturing_contracts import (
+        ManufacturingResolveResult, ManufacturingDiagnosticsResult,
+        ManufacturingMutationResult, ManufacturingEffects, ManufacturingCacheReceipt,
+    )
+    from .wire_pull_holes import confirm_topology
+
+    if not isinstance(snapshot, dict) or not isinstance(snapshot.get(KEY), dict) or snapshot[KEY].get("version") != 1:
+        raise ValueError("WIRE_PULL_HEAD_REAR_CORNER_CHECK_SOURCE_REQUIRED")
+    if amount_t is None:
+        raise ValueError("WIRE_PULL_HEAD_REAR_CORNER_AMOUNT_REQUIRED")
+    proposal, _, _ = _restore_project(snapshot)
+    physical = confirm_topology(proposal.spec, proposal, manual=proposal.manual,
+                                _head_rear_amount_check=amount_t)
+    return proposal, ManufacturingResolveResult(
+        _resolved_geometry(physical),
+        ManufacturingDiagnosticsResult(warnings=("WIRE_PULL_HEAD_REAR_CORNER_CHECK_ONLY",)),
+        ManufacturingMutationResult(), ManufacturingEffects(), ManufacturingCacheReceipt(),
+    )
 
 
 def resolve_committed_manufacturing(request, snapshot):

@@ -345,7 +345,7 @@ def _rear_corner_rule(key):
     return rule, selections
 
 
-def _endcap_relief_witness(key, render, body, x, y, t):
+def _endcap_relief_witness(key, render, body, x, y, t, *, rear_check_selections=None):
     """Compare actual outer CUTTING to both approved corner sources."""
     from shapely.geometry import box, Polygon
     from shapely.ops import unary_union
@@ -358,6 +358,8 @@ def _endcap_relief_witness(key, render, body, x, y, t):
     if front is None or (front.rule_id, front.rule_revision) != ("ENDCAP_TOP_INSERT_STRUCTURAL_CONTACT_V1", 1):
         raise ValueError("WIRE_PULL_FRONT_CORNER_RULE_SOURCE_REQUIRED")
     rule, selections = _rear_corner_rule(key)
+    if rear_check_selections is not None:
+        selections = rear_check_selections
     bounds = render.material.bounds
     back = y[-1 if key == "head" else 0].length
     rear = tuple(_physical_cut_from_relief(name, resolve_corner_relief(selection,
@@ -366,10 +368,14 @@ def _endcap_relief_witness(key, render, body, x, y, t):
     expected = box(*bounds).difference(unary_union((*front.cut_polygons,*rear)))
     if expected.symmetric_difference(Polygon(render.material.exterior)).area > TOL:
         raise ValueError("WIRE_PULL_ENDCAP_CERTIFIED_CUTTING_MISMATCH: "+key)
-    return (f"{front.rule_id}@{front.rule_revision}", f"{rule.rule_id}@{rule.revision}:bottom_left,bottom_right")
+    rear_source = ("WIRE_PULL_HEAD_REAR_CORNER_CHECK_ONLY"
+                   if rear_check_selections is not None
+                   else f"{rule.rule_id}@{rule.revision}:bottom_left,bottom_right")
+    return (f"{front.rule_id}@{front.rule_revision}", rear_source)
 
 
-def _folded_endcap(spec, key, body, inside, t, *, render_transform=None):
+def _folded_endcap(spec, key, body, inside, t, *, render_transform=None,
+                   rear_amount_check=None):
     """Four real bends, shared material/corner/mesh/placement owners.
 
     Q61 authorizes the existing Vault fixed rear pair only. Front relief
@@ -411,6 +417,17 @@ def _folded_endcap(spec, key, body, inside, t, *, render_transform=None):
     front_l, front_r = left+opening_left-core_left, right+core_right-opening_right
     front_v = front+(front_plane-zmax)
     _, (rear_left, rear_right) = _rear_corner_rule(key)
+    rear_check = None
+    if rear_amount_check is not None:
+        if key != "head":
+            raise ValueError("WIRE_PULL_HEAD_REAR_CORNER_CHECK_PART_REQUIRED")
+        # This explicitly is a one-pair CHECK, not a saved/qualified override.
+        value = _number(rear_amount_check, "rear_corner_amount_t")
+        if value < max(rear_left.amount_t, rear_right.amount_t):
+            raise ValueError("WIRE_PULL_HEAD_REAR_CORNER_CHECK_ADDS_MATERIAL")
+        rear_left, rear_right = (replace(selection, amount_t=value)
+                                 for selection in (rear_left, rear_right))
+        rear_check = (rear_left, rear_right)
     rear_l = resolve_corner_relief(rear_left, fold_u=left, fold_v=back, thickness=t, fw=0.)
     rear_r = resolve_corner_relief(rear_right, fold_u=right, fold_v=back, thickness=t, fw=0.)
     if abs(rear_l.primary_v-rear_r.primary_v)>TOL:
@@ -422,7 +439,7 @@ def _folded_endcap(spec, key, body, inside, t, *, render_transform=None):
     structural = StructuralGeometryResult(tuple(build_four_side_outline(geom, policy)),
         tuple(build_four_side_bend_segments(geom, policy)), geom.total_width, geom.total_height, geom)
     source = _structural_render(key,x,y,structural)
-    rules = _endcap_relief_witness(key,source,body,x,y,t)
+    rules = _endcap_relief_witness(key,source,body,x,y,t,rear_check_selections=rear_check)
     source = replace(source,metadata={**source.metadata,"wire_pull_corner_rules":rules})
     data, _ = _render_with_features(key,x,y,geom.total_height,render_transform,source=source)
     mapped = _mapped(data,x,y,exact_material=True)
@@ -453,7 +470,8 @@ def _folded_endcap(spec, key, body, inside, t, *, render_transform=None):
     return PhysicalPart(key,data,x,y,mesh,(face,))
 
 
-def resolve(spec, *, render_transform=None, rear_flat_cover=None, left_flat_cover=None):
+def resolve(spec, *, render_transform=None, rear_flat_cover=None, left_flat_cover=None,
+            _head_rear_amount_check=None):
     if not isinstance(spec,WirePullBoxSpec):
         raise TypeError("WIRE_PULL_EXPLICIT_SPEC_REQUIRED")
     if spec.rear_flat_cover_thickness_mm is not None:
@@ -474,6 +492,8 @@ def resolve(spec, *, render_transform=None, rear_flat_cover=None, left_flat_cove
         if form not in ("flat", "folded"):
             raise ValueError("WIRE_PULL_ENDCAP_FORM_REQUIRED_OR_UNSUPPORTED: "+key+
                              "（需已確認的封頭尾折邊來源）")
+    if _head_rear_amount_check is not None and spec.head_form != "folded":
+        raise ValueError("WIRE_PULL_HEAD_REAR_CORNER_CHECK_PART_REQUIRED")
     hc = _number(spec.head_clearance_mm,"head_clearance_mm",allow_zero=True)
     tc = _number(spec.tail_clearance_mm,"tail_clearance_mm",allow_zero=True)
     dims = (w,h,d)
@@ -494,7 +514,10 @@ def resolve(spec, *, render_transform=None, rear_flat_cover=None, left_flat_cove
         ("head","top",h/2,hc),("tail","bottom",-h/2,tc),
     ):
         if getattr(spec,key+"_form") == "folded":
-            caps.append(_folded_endcap(spec,key,body,(xmin,xmax,zmin,zmax),t,render_transform=render_transform))
+            caps.append(_folded_endcap(
+                spec,key,body,(xmin,xmax,zmin,zmax),t,render_transform=render_transform,
+                rear_amount_check=_head_rear_amount_check if key == "head" else None,
+            ))
         else:
             caps.append(_flat(key,xmax-xmin-2*clearance,zmax-zmin-2*clearance,
                               t,dims,placement,outer_plane=plane,z_center=(zmin+zmax)/2,

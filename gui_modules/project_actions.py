@@ -19,8 +19,19 @@ def _validate_live_relief_for_save(host):
         _relief_clearance(designer)
 
 
+def _block_head_corner_preview_save(host):
+    designer = getattr(host, "fold_designer_app", None)
+    controls = getattr(designer, "_wire_pull_source_controls", None)
+    if not getattr(controls, "_corner_preview_active", False):
+        return False
+    messagebox.showerror("存檔失敗", "截角 CHECK 只供預覽；請先取消預覽。", parent=host.root)
+    return True
+
+
 def save_phase6_project_as(self, *, _active_part_hint=None):
         """把 committed 全專案另存到使用者選擇的 .p6fold 路徑。"""
+        if _block_head_corner_preview_save(self):
+            return None
         model = self.baseline_var.get().strip() or "自訂"
         safe_model = "".join(ch if ch not in '\\/:*?"<>|' else "_" for ch in model)
         current = self.project_controller.project_path
@@ -48,6 +59,8 @@ def save_phase6_project_as(self, *, _active_part_hint=None):
 
 def save_phase6_project(self, *, _active_part_hint=None):
         """儲存到目前專案路徑；尚無路徑時改走另存新檔。"""
+        if _block_head_corner_preview_save(self):
+            return None
         current = self.project_controller.project_path
         if not current:
             return self.save_phase6_project_as(_active_part_hint=_active_part_hint)
@@ -210,6 +223,8 @@ def _source_view_result(host, snapshot):
     from ae_engine import manufacturing_api as api
     if snapshot.get('wire_pull_standard', {}).get('version') == 8:
         proposal, result, _ = api.project_wire_pull_folded_cover_check_view(snapshot)
+    elif snapshot.get('wire_pull_standard', {}).get('version') == 10:
+        proposal, result, _, _ = api.project_wire_pull_head_rear_corner_check_view(snapshot)
     else:
         proposal, _ = api.restore_wire_pull_project_snapshot(snapshot)
         result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=snapshot))
