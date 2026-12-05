@@ -617,7 +617,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_opposed_side_covers_main.py": 15,
     "tests/test_issue3508_rear_left_project.py": 2,
     "tests/test_issue3508_rear_left_export.py": 2,
-    "tests/test_issue3508_rear_left_main.py": 13,
+    "tests/test_issue3508_rear_left_main.py": 2,
     "tests/test_issue3508_right_flat_cover_main.py": 16,
     "tests/test_issue3508_rear_marking_corner.py": 4,
     "tests/test_issue3508_rear_opening.py": 6,
