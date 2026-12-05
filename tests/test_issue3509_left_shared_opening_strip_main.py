@@ -24,8 +24,8 @@ def test_main_opens_strip_two_covers_and_shared_screws_without_allowing_dxf(tmp_
     original=write_project(tmp_path/'original.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':before})
     after,check=api.confirm_wire_pull_left_shared_opening_strip_check(before,expected_snapshot=before,
         identity=('box_body','left'),seam_u=130.,strip_thickness_mm=3.,cover_thickness_mm=3.,
-        screws=(StripScrewPlacement('a',0,117.,180.,9.,13.,0,5.3),
-                StripScrewPlacement('b',1,143.,180.,9.,13.,90,5.3)))
+        screws=(StripScrewPlacement('a',0,117.,180.,9.,13.,0,5.1),
+                StripScrewPlacement('b',1,143.,180.,9.,13.,90,5.1)))
     confirmed=write_project(tmp_path/'strip-check.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':after})
     before_bytes=confirmed.read_bytes()
     errors=[]; root=tk.Tk(); callbacks=[]
@@ -51,7 +51,7 @@ def test_main_opens_strip_two_covers_and_shared_screws_without_allowing_dxf(tmp_
             assert actual.formed_world_triangles==part.world_triangles
             assert actual.render_data.material.equals(part.render_data.material)
         controls=d._wire_pull_source_controls
-        assert '未授權正式 DXF' in controls.status.get()
+        assert 'Engine 來源驗證' in controls.status.get()
         assert controls.preview_button.instate(('disabled',))
         assert controls.activate_part(check.strip.part_key)
         root.update()
@@ -87,7 +87,8 @@ def test_main_opens_strip_two_covers_and_shared_screws_without_allowing_dxf(tmp_
 
 
 @pytest.mark.requires_tk_display
-@pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="requires Tk display")
+@pytest.mark.skipif(sys.platform.startswith('linux') and not os.environ.get('DISPLAY'),
+                    reason='requires native Tk display')
 def test_main_operator_creates_cancels_saves_and_withdraws_folded_strip(tmp_path, monkeypatch):
     before = make(25., 3.)
     src = write_project(tmp_path/'original.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': before})
@@ -177,6 +178,24 @@ def test_main_operator_creates_cancels_saves_and_withdraws_folded_strip(tmp_path
         root.update()
         assert read_project(path)['snapshot']==candidate and not errors
         open_project(path)
+
+        # Exercise the ordinary Main export button on the actual reopened v11.
+        import ezdxf
+        export_dir=tmp_path/'main-dxf'; export_dir.mkdir()
+        monkeypatch.setattr(filedialog,'askdirectory',lambda **kw:str(export_dir))
+        monkeypatch.setattr(messagebox,'showinfo',lambda *args,**kw:None)
+        app.output_export_button.invoke(); root.update()
+        assert not errors,errors
+        receipt=api.inspect_wire_pull_saved_export(path,expected_snapshot=candidate)
+        assert receipt.manufacturing_blocker is None
+        assert {f.stem for f in export_dir.glob('*.dxf')}==set(receipt.part_keys)
+        for f in export_dir.glob('*.dxf'):
+            drawing=ezdxf.readfile(f)
+            assert drawing.units==4 and not drawing.audit().errors
+        drawing=ezdxf.readfile(export_dir/(proof.strip.part_key+'.dxf'))
+        bores=[e for e in drawing.modelspace().query('CIRCLE')
+               if e.dxf.layer=='CUTTING' and e.dxf.radius==2.65]
+        assert len(bores)==2
         controls=app._wire_pull_source_controls
         controls.strip_remove_button.invoke()
         root.update()

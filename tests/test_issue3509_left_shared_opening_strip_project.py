@@ -1,5 +1,6 @@
 """Real SaveAs/Read and old-DXF protection for the CHECK strip lifecycle."""
 from copy import deepcopy
+from dataclasses import replace
 from hashlib import sha256
 import pytest
 
@@ -46,11 +47,15 @@ def test_saved_shared_opening_strip_replays_exact_parts_and_withdraws(tmp_path):
         expected_source_sha256=api.inspect_wire_pull_saved_export(source).source_sha256)
     old = {p.name:(p.read_bytes(),p.stat().st_mtime_ns) for p in output.glob('*.dxf')}
     assert old
+    diagnostic,_=api.confirm_wire_pull_left_shared_opening_strip_check(
+        original,expected_snapshot=original,
+        **{**inputs,'screws':tuple(replace(s,strip_diameter_mm=5.1) for s in inputs['screws'])})
+    unqualified=write_project(tmp_path/'nonstandard.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':diagnostic})
     with pytest.raises(ValueError,match='WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY'):
-        api.inspect_wire_pull_saved_export(target)
+        api.inspect_wire_pull_saved_export(unqualified)
     with pytest.raises(ValueError,match='WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY'):
-        api.save_wire_pull_saved_project_dxf(target,output,overwrite=True,
-            expected_source_sha256=sha256(target.read_bytes()).hexdigest())
+        api.save_wire_pull_saved_project_dxf(unqualified,output,overwrite=True,
+            expected_source_sha256=sha256(unqualified.read_bytes()).hexdigest())
     assert old == {p.name:(p.read_bytes(),p.stat().st_mtime_ns) for p in output.glob('*.dxf')}
 
     drift = deepcopy(reopened)
@@ -62,3 +67,48 @@ def test_saved_shared_opening_strip_replays_exact_parts_and_withdraws(tmp_path):
     with pytest.raises(ValueError,match='MATERIAL_OR_OVERLAP|CONTACT_REQUIRED'):
         write_project(target,{'schema':PROJECT_SCHEMA,'snapshot':bad})
     assert read_project(target)['snapshot'] == reopened
+
+
+@pytest.mark.parametrize('strip_t',[2.,4.])
+def test_standard_saved_strip_writer_rolls_back_real_outputs_after_late_source_drift(
+        tmp_path,monkeypatch,strip_t):
+    import os
+    from pathlib import Path
+    import ezdxf
+
+    original=make(25.,3.)
+    updated,view=api.confirm_wire_pull_left_shared_opening_strip_check(
+        original,expected_snapshot=original,identity=('box_body','left'),seam_u=130.,
+        strip_thickness_mm=strip_t,cover_thickness_mm=2.5,
+        screws=(StripScrewPlacement('a',0,117.,180.,9.,13.,0,5.3),
+                StripScrewPlacement('b',1,143.,180.,9.,13.,90,5.3)))
+    project=write_project(tmp_path/'formal.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':updated})
+    original_bytes=project.read_bytes()
+    receipt=api.inspect_wire_pull_saved_export(project,expected_snapshot=updated)
+    assert receipt.manufacturing_blocker is None
+    out=tmp_path/'original-dxfs'
+    rows=api.save_wire_pull_saved_project_dxf(project,out,expected_source_sha256=receipt.source_sha256)
+    assert set(rows)==set(receipt.part_keys)
+    for name,path in rows.items():
+        drawing=ezdxf.readfile(path)
+        assert drawing.units==4 and not drawing.audit().errors
+        if name==view.strip.part_key:
+            assert sum(e.dxf.layer=='CUTTING' and e.dxf.radius==2.65
+                       for e in drawing.modelspace().query('CIRCLE'))==2
+    before={p.name:(p.read_bytes(),p.stat().st_mtime_ns) for p in out.iterdir()}
+    # Preserve the old transaction checks and mutate only after one actual
+    # staged file was atomically published; then all old files must return.
+    replace_file=os.replace
+    published=[]
+    def replace_with_late_drift(source,destination):
+        replace_file(source,destination)
+        dst=Path(destination)
+        if dst.parent==out and dst.suffix=='.dxf' and not published:
+            published.append(dst)
+            project.write_bytes(original_bytes+b'\n')
+    monkeypatch.setattr(os,'replace',replace_with_late_drift)
+    with pytest.raises(ValueError,match='WIRE_PULL_SAVED_SOURCE_CHANGED'):
+        api.save_wire_pull_saved_project_dxf(project,out,overwrite=True,expected_source_sha256=receipt.source_sha256)
+    assert published
+    assert before=={p.name:(p.read_bytes(),p.stat().st_mtime_ns) for p in out.iterdir()}
+    assert read_project(project)['snapshot']==updated

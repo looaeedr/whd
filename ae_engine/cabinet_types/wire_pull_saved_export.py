@@ -71,17 +71,22 @@ def _read(path, expected=None):
     # Validate through the same persisted source authority as Main Open.
     payload = project_operator_project_for_read(payload)
     snapshot = payload['snapshot']
+    standard = snapshot.get('wire_pull_standard') if isinstance(snapshot, dict) else None
+    if isinstance(standard, dict) and standard.get('version') == 11:
+        from .wire_pull_shared_opening_strip_project import _saved_export_rows
+        proposal,renders,physical,rows=_saved_export_rows(snapshot)
+        return digest,proposal,renders,snapshot,physical,None,rows
     proposal, renders, physical, fixed = _restore_project(snapshot, return_fixed_holes=True)
-    return digest, proposal, renders, snapshot, physical, fixed
+    return digest, proposal, renders, snapshot, physical, fixed, None
 
 
 def inspect(project_path, *, expected_snapshot=None):
     path = Path(project_path).absolute()
-    digest, proposal, renders, snapshot, physical, fixed = _read(path)
+    digest, proposal, renders, snapshot, physical, fixed, scoped_rows = _read(path)
     if expected_snapshot is not None:
         # V3 replay already validates the persisted rear-hole identity against
         # current geometry; rebuilding from the bare proposal loses it.
-        current_source = (snapshot if snapshot['wire_pull_standard']['version'] in (3,7,9,12)
+        current_source = (snapshot if snapshot['wire_pull_standard']['version'] in (3,7,9,11,12)
                           else _source_snapshot(proposal.spec, proposal))
         if expected_snapshot != current_source:
             raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
@@ -89,7 +94,7 @@ def inspect(project_path, *, expected_snapshot=None):
                      if physical is not None else PART_KEYS)
     if tuple(key for key, _ in renders) != expected_keys:
         raise ValueError('WIRE_PULL_SAVED_PHYSICAL_IDENTITY_CHANGED')
-    blocker = _saved_rows_blocker(proposal, renders, physical, fixed, snapshot=snapshot)
+    blocker = None if scoped_rows is not None else _saved_rows_blocker(proposal, renders, physical, fixed, snapshot=snapshot)
     return WirePullSavedExportSource(digest, expected_keys, blocker)
 
 
@@ -596,8 +601,9 @@ class _SavedProjectRows:
                 or any(c not in '0123456789abcdef' for c in expected_source_sha256)):
             raise ValueError('WIRE_PULL_SAVED_SOURCE_FINGERPRINT_REQUIRED')
         path=Path(project_path).absolute()
-        digest, proposal, renders, snapshot, physical, fixed = _read(path,expected_source_sha256)
-        rows=_validate_saved_rows(proposal,renders,physical,fixed,snapshot=snapshot)
+        digest, proposal, renders, snapshot, physical, fixed, scoped_rows = _read(path,expected_source_sha256)
+        rows=(scoped_rows if scoped_rows is not None else
+              _validate_saved_rows(proposal,renders,physical,fixed,snapshot=snapshot))
         object.__setattr__(self,'path',path)
         object.__setattr__(self,'digest',digest)
         object.__setattr__(self,'rows',rows)

@@ -83,3 +83,58 @@ def test_two_explicit_screws_have_real_cover_slots_and_strip_round_holes(tmp_pat
         solve(source,**args,screws=(*screws,StripScrewPlacement('collision',0,118.,180.,9.,13.,0,5.3)))
     with pytest.raises(ValueError,match='MATERIAL_OR_OVERLAP'):
         solve(source,**args,screws=(StripScrewPlacement('leg',1,153.,180.,9.,13.,0,5.3),))
+
+
+@pytest.mark.parametrize('strip_t,area',[(2.,104.),(4.,150.)])
+def test_check_replays_true_terminal_walls_before_any_admission(tmp_path,strip_t,area):
+    from dataclasses import replace
+    from ae_engine.cabinet_types.wire_pull_holes import confirm_topology
+    from ae_engine.cabinet_types import wire_pull_shared_opening_strip_check as owner
+
+    source=make(25.,3.)
+    screws=(owner.StripScrewPlacement('a',0,117.,180.,9.,13.,0,5.3),
+            owner.StripScrewPlacement('b',1,143.,180.,9.,13.,90,5.3))
+    saved,_=api.confirm_wire_pull_left_shared_opening_strip_check(
+        source,expected_snapshot=source,identity=('box_body','left'),seam_u=130.,
+        strip_thickness_mm=strip_t,cover_thickness_mm=2.5,screws=screws)
+    project=write_project(tmp_path/'terminal.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':saved})
+    original=project.read_bytes()
+    view=api.project_wire_pull_left_shared_opening_strip_check_view(read_project(project)['snapshot'])
+    contacts=view.end_contacts
+    assert [(c.locator_region.region_id,c.attached_region.region_id) for c in contacts]==[
+        ('left_opening:v_min','terminal:v_min'),('left_opening:v_max','terminal:v_max')]
+    assert all(c.locator_part_id=='box_body' and c.attached_part_id==view.strip.part_key
+               and c.locator_outward_normal==tuple(-a for a in c.attached_outward_normal)
+               and c.evidence['plane_separation']==pytest.approx(0.) for c in contacts)
+    assert [c.evidence['overlap_area'] for c in contacts]==pytest.approx([area,area])
+    assert view.strip.render_data.material.is_valid and len(view.screw_pairs)==2
+    assert api.inspect_wire_pull_saved_export(project,expected_snapshot=saved).manufacturing_blocker is None
+    assert project.read_bytes()==original
+    # A genuinely displaced terminal cannot borrow overlap from another plane.
+    proposal,_=api.project_wire_pull_opening_controls(source)
+    body=confirm_topology(proposal.spec,proposal,manual=proposal.manual).part('box_body')
+    host=next(f for f in body.mounting_faces if f.face_id=='left')
+    shifted=replace(view.strip,world_triangles=tuple(
+        tuple((x,y+.25,z) for x,y,z in triangle) for triangle in view.strip.world_triangles))
+    with pytest.raises(ValueError,match='TERMINAL_SUPPORT_UNRESOLVED'):
+        owner._strip_end_contacts(body,shifted,host,view.opening_uv)
+
+
+@pytest.mark.parametrize('fw,body_t',[(25.,3.),(30.,2.5)])
+def test_strip_crosses_empty_aperture_corridor_but_not_cut_wall(fw,body_t):
+    from dataclasses import replace
+    from ae_engine.cabinet_types.wire_pull_holes import confirm_topology
+    from ae_engine.cabinet_types import wire_pull_shared_opening_strip_check as owner
+    source=make(fw,body_t)
+    proposal,_=api.project_wire_pull_opening_controls(source)
+    body=confirm_topology(proposal.spec,proposal,manual=proposal.manual).part('box_body')
+    for thickness in (2.,4.):
+        view=solve(source,identity=('box_body','left'),seam_u=130.,
+                   strip_thickness_mm=thickness,cover_thickness_mm=2.5)
+        assert len(view.end_contacts)==2
+        owner._require_strip_outside_body_boundary(body,view.strip)
+        for dy in (-.25,.25):
+            moved=replace(view.strip,world_triangles=tuple(
+                tuple((x,y+dy,z) for x,y,z in tri) for tri in view.strip.world_triangles))
+            with pytest.raises(ValueError,match='APERTURE_CLEARANCE_UNPROVEN'):
+                owner._require_strip_outside_body_boundary(body,moved)
