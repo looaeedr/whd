@@ -78,7 +78,7 @@ class WirePullSourceControls:
                    command=lambda: self.preview_head_corner(withdraw=True)).pack(side='left')
         ttk.Button(corner_row, text='取消截角預覽', command=self.cancel_head_corner).pack(side='left')
         self._strip_pending = None
-        self._strip_frame = ttk.LabelFrame(self.frame, text='左側共用開口｜折邊固定條 CHECK')
+        self._strip_frame = ttk.LabelFrame(self.frame, text='左側共用開口｜折邊固定條')
         self._strip_input_row = ttk.Frame(self._strip_frame)
         self._strip_input_row.pack(anchor='w')
         self.strip_fields = {}
@@ -612,7 +612,7 @@ class WirePullSourceControls:
             self.restore(again)
             self._display(proposal, result, confirmed=True)
             self.status.set('已撤除固定條及分割蓋板。' if inputs is None
-                            else '固定條 CHECK 已確認並可存檔；未授權正式出圖。')
+                            else '固定條組件已確認；正式 DXF 需先存檔並通過 Engine 驗證。')
             return True
         except (ValueError, TypeError, KeyError, OverflowError) as exc:
             self.status.set(str(exc))
@@ -816,7 +816,7 @@ class WirePullSourceControls:
         self._refresh_fixed_group_list(self.proposal, snapshot=snapshot)
         self._lock_raw_controls()
         if is_strip_check:
-            warning = '固定條組件 CHECK：只供檢視與存檔，未授權正式 DXF 出圖。'
+            warning = '固定條組件已儲存；正式 DXF 需通過 Engine 來源驗證。'
             self._check_banner.configure(text=warning)
             self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
             for widget in (*self._raw_widgets, self.preview_button, self.confirm_button, self.cancel_button,
@@ -1451,7 +1451,7 @@ class WirePullSourceControls:
 
     def stage_part_fold_inputs(self, axis, controls):
         if self._strip_pending is not None or (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') == 11:
-            self.status.set('已儲存的固定條 CHECK 只供檢視。')
+            self.status.set('需先撤除已儲存的固定條，再編輯原板件。')
             return
         if self._corner_preview_active or (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') == 10:
             self.status.set('請先取消預覽或還原原截角。')
@@ -1613,7 +1613,7 @@ class WirePullSourceControls:
             if self._strip_pending is not None:
                 raise ValueError('請先確認或取消固定條預覽。')
             if (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') == 11:
-                raise ValueError('已儲存的固定條 CHECK 只供檢視。')
+                raise ValueError('需先撤除已儲存的固定條，再編輯原板件。')
             if (self._corner_preview_active
                     or (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') == 10):
                 raise ValueError('請先取消預覽或還原原截角。')

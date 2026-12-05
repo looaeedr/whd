@@ -3,13 +3,15 @@ from bisect import bisect_right
 from dataclasses import dataclass
 from math import isclose
 from shapely.geometry import Polygon, box
+from shapely.ops import unary_union
+from ..assembly_contact import resolve_legal_coplanar_contact
 from ..physical_sheet_features import with_physical_sheet_features
 from ..sheetmetal_feature_core import CircleFeature, FeatureAnchor
 from ..sheetmetal_feature_surface import _feature_footprint
 from ..sheetmetal_geometry import Vec2
 from ..assembly_geometry_primitives import thicken_orthogonal_inside_surface, triangle_bounds
 from ..box_body_fold_profile import apply_outside_dimension_compensation, outside_profile_to_material
-from ..contracts import FoldProfileSegment
+from ..contracts import FoldProfileSegment, ResolvedLegalContact, ResolvedPhysicalMatingRegion
 from .wire_pull_face_selection import project_left_flat_cover_nominal_dimensions
 from .wire_pull_holes import _uv, _world, confirm_topology, left_opening_bounds, left_split_openings
 from .wire_pull_left_pair_check import build_cover_slot_feature
@@ -58,6 +60,7 @@ class SharedLeftOpeningStripCheck:
     seat_contact_areas: tuple[float, float]
     screw_pairs: tuple[StripScrewPair, ...] = ()
     warning_code: str = 'WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY'
+    end_contacts: tuple[ResolvedLegalContact, ...] = ()
 
 
 def _folded_strip(face, u_center, v0, v1, fw, t, *, features=()):
@@ -105,6 +108,67 @@ def _cover(host, key, spec, footprint, t, *, features=()):
     return _flat_overlay_on_mount_face(key,u1-u0,v1-v0,t,
                                       (spec.width,spec.height,spec.depth),host,expanded,
                                       render_transform=lambda key,render: with_physical_sheet_features(key,render,features))
+
+
+def _terminal_boundary_region(part, region_id, y, normal_y, window):
+    """Extract only actual, outward-facing material on the nominated wall."""
+    patches = []
+    for points in part.world_triangles:
+        if any(abs(point[1] - y) > TOL for point in points):
+            continue
+        a, b, c = points
+        signed_y = (b[2]-a[2])*(c[0]-a[0]) - (b[0]-a[0])*(c[2]-a[2])
+        if signed_y * normal_y <= TOL:
+            continue
+        patches.append(Polygon(tuple((x,z) for x,_,z in points)))
+    shape = unary_union(patches).intersection(window)
+    if (shape.geom_type != 'Polygon' or not shape.is_valid or shape.interiors
+            or shape.area <= TOL):
+        raise ValueError('WIRE_PULL_SHARED_STRIP_TERMINAL_SUPPORT_UNRESOLVED')
+    normal = (0.,float(normal_y),0.)
+    polygon = tuple((x,y,z) for x,z in tuple(shape.exterior.coords)[:-1])
+    return ResolvedPhysicalMatingRegion(
+        part.part_key, region_id, 'WIRE_PULL_SHARED_STRIP_TERMINAL',
+        'TERMINAL_BOUNDARY_WALL', (polygon[0],normal), normal, polygon,
+        provenance={'source': 'FAMILY_GEOMETRY', 'mount_face': 'box_body/left'},
+    )
+
+
+def _require_strip_outside_body_boundary(body, strip):
+    """Prove a through-aperture corridor, not absence of sampled collisions.
+
+    The open corridor extends to negative world X (the exterior of the left
+    face), ending at the deepest strip point. If no body boundary can enter
+    this connected set, all of it is on the exterior side of the body.
+    Triangles on the actual end planes do not enter the open corridor and
+    remain separately checked for terminal contact. If triangle bounds could
+    enter, this narrow proof cannot decide: do not infer positive overlap.
+    """
+    _require_closed(body.world_triangles)
+    (_,x1),(y0,y1),(z0,z1) = triangle_bounds(strip.world_triangles)
+    for tri in body.world_triangles:
+        xs, ys, zs = zip(*tri)
+        if min(xs)<x1 and min(ys)<y1 and max(ys)>y0 and min(zs)<z1 and max(zs)>z0:
+            raise ValueError('WIRE_PULL_SHARED_STRIP_APERTURE_CLEARANCE_UNPROVEN')
+
+
+def _strip_end_contacts(body, strip, host, opening):
+    """Verify the direct ends; cover seat contact does not prove body support."""
+    if host.v_direction != (0.,1.,0.) or host.part_key != body.part_key:
+        raise ValueError('WIRE_PULL_SHARED_STRIP_TERMINAL_SOURCE_CHANGED')
+    u0,v0,u1,v1 = opening
+    bounds = triangle_bounds(strip.world_triangles)
+    window = box(bounds[0][0],bounds[2][0],bounds[0][1],bounds[2][1])
+    contacts = []
+    for name,v,body_normal in (('v_min',v0,1),('v_max',v1,-1)):
+        y = _world(host,(u0+u1)/2,v)[1]
+        wall = _terminal_boundary_region(body, 'left_opening:'+name, y, body_normal, window)
+        terminal = _terminal_boundary_region(strip, 'terminal:'+name, y, -body_normal, window)
+        contact = resolve_legal_coplanar_contact(wall,terminal)
+        if contact.status != 'LEGAL_CONTACT' or contact.contact is None:
+            raise ValueError('WIRE_PULL_SHARED_STRIP_TERMINAL_SUPPORT_UNRESOLVED')
+        contacts.append(contact.contact)
+    return tuple(contacts)
 
 
 def resolve_left_shared_opening_strip_check(snapshot, *, identity, seam_u, strip_thickness_mm,
@@ -181,7 +245,11 @@ def resolve_left_shared_opening_strip_check(snapshot, *, identity, seam_u, strip
                 raise ValueError('WIRE_PULL_SHARED_STRIP_SCREW_CONTACT_CHANGED')
             areas[i]=retained_contact
         strip,covers=cut_strip,cut_covers
-    return SharedLeftOpeningStripCheck(identity,cut,seam,fw,covers,strip,tuple(areas),pairs)
+    body = physical.part('box_body')
+    end_contacts = _strip_end_contacts(body,strip,host,cut)
+    _require_strip_outside_body_boundary(body,strip)
+    return SharedLeftOpeningStripCheck(identity,cut,seam,fw,covers,strip,tuple(areas),pairs,
+                                       end_contacts=end_contacts)
 
 
 def _screw_features(host, strip, covers, contacts, screws):
