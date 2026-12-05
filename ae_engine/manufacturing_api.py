@@ -4117,3 +4117,42 @@ def withdraw_wire_pull_left_cover_seal_pairs_check(snapshot, *, expected_snapsho
     """Restore the previously confirmed left-cover source without its seal CHECK."""
     from .cabinet_types.wire_pull_left_seal_project import withdraw
     return withdraw(snapshot,expected_snapshot=expected_snapshot)
+
+
+def preview_wire_pull_right_cover_seal_pairs(snapshot, *, expected_snapshot, identity, positions):
+    """Validate explicit right flat-cover seal pairs, without changing saved source."""
+    from .cabinet_types.wire_pull_left_seal_check import preview
+    return preview(snapshot,expected_snapshot=expected_snapshot,identity=identity,positions=positions,side='right')
+
+
+def preview_wire_pull_right_cover_default_seal_pairs(
+    snapshot, *, expected_snapshot, identity, rail_offset_mm=None, opposite_diagonal=None,
+):
+    """Preview canonical right-rim centers and validate both existing seal cuts."""
+    from .cabinet_types.wire_pull_left_seal_check import preview_default
+    return preview_default(snapshot, expected_snapshot=expected_snapshot, identity=identity,
+                           rail_offset_mm=rail_offset_mm, opposite_diagonal=opposite_diagonal,side='right')
+
+
+def configure_wire_pull_right_cover_seal_pairs_check(snapshot, *, expected_snapshot, identity,
+                                                   enabled, positions=None):
+    """Return checked project source for explicit right-seal positions."""
+    from .cabinet_types.wire_pull_left_seal_project import configure
+    return configure(snapshot,expected_snapshot=expected_snapshot,identity=identity,
+                     enabled=enabled,positions=positions,side='right')
+
+
+def configure_wire_pull_right_cover_default_seal_pairs(
+    snapshot, *, expected_snapshot, identity, enabled, rail_offset_mm=None, opposite_diagonal=None,
+):
+    """Return a source-bound project retaining automatic rail-placement settings."""
+    from .cabinet_types.wire_pull_left_seal_project import configure_default
+    return configure_default(snapshot, expected_snapshot=expected_snapshot, identity=identity,
+                             enabled=enabled, rail_offset_mm=rail_offset_mm,
+                             opposite_diagonal=opposite_diagonal,side='right')
+
+
+def withdraw_wire_pull_right_cover_seal_pairs_check(snapshot, *, expected_snapshot):
+    """Restore the previously confirmed right-cover source without its seal CHECK."""
+    from .cabinet_types.wire_pull_left_seal_project import withdraw
+    return withdraw(snapshot,expected_snapshot=expected_snapshot,side='right')
