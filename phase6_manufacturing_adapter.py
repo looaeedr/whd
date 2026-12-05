@@ -12,9 +12,9 @@ not own solver/orchestration logic and does not switch the canonical resolver.
 from __future__ import annotations
 
 from copy import deepcopy
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Any
-from collections.abc import Mapping, MutableMapping
+from collections.abc import Callable, Mapping, MutableMapping
 import re
 
 from ae_engine import manufacturing_api
@@ -71,6 +71,13 @@ def operator_finished_dimensions_for_app(
 ):
     """Gather live operator state; Engine owns finished-size precedence."""
     key = str(part_key or getattr(app, "active_part_key", "") or "")
+    source = getattr(app, "_phase6_committed_source_result", None)
+    if source is not None:
+        if key == "box_body":
+            return app._phase6_committed_source_dimensions[:3]
+        # The part view reports its existing resolved finished dimensions,
+        # never the preceding Family's live fold inputs.
+        return source.geometry.part(key).formed_world_dimensions
     head_policy = tail_policy = None
     if key == "box_body":
         head_policy = _corner_policy_for_app(app, "head")
@@ -455,6 +462,17 @@ def _cabinet_model(app: Any, snapshot: dict) -> str:
     )
 
 
+@dataclass(frozen=True)
+class SelectedEndcapMarkingSceneSource:
+    """A narrow scene reader for one selected EndCap marking receipt."""
+
+    part_key: str
+    read_scene: Callable[[str], Mapping]
+
+    def __call__(self, part_key: str) -> Mapping:
+        return self.read_scene(part_key)
+
+
 def build_manufacturing_request(
     app: Any,
     *,
@@ -500,6 +518,11 @@ def build_manufacturing_request(
     # live Workspace after building the part DTOs could publish a self-
     # contradictory immutable Request if selection changes during callbacks.
     canonical_part_keys = _canonical_part_keys(app)
+    if isinstance(scene_payload_builder, SelectedEndcapMarkingSceneSource):
+        canonical_part_keys = manufacturing_api.selected_endcap_marking_request_part_keys(
+            snapshot, tuple(getattr(workspace, "available_parts", ()) or ()),
+            scene_payload_builder.part_key,
+        )
     part_inputs: list[ManufacturingPartInput] = []
     scene_values_by_part = {}
     for key in canonical_part_keys:
@@ -635,6 +658,9 @@ def _cache_service_for_app(app: Any) -> ManufacturingCacheService:
 
 def resolve_for_app(app: Any) -> Any:
     """Single compatibility entry from app/Tk world into manufacturing."""
+    source = getattr(app, "_phase6_committed_source_result", None)
+    if source is not None:
+        return source.geometry
     render_provider = getattr(app, "_scene_query_callback", None)
     part_spec_provider = getattr(app, "_part_spec_query_callback", None)
     publish_live_state = getattr(app, "_phase6_publish_live_state", None)

@@ -3,7 +3,7 @@
 No caller-supplied render, qualification flag or legacy PartSpec is accepted.
 The project file is the operator source; no saved derived scene is authority.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
 import json
 from math import fsum, isclose, isfinite
@@ -16,9 +16,10 @@ from ..operator_project_persistence import project_operator_project_for_read, PR
 from ..project_feature_codec import _decode
 from ..operator_manual_marking import verify_manual_marking_output
 from ..sheetmetal_drawing import CirclePrimitive, PolylinePrimitive
+from ..sheetmetal_feature_core import CircleFeature, ProfileFeature, FeatureAnchor
 from shapely.geometry import Polygon
-from .wire_pull_project import restore_wire_pull_project_snapshot, _source_snapshot
-from .wire_pull_holes import confirm_topology
+from .wire_pull_project import _restore_project, _source_snapshot
+from .wire_pull_holes import _slot, confirm_topology
 from .wire_pull_topology import PART_KEYS, GAP_MM, TOL, resolve
 
 
@@ -38,6 +39,14 @@ def _endcap_blocker(spec):
     if spec.head_form != 'folded' or spec.tail_form != 'folded':
         return "WIRE_PULL_FOLDED_ENDCAP_RELIEF_UNVERIFIED: 封頭尾折邊來源未確認"
     return None
+
+
+def _has_left_split_opening_source(proposal):
+    from .wire_pull_holes import LEFT_SPLIT_OPENING
+    return any(
+        feature.source_type == LEFT_SPLIT_OPENING
+        for _, features in proposal.manual for feature in features
+    )
 
 
 def _volume(triangles):
@@ -61,26 +70,41 @@ def _read(path, expected=None):
         raise ValueError('WIRE_PULL_SAVED_PROJECT_REQUIRED')
     # Validate through the same persisted source authority as Main Open.
     payload = project_operator_project_for_read(payload)
-    proposal, renders = restore_wire_pull_project_snapshot(payload['snapshot'])
-    return digest, proposal, renders
+    snapshot = payload['snapshot']
+    proposal, renders, physical, fixed = _restore_project(snapshot, return_fixed_holes=True)
+    return digest, proposal, renders, snapshot, physical, fixed
 
 
 def inspect(project_path, *, expected_snapshot=None):
     path = Path(project_path).absolute()
-    digest, proposal, renders = _read(path)
-    if expected_snapshot is not None and expected_snapshot != _source_snapshot(proposal.spec, proposal):
-        raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
-    if tuple(key for key, _ in renders) != PART_KEYS:
+    digest, proposal, renders, snapshot, physical, fixed = _read(path)
+    if expected_snapshot is not None:
+        # V3 replay already validates the persisted rear-hole identity against
+        # current geometry; rebuilding from the bare proposal loses it.
+        current_source = (snapshot if snapshot['wire_pull_standard']['version'] in (3,7,9,12)
+                          else _source_snapshot(proposal.spec, proposal))
+        if expected_snapshot != current_source:
+            raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
+    expected_keys = (tuple(part.part_key for part in physical.parts)
+                     if physical is not None else PART_KEYS)
+    if tuple(key for key, _ in renders) != expected_keys:
         raise ValueError('WIRE_PULL_SAVED_PHYSICAL_IDENTITY_CHANGED')
+    blocker = _saved_rows_blocker(proposal, renders, physical, fixed, snapshot=snapshot)
+    return WirePullSavedExportSource(digest, expected_keys, blocker)
+
+
+def _saved_rows_blocker(proposal, renders, physical, fixed, *, snapshot=None):
+    """One qualification decision for restored-source readback and export."""
     blocker = _endcap_blocker(proposal.spec)
-    if blocker is None:
-        try:
-            _validate_physical(proposal, renders)
-        except ValueError as exc:
-            # Readback remains available for a valid saved source whose
-            # manufacturing process/physical contact is not admitted.
-            blocker = str(exc)
-    return WirePullSavedExportSource(digest, PART_KEYS, blocker)
+    if blocker is not None:
+        return blocker
+    if _has_left_split_opening_source(proposal):
+        return "WIRE_PULL_LEFT_SPLIT_OPENINGS_CHECK_ONLY"
+    try:
+        _validate_saved_rows(proposal, renders, physical, fixed, snapshot=snapshot)
+    except ValueError as exc:
+        return str(exc)
+    return None
 
 
 def _validate_process_shapes(render, key):
@@ -238,6 +262,318 @@ def _validate_physical(proposal, renders):
     return tuple((key,key+'.dxf',render) for key,render in renders)
 
 
+def _validate_attached_cover_rows(physical, renders, bare, *, cover_joint, cover_thickness, body_thickness, additional_covers=()):
+    """Validate the actual attachment and its canonical physical output rows."""
+    keys = tuple(part.part_key for part in physical.parts)
+    cover_rows = ((cover_joint, cover_thickness), *additional_covers)
+    if (len({joint.subject_part for joint,_ in cover_rows}) != len(cover_rows)
+            or any(joint not in physical.joints or joint.subject_part not in keys or joint.target_part not in keys
+                   for joint,_ in cover_rows)):
+        raise ValueError('WIRE_PULL_SAVED_PHYSICAL_IDENTITY_CHANGED')
+    thicknesses = {joint.subject_part: thickness for joint,thickness in cover_rows}
+    if (keys != tuple(part.part_key for part in bare.parts)
+            or keys != tuple(key for key, _ in renders) or len(set(keys)) != len(keys)
+            or physical.joints != bare.joints or cover_joint not in physical.joints
+            or cover_joint.subject_part not in keys or cover_joint.target_part not in keys):
+        raise ValueError('WIRE_PULL_SAVED_PHYSICAL_IDENTITY_CHANGED')
+    def triangles(part):
+        return part.world_triangles if hasattr(part, 'world_triangles') else part.formed_world_triangles
+    for part, (key, render) in zip(physical.parts, renders):
+        original = bare.part(key)
+        material = render.material
+        if (part.render_data is not render or render.metadata.get('stable_id') != key
+                or render.unfolded_topology != original.render_data.unfolded_topology
+                or render.fold_guides != original.render_data.fold_guides
+                or render.fold_guides != fold_guides_from_final_scene(render.scene)
+                or render.metadata.get('wire_pull_corner_rules') != original.render_data.metadata.get('wire_pull_corner_rules')
+                or part.mounting_faces != original.mounting_faces
+                or not material.is_valid or material.is_empty
+                or not material.equals(material_polygon_from_final_scene(render.scene))
+                or not original.render_data.material.covers(material)
+                or not material.exterior.equals(original.render_data.material.exterior)
+                or any(p.layer not in ('CUTTING','BEND','MARKING','BLIND_HOLE') for p in render.scene.primitives)
+                or not diagnose_world_mesh_triangle_edge_incidence(triangles(part)).edges_manifold_closed):
+            raise ValueError('WIRE_PULL_SAVED_RENDER_SOURCE_CHANGED: '+key)
+        _validate_process_shapes(render, key)
+        thickness = thicknesses.get(key, body_thickness)
+        volume = _volume(triangles(part))
+        expected = _volume(original.world_triangles) - (original.render_data.material.area-material.area)*thickness
+        if volume <= 0 or not isclose(volume, expected, rel_tol=1e-10, abs_tol=TOL):
+            raise ValueError('WIRE_PULL_SAVED_THICK_MATERIAL_MISMATCH: '+key)
+        verify_manual_marking_output(render)
+    return tuple((key, key+'.dxf', render) for key, render in renders)
+
+
+def _left_pair_is_formal_slot(snapshot):
+    """Recognize only the dimensions and process shape authorized by PR-28–30.
+
+    The saved v9 owner has already authenticated and replayed the real source
+    before this check. This function limits that replay to the one fixed-pair
+    shape with a formal manufacturing definition; it does not qualify generic
+    CHECK profiles or introduce a second geometry solver.
+    """
+    standard = snapshot.get('wire_pull_standard') if isinstance(snapshot, dict) else None
+    if not isinstance(standard, dict) or standard.get('version') != 9:
+        return False
+    row = standard.get('left_fixed_pair_check')
+    if not isinstance(row, dict):
+        return False
+    group = row.get('group_id')
+    host = row.get('host_feature')
+    cover = row.get('cover_feature')
+    if not isinstance(group, str) or not group.strip():
+        return False
+    if (not isinstance(host, CircleFeature)
+            or host.anchor is not FeatureAnchor.ABSOLUTE_FINISHED_FACE
+            or host.layer != 'CUTTING' or host.source_type is not None
+            or host.source_params
+            or type(host.rotation_deg) is not int or host.rotation_deg != 0
+            or host.add_centerline
+            or isinstance(host.diameter, bool) or not isinstance(host.diameter, (int, float))
+            or not _close(host.diameter, 5.3)):
+        return False
+    if (not isinstance(cover, ProfileFeature)
+            or cover.anchor is not FeatureAnchor.ABSOLUTE_FINISHED_FACE
+            or cover.layer != 'CUTTING' or cover.source_type is not None
+            or cover.source_params
+            or type(cover.rotation_deg) is not int or cover.rotation_deg not in (0, 90)
+            or cover.layered_profiles
+            or cover.points != _slot(9.0, 13.0)):
+        return False
+    return True
+
+
+def _validate_left_cover_rows(proposal, renders, physical, fixed, *, snapshot=None):
+    from .wire_pull_project import _bare_proposal, _resolve_left_flat_cover_physical, _left_flat_cover_baseline
+    spec = proposal.spec
+    if (physical is None or fixed is not None or spec.left_flat_cover_thickness_mm is None
+            or spec.rear_flat_cover_thickness_mm is not None or _endcap_blocker(spec) is not None
+            or spec.model_name != '拉線箱' or spec.head_form != 'folded'
+            or spec.tail_form != 'folded' or spec.head_clearance_mm != 0
+            or spec.tail_clearance_mm != 0):
+        raise ValueError('WIRE_PULL_SAVED_STANDARD_SCOPE_REQUIRED')
+    source = _bare_proposal(proposal)
+    checked = _resolve_left_flat_cover_physical(source, spec.left_flat_cover_thickness_mm)
+    if snapshot is not None and isinstance(snapshot.get('wire_pull_standard'), dict) and snapshot['wire_pull_standard'].get('version') == 9:
+        if not _left_pair_is_formal_slot(snapshot):
+            raise ValueError('WIRE_PULL_LEFT_PAIR_FORMAL_SLOT_REQUIRED')
+        # The Project owner has already replayed both cuts through the same
+        # source-bound OVERLAY Joint. Compare its non-cut assembly evidence to
+        # the original v4 left-cover solution, then validate the actual v9
+        # physical rows, meshes, materials and DXF process shapes below.
+        if (tuple(part.part_key for part in physical.parts)
+                != tuple(part.part_key for part in checked.parts)
+                or physical.joints != checked.joints
+                or physical.joint_graph != checked.joint_graph
+                or physical.outside_bounds != checked.outside_bounds
+                or any(a.mounting_faces != b.mounting_faces
+                       for a, b in zip(physical.parts, checked.parts))
+                or any(physical.part(key) != checked.part(key)
+                       for key in ('head', 'tail', 'lid'))):
+            raise ValueError('WIRE_PULL_SAVED_PHYSICAL_IDENTITY_CHANGED')
+    elif physical != checked:
+        raise ValueError('WIRE_PULL_SAVED_PHYSICAL_IDENTITY_CHANGED')
+    bare = _left_flat_cover_baseline(source, spec.left_flat_cover_thickness_mm)
+    return _validate_attached_cover_rows(physical, renders, bare,
+        cover_joint=checked.joints[-1], cover_thickness=spec.left_flat_cover_thickness_mm, body_thickness=spec.thickness)
+
+
+def _validate_right_cover_rows(proposal, renders, physical, fixed):
+    from .wire_pull_project import _bare_proposal, _resolve_right_flat_cover_physical, _right_flat_cover_baseline
+    spec=proposal.spec
+    if (physical is None or fixed is not None or spec.right_flat_cover_thickness_mm is None
+            or spec.left_flat_cover_thickness_mm is not None or spec.rear_flat_cover_thickness_mm is not None
+            or _endcap_blocker(spec) is not None or spec.model_name != '拉線箱'
+            or spec.head_form != 'folded' or spec.tail_form != 'folded'
+            or spec.head_clearance_mm != 0 or spec.tail_clearance_mm != 0):
+        raise ValueError('WIRE_PULL_SAVED_STANDARD_SCOPE_REQUIRED')
+    source=_bare_proposal(proposal)
+    checked=_resolve_right_flat_cover_physical(source,spec.right_flat_cover_thickness_mm)
+    if physical != checked:
+        raise ValueError('WIRE_PULL_SAVED_PHYSICAL_IDENTITY_CHANGED')
+    bare=_right_flat_cover_baseline(source,spec.right_flat_cover_thickness_mm)
+    return _validate_attached_cover_rows(physical,renders,bare,cover_joint=checked.joints[-1],
+        cover_thickness=spec.right_flat_cover_thickness_mm,body_thickness=spec.thickness)
+
+
+def _validate_opposed_covers_rows(proposal, renders, physical, fixed):
+    from .wire_pull_project import (_bare_proposal, _resolve_both_side_covers,
+        _left_flat_cover_baseline, _right_flat_cover_baseline, _merge_opposed_side_covers)
+    spec=proposal.spec
+    if (physical is None or fixed is not None or spec.rear_flat_cover_thickness_mm is not None
+            or spec.left_flat_cover_thickness_mm is None or spec.right_flat_cover_thickness_mm is None
+            or _endcap_blocker(spec) is not None or spec.model_name != '拉線箱'
+            or spec.head_clearance_mm != 0 or spec.tail_clearance_mm != 0):
+        raise ValueError('WIRE_PULL_SAVED_STANDARD_SCOPE_REQUIRED')
+    source=_bare_proposal(proposal)
+    checked=_resolve_both_side_covers(source,spec.left_flat_cover_thickness_mm,spec.right_flat_cover_thickness_mm)
+    if physical != checked:
+        raise ValueError('WIRE_PULL_SAVED_PHYSICAL_IDENTITY_CHANGED')
+    bare=_merge_opposed_side_covers(_left_flat_cover_baseline(source,spec.left_flat_cover_thickness_mm),
+        _right_flat_cover_baseline(source,spec.right_flat_cover_thickness_mm))
+    joints={joint.subject_part:joint for joint in checked.joints}
+    return _validate_attached_cover_rows(physical,renders,bare,
+        cover_joint=joints['left_flat_cover'],cover_thickness=spec.left_flat_cover_thickness_mm,
+        additional_covers=((joints['right_flat_cover'],spec.right_flat_cover_thickness_mm),),
+        body_thickness=spec.thickness)
+
+
+def _validate_rear_left_cover_rows(proposal, renders, physical, fixed):
+    """Qualify the already-replayed v3 rear before adding the left overlay."""
+    from ..assembly_joint import ResolvedAssemblyGraph
+    from .wire_pull_face_selection import _left_overlay_face, project_left_flat_cover_nominal_dimensions
+    from .wire_pull_holes import _face
+    from .wire_pull_project import _bare_proposal, _resolved_geometry, _left_flat_cover_joint
+    from .wire_pull_topology import _flat_overlay_on_mount_face
+
+    spec = proposal.spec
+    if (physical is None or fixed is None or spec.right_flat_cover_thickness_mm is not None
+            or spec.rear_flat_cover_thickness_mm is None or spec.left_flat_cover_thickness_mm is None
+            or physical.parts[-1].part_key != 'left_flat_cover'):
+        raise ValueError('WIRE_PULL_SAVED_STANDARD_SCOPE_REQUIRED')
+    if _left_overlay_face(physical) is None:
+        raise ValueError('WIRE_PULL_SAVED_PHYSICAL_IDENTITY_CHANGED')
+    # Replay validated the original v3 before constructing this physical scene.
+    # Retain all of its established source, alignment and export checks.
+    rear = replace(physical, parts=physical.parts[:-1], joints=physical.joints[:-1])
+    rear_proposal = replace(proposal, spec=replace(spec, left_flat_cover_thickness_mm=None))
+    _validate_saved_rows(rear_proposal, renders[:-1], rear, fixed)
+    rf = _face(rear.part('rear_flat_cover'), 'outer')
+    x0, y0, x1, y1 = rf.flat_bounds
+    bare = resolve(_bare_proposal(proposal).spec,
+        rear_flat_cover=(x1-x0, y1-y0, spec.rear_flat_cover_thickness_mm))
+    geometry = _resolved_geometry(bare)
+    subset = replace(geometry, parts=geometry.parts[:4], joints=geometry.joints[:4])
+    witness = project_left_flat_cover_nominal_dimensions(subset, ('box_body', 'left'))
+    left = _flat_overlay_on_mount_face('left_flat_cover', *witness.nominal_size_uv_mm,
+        spec.left_flat_cover_thickness_mm, (spec.width, spec.height, spec.depth),
+        _face(subset.part('box_body'), 'left'), witness.source_outer_bounds_uv_mm)
+    parts = (*bare.parts, left)
+    expected = triangle_bounds(tuple(t for part in parts for t in part.world_triangles))
+    actual = triangle_bounds(tuple(t for part in physical.parts for t in part.formed_world_triangles))
+    if not all(_close(a,b) for axis, expected_axis in zip(actual,expected)
+               for a,b in zip(axis,expected_axis)):
+        raise ValueError('WIRE_PULL_SAVED_OUTSIDE_MISMATCH')
+    baseline = replace(bare, parts=parts,
+        joint_graph=ResolvedAssemblyGraph(tuple(p.part_key for p in parts),
+                                          (*bare.joints, _left_flat_cover_joint())),
+        outside_bounds=expected)
+    return _validate_attached_cover_rows(physical, renders, baseline,
+        cover_joint=physical.joints[-2], cover_thickness=spec.rear_flat_cover_thickness_mm,
+        additional_covers=((physical.joints[-1], spec.left_flat_cover_thickness_mm),),
+        body_thickness=spec.thickness)
+
+
+def _validate_enabled_left_seal_rows(snapshot, physical, renders):
+    from .wire_pull_left_seal_project import validate
+    from .wire_pull_project import _bare_proposal, _left_flat_cover_baseline
+
+    base,proposal,solved,check = validate(snapshot)
+    original,base_renders,base_physical,base_fixed = _restore_project(base, return_fixed_holes=True)
+    # A seal never upgrades the existing cover or fixed-pair qualification.
+    _validate_saved_rows(original, base_renders, base_physical, base_fixed, snapshot=base)
+    if (not check.pairs or physical != solved or physical.joints != base_physical.joints
+            or physical.joint_graph != base_physical.joint_graph
+            or physical.outside_bounds != base_physical.outside_bounds):
+        raise ValueError('WIRE_PULL_SAVED_PHYSICAL_IDENTITY_CHANGED')
+    # Validate all actual output rows and finished material against the
+    # established canonical left cover, after the source-aware seal replay.
+    thickness = proposal.spec.left_flat_cover_thickness_mm
+    baseline = _left_flat_cover_baseline(_bare_proposal(proposal), thickness)
+    return _validate_attached_cover_rows(physical, renders, baseline,
+        cover_joint=baseline.joints[-1], cover_thickness=thickness,
+        body_thickness=proposal.spec.thickness)
+
+
+def _validate_saved_rows(proposal, renders, physical, fixed, *, snapshot=None):
+    """Use the established saved-source checks; do not admit detached previews."""
+    if _has_left_split_opening_source(proposal):
+        raise ValueError("WIRE_PULL_LEFT_SPLIT_OPENINGS_CHECK_ONLY")
+    # _read has already authenticated and replayed this persisted v9 source.
+    # Circular cover pairs remain CHECK-only; do not misclassify their cut
+    # as an unverified overlay contact gap.
+    standard = snapshot.get('wire_pull_standard') if isinstance(snapshot, dict) else None
+    if isinstance(standard, dict) and standard.get('version') == 12:
+        from .wire_pull_left_seal_project import saved_manufacturing_base
+        base, enabled = saved_manufacturing_base(snapshot)
+        if enabled:
+            return _validate_enabled_left_seal_rows(snapshot, physical, renders)
+        # Restore returned the original physical rows, but the writer still
+        # binds the transaction to the outer project and its fingerprint.
+        snapshot = base
+        standard = snapshot['wire_pull_standard']
+    if isinstance(standard, dict) and standard.get('version') == 9:
+        pair = standard.get('left_fixed_pair_check')
+        if isinstance(pair, dict) and isinstance(pair.get('cover_feature'), CircleFeature):
+            raise ValueError('WIRE_PULL_LEFT_PAIR_CHECK_ONLY')
+        if not _left_pair_is_formal_slot(snapshot):
+            raise ValueError('WIRE_PULL_LEFT_PAIR_FORMAL_SLOT_REQUIRED')
+    if (physical is not None and proposal.spec.left_flat_cover_thickness_mm is not None
+            and proposal.spec.rear_flat_cover_thickness_mm is None):
+        from .wire_pull_project import _side_flat_cover_contact_skins, _verified_manual_side_circle_gaps
+        from .wire_pull_holes import _face
+        body=physical.part('box_body')
+        face=_face(body,'left')
+        _,inner=_side_flat_cover_contact_skins(body,physical.part('left_flat_cover'),face.world_origin[0],-1)
+        if _verified_manual_side_circle_gaps(proposal,body,face,inner,allow_untyped=True).area > TOL:
+            raise ValueError('WIRE_PULL_LEFT_COVER_JOINT_UNVERIFIED')
+    if (proposal.spec.rear_flat_cover_thickness_mm is not None
+            and proposal.spec.left_flat_cover_thickness_mm is not None):
+        return _validate_rear_left_cover_rows(proposal, renders, physical, fixed)
+    if proposal.spec.right_flat_cover_thickness_mm is not None and proposal.spec.left_flat_cover_thickness_mm is not None:
+        return _validate_opposed_covers_rows(proposal, renders, physical, fixed)
+    if proposal.spec.right_flat_cover_thickness_mm is not None:
+        return _validate_right_cover_rows(proposal, renders, physical, fixed)
+    if proposal.spec.left_flat_cover_thickness_mm is not None:
+        return _validate_left_cover_rows(proposal, renders, physical, fixed, snapshot=snapshot)
+    if fixed is None:
+        # Restore has already distinguished a bare v1 project from an installed
+        # cover. A rear opening alone is not an installed cover or a cover joint.
+        if physical is not None or proposal.spec.rear_flat_cover_thickness_mm is not None:
+            raise ValueError("WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED")
+        return _validate_physical(proposal, renders)
+    from .wire_pull_holes import LEFT_OPENING
+    if any(f.source_type == LEFT_OPENING for _, features in proposal.manual for f in features):
+        # Fixed rear pairs authorize the rear-cover part. They do not certify
+        # an independent cut on the left physical face.
+        raise ValueError("WIRE_PULL_LEFT_SIDE_OPENING_UNVERIFIED")
+    from .wire_pull_project import _bare_proposal
+    from .wire_pull_topology import REAR_FLAT_COVER_KEY
+    from .wire_pull_holes import _face
+
+    spec = proposal.spec
+    if physical is None or _endcap_blocker(spec) is not None or (
+            spec.model_name != '拉線箱' or spec.head_clearance_mm != 0 or spec.tail_clearance_mm != 0):
+        raise ValueError('WIRE_PULL_SAVED_STANDARD_SCOPE_REQUIRED')
+    # Restore has already checked exact owner/joint, performed the same closed
+    # assembled contact proof after cutting, and regenerated every saved fixed
+    # pair on its actual host and cover. Its immutable ordered parts own the
+    # output rows. No caller-supplied geometry or approval flag enters here.
+    cover = physical.part(REAR_FLAT_COVER_KEY)
+    host = physical.part('box_body')
+    rear_face = _face(host, 'rear')
+    cover_face = _face(cover, 'outer')
+    bounds = triangle_bounds(tuple(t for part in physical.parts for t in part.formed_world_triangles))
+    if (not all(_close(hi-lo,size) for (lo,hi),size in zip(bounds,(spec.width,spec.height,spec.depth)))
+            or not fixed.members or len(fixed.members) % 2):
+        raise ValueError('WIRE_PULL_SAVED_PHYSICAL_IDENTITY_CHANGED')
+    for a,b in zip(fixed.members[::2], fixed.members[1::2]):
+        if (a.group_id != b.group_id
+                or (a.part_key,a.face_id,b.part_key,b.face_id)
+                   != (host.part_key,rear_face.face_id,cover.part_key,cover_face.face_id)
+                or not all(abs(sum((x-y)*v for x,y,v in zip(a.world,b.world,axis))) <= TOL
+                           for axis in (rear_face.u_direction,rear_face.v_direction))):
+            raise ValueError('WIRE_PULL_REAR_FIXED_SAVED_ALIGNMENT_MISMATCH')
+
+    geometric_spec = _bare_proposal(proposal).spec
+    x0,y0,x1,y1 = cover_face.flat_bounds
+    bare = resolve(geometric_spec, rear_flat_cover=(x1-x0,y1-y0,spec.rear_flat_cover_thickness_mm))
+    return _validate_attached_cover_rows(physical, renders, bare,
+        cover_joint=next(j for j in physical.joints if j.subject_part == cover.part_key),
+        cover_thickness=spec.rear_flat_cover_thickness_mm, body_thickness=spec.thickness)
+
+
+
 def _row_signature(rows):
     return tuple((key,name,tuple(render.scene.primitives),render.material.wkb,
                   render.fold_guides,render.unfolded_topology,repr(render.metadata))
@@ -260,8 +596,8 @@ class _SavedProjectRows:
                 or any(c not in '0123456789abcdef' for c in expected_source_sha256)):
             raise ValueError('WIRE_PULL_SAVED_SOURCE_FINGERPRINT_REQUIRED')
         path=Path(project_path).absolute()
-        digest, proposal, renders = _read(path,expected_source_sha256)
-        rows=_validate_physical(proposal,renders)
+        digest, proposal, renders, snapshot, physical, fixed = _read(path,expected_source_sha256)
+        rows=_validate_saved_rows(proposal,renders,physical,fixed,snapshot=snapshot)
         object.__setattr__(self,'path',path)
         object.__setattr__(self,'digest',digest)
         object.__setattr__(self,'rows',rows)
@@ -270,7 +606,7 @@ class _SavedProjectRows:
         self.assert_current()
 
     def assert_rows(self, rows):
-        if (tuple(key for key,_,_ in rows)!=PART_KEYS or _row_signature(rows)!=self.signature
+        if (len(rows)!=len(self.rows) or _row_signature(rows)!=self.signature
                 or any(a[2] is not b[2] for a,b in zip(rows,self.rows))):
             raise ValueError('WIRE_PULL_SAVED_EXPORT_ROWS_CHANGED')
         self.assert_current()

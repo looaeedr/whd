@@ -225,6 +225,7 @@ class CustomFoldPartSpec:
     transverse_length: float
     thickness: float
     features: tuple[FeatureLike, ...] = ()
+    physical_owner_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -255,6 +256,14 @@ class WirePullBoxSpec:
     tail_left_material_mm: float = 15.0
     tail_right_material_mm: float = 15.0
     tail_bottom_material_mm: float = 15.0
+    # Project-owned installed rear overlay source. None is the original P1
+    # four-part source. The standalone topology/hole APIs cannot resolve an
+    # installed cover without its confirmed opening: use the project owner.
+    rear_flat_cover_thickness_mm: float | None = None
+    # Project-owned left-side flat overlay. W/H/D remain the original box-body
+    # envelope; this external sheet extends the finished assembly by its T.
+    left_flat_cover_thickness_mm: float | None = None
+    right_flat_cover_thickness_mm: float | None = None
 
 
 PartSpec: TypeAlias = CustomFoldPartSpec | DoorPartSpec | BoxBodyPartSpec | EndCapPartSpec | BasePlatePartSpec | IndicatorBoxPartSpec
@@ -591,6 +600,16 @@ class ResolvedManufacturingPart:
     y_profile: tuple[Mapping[str, object], ...] = ()
     placement: str = "offset"
     offset: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    # Optional Engine-resolved physical world solid; never re-fold/re-place it.
+    formed_world_triangles: tuple | None = None
+    mounting_faces: tuple = ()
+
+    @property
+    def formed_world_dimensions(self) -> tuple[float, ...]:
+        """Measure the already-formed physical world envelope; no refolding."""
+        from .assembly_geometry_primitives import triangle_bounds
+        bounds = triangle_bounds(self.formed_world_triangles)
+        return tuple(hi - lo for lo, hi in bounds) if bounds else ()
 
 
 @dataclass(frozen=True)

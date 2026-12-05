@@ -91,7 +91,7 @@ def test_each_selector_appears_in_exactly_one_shard(count):
         owners, durations = manifest["file_owners"], manifest["file_seconds"]
         assert len(owners) == len(durations) == 304
         assert manifest["canonical_selector_count"] == (
-            len(PYTEST_PATHS) - len(regression._ISSUE2517_ACCEPTANCE_PATHS))
+            len(PYTEST_PATHS) - len(regression._ACCEPTANCE_OWNERS))
         assert manifest["schema"] == "WHD_PRODUCT_CI_FILE_DURATION_ASSIGNMENT_V2"
         assert manifest["source_run_id"] == 40903796624
         assert manifest["observed_split_run_id"] == 40909061327
@@ -156,8 +156,8 @@ def test_each_selector_appears_in_exactly_one_shard(count):
                     assert index == (
                         1 if function == manifest["t15_critical_function"] else 6
                     )
-                elif node in regression._ISSUE2517_ACCEPTANCE_OWNERS:
-                    assert regression._ISSUE2517_ACCEPTANCE_OWNERS[node] == index
+                elif node in regression._ACCEPTANCE_OWNERS:
+                    assert regression._ACCEPTANCE_OWNERS[node] == index
                 else:
                     assert owners[node.split("::", 1)[0]] == index
     else:
@@ -197,6 +197,9 @@ def test_issue2517_new_real_acceptance_suites_are_collected_and_run_exactly_once
         assert (root / filename).is_file()
     seen = Counter(path for i in range(18) for path in shard_paths(i, 18))
     assert all(seen[filename] == 1 for filename in expected)
+    pure_insert = "tests/test_endcap_insert_world_height_native.py"
+    assert regression._ADDITIONAL_ACCEPTANCE_OWNERS[pure_insert] == 12
+    assert seen[pure_insert] == 1 and pure_insert in shard_paths(12, 18)
     # Preserve immutable, measured October assignments and measured 304 count.
     manifest = json.loads(regression._EIGHTEEN_SHARD_MANIFEST.read_text(encoding="utf-8"))
     assert set(manifest["file_owners"]).isdisjoint(expected)
@@ -657,3 +660,45 @@ def test_collected_nodeid_normalizes_windows_path_without_mutating_parameter_esc
         "tests/test_example.py::TestClass::test_case"
     )
     assert _collected_nodeid("1802 tests collected") is None
+
+
+def test_issue3414_release_selectors_are_collected_exactly_once():
+    required = {
+        "tests/test_issue3414_receiving_horizontal_divider_owner.py",
+        "tests/test_issue3414_saved_c_copy_source.py",
+        "tests/test_issue3414_saved_c_copy_target.py",
+        "tests/test_issue3414_saved_c_divider_marking.py",
+        "tests/test_issue3414_saved_c_divider_source.py",
+        "tests/test_issue3414_upper_panel_owner.py",
+        "tests/test_issue3414_upper_panel_marking.py",
+        "tests/test_issue3414_upper_panel_copy_source.py",
+        "tests/test_issue3414_top_frame_owner.py",
+        "tests/test_issue3414_top_frame_marking.py",
+        "tests/test_issue3414_upper_side_frame_owner.py",
+        "tests/test_issue3414_upper_side_frame_marking.py",
+        "tests/test_issue3414_upper_side_frame_copy_source.py",
+    }
+    for count in (1, 3, 10, 18, 20):
+        seen = Counter(path for i in range(count) for path in shard_paths(i, count))
+        assert all(seen[path] == 1 for path in required)
+
+
+def test_issue3508_release_selectors_are_collected_exactly_once():
+    required = {
+        "tests/test_issue3508_front_rear_live_combined.py",
+        "tests/test_issue3508_rear_marking_corner.py",
+        "tests/test_issue3508_rear_opening.py",
+        "tests/test_issue3508_rear_opening_gui.py",
+        "tests/test_issue3508_wire_pull_front_face_selection.py",
+        "tests/test_issue3508_common_resolved_source.py",
+        "tests/test_issue3508_manual_hole_editor_source.py",
+        "tests/test_issue3508_primary_fixed_group_batch.py",
+        "tests/test_issue3508_primary_source_workspace.py",
+        "tests/test_issue3508_wire_pull_physical_face_selection_engine_api.py",
+        "tests/test_issue3511_primary_wire_pull_main_export.py",
+        "tests/test_issue3508_right_side_opening_main.py",
+        "tests/test_issue3508_rear_fixed_pairs_main_gui.py",
+    }
+    for count in (1, 3, 10, 18, 20):
+        seen = Counter(path for i in range(count) for path in shard_paths(i, count))
+        assert all(seen[path] == 1 for path in required)

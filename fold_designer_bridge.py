@@ -13,7 +13,7 @@ from phase6_corner_dimension_display import (
 )
 
 from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from phase6_sync_envelope import (
     materialize_sync_value,
     plan_live_sync_envelope,
@@ -168,6 +168,7 @@ from phase6_diagnostics import (
     write_diagnostic_json as _phase6_write_diagnostic_json,
 )
 
+# Keep the legacy composition request factory available to the assembly adapter.
 from phase6_final_scene_contracts import FinalSceneViewRequest
 from phase6_final_scene_projection import (
     _phase6_profile_base_index,
@@ -1557,6 +1558,7 @@ def _phase6_commit_receiving_bottom_wrap_controls(self, part_key, reserve_u_var,
     self._phase6_last_resolved_manufacturing_signature = None
     for key in ENDCAP_FW_PARTS:
         _phase6_invalidate_settings_page(self, key)
+    _phase6_publish_live_state(self)
     self.do_update()
     return committed
 
@@ -1854,11 +1856,18 @@ def _phase6_scene_query_payload_for_part(self, part_key):
     return build_scene_payload_for_app(self, part_key)
 def _phase6_query_final_render_data(self):
     """Compatibility delegate to the T6 final-scene view adapter."""
+    source = getattr(self, "_phase6_committed_source_result", None)
+    if source is not None:
+        return source.geometry.part(self.designer_workspace.active_part).render_data
     return _phase6_final_scene_adapter(self).query_final_render_data()
 
 def _phase6_mesh_profiles_for_part(self, part_key, material):
     """Collect current UI Fold inputs; Engine owns the physical 3D profiles."""
     key = str(part_key or "")
+    source = getattr(self, "_phase6_committed_source_result", None)
+    if source is not None:
+        part = source.geometry.part(key)
+        return part.x_profile, part.y_profile
     active = self.designer_workspace.active_part
     saved = (
         self.designer_workspace.profiles_for(key, {}) or {}
@@ -1880,30 +1889,8 @@ def _phase6_mesh_profiles_for_part(self, part_key, material):
 
 def _phase6_final_scene_view_request(self):
     """Compatibility delegate for final-scene request construction."""
-    request = _phase6_final_scene_adapter(self).build_request()
-    if request is None:
-        return None
-    visibility = getattr(self, "show_operator_marking_3d_var", None)
-    if visibility is not None and not visibility.get():
-        return replace(request, show_operator_marking=False)
-    from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
-
-    snapshot = current_workspace_marking_source(self)
-    resolve_geometry = getattr(self, "_phase6_resolve_manufacturing_geometry", None)
-    if request.part_key == "assembly":
-        assembly = request.render_data
-        views = manufacturing_api.project_workspace_owner_marking_assembly_views(
-            snapshot, assembly.assembly_parts, assembly.visible_part_keys, resolve_geometry=resolve_geometry,
-        )
-        if views:
-            return replace(request, render_data=replace(assembly, owner_marking_views=views))
-        return request
-    render = manufacturing_api.project_workspace_owner_marking_display(
-        snapshot, request.part_key, request.render_data,
-        standalone_3d=True, resolve_geometry=resolve_geometry,
-    )
-    return request if render is request.render_data else replace(request, render_data=render)
-
+    from gui_modules.application.fold_designer_final_scene_request import build_final_scene_view_request
+    return build_final_scene_view_request(self, _phase6_final_scene_adapter)
 
 
 def _phase6_on_3d_scroll(self, event):
@@ -1919,6 +1906,9 @@ def _phase6_install_renderer_view(self):
 def _phase6_render_data_for_blank(self, part_key=None):
     """Return canonical final material for blank reporting without a second geometry path."""
     key = str(part_key or self.designer_workspace.active_part or "")
+    source = getattr(self, "_phase6_committed_source_result", None)
+    if source is not None:
+        return source.geometry.part(key).render_data
     if not key:
         return None
     active = str(getattr(getattr(self, "designer_workspace", None), "active_part", "") or "")
@@ -2530,8 +2520,9 @@ def _fix11_refresh_part_buttons(self, *, menu_only=False):
     )
 
 def _fix11_refresh_part_button_states(self):
+    source = getattr(self, "_phase6_committed_source_result", None)
     return _navigation_view_refresh_part_button_states(
-        self, is_derived_part=_phase6_is_derived_physical_part_key
+        self, is_derived_part=(lambda key: True) if source is not None else _phase6_is_derived_physical_part_key
     )
 
 def _phase6_corner_data_part_keys(self) -> tuple[str, ...]:
@@ -2616,6 +2607,9 @@ def _phase6_hide_corner_data_canvas(self):
 
 def _phase6_show_corner_data(self):
     """Switch to view-only Corner Data through the navigation view owner."""
+    editor = getattr(self, "_wire_pull_source_controls", None)
+    if editor is not None:
+        editor._cancel_face()
     return _navigation_view_show_corner_data_mode(
         self,
         frame_factory=lambda parent: original.ttk.Frame(parent, padding=6),
@@ -2650,6 +2644,17 @@ def _phase6_show_assembly(self, initial=False):
     """Show assembly while Bridge retains save/update/manufacturing authority only."""
     _phase6_clear_navigation_residue(self)
     _phase6_hide_corner_data_canvas(self)
+    if getattr(self, "_phase6_committed_source_result", None) is not None:
+        self._phase6_3d_display_mode = "assembly"
+        _navigation_view_project_assembly_mode(
+            self, mount_shared_content=lambda mode: _phase6_mount_shared_content(self, mode),
+            pack_right_panel=lambda widget: _phase6_pack_right_panel_above_canvas(self, widget),
+            clear_drawing_edge_controls=lambda: _phase6_clear_drawing_edge_controls(self),
+            tk_both=original.tk.BOTH,
+        )
+        _phase6_render_committed_view(self)
+        _phase6_refresh_content_switch(self)
+        return True
     if not initial and getattr(self, "_phase6_pending_settings", None):
         self.flush_pending_settings()
     before_signature = None
@@ -2899,6 +2904,8 @@ def _fix11_activate_part(self, key, initial=False):
 
 
 def _fix11_add_part(self, key):
+    if getattr(self, "_phase6_committed_source_result", None) is not None:
+        return False
     key = str(key)
     if key == "__custom__":
         from gui_modules.application.custom_part_controls import open_custom_part_creation
@@ -2933,7 +2940,7 @@ def _fix11_add_part(self, key):
             explicit_root_source=self._phase6_input_snapshot,
         )
         if (key == "head" and manufacturing_api.operator_canonical_family_name(
-                self._phase6_input_snapshot) == "受電箱"):
+                self._phase6_input_snapshot) in {"受電箱", "金庫型"}):
             # First render and Save/Open must derive from the same physical
             # presence, not the Designer snapshot from before EndCap Add.
             source = self._phase6_input_snapshot
@@ -2950,6 +2957,8 @@ def _fix11_add_part(self, key):
 
 
 def _fix11_remove_part(self, key):
+    if getattr(self, "_phase6_committed_source_result", None) is not None:
+        return False
     key = str(key or "")
     navigation = _phase6_workspace_navigation(self)
     mutation = navigation.remove_part(key)
@@ -3219,10 +3228,21 @@ _PHASE6_FULL_UPDATE_REASONS = frozenset({"geometry", "assembly", "baseline"})
 _PHASE6_DISPLAY_UPDATE_REASONS = frozenset({"display", "annotation", "camera"})
 
 def _phase6_render_committed_view(self):
-    return _phase6_final_scene_adapter(self).render_committed()
+    result = _phase6_final_scene_adapter(self).render_committed()
+    editor = getattr(self, "_wire_pull_source_controls", None)
+    if editor is not None:
+        editor.sync_selection()
+    return result
 
 
 def _phase6_execute_update_intents(self, reasons):
+    if getattr(self, "_phase6_committed_source_result", None) is not None:
+        if self._phase6_3d_display_mode == "corner_data":
+            return _phase6_refresh_corner_data_unfold_view(self)
+        source_controls = getattr(self, "_wire_pull_source_controls", None)
+        if source_controls is not None and getattr(source_controls, "_pending_part_fold_edit", None) is not None:
+            return source_controls.preview_part_fold_inputs()
+        return _phase6_render_committed_view(self)
     return execute_fold_designer_update_reasons(
         self,
         reasons,

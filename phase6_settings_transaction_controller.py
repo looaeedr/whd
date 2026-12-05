@@ -101,6 +101,7 @@ class FamilyModelTransition:
     assembly_type: object
     structure_state: dict[str, object] | None
     remember_non_receiving_structure: dict[str, object] | None
+    exit_mode_source: dict[str, object] | None = None
 
 
 class Phase6SettingsTransactionController:
@@ -366,20 +367,25 @@ class Phase6SettingsTransactionController:
     @property
     def last_external_transaction_id(self) -> str:
         return self._orchestration.last_external_transaction_id
+    def _corner_edit_source(self, part_key: str) -> Mapping[str, object]:
+        # Legacy saved projects may omit these rows. Project the same Registry
+        # source as manufacture without turning a mere view into a saved edit.
+        return manufacturing_api.project_operator_saved_project_corner_source(
+            {"model": self._input_snapshot.get("model"),
+             "corner_state": self._corner_state},
+            (str(part_key),),
+        )
+
     def ensure_corner_part(
         self, part_key: str
     ) -> tuple[dict, dict]:
         result = settings_transitions.ensure_corner_part(
-            self._corner_state,
+            self._corner_edit_source(part_key),
             self._corner_pair_same,
             part_key,
         )
-        _sync_mapping_in_place(self._corner_state, result.corner_state)
-        _sync_mapping_in_place(
-            self._corner_pair_same, result.corner_pair_same
-        )
         part = str(part_key)
-        return self._corner_state[part], self._corner_pair_same[part]
+        return result.corner_state[part], result.corner_pair_same[part]
     def corner_selection(
         self, part_key: str, target_key: str
     ) -> CornerTypeSelection:
@@ -395,7 +401,7 @@ class Phase6SettingsTransactionController:
         self, part_key: str, pair_key: str, enabled: bool
     ) -> tuple[dict, dict]:
         result = settings_transitions.commit_corner_pair(
-            self._corner_state,
+            self._corner_edit_source(part_key),
             self._corner_pair_same,
             part_key,
             pair_key,
@@ -411,7 +417,7 @@ class Phase6SettingsTransactionController:
         self, part_key: str, target_key: str, type_id
     ) -> dict:
         result = settings_transitions.commit_corner_type(
-            self._corner_state,
+            self._corner_edit_source(part_key),
             self._corner_pair_same,
             part_key,
             target_key,
@@ -426,7 +432,7 @@ class Phase6SettingsTransactionController:
         self, part_key: str, target_key: str, mode
     ) -> dict:
         result = settings_transitions.commit_corner_mode(
-            self._corner_state,
+            self._corner_edit_source(part_key),
             self._corner_pair_same,
             part_key,
             target_key,
@@ -449,7 +455,7 @@ class Phase6SettingsTransactionController:
         secondary_depth_t: float | None = None,
     ) -> dict:
         result = settings_transitions.commit_corner_parameters(
-            self._corner_state,
+            self._corner_edit_source(part_key),
             self._corner_pair_same,
             part_key,
             target_key,
@@ -580,6 +586,8 @@ class Phase6SettingsTransactionController:
     ) -> FamilyModelTransition:
         getter = getattr(self._workspace, "box_body_structure_state", None)
         current_structure = getter() if callable(getter) else None
+        workspace_reader = getattr(self._workspace, "snapshot", None)
+        workspace_mode_source = workspace_reader() if callable(workspace_reader) else None
         plan = settings_transitions.family_model_transition(
             new_model,
             old_model,
@@ -597,6 +605,7 @@ class Phase6SettingsTransactionController:
             previous_non_receiving_structure=(
                 previous_non_receiving_structure
             ),
+            workspace_mode_source=workspace_mode_source,
         )
         self._input_snapshot.clear()
         self._input_snapshot.update(deepcopy(plan.input_snapshot))
@@ -633,6 +642,7 @@ class Phase6SettingsTransactionController:
             remember_non_receiving_structure=deepcopy(
                 result.remember_non_receiving_structure
             ),
+            exit_mode_source=deepcopy(result.exit_mode_source),
         )
     def plan_external_model_change(self, model) -> ExternalModelPlan:
         plan = settings_transitions.plan_external_model_change(

@@ -10,6 +10,8 @@ from .workspace_state import resolve_workspace_physical_root_owner
 ROOT_MARKING_STORE_KEY = "physical_root_manual_markings"
 _SCHEMA = 1
 _QUANTITY_SCHEMA = 2
+_DIVIDER_OWNER_PATTERN = r"divider-owner:[a-f0-9]{12}4[a-f0-9]{3}[89ab][a-f0-9]{15}"
+_UPPER_PANEL_OWNER_PATTERN = r"inner-panel-owner:[a-f0-9]{12}4[a-f0-9]{3}[89ab][a-f0-9]{15}"
 _QUANTITY_OWNER_PATTERN = r"quantity-owner:quantity-v[1-9][0-9]*:root-owner:[a-f0-9]{32}"
 
 
@@ -23,6 +25,10 @@ def normalize_workspace_root_marking_store(raw):
     records = {}
     for owner, record in raw["records"].items():
         if (not isinstance(owner, str) or not (fullmatch(r"root-owner:[a-f0-9]{32}", owner)
+                    or fullmatch(_DIVIDER_OWNER_PATTERN, owner)
+                    or fullmatch(_UPPER_PANEL_OWNER_PATTERN, owner)
+                    or fullmatch(r"inner-top-frame-owner:[a-f0-9]{12}4[a-f0-9]{3}[89ab][a-f0-9]{15}", owner)
+                    or fullmatch(r"inner-side-frame-owner:[a-f0-9]{12}4[a-f0-9]{3}[89ab][a-f0-9]{15}", owner)
                     or (raw["schema_version"] == _QUANTITY_SCHEMA and fullmatch(_QUANTITY_OWNER_PATTERN, owner)))
                 or not isinstance(record, Mapping) or set(record) != {"source_sha256", "features"}):
             raise ValueError("ROOT_MARKING_STORE_RECORD_INVALID")
@@ -39,12 +45,33 @@ def normalize_workspace_root_marking_store(raw):
     return {"schema_version": raw["schema_version"], "records": records}
 
 
+def resolve_workspace_marking_owner(snapshot, part_key):
+    """Resolve existing explicit roots or the saved C occupant, not a role alias."""
+    from .receiving_saved_c_divider_source import resolve_saved_c_marking_owner
+    from .receiving_upper_inner_panel_owner import resolve_saved_upper_panel_marking_owner
+    from .receiving_upper_inner_top_frame_owner import resolve_saved_upper_top_frame_marking_owner
+    from .receiving_upper_inner_side_frame_owner import resolve_saved_upper_side_frame_occupant
+    return (resolve_workspace_physical_root_owner(snapshot, part_key)
+            or resolve_saved_c_marking_owner(snapshot, part_key)
+            or resolve_saved_upper_panel_marking_owner(snapshot, part_key)
+            or resolve_saved_upper_top_frame_marking_owner(snapshot, part_key)
+            or resolve_saved_upper_side_frame_occupant(snapshot, part_key))
+
+
 def _root_store(snapshot):
     nested = snapshot.get("workspace")
     nested = nested if isinstance(nested, Mapping) else {}
     return normalize_workspace_root_marking_store(
         snapshot.get(ROOT_MARKING_STORE_KEY, nested.get(ROOT_MARKING_STORE_KEY)),
     )
+
+
+def _saved_root_marking_owner_ids(snapshot, *, owner_prefix):
+    """Read validated ledger identities before asking for a matching stock source."""
+    if not isinstance(snapshot, Mapping):
+        return frozenset()
+    return frozenset(owner for owner in _root_store(snapshot)["records"]
+                     if owner.startswith(owner_prefix))
 
 
 def project_operator_detached_root_marking_count(snapshot):
@@ -63,6 +90,14 @@ def project_operator_detached_root_marking_count(snapshot):
         structure = snapshot.get("box_body_structure", nested.get("box_body_structure"))
         piece_owners = {read_box_body_piece_marking_owner(structure, key) for key in _SIDE_BACK_PIECES}
         bound |= records.keys() & (piece_owners - owners.keys())
+    from .receiving_saved_c_divider_source import saved_c_marking_occupants
+    bound |= {owner for _, owner in saved_c_marking_occupants(snapshot)} & records.keys()
+    from .receiving_upper_inner_panel_owner import saved_upper_panel_marking_occupants
+    bound |= set(saved_upper_panel_marking_occupants(snapshot)) & records.keys()
+    from .receiving_upper_inner_top_frame_owner import saved_upper_top_frame_marking_occupants
+    bound |= set(saved_upper_top_frame_marking_occupants(snapshot)) & records.keys()
+    from .receiving_upper_inner_side_frame_marking import saved_upper_side_frame_marking_occupants
+    bound |= set(saved_upper_side_frame_marking_occupants(snapshot)) & records.keys()
     if any(key.startswith("quantity-owner:") for key in records):
         from .operator_quantity_marking_owner import resolve_quantity_physical_marking_owner
         for record_key in records.keys() - bound:
@@ -82,7 +117,7 @@ def project_operator_detached_root_marking_count(snapshot):
 
 def read_workspace_marking_owner_record(snapshot, owner_id):
     """Read prior records without reattaching legacy role features or migrating scoped marks."""
-    if isinstance(owner_id, str) and owner_id.startswith("root-owner:"):
+    if isinstance(owner_id, str) and owner_id.startswith(("root-owner:", "divider-owner:", "inner-panel-owner:", "inner-top-frame-owner:", "inner-side-frame-owner:")):
         return _root_store(snapshot)["records"].get(owner_id)
     from .operator_scoped_base_plate_marks import normalize_scoped_base_plate_marks
     return deepcopy(normalize_scoped_base_plate_marks(snapshot).get(owner_id))
@@ -107,16 +142,32 @@ class WorkspaceOwnerMarkingUpdate:
     _target_source_sha256: str
 
 
-def open_workspace_owner_marking_draft(snapshot, receipt):
+def _require_owner_receipt_type(stock):
+    from .operator_custom_marking_stock import CustomPlacementDraft
     from .operator_selected_marking_receipt import SelectedPhysicalMarkingReceipt
-    if not isinstance(receipt, SelectedPhysicalMarkingReceipt):
+    if not isinstance(stock, (SelectedPhysicalMarkingReceipt, CustomPlacementDraft)):
         raise ValueError("ROOT_MARKING_STOCK_RECEIPT_REQUIRED")
+
+
+def _require_owner_stock(snapshot, stock):
+    from .operator_custom_marking_stock import CustomPlacementDraft
+    from .operator_selected_marking_receipt import require_custom_owner_receipt_stock
+    _require_owner_receipt_type(stock)
+    if isinstance(stock, CustomPlacementDraft):
+        stock.witness.assert_current(snapshot, stock.geometry)
+    else:
+        require_custom_owner_receipt_stock(snapshot, stock)
+
+
+def open_workspace_owner_marking_draft(snapshot, receipt):
+    _require_owner_receipt_type(receipt)
     if (receipt.owner_id is None
-            or resolve_workspace_physical_root_owner(snapshot, receipt.part_key) != receipt.owner_id):
+            or resolve_workspace_marking_owner(snapshot, receipt.part_key) != receipt.owner_id):
         raise ValueError("ROOT_MARKING_OWNER_STALE")
     seal = receipt.source_sha256
     if not isinstance(seal, str) or not fullmatch(r"[a-f0-9]{64}", seal):
         raise ValueError("ROOT_MARKING_SOURCE_INVALID")
+    _require_owner_stock(snapshot, receipt)
     record = read_workspace_marking_owner_record(snapshot, receipt.owner_id)
     if record is not None and record["source_sha256"] != seal:
         raise ValueError("ROOT_MARKING_SOURCE_STALE")
@@ -126,11 +177,12 @@ def open_workspace_owner_marking_draft(snapshot, receipt):
 
 def _target_receipt(current, prospective, expected_seal=None):
     from .operator_selected_marking_receipt import SelectedPhysicalMarkingReceipt
+    from .operator_custom_marking_stock import CustomPlacementDraft
     target = current if prospective is None else prospective
-    if not isinstance(target, SelectedPhysicalMarkingReceipt):
+    if not isinstance(target, (SelectedPhysicalMarkingReceipt, CustomPlacementDraft)) or type(target) is not type(current):
         raise ValueError("ROOT_MARKING_STOCK_RECEIPT_REQUIRED")
     if (target.part_key != current.part_key or target.owner_id != current.owner_id
-            or target.output_capability != current.output_capability):
+            or getattr(target, "output_capability", None) != getattr(current, "output_capability", None)):
         raise ValueError("ROOT_MARKING_OWNER_STALE")
     if expected_seal is not None and target.source_sha256 != expected_seal:
         raise ValueError("ROOT_MARKING_SOURCE_STALE")
@@ -142,11 +194,9 @@ def prepare_workspace_owner_marking_commit(snapshot, opened, current_receipt, ma
     if not isinstance(opened, WorkspaceOwnerMarkingDraft):
         raise ValueError("ROOT_MARKING_DRAFT_REQUIRED")
     # Owner drift takes precedence over a replaced board's unreadable stock.
-    if resolve_workspace_physical_root_owner(snapshot, opened.part_key) != opened.owner_id:
+    if resolve_workspace_marking_owner(snapshot, opened.part_key) != opened.owner_id:
         raise ValueError("ROOT_MARKING_OWNER_STALE")
-    from .operator_selected_marking_receipt import SelectedPhysicalMarkingReceipt
-    if not isinstance(current_receipt, SelectedPhysicalMarkingReceipt):
-        raise ValueError("ROOT_MARKING_STOCK_RECEIPT_REQUIRED")
+    _require_owner_receipt_type(current_receipt)
     if (current_receipt.owner_id != opened.owner_id
             or current_receipt.part_key != opened.part_key):
         raise ValueError("ROOT_MARKING_OWNER_STALE")
@@ -156,6 +206,7 @@ def prepare_workspace_owner_marking_commit(snapshot, opened, current_receipt, ma
     if current._saved_record != opened._saved_record:
         raise ValueError("ROOT_MARKING_DRAFT_STALE")
     target = _target_receipt(current_receipt, proposed_receipt)
+    _require_owner_stock(snapshot, target)
     accepted = tuple(target.validate(marks))
     previous = _root_store(snapshot)
     return WorkspaceOwnerMarkingUpdate(
@@ -167,7 +218,7 @@ def apply_workspace_owner_marking_commit(snapshot, update, current_receipt, prop
     """Recompare authoritative owner and full ledger before one owner-state assignment."""
     if not isinstance(update, WorkspaceOwnerMarkingUpdate):
         raise ValueError("ROOT_MARKING_UPDATE_REQUIRED")
-    if resolve_workspace_physical_root_owner(snapshot, update.part_key) != update.owner_id:
+    if resolve_workspace_marking_owner(snapshot, update.part_key) != update.owner_id:
         raise ValueError("ROOT_MARKING_OWNER_STALE")
     current = open_workspace_owner_marking_draft(snapshot, current_receipt)
     if current.owner_id != update.owner_id or current.part_key != update.part_key:
@@ -180,6 +231,7 @@ def apply_workspace_owner_marking_commit(snapshot, update, current_receipt, prop
     # Apply only the one validated owner's record, never a caller-provided
     # replacement ledger that could alter other physical parts.
     target = _target_receipt(current_receipt, proposed_receipt, update._target_source_sha256)
+    _require_owner_stock(snapshot, target)
     accepted = tuple(target.validate(update._accepted_marks))
     if accepted:
         previous["records"][update.owner_id] = {
@@ -270,9 +322,31 @@ def selected_workspace_owner_marking_keys(snapshot, flags):
         from .operator_quantity_marking_owner import _selected_version_root_records
         active_keys = {part for _, part in _selected_version_root_records(snapshot, parts or ())}
         scoped_roots = {resolve_workspace_physical_root_owner(snapshot, part) for part in active_keys}
-    ordinary = tuple(key for key in (parts or ()) if receiving_export_part_selected(key, flags)
+    from .custom_part_catalog import is_custom_part
+    ordinary = tuple(key for key in (parts or ()) if
+                     (receiving_export_part_selected(key, flags)
+                      or (snapshot.get("active_mode") == "quantity" and is_custom_part(key)))
                      and (resolve_workspace_physical_root_owner(snapshot, key) in store
                           or resolve_workspace_physical_root_owner(snapshot, key) in scoped_roots))
+    # C is a shared BoxBody/Door physical intent; it is not in root presence.
+    from .receiving_saved_c_divider_source import saved_c_marking_occupants
+    divider_records = {owner for owner in store if fullmatch(_DIVIDER_OWNER_PATTERN, owner)}
+    if divider_records and (flags.get("box_body") or flags.get("door")):
+        from .cabinet_types.policy import canonical_family_name
+        if canonical_family_name(snapshot) == "受電箱":
+            if snapshot.get("active_mode", "set_bay") != "set_bay" or not snapshot.get("receiving_layout"):
+                raise ValueError("C_DIVIDER_MARKING_SCOPE_UNSUPPORTED")
+            for key, owner in saved_c_marking_occupants(snapshot):
+                if owner in divider_records:
+                    if resolve_workspace_marking_owner(snapshot, key) != owner:
+                        raise ValueError("C_DIVIDER_MARKING_SCOPE_UNSUPPORTED")
+                    ordinary += (key,)
+    from .receiving_upper_inner_panel_owner import selected_saved_upper_panel_marking_keys
+    ordinary += selected_saved_upper_panel_marking_keys(snapshot, flags)
+    from .receiving_upper_inner_top_frame_owner import selected_saved_upper_top_frame_marking_keys
+    ordinary += selected_saved_upper_top_frame_marking_keys(snapshot, flags)
+    from .receiving_upper_inner_side_frame_marking import selected_saved_upper_side_frame_marking_keys
+    ordinary += selected_saved_upper_side_frame_marking_keys(snapshot, flags)
     if not flags.get("box_body"):
         return ordinary
     from .box_body_structure_state import _SIDE_BACK_PIECES

@@ -1,0 +1,203 @@
+"""Upper panel identity must survive persistence but not physical replacement."""
+from copy import deepcopy
+from collections import Counter
+
+import ezdxf
+import pytest
+from ae_engine import manufacturing_api as api
+from ae_engine.contracts import ResolvedManufacturingGeometry, ResolvedManufacturingPart
+from phase6_project_file import PROJECT_SCHEMA, read_project, write_project
+
+KEY = 'inner_door:upper:panel'
+DIMS = {'w': 800., 'h': 1600., 'd': 350.}
+
+
+def saved(tmp_path, name, source):
+    path = write_project(tmp_path / (name + '.p6fold'), {'schema': PROJECT_SCHEMA, 'snapshot': source})
+    return read_project(path)['snapshot']
+
+
+def bay(s, i=0):
+    return s['receiving_layout']['sets'][0]['bays'][i]
+
+
+def physical(s, i=0):
+    source = api.project_receiving_bay_legacy_aliases(s, set_index=0, bay_index=i)
+    return api.resolve_inner_door_hole_editor_context(source, KEY).render
+
+
+def test_distinct_real_panels_require_independent_persisted_identity(tmp_path):
+    first = saved(tmp_path, 'first', api.fresh_receiving_mode('set_bay', DIMS, thickness=2.))
+    other = saved(tmp_path, 'other', api.fresh_receiving_mode('set_bay', DIMS, thickness=2.))
+    a, b = physical(first), physical(other)
+    assert a.scene == b.scene and a.material.equals(b.material)
+    g = ResolvedManufacturingGeometry((ResolvedManufacturingPart(KEY, a),))
+    path = api.save_selected_resolved_manufacturing_dxf(first, g, {'door': True}, tmp_path / 'ordinary')[KEY]
+    doc = ezdxf.readfile(path)
+    assert doc.header['$INSUNITS'] == 4 and not doc.audit().errors
+    assert api.verify_saved_part_render_data_dxf(a, path).ok
+    print('same upper key/geometry across projects; ordinary DXF', Counter(e.dxf.layer for e in doc.modelspace()))
+    assert bay(first).get('upper_inner_panel_occupancy'), 'actual upper panel lacks persistent occupant'
+    assert bay(first)['upper_inner_panel_occupancy'] != bay(other)['upper_inner_panel_occupancy']
+
+
+def receipt(s, i=0, expected=None):
+    return api.open_receiving_upper_inner_panel_owner_receipt(
+        s, KEY, set_index=0, bay_index=i, expected=expected)
+
+
+def fresh():
+    return api.fresh_receiving_mode('set_bay', DIMS, thickness=2.)
+
+
+def replace_door(s, door, i=0):
+    return {**s, 'receiving_layout': api.update_receiving_bay(
+        s['receiving_layout'], set_index=0, bay_index=i, door_state=door)}
+
+
+def test_save_as_and_committed_remove_recreate(tmp_path):
+    source = saved(tmp_path, 'original', fresh())
+    opened = receipt(source)
+    original = deepcopy(bay(source)['door_state'])
+    assert receipt(saved(tmp_path, 'alias', source), expected=opened) == opened
+    removed = replace_door(source, {**original, 'inner_doors': []})
+    removed = saved(tmp_path, 'removed', removed)
+    with pytest.raises(ValueError, match='UPPER_PANEL_OWNER_STALE'):
+        receipt(removed, expected=opened)
+    recreated = saved(tmp_path, 'recreated', replace_door(removed, original))
+    new = receipt(recreated)
+    assert new.bay_id == opened.bay_id and new.part_key == opened.part_key
+    assert new.owner_id != opened.owner_id
+    assert physical(source).scene == physical(recreated).scene
+    with pytest.raises(ValueError, match='UPPER_PANEL_OWNER_STALE'):
+        receipt(recreated, expected=opened)
+    assert receipt(saved(tmp_path, 'recreated_alias', recreated), expected=new) == new
+    print('same physical scene, old/new occupant:', opened.owner_id, new.owner_id)
+
+
+def test_other_bay_never_borrows_owner(tmp_path):
+    source = fresh()
+    a = receipt(source)
+    source['receiving_layout'] = api.resize_receiving_operator_topology_with_removed_ids(
+        source['receiving_layout'], set_index=0, bay_count=2)[0]
+    source = saved(tmp_path, 'two_bays', source)
+    b = receipt(source, 1)
+    assert a.owner_id != b.owner_id and a.bay_id != b.bay_id
+    assert a.part_key == b.part_key and physical(source).scene == physical(source, 1).scene
+    with pytest.raises(ValueError, match='UPPER_PANEL_OWNER_STALE'):
+        receipt(source, 1, expected=a)
+    original = deepcopy(bay(source, 1)['door_state'])
+    recreated = replace_door(replace_door(source, {**original, 'inner_doors': []}, 1), original, 1)
+    assert receipt(recreated, expected=a) == a
+    assert receipt(recreated, 1).owner_id != b.owner_id
+    duplicate = deepcopy(source)
+    bay(duplicate, 1)['upper_inner_panel_occupancy'] = deepcopy(bay(duplicate)['upper_inner_panel_occupancy'])
+    with pytest.raises(ValueError, match='UPPER_PANEL_OWNER_DUPLICATE'):
+        receipt(duplicate, 1)
+    print('identical panel key and scene in different Bays:', a.bay_id, b.bay_id)
+
+
+def test_legacy_and_passive_projection_do_not_mint(tmp_path):
+    source = fresh()
+    original = deepcopy(bay(source)['door_state'])
+    legacy = deepcopy(source)
+    bay(legacy).pop('upper_inner_panel_occupancy')
+    legacy = saved(tmp_path, 'legacy', legacy)
+    for state in (legacy, replace_door(replace_door(legacy, {**original, 'inner_doors': []}), original)):
+        assert 'upper_inner_panel_occupancy' not in bay(state)
+        with pytest.raises(ValueError, match='UPPER_PANEL_OWNER_REQUIRED'):
+            receipt(state)
+    removed = replace_door(source, {**original, 'inner_doors': []})
+    projected = api.project_receiving_single_bay_door_controls({**removed, **original})
+    assert projected['sets'][0]['bays'][0]['upper_inner_panel_occupancy'] is None
+    committed = api.commit_receiving_single_bay_door_controls({**removed, **original})
+    assert receipt({**removed, 'receiving_layout': committed}).owner_id != receipt(source).owner_id
+    quantity = api.fresh_receiving_mode('quantity', DIMS, thickness=2.)
+    with pytest.raises(ValueError, match='UPPER_PANEL_OWNER_SCOPE_UNSUPPORTED'):
+        receipt(quantity)
+    # Ordinary DXF eligibility is independent of this new identity.
+    g = ResolvedManufacturingGeometry((ResolvedManufacturingPart(KEY, physical(legacy)),))
+    out = api.save_selected_resolved_manufacturing_dxf(legacy, g, {'door': True}, tmp_path / 'legacy_out')[KEY]
+    assert api.verify_saved_part_render_data_dxf(physical(legacy), out).ok
+    with pytest.raises(ValueError, match='PHYSICAL_MARKING_'):
+        api.open_selected_ordinary_marking_modal_source(legacy, g, KEY)
+
+
+def test_native_checkbox_commits_retirement_before_idle(tmp_path, monkeypatch):
+    import tkinter as tk
+    from tkinter import messagebox
+    from gui import BoxCalculatorGUI
+    root = tk.Tk()
+    errors = []
+    monkeypatch.setattr(messagebox, 'showerror', lambda *a, **k: errors.append(a))
+    monkeypatch.setattr(messagebox, 'showinfo', lambda *a, **k: None)
+    monkeypatch.setattr(messagebox, 'showwarning', lambda *a, **k: None)
+    monkeypatch.setattr(messagebox, 'askyesno', lambda *a, **k: True)
+    try:
+        host = BoxCalculatorGUI(root)
+        path = write_project(tmp_path / 'native.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': fresh()})
+        host.load_phase6_project(path, open_designer=True)
+        root.update()
+        def current():
+            return {**host.workspace_controller.workspace_snapshot(), 'model': '受電箱', 'active_mode': 'set_bay'}
+        old = receipt(current())
+        host.door_layout_inner_door_vars['0:0'].set(False)
+        assert host._commit_receiving_inner_door_checkbox('0:0') is False
+        with pytest.raises(ValueError, match='UPPER_PANEL_OWNER_STALE'):
+            receipt(current(), expected=old)
+        host.door_layout_inner_door_vars['0:0'].set(True)
+        assert host._commit_receiving_inner_door_checkbox('0:0') is True
+        new = receipt(current())
+        assert new.owner_id != old.owner_id
+        assert not errors
+        print('actual Main checkbox, before Tk idle:', old.owner_id, '->', new.owner_id)
+    finally:
+        root.destroy()
+
+
+# Reuse the real Main Save As/Open fixture, not its C-specific tests.
+from tests.test_issue3414_saved_c_divider_source import actual_sources
+
+
+def test_actual_saved_upper_panel_matches_primary(actual_sources, tmp_path):
+    from ae_engine.manufacturing_scene_access import owner_render_data
+    from ae_engine.sheetmetal_geometry import Vec2
+    for snap, _, geom in actual_sources:
+        owner = receipt(snap)
+        ctx = api.resolve_inner_door_hole_editor_context(api.project_receiving_bay_legacy_aliases(snap, set_index=0, bay_index=0), KEY)
+        render = owner_render_data(geom, KEY)
+        assert ctx.render.scene == render.scene
+        assert ctx.render.material.equals(render.material)
+        assert ctx.render.unfolded_topology == render.unfolded_topology
+        assert ctx.render.fold_guides == render.fold_guides
+        bound_owner, preview = api.require_saved_receiving_upper_panel_source(snap, geom, KEY, expected_owner=owner)
+        assert bound_owner == owner and preview.selected_key == KEY
+        # A real stroke is valid on the same certified face but the preview
+        # API neither persists nor grants normal marking output.
+        ink = api.project_selected_physical_marking_preview(preview, midpoint=Vec2(ctx.panel.unfolded_width / 2, ctx.panel.unfolded_height / 2), length=5., angle_deg=0.)
+        assert len(ink) == 1
+        path = tmp_path / f"upper_{snap['w']}.dxf"
+        api.save_part_render_data_dxf(render, path, verify_reopen=True)
+        doc = ezdxf.readfile(path)
+        assert doc.header['$INSUNITS'] == 4 and not doc.audit().errors
+        assert Counter(e.dxf.layer for e in doc.modelspace()) == {'CUTTING': 1, 'BEND': 4}
+        assert api.verify_saved_part_render_data_dxf(ctx.render, path).ok
+        print('true Main saved W', snap['w'], owner.owner_id, 'panel', ctx.panel.width, ctx.panel.height, 'mm; DXF 1/4')
+
+
+def test_saved_upper_source_rejects_foreign_geometry_and_retired_owner(actual_sources):
+    (a, _, ga), (b, _, gb) = actual_sources
+    opened = receipt(a)
+    with pytest.raises(ValueError, match='UPPER_PANEL_SAVED_SOURCE_MISMATCH'):
+        api.require_saved_receiving_upper_panel_source(a, gb, KEY, expected_owner=opened)
+    with pytest.raises(ValueError, match='UPPER_PANEL_OWNER_STALE'):
+        api.require_saved_receiving_upper_panel_source(b, gb, KEY, expected_owner=opened)
+    original = deepcopy(bay(a)['door_state'])
+    replaced = replace_door(replace_door(a, {**original, 'inner_doors': []}), original)
+    with pytest.raises(ValueError, match='UPPER_PANEL_OWNER_STALE'):
+        api.require_saved_receiving_upper_panel_source(replaced, ga, KEY, expected_owner=opened)
+    assert api.require_saved_receiving_upper_panel_source(replaced, ga, KEY, expected_owner=receipt(replaced))[0] == receipt(replaced)
+    missing = deepcopy(a)
+    missing.pop('door_gap_w')
+    with pytest.raises(ValueError, match='UPPER_PANEL_SAVED_SOURCE_REQUIRED'):
+        api.require_saved_receiving_upper_panel_source(missing, ga, KEY, expected_owner=opened)

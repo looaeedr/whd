@@ -539,11 +539,120 @@ _ISSUE2517_ACCEPTANCE_PATHS = (
 )
 # Fixed, measured-manifest-independent acceptance lanes; no fabricated times.
 # Keep original 304 historical files in their existing measured 18 lanes.
+_ISSUE2517_EXPLICIT_FOLLOWUP_OWNERS = {
+    "tests/test_issue2517_multi_door_indicator_plan.py": 16,
+    "tests/test_issue2517_primary_endcap_marking_relief_source.py": 3,
+    "tests/test_issue2517_primary_quantity_project_reopen.py": 4,
+    "tests/test_issue2517_primary_saved_corner_source.py": 6,
+    "tests/test_issue2517_vault_receiving_endcap_corner_native.py": 6,
+    # #2517: keep existing lanes stable when adding verified lifecycle/owner tests.
+    "tests/test_issue2517_main_corner_lifecycle.py": 6,
+    "tests/test_issue2517_primary_reopen_corner_owner_parity.py": 5,
+    "tests/test_issue2517_multi_door_dxf_atomicity.py": 16,
+    "tests/test_issue2517_gui_dxf_stage_modal_byte_seal.py": 16,
+    "tests/test_issue2517_formal_multidoor_indicator_source_identity.py": 4,
+    "tests/test_issue2517_main_selected_export_door_cell_sources.py": 12,
+    "tests/test_issue2517_primary_saved_door_indicator_selected_export_tk.py": 5,
+    "tests/test_issue2517_owned_custom_component_main.py": 5,
+    "tests/test_issue2517_owned_component_seal_ledger.py": 16,
+}
+# Assign explicit follow-up files without rotating existing issue2517 selectors.
 _ISSUE2517_ACCEPTANCE_OWNERS = {
     path: 2 + (index % 16)
-    for index, path in enumerate(_ISSUE2517_ACCEPTANCE_PATHS)
+    for index, path in enumerate(
+        item for item in _ISSUE2517_ACCEPTANCE_PATHS
+        if item not in _ISSUE2517_EXPLICIT_FOLLOWUP_OWNERS
+    )
+} | _ISSUE2517_EXPLICIT_FOLLOWUP_OWNERS
+# New acceptance files do not have timings in the historical manifest.
+# Keep its measured lanes intact and assign these whole files explicitly.
+_ADDITIONAL_ACCEPTANCE_OWNERS = {
+    "tests/test_issue3508_assembly_cover_interaction.py": 11,
+    "tests/test_issue3509_wire_pull_split_openings.py": 5,
+    "tests/test_issue3509_wire_pull_split_main.py": 6,
+    "tests/test_issue3509_wire_pull_split_view.py": 14,
+    "tests/test_issue3509_left_shared_opening_folded_strip_check.py": 3,
+    "tests/test_issue3509_left_shared_opening_strip_project.py": 3,
+    "tests/test_issue3509_left_shared_opening_strip_main.py": 6,
+    "tests/test_issue3508_left_fixed_pair_check.py": 7,
+    "tests/test_issue3508_left_cover_seal_pairs_check.py": 6,
+    "tests/test_issue3508_left_cover_seal_main.py": 5,
+    "tests/test_issue3508_left_cover_auto_seal_main.py": 10,
+    "tests/test_issue3508_left_fixed_pair_main.py": 8,
+    "tests/test_issue3508_left_fixed_pair_formal_main.py": 11,
+    "tests/test_issue3508_fw_opening_defaults.py": 11,
+    "tests/test_issue3508_fixed_screw_thresholds.py": 12,
+    "tests/test_issue3508_left_fixed_pair_drift_main.py": 4,
+    "tests/test_issue3508_folded_cover_edge_check.py": 2,
+    "tests/test_issue3508_folded_cover_project.py": 2,
+    "tests/test_issue3508_folded_cover_check_main.py": 13,
+    "tests/test_issue3508_folded_cover_transaction_main.py": 13,
+    "tests/test_issue3508_folded_preview_drift_main.py": 13,
+    "tests/test_issue3414_custom_project_open_native.py": 4,
+    "tests/test_issue3414_custom_source_owner.py": 6,
+    "tests/test_issue3414_custom_source_owner_transaction.py": 8,
+    "tests/test_issue3414_custom_formal_stock_witness.py": 4,
+    "tests/test_issue3414_custom_target_main.py": 6,
+    "tests/test_issue3414_door_to_custom_target.py": 8,
+    "tests/test_issue3414_r4_c_project_switch_probe.py": 12,
+    "tests/test_issue3414_receiving_horizontal_divider_owner.py": 3,
+    "tests/test_issue3414_saved_c_copy_source.py": 5,
+    "tests/test_issue3414_saved_c_copy_target.py": 7,
+    "tests/test_issue3414_added_head_saved_marking.py": 7,
+    "tests/test_issue3414_saved_c_divider_marking.py": 9,
+    "tests/test_issue3414_saved_c_divider_source.py": 11,
+    "tests/test_issue3414_ordinary_endcap_copy_candidate.py": 14,
+    "tests/test_issue3414_nfb_endcap_dependencies.py": 14,
+    "tests/test_issue3414_receiving_bay_export_identity.py": 11,
+    "tests/test_endcap_insert_world_height_native.py": 12,
+    "tests/test_issue3508_front_rear_live_combined.py": 2,
+    "tests/test_issue3508_front_seal_option_main.py": 2,
+    # #3508: left flat-cover Main/Engine acceptance and malformed-joint guards.
+    "tests/test_issue3508_left_flat_cover_main.py": 0,
+    "tests/test_issue3508_right_cover_projection.py": 9,
+    "tests/test_issue3508_opposed_side_covers.py": 3,
+    "tests/test_issue3508_opposed_side_covers_openings.py": 5,
+    "tests/test_issue3508_opposed_side_covers_main.py": 15,
+    "tests/test_issue3508_rear_left_project.py": 2,
+    "tests/test_issue3508_rear_left_export.py": 2,
+    "tests/test_issue3508_rear_left_main.py": 13,
+    "tests/test_issue3508_right_flat_cover_main.py": 16,
+    "tests/test_issue3508_rear_marking_corner.py": 4,
+    "tests/test_issue3508_rear_opening.py": 6,
+    "tests/test_issue3508_rear_opening_gui.py": 8,
+    "tests/test_issue3508_wire_pull_front_face_selection.py": 10,
+    "tests/test_issue3508_common_resolved_source.py": 1,
+    "tests/test_issue3508_manual_hole_editor_source.py": 3,
+    "tests/test_issue3508_primary_fixed_group_batch.py": 5,
+    "tests/test_issue3508_primary_source_workspace.py": 7,
+    "tests/test_issue3508_wire_pull_physical_face_selection_engine_api.py": 9,
+    "tests/test_issue3508_rear_fixed_pairs_project_persistence.py": 1,
+    "tests/test_issue3508_remove_confirmed_rear_cover_main.py": 12,
+    "tests/test_issue3511_primary_wire_pull_main_export.py": 11,
+    "tests/test_issue3508_primary_part_dimensions_and_angles.py": 13,
+    "tests/test_issue3508_head_corner_parameter_main.py": 2,
+    "tests/test_issue3508_wire_pull_part_fold_inputs.py": 15,
+    "tests/test_issue3508_right_side_opening_main.py": 14,
+    "tests/test_issue3414_upper_panel_owner.py": 2,
+    "tests/test_issue3414_upper_panel_marking.py": 4,
+    "tests/test_issue3414_upper_panel_copy_source.py": 6,
+    "tests/test_issue3414_top_frame_owner.py": 8,
+    "tests/test_issue3414_top_frame_marking.py": 10,
+    # #2517: modified legacy corner regression and native OVERLAY comparison.
+    "tests/test_corner_ui_integration.py": 4,
+    "tests/test_overlay_fw_width_invariant.py": 8,
+    "tests/test_issue3508_head_opening_main.py": 17,
+    "tests/test_issue3508_tail_opening_main.py": 17,
+    "tests/test_issue3508_rear_flat_cover_main.py": 17,
+    "tests/test_issue3508_rear_fixed_pairs_main_gui.py": 17,
+    "tests/test_issue3508_rear_fixed_pairs_confirm_main.py": 1,
+    "tests/test_issue3508_rear_fixed_pairs_left_after_main.py": 16,
+    "tests/test_issue3414_upper_side_frame_owner.py": 8,
+    "tests/test_issue3414_upper_side_frame_marking.py": 10,
+    "tests/test_issue3414_upper_side_frame_copy_source.py": 10,
 }
-PYTEST_PATHS += _ISSUE2517_ACCEPTANCE_PATHS
+_ACCEPTANCE_OWNERS = _ISSUE2517_ACCEPTANCE_OWNERS | _ADDITIONAL_ACCEPTANCE_OWNERS
+PYTEST_PATHS += _ISSUE2517_ACCEPTANCE_PATHS + tuple(_ADDITIONAL_ACCEPTANCE_OWNERS)
 
 
 def _sha256(path: Path) -> str:
@@ -694,11 +803,17 @@ def _duration_profiled_paths(index: int) -> tuple[str, ...]:
     for selector in PYTEST_PATHS:
         selectors_by_file.setdefault(selector.split("::", 1)[0], []).append(selector)
     canonical_files = set(selectors_by_file)
-    measured_files = canonical_files - set(_ISSUE2517_ACCEPTANCE_PATHS)
+    measured_files = canonical_files - set(_ACCEPTANCE_OWNERS)
     if (len(_ISSUE2517_ACCEPTANCE_PATHS) != len(set(_ISSUE2517_ACCEPTANCE_PATHS))
             or len(_ISSUE2517_ACCEPTANCE_OWNERS) != len(_ISSUE2517_ACCEPTANCE_PATHS)
             or any(not (ROOT / path).is_file() for path in _ISSUE2517_ACCEPTANCE_PATHS)):
         raise ValueError("issue2517 acceptance selectors missing or duplicated")
+    if (len(_ACCEPTANCE_OWNERS) != len(_ISSUE2517_ACCEPTANCE_OWNERS)
+            + len(_ADDITIONAL_ACCEPTANCE_OWNERS)
+            or any(not (ROOT / path).is_file() or type(owner) is not int
+                   or not 0 <= owner < 18
+                   for path, owner in _ADDITIONAL_ACCEPTANCE_OWNERS.items())):
+        raise ValueError("additional acceptance selectors or lanes invalid")
     owners = manifest.get("file_owners", {})
     durations = manifest.get("file_seconds", {})
     split_file = manifest.get("split_file")
@@ -713,7 +828,7 @@ def _duration_profiled_paths(index: int) -> tuple[str, ...]:
     t15_functions = manifest.get("t15_source_functions")
     if (manifest.get("schema") != "WHD_PRODUCT_CI_FILE_DURATION_ASSIGNMENT_V2"
             or manifest.get("canonical_selector_count") != (
-                len(PYTEST_PATHS) - len(_ISSUE2517_ACCEPTANCE_PATHS))
+                len(PYTEST_PATHS) - len(_ACCEPTANCE_OWNERS))
             or manifest.get("canonical_file_count") != len(measured_files)
             or len(PYTEST_PATHS) != len(set(PYTEST_PATHS))
             or set(owners) != measured_files
@@ -866,8 +981,8 @@ def _duration_profiled_paths(index: int) -> tuple[str, ...]:
             if index in (1, 6):
                 assigned.extend(f"{t15_file}::{name}" for name in t15_functions
                                 if (name == t15_critical) == (index == 1))
-        elif selector in _ISSUE2517_ACCEPTANCE_OWNERS:
-            if _ISSUE2517_ACCEPTANCE_OWNERS[selector] == index:
+        elif selector in _ACCEPTANCE_OWNERS:
+            if _ACCEPTANCE_OWNERS[selector] == index:
                 assigned.append(selector)
         elif owners[selector.split("::", 1)[0]] == index:
             assigned.append(selector)

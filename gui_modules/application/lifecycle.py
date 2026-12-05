@@ -383,21 +383,33 @@ def _apply_fold_designer_live_corner_state(self, corner_state, corner_pair_same)
     self._apply_manual_corner_snapshot(corner_state, corner_pair_same)
     self._request_phase6_update("assembly")
 
-def _notify_fold_designer_corner_state(self):
+def _notify_fold_designer_corner_state(self, operation, part_key, target_key, **inputs):
     if getattr(self, "_fold_designer_live_sync_guard", False):
         return
-    designer = getattr(self, "fold_designer_app", None)
-    if designer is None or not hasattr(designer, "apply_external_corner_state"):
+    from .fold_designer_snapshot_projection import (
+        committed_operator_corner_snapshot, corner_source_scope, current_operator_corner_source,
+    )
+    model = self.baseline_var.get().strip()
+    state, pairs, designer = current_operator_corner_source(self, model)
+    scope = corner_source_scope(self)
+    committed = committed_operator_corner_snapshot(self, scope)
+    if designer is None and not (isinstance(committed, Mapping) and committed.get("model") == model):
+        # Fresh Main already committed the typed edit; there is no older
+        # project/Designer source to reconcile.
         return
-    if getattr(designer, "_transaction_confirm_callback", None) is not None:
-        # Keep the 3D baseline/CornerType draft isolated until 確定.
+    if designer is not None and getattr(designer, "_transaction_confirm_callback", None) is not None:
         return
-    try:
-        designer.apply_external_corner_state(
-            self._serialize_manual_corner_state(), deepcopy(self.manual_corner_pair_same)
-        )
-    except tk.TclError:
-        pass
+    # Only the explicitly edited target is applied to the current raw source.
+    # Never replace unrelated saved corners with Main's fixed Family draft.
+    result = operation(state, pairs, part_key, target_key, **inputs)
+    if designer is not None:
+        designer.apply_external_corner_state(result.corner_state, result.corner_pair_same)
+    if isinstance(committed, Mapping) and committed.get("model") == model:
+        self.project_controller.capture_committed({
+            **committed,
+            "corner_state": result.corner_state,
+            "corner_pair_same": result.corner_pair_same,
+        })
 
 def _fold_designer_number_text(value):
     value = float(value)
@@ -527,6 +539,18 @@ def _apply_phase6_project_snapshot(self, snapshot):
         snapshot.setdefault("active_part", workspace.get("active_part"))
         snapshot.setdefault("part_profiles", workspace.get("part_profiles", {}))
 
+    # Restore the same Registry-backed source as the manufacturing payload
+    # before either existing workspace can publish or save manual corners.
+    # An explicit saved part selection is not a missing legacy source.
+    manual_corners = getattr(self, "manual_corner_state", None)
+    if (manual_corners is not None
+            and not manufacturing_api.receiving_family_supports_back_panel_mode(snapshot)):
+        # Receiving saved-Bay marking requires the file's explicit endcap
+        # corner source. Registry defaults may render legacy previews, but
+        # must not become a saved-source receipt just by opening the file.
+        snapshot["corner_state"] = manufacturing_api.project_operator_saved_project_corner_source(
+            snapshot, manual_corners.keys(),
+        )
     # Existing Phase6 snapshot restoration owns global dimensions/settings,
     # CornerType and fold profiles. Project-specific state below adds every
     # part's features and indicator workspace that the old snapshot omitted.
@@ -683,6 +707,8 @@ def _merge_live_receiving_candidate_libraries(self, snapshot):
 
 def _compose_phase6_project_snapshot_from_main_gui(self):
     """從目前主 GUI 狀態建立唯一 canonical committed snapshot。"""
+    if getattr(getattr(self, "fold_designer_app", None), "_phase6_committed_source_result", None) is not None:
+        return self.project_controller.committed_snapshot()
     snapshot = self._make_original_fold_designer_snapshot()
     snapshot.pop("_runtime_project_path", None)
     from .endcap_live_v_check_consumer import ATTR, KEY, validate_live_sources
@@ -766,9 +792,12 @@ def _compose_phase6_project_snapshot_from_main_gui(self):
 
 def _capture_phase6_committed_snapshot(self):
     """Compatibility helper；專案交易 ordering 只由 Project Controller 擁有。"""
-    return self.project_controller.capture_committed(
+    from .fold_designer_snapshot_projection import corner_source_scope
+    committed = self.project_controller.capture_committed(
         self._compose_phase6_project_snapshot_from_main_gui()
     )
+    self._phase6_committed_corner_scope = corner_source_scope(self)
+    return committed
 
 def _apply_original_fold_designer_snapshot(self, snapshot):
     # The project Save path already validates these via Engine. Recheck the
@@ -841,7 +870,10 @@ def _apply_original_fold_designer_snapshot(self, snapshot):
         # adapters materialize the missing key as an explicit null, so null
         # remains a migration signal. An explicit empty list is corrupt and
         # is rejected below instead of reviving scalar geometry.
-        migration_source = dict(settings)
+        # Missing legacy scalar fields follow the already-restored Settings
+        # owner, just as a fresh Designer does. Explicit source fields below
+        # remain authoritative; this is not a repair of an invalid saved Fold.
+        migration_source = self.settings_service.snapshot().as_dict()
         for key in (
             "model", "w", "h", "d", "t", "fw",
             "zl1", "zl2", "zr1", "zr2", "z_comp",
@@ -949,7 +981,8 @@ def _store_fold_designer_workspace(self, workspace):
 
 def _apply_fold_designer_live_snapshot(self, payload):
     """Immediately merge Fold Designer state into the one canonical project state."""
-    if getattr(self, "_fold_designer_live_sync_guard", False):
+    if (getattr(self, "_fold_designer_live_sync_guard", False)
+            or getattr(getattr(self, "fold_designer_app", None), "_phase6_committed_source_result", None) is not None):
         return False
     payload = dict(payload or {})
     origin = str(payload.get("origin") or "")
@@ -988,6 +1021,8 @@ def _apply_fold_designer_live_snapshot(self, payload):
             self.project_controller.capture_committed(
                 self._compose_phase6_project_snapshot_from_main_gui()
             )
+            from .fold_designer_snapshot_projection import corner_source_scope
+            self._phase6_committed_corner_scope = corner_source_scope(self)
             self._phase6_last_fold_designer_revision = revision
             self._phase6_last_fold_designer_fingerprint = str(payload.get("fingerprint") or "")
             self._phase6_last_fold_designer_live_payload = deepcopy(payload)
@@ -1020,6 +1055,8 @@ def _apply_fold_designer_live_snapshot(self, payload):
                     self._authoritative_part_render_cache.pop("head", None)
                     self._authoritative_part_render_cache.pop("tail", None)
             self.project_controller.capture_committed(self._compose_phase6_project_snapshot_from_main_gui())
+            from .fold_designer_snapshot_projection import corner_source_scope
+            self._phase6_committed_corner_scope = corner_source_scope(self)
             if quantity_changed:
                 # R2-11: selected Quantity changes must recalculate the host
                 # Head/Tail, but editing an *inactive* version's modeless Hole
@@ -1208,6 +1245,8 @@ def _apply_fold_designer_live_snapshot(self, payload):
         self.project_controller.capture_committed(
             self._compose_phase6_project_snapshot_from_main_gui()
         )
+        from .fold_designer_snapshot_projection import corner_source_scope
+        self._phase6_committed_corner_scope = corner_source_scope(self)
         if origin == "fold_designer":
             self._phase6_last_fold_designer_revision = revision
             self._phase6_last_fold_designer_fingerprint = str(payload.get("fingerprint") or "")
@@ -1266,6 +1305,8 @@ def open_original_fold_designer(self, *, target_window=None):
     # Live-canonical mode: opening 3D does not start a rollback-capable draft.
     designer_snapshot = self._compose_phase6_project_snapshot_from_main_gui()
     self.project_controller.capture_committed(designer_snapshot)
+    from .fold_designer_snapshot_projection import corner_source_scope
+    self._phase6_committed_corner_scope = corner_source_scope(self)
     designer_snapshot["_runtime_project_path"] = self.project_controller.project_path
     # Runtime-only known-family presets.  These are deliberately injected
     # after composing/capturing the project snapshot so they can guide an
@@ -1350,6 +1391,10 @@ def open_original_fold_designer(self, *, target_window=None):
         # instance owns live edits; each fresh instance starts its own revision.
         if designer is None or self.fold_designer_app is not designer:
             return False
+        if (getattr(designer, "_phase6_corner_source_scope", None) != corner_source_scope(self)
+                or not window.winfo_exists()
+                or payload.get("model") != (getattr(designer, "_phase6_input_snapshot", {}) or {}).get("model")):
+            return False
         return self._apply_fold_designer_live_snapshot(deepcopy(payload))
 
     designer_factory = getattr(self, "_fold_designer_factory", None)
@@ -1402,12 +1447,13 @@ def open_original_fold_designer(self, *, target_window=None):
                 pass
         raise
     designer._corner_data_view_render_callback = self._render_fold_designer_corner_data_view
+    designer._phase6_marking_view_workspace_reader = self.workspace_controller.workspace_snapshot
     self.fold_designer_window = window
     self.fold_designer_app = designer
+    designer._phase6_corner_source_scope = corner_source_scope(self)
     if window is self.root and getattr(self, "_phase6_primary_workspace", False):
-        from gui_modules.application.wire_pull_window import open_wire_pull_window
-        shell = designer._phase6_workspace_shell_owner
-        shell.add_standard_wire_pull_entry(lambda: open_wire_pull_window(self))
+        from gui_modules.project_actions import select_primary_source_family
+        designer._phase6_source_family_callback = lambda model: select_primary_source_family(self, model)
     # Compare the first edit with the exact canonical state used to construct
     # this designer. Opening still emits no live revision or calculation.
     self._phase6_last_fold_designer_live_payload = deepcopy(getattr(designer, "_phase6_last_live_state", None))

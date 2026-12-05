@@ -218,7 +218,7 @@ class Phase6SettingsPanelOwnedRenderMixin:
     def _render_owned_bottom_wrap(self, parent, context, start_row, projection, state):
         if not projection:
             return start_row
-        box = ttk.LabelFrame(parent, text="下方包覆貼外預留", padding=4)
+        box = ttk.LabelFrame(parent, text="下方截角｜包覆貼外預留", padding=4)
         box.grid(row=start_row, column=0, columnspan=5, sticky="ew", padx=3, pady=(6, 2))
         reserve_u_var = tk.StringVar(master=box, value=setting_number_text(projection.get("reserve_u")))
         reserve_v_var = tk.StringVar(master=box, value=setting_number_text(projection.get("reserve_v")))
@@ -281,6 +281,8 @@ class Phase6SettingsPanelOwnedRenderMixin:
                       wraplength=850).pack(anchor=tk.W)
             return
         selected=dict(lower.get("first_bend_status") or {})
+        confirm_reselection=lower.get("first_bend_reselection")
+        recovery=(choices,confirm_reselection) if confirm_reselection is not None else None
         active={}
         for corner,title in (
             ("bottom_left","左下首折"),
@@ -299,6 +301,7 @@ class Phase6SettingsPanelOwnedRenderMixin:
             var=tk.StringVar(master=row,value=(
                 options[axis]["label"] if axis is not None else "未指定"
             ))
+            var._phase6_first_bend_reselection=recovery
             chooser=build_choice_menubutton(
                 row,variable=var,values=("未指定",)+names,width=61,
             )
@@ -315,8 +318,10 @@ class Phase6SettingsPanelOwnedRenderMixin:
         action.pack(anchor=tk.W,pady=(4,3))
         state["tail_lower_v_first_confirm_widget"]=action
         ttk.Label(
-            frame,text="兩角必須各自選真實折線；未指定仍是名義 V 預覽，"
-                       "不同向／只選一角不可視為已確認首折。",
+            frame,text=("來源折線已變更；請明確重選兩角。確認前保留舊記錄，CHECK／加工仍拒絕。"
+                        if recovery is not None else
+                        "兩角必須各自選真實折線；未指定仍是名義 V 預覽，"
+                        "不同向／只選一角不可視為已確認首折。"),
             wraplength=850,
         ).pack(anchor=tk.W)
 

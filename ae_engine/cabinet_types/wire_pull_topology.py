@@ -30,6 +30,8 @@ from ..manufacturing_render_data import (
 
 GAP_MM = 1.0  # confirmed first-type exterior lid in-plane gap, independent of T
 PART_KEYS = ("box_body", "head", "tail", "lid")
+REAR_FLAT_COVER_KEY = "rear_flat_cover"
+LEFT_FLAT_COVER_KEY = "left_flat_cover"
 BODY_FACES = ("front_left_return", "left", "rear", "right", "front_right_return")
 NORMALS = ((0,0,1), (-1,0,0), (0,0,-1), (1,0,0), (0,0,1))
 TOL = 1e-6
@@ -185,21 +187,21 @@ def _flat(key, width, height, t, dims, placement, *, outer_plane, z_center=0., r
         tuple(m.local for m in mapped), ((0,0,1),)*len(mapped), t,
     )
     mesh = place_assembly_triangles(mesh, placement, dims)
-    # The shared top placement swaps Y/Z (determinant -1). Its points
-    # and UV orientation are correct; restore the outward triangle winding
-    # of the closed solid after the reflection. Bottom/front preserve it.
-    if placement == "top":
+    # Top swaps Y/Z; back reflects Z. Restore outward winding after
+    # these existing shared placement reflections. Bottom/front preserve it.
+    if placement in ("top", "back"):
         mesh = tuple((a,c,b) for a,b,c in mesh)
-    axis, sign = (2,1) if placement == "front" else (1,1 if placement == "top" else -1)
+    axis, sign = ((2, 1 if placement == "front" else -1)
+                  if placement in ("front", "back") else (1,1 if placement == "top" else -1))
     bounds = triangle_bounds(mesh)
     delta = outer_plane - bounds[axis][1 if sign > 0 else 0]
     mesh = _shift(mesh, dy=delta if axis == 1 else 0.,
                   dz=delta if axis == 2 else z_center)
     _require_closed(mesh)
     b = triangle_bounds(mesh)
-    if placement == "front":
-        origin = (b[0][0],b[1][0],b[2][1])
-        v, n = (0,1,0),(0,0,1)
+    if placement in ("front", "back"):
+        origin = (b[0][0],b[1][0],b[2][1 if sign > 0 else 0])
+        v, n = (0,1,0),(0,0,sign)
     else:
         origin = (b[0][0],b[1][1 if sign>0 else 0],b[2][0])
         v, n = (0,0,1),(0,sign,0)
@@ -207,12 +209,57 @@ def _flat(key, width, height, t, dims, placement, *, outer_plane, z_center=0., r
     return PhysicalPart(key,data,x,y,mesh,(face,))
 
 
-def _body(dims, t, left, right, lid, *, render_transform=None):
+def _flat_overlay_on_mount_face(key, width, height, t, dims, host_face, uv_bounds,
+                                *, render_transform=None):
+    """Build a flat exterior sheet from a real Engine MountFace and skin bounds."""
+    width, height = _number(width, key+"_width"), _number(height, key+"_height")
+    t = _number(t, key+"_thickness")
+    u0,v0,u1,v1 = tuple(_number(value, key+"_source_bound",allow_zero=True)
+                         if value >= 0 else -_number(-value,key+"_source_bound",allow_zero=True)
+                         for value in uv_bounds)
+    if (abs((u1-u0-2*GAP_MM)-width)>TOL
+            or abs((v1-v0-2*GAP_MM)-height)>TOL):
+        raise ValueError("WIRE_PULL_LEFT_COVER_SOURCE_DIMENSIONS_CHANGED")
+    if (host_face.part_key != "box_body" or
+            (host_face.face_id, host_face.outward_normal) not in (
+                ("left", (-1,0,0)), ("right", (1,0,0))) or
+            host_face.u_direction != (0,0,host_face.outward_normal[0]) or
+            host_face.v_direction != (0,1,0)):
+        raise ValueError("WIRE_PULL_LEFT_COVER_HOST_FACE_REQUIRED")
+    x=(FoldProfileSegment(width,phase6_key="flat"),)
+    y=(FoldProfileSegment(height,phase6_key="span"),)
+    data,exact=_render_with_features(key,x,y,height,render_transform)
+    mapped=_mapped(data,x,y,exact_material=exact)
+    mesh=thicken_orthogonal_inside_surface(tuple(m.local for m in mapped),((0,0,1),)*len(mapped),t)
+    # Reverse the actual host U to form a right-handed sheet frame while
+    # retaining the source face's exact inset datum.
+    normal=tuple(float(v) for v in host_face.outward_normal)
+    u=tuple(float(v) for v in host_face.u_direction)
+    v=tuple(float(v) for v in host_face.v_direction)
+    base=tuple(host_face.world_origin[i] + u[i]*(u0+u1)/2
+               + v[i]*(v0+v1)/2 for i in range(3))
+    def world(point):
+        px,py,pz=(float(q) for q in point)
+        return tuple(base[i]-u[i]*px+v[i]*py+normal[i]*pz for i in range(3))
+    mesh=tuple(tuple(world(point) for point in tri) for tri in mesh)
+    _require_closed(mesh)
+    outer_origin=tuple(base[i]+u[i]*width/2-v[i]*height/2+normal[i]*t
+                       for i in range(3))
+    face=MountFace(key,"outer",(0.,0.,width,height),outer_origin,
+                   tuple(-value for value in u),v,host_face.outward_normal)
+    return PhysicalPart(key,data,x,y,mesh,(face,))
+
+
+def _body(dims, t, left, right, lid, *, render_transform=None, rear_cover=None):
     w,h,d = dims
     # Joint OVERLAY: the actual lid inner skin, not a planar gap or borrowed
     # Family D compensation, is the body front outside contact plane.
     lid_bounds = triangle_bounds(lid.world_triangles)
-    rear_outer = -d/2
+    # PR-04 + confirmed rear outside overlay: retain the assembled envelope
+    # datum, and derive the host rear from the new plate's actual inner skin.
+    # The original four-piece path is unchanged when no rear cover is present.
+    rear_outer = (-d/2 if rear_cover is None
+                  else triangle_bounds(rear_cover.world_triangles)[2][1])
     front_outer = lid_bounds[2][0]
     body_depth = _number(front_outer-rear_outer, "body_outside_depth")
     rows = [
@@ -298,7 +345,7 @@ def _rear_corner_rule(key):
     return rule, selections
 
 
-def _endcap_relief_witness(key, render, body, x, y, t):
+def _endcap_relief_witness(key, render, body, x, y, t, *, rear_check_selections=None):
     """Compare actual outer CUTTING to both approved corner sources."""
     from shapely.geometry import box, Polygon
     from shapely.ops import unary_union
@@ -311,6 +358,8 @@ def _endcap_relief_witness(key, render, body, x, y, t):
     if front is None or (front.rule_id, front.rule_revision) != ("ENDCAP_TOP_INSERT_STRUCTURAL_CONTACT_V1", 1):
         raise ValueError("WIRE_PULL_FRONT_CORNER_RULE_SOURCE_REQUIRED")
     rule, selections = _rear_corner_rule(key)
+    if rear_check_selections is not None:
+        selections = rear_check_selections
     bounds = render.material.bounds
     back = y[-1 if key == "head" else 0].length
     rear = tuple(_physical_cut_from_relief(name, resolve_corner_relief(selection,
@@ -319,10 +368,14 @@ def _endcap_relief_witness(key, render, body, x, y, t):
     expected = box(*bounds).difference(unary_union((*front.cut_polygons,*rear)))
     if expected.symmetric_difference(Polygon(render.material.exterior)).area > TOL:
         raise ValueError("WIRE_PULL_ENDCAP_CERTIFIED_CUTTING_MISMATCH: "+key)
-    return (f"{front.rule_id}@{front.rule_revision}", f"{rule.rule_id}@{rule.revision}:bottom_left,bottom_right")
+    rear_source = ("WIRE_PULL_HEAD_REAR_CORNER_CHECK_ONLY"
+                   if rear_check_selections is not None
+                   else f"{rule.rule_id}@{rule.revision}:bottom_left,bottom_right")
+    return (f"{front.rule_id}@{front.rule_revision}", rear_source)
 
 
-def _folded_endcap(spec, key, body, inside, t, *, render_transform=None):
+def _folded_endcap(spec, key, body, inside, t, *, render_transform=None,
+                   rear_amount_check=None):
     """Four real bends, shared material/corner/mesh/placement owners.
 
     Q61 authorizes the existing Vault fixed rear pair only. Front relief
@@ -364,6 +417,17 @@ def _folded_endcap(spec, key, body, inside, t, *, render_transform=None):
     front_l, front_r = left+opening_left-core_left, right+core_right-opening_right
     front_v = front+(front_plane-zmax)
     _, (rear_left, rear_right) = _rear_corner_rule(key)
+    rear_check = None
+    if rear_amount_check is not None:
+        if key != "head":
+            raise ValueError("WIRE_PULL_HEAD_REAR_CORNER_CHECK_PART_REQUIRED")
+        # This explicitly is a one-pair CHECK, not a saved/qualified override.
+        value = _number(rear_amount_check, "rear_corner_amount_t")
+        if value < max(rear_left.amount_t, rear_right.amount_t):
+            raise ValueError("WIRE_PULL_HEAD_REAR_CORNER_CHECK_ADDS_MATERIAL")
+        rear_left, rear_right = (replace(selection, amount_t=value)
+                                 for selection in (rear_left, rear_right))
+        rear_check = (rear_left, rear_right)
     rear_l = resolve_corner_relief(rear_left, fold_u=left, fold_v=back, thickness=t, fw=0.)
     rear_r = resolve_corner_relief(rear_right, fold_u=right, fold_v=back, thickness=t, fw=0.)
     if abs(rear_l.primary_v-rear_r.primary_v)>TOL:
@@ -375,7 +439,7 @@ def _folded_endcap(spec, key, body, inside, t, *, render_transform=None):
     structural = StructuralGeometryResult(tuple(build_four_side_outline(geom, policy)),
         tuple(build_four_side_bend_segments(geom, policy)), geom.total_width, geom.total_height, geom)
     source = _structural_render(key,x,y,structural)
-    rules = _endcap_relief_witness(key,source,body,x,y,t)
+    rules = _endcap_relief_witness(key,source,body,x,y,t,rear_check_selections=rear_check)
     source = replace(source,metadata={**source.metadata,"wire_pull_corner_rules":rules})
     data, _ = _render_with_features(key,x,y,geom.total_height,render_transform,source=source)
     mapped = _mapped(data,x,y,exact_material=True)
@@ -406,9 +470,18 @@ def _folded_endcap(spec, key, body, inside, t, *, render_transform=None):
     return PhysicalPart(key,data,x,y,mesh,(face,))
 
 
-def resolve(spec, *, render_transform=None):
+def resolve(spec, *, render_transform=None, rear_flat_cover=None, left_flat_cover=None,
+            _head_rear_amount_check=None):
     if not isinstance(spec,WirePullBoxSpec):
         raise TypeError("WIRE_PULL_EXPLICIT_SPEC_REQUIRED")
+    if spec.rear_flat_cover_thickness_mm is not None:
+        raise ValueError("WIRE_PULL_REAR_COVER_PROJECT_SOURCE_REQUIRED")
+    if spec.left_flat_cover_thickness_mm is not None:
+        raise ValueError("WIRE_PULL_LEFT_COVER_PROJECT_SOURCE_REQUIRED")
+    if spec.right_flat_cover_thickness_mm is not None:
+        raise ValueError("WIRE_PULL_RIGHT_COVER_PROJECT_SOURCE_REQUIRED")
+    if rear_flat_cover is not None and left_flat_cover is not None:
+        raise ValueError("WIRE_PULL_MULTIPLE_FLAT_COVERS_UNSUPPORTED")
     w,h,d,t = tuple(_number(getattr(spec,name),name) for name in
                     ("width","height","depth","thickness"))
     left = _number(spec.left_return_material_mm,"left_return_material_mm")
@@ -419,18 +492,32 @@ def resolve(spec, *, render_transform=None):
         if form not in ("flat", "folded"):
             raise ValueError("WIRE_PULL_ENDCAP_FORM_REQUIRED_OR_UNSUPPORTED: "+key+
                              "（需已確認的封頭尾折邊來源）")
+    if _head_rear_amount_check is not None and spec.head_form != "folded":
+        raise ValueError("WIRE_PULL_HEAD_REAR_CORNER_CHECK_PART_REQUIRED")
     hc = _number(spec.head_clearance_mm,"head_clearance_mm",allow_zero=True)
     tc = _number(spec.tail_clearance_mm,"tail_clearance_mm",allow_zero=True)
     dims = (w,h,d)
     lid = _flat("lid",w-2*GAP_MM,h-2*GAP_MM,t,dims,"front",outer_plane=d/2,
                 render_transform=render_transform)
-    body, (xmin,xmax,zmin,zmax) = _body(dims,t,left,right,lid,render_transform=render_transform)
+    rear_cover = None
+    if rear_flat_cover is not None:
+        # Internal CHECK source: width/height from the measured canonical rear
+        # exterior, independent thickness from PR-13/operator input.
+        rw, rh, rt = rear_flat_cover
+        rt = _number(rt, "rear_cover_thickness")
+        rear_cover = _flat(REAR_FLAT_COVER_KEY,rw,rh,rt,dims,"back",outer_plane=-d/2,
+                           render_transform=render_transform)
+    body, (xmin,xmax,zmin,zmax) = _body(dims,t,left,right,lid,
+        render_transform=render_transform,rear_cover=rear_cover)
     caps = []
     for key,placement,plane,clearance in (
         ("head","top",h/2,hc),("tail","bottom",-h/2,tc),
     ):
         if getattr(spec,key+"_form") == "folded":
-            caps.append(_folded_endcap(spec,key,body,(xmin,xmax,zmin,zmax),t,render_transform=render_transform))
+            caps.append(_folded_endcap(
+                spec,key,body,(xmin,xmax,zmin,zmax),t,render_transform=render_transform,
+                rear_amount_check=_head_rear_amount_check if key == "head" else None,
+            ))
         else:
             caps.append(_flat(key,xmax-xmin-2*clearance,zmax-zmin-2*clearance,
                               t,dims,placement,outer_plane=plane,z_center=(zmin+zmax)/2,
@@ -452,7 +539,28 @@ def resolve(spec, *, render_transform=None):
                                 source=AssemblyJointSource.FAMILY_GEOMETRY,direction="+Z")
                   for face in (BODY_FACES[0],BODY_FACES[-1]))
     parts = (body,head,tail,lid)
+    part_keys = PART_KEYS
+    if rear_cover is not None:
+        joints.append(AssemblyJoint(REAR_FLAT_COVER_KEY+":rear", REAR_FLAT_COVER_KEY,
+            "box_body", "inner", "rear", AssemblyJointRelation.OVERLAY,
+            source=AssemblyJointSource.FAMILY_GEOMETRY, direction="-Z"))
+        parts += (rear_cover,)
+        part_keys += (REAR_FLAT_COVER_KEY,)
+    if left_flat_cover is not None:
+        lw,lh,lt,source_bounds=left_flat_cover
+        left_face=next((face for face in body.mounting_faces if face.face_id=="left"),None)
+        if left_face is None:
+            raise ValueError("WIRE_PULL_LEFT_COVER_HOST_FACE_REQUIRED")
+        left_cover=_flat_overlay_on_mount_face(LEFT_FLAT_COVER_KEY,lw,lh,lt,dims,
+                                               left_face,source_bounds,
+                                               render_transform=render_transform)
+        joints.append(AssemblyJoint("left_flat_cover:left",LEFT_FLAT_COVER_KEY,
+            "box_body","inner","left",AssemblyJointRelation.OVERLAY,
+            source=AssemblyJointSource.FAMILY_GEOMETRY,direction="-X"))
+        parts += (left_cover,)
+        part_keys += (LEFT_FLAT_COVER_KEY,)
     bounds = triangle_bounds(tuple(tri for part in parts for tri in part.world_triangles))
-    if any(abs((hi-lo)-expected)>TOL for (lo,hi),expected in zip(bounds,dims)):
+    expected=(dims[0]+(left_flat_cover[2] if left_flat_cover is not None else 0.),dims[1],dims[2])
+    if any(abs((hi-lo)-size)>TOL for (lo,hi),size in zip(bounds,expected)):
         raise ValueError("WIRE_PULL_ASSEMBLED_OUTSIDE_MISMATCH")
-    return StandardTopology(parts,ResolvedAssemblyGraph(PART_KEYS,tuple(joints)),bounds)
+    return StandardTopology(parts,ResolvedAssemblyGraph(part_keys,tuple(joints)),bounds)

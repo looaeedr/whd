@@ -39,9 +39,9 @@ class ProjectSession:
         self._project_path = None if path is None else str(Path(path))
         return self._project_path
 
-    def load_project(self, path: str | Path, snapshot: Mapping[str, object]) -> dict:
+    def load_project(self, path: str | Path | None, snapshot: Mapping[str, object]) -> dict:
         loaded = self._clone(snapshot)
-        self._project_path = str(Path(path))
+        self._project_path = None if path is None else str(Path(path))
         self._load_epoch += 1
         self._loaded_baseline = self._clone(loaded)
         self._committed = self._clone(loaded)

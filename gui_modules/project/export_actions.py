@@ -27,20 +27,46 @@ def export_multi_door_layout_dxfs(self, folder, val, *, draw_stock=False):
         "v_miter_gui_check_corners": getattr(self, "v_miter_gui_check_corners", {}),
     })
     context = self._manufacturing_context(draw_stock=draw_stock)
-    planned = []
-    for cell in self.get_door_layout_cells():
-        filename = manufacturing_api.door_layout_export_filename(cell)
-        spec = self._door_layout_part_spec(cell, val)
-        planned.append((filename, spec))
-    exported = []
-    for filename, spec in planned:
-        self._export_authoritative_part(spec, os.path.join(folder, filename), context)
-        exported.append(filename)
-    return exported
+    cells = self.get_door_layout_cells()
+    if not cells:
+        return []
+    planned = manufacturing_api.plan_operator_multi_door_layout_export(
+        cells, val,
+        model_name=self._baseline_source_model(),
+        door_layout_features=self.door_layout_features,
+        door_layout_indicator_states=self.door_layout_indicator_states,
+        corner_policy=self._manual_corner_policy(
+            "door", self._door_material_frame_width(val["fw"], val["t"]),
+        ),
+        nameplate_center_datum_top=getattr(self, "door_nameplate_center_datum_top", None),
+    )
+
+    output_names = tuple(filename for filename, _spec in planned)
+    output_folder = os.fspath(folder)
+    os.makedirs(output_folder, exist_ok=True)
+    with tempfile.TemporaryDirectory(
+        prefix=".whd-multi-door-stage-", dir=output_folder,
+    ) as created_stage_folder:
+        stage_folder = created_stage_folder
+        for filename, spec in planned:
+            self._export_authoritative_part(
+                spec, os.path.join(stage_folder, filename), context,
+            )
+        sealed = dict(_seal_staged_export_manifest(stage_folder, output_names))
+        published = manufacturing_api.publish_staged_project_dxf_files(
+            stage_folder,
+            output_folder,
+            output_names,
+            overwrite=context.overwrite,
+            verified_byte_seals=sealed,
+            verify_moved_bytes=True,
+        )
+    return list(published)
 
 
 def export_multi_door_indicator_box_parts(
-    self, folder, val, *, draw_stock=False, export_box=True, export_door=True
+    self, folder, val, *, draw_stock=False, export_box=True, export_door=True,
+    verified_seals_sink=None,
 ):
     """Preflight all per-cell Engine source/geometry before emitting any sheet.
 
@@ -49,42 +75,69 @@ def export_multi_door_indicator_box_parts(
     The authoritative batch exporter still handles staged atomic publication.
     """
     context = self._manufacturing_context(draw_stock=draw_stock)
-    planned = []
-    states = getattr(self, "door_layout_indicator_states", None)
-    for cell in self.get_door_layout_cells():
-        key = self._door_layout_cell_key(cell)
-        # Validate the original stored row, never a display-normalized copy.
-        raw = (states.get(key) if isinstance(states, Mapping)
-               else self._door_layout_indicator_state_for_key(key))
-        state = manufacturing_api.project_operator_door_cell_indicator_manufacturing_source(raw)
-        if state.get("mode") != "indicator_box":
-            continue
-        self._validate_door_layout_indicator_fit(cell, state, val)
-        groups = tuple(state["groups"][:state["layers"]])
+    designer = getattr(self, "fold_designer_app", None)
+    saved = getattr(designer, "_phase6_input_snapshot", None)
+    saved_multi_door = (
+        isinstance(saved, Mapping)
+        and manufacturing_api.normalize_operator_settings_boolean(
+            saved.get("multi_door_enabled", False)
+        )
+    )
+    if saved_multi_door:
+        # The attached Designer's Save→Reload snapshot is the manufacturing
+        # source. Do not borrow live Main cells, repaired display rows, or
+        # feature maps when exporting saved per-cell components.
+        planned = manufacturing_api.plan_operator_multi_door_indicator_export(
+            saved, val,
+            model_name=saved.get("model"),
+            export_box=export_box, export_door=export_door,
+        )
+    else:
+        cells = tuple(self.get_door_layout_cells())
+        if not cells:
+            return []
+        states = getattr(self, "door_layout_indicator_states", None)
+        if not isinstance(states, Mapping):
+            # Historical hosts that do not expose a committed source container.
+            states = {
+                self._door_layout_cell_key(cell): self._door_layout_indicator_state_for_key(
+                    self._door_layout_cell_key(cell),
+                )
+                for cell in cells
+            }
+        planned = manufacturing_api.plan_operator_multi_door_indicator_export(
+            cells, val,
+            model_name=self._baseline_source_model(),
+            door_layout_features=self.door_layout_features,
+            door_layout_indicator_states=states,
+            indicator_box_features=self.door_layout_indicator_box_features,
+            indicator_door_features=self.door_layout_indicator_door_features,
+            corner_policy=self._manual_corner_policy(
+                "door", self._door_material_frame_width(val["fw"], val["t"]),
+            ),
+            nameplate_center_datum_top=getattr(self, "door_nameplate_center_datum_top", None),
+            export_box=export_box, export_door=export_door,
+        )
 
-        if export_box:
-            filename = manufacturing_api.door_layout_indicator_export_filename(
-                cell, part_kind="indicator_box",
-            )
-            spec = self._indicator_box_part_spec(
-                val, groups, features=self.door_layout_indicator_box_features.get(key, [])
-            )
-            planned.append((filename, spec))
-
-        if export_door:
-            filename = manufacturing_api.door_layout_indicator_export_filename(
-                cell, part_kind="indicator_door",
-            )
-            spec = self._indicator_door_part_spec(
-                val, groups, features=self.door_layout_indicator_door_features.get(key, [])
-            )
-            planned.append((filename, spec))
-
-    exported = []
-    for filename, spec in planned:
-        self._export_authoritative_part(spec, os.path.join(folder, filename), context)
-        exported.append(filename)
-    return exported
+    if not planned:
+        return []
+    output_names = tuple(filename for filename, _spec in planned)
+    output_folder = os.fspath(folder)
+    os.makedirs(output_folder, exist_ok=True)
+    with tempfile.TemporaryDirectory(
+        prefix=".whd-multi-door-indicator-stage-", dir=output_folder,
+    ) as stage_folder:
+        for filename, spec in planned:
+            self._export_authoritative_part(spec, os.path.join(stage_folder, filename), context)
+        sealed = dict(_seal_staged_export_manifest(stage_folder, output_names))
+        published = manufacturing_api.publish_staged_project_dxf_files(
+            stage_folder, output_folder, output_names,
+            overwrite=context.overwrite, verified_byte_seals=sealed,
+            verify_moved_bytes=True,
+        )
+        if verified_seals_sink is not None:
+            verified_seals_sink(tuple(sorted(sealed.items())))
+    return list(published)
 
 
 def _selected_export_flags(self, existing_parts, has_indicator_box):
@@ -107,20 +160,66 @@ def _selected_export_flags(self, existing_parts, has_indicator_box):
     )
 
 
+def _selected_export_indicator_presence(self):
+    """Avoid reading a GUI mirror when saved multi-door source owns presence."""
+    designer = getattr(self, "fold_designer_app", None)
+    snapshot = getattr(designer, "_phase6_input_snapshot", None)
+    if (isinstance(snapshot, Mapping)
+            and manufacturing_api.normalize_operator_settings_boolean(
+                snapshot.get("multi_door_enabled", False)
+            )):
+        return False
+    return self._has_any_indicator_box()
+
+
 def _validate_selected_indicator_exports(self, flags, val):
     if not (flags["door"] or flags["indicator_box"] or flags["indicator_door"]):
         return
-    if manufacturing_api.normalize_operator_settings_boolean(
-        self.multi_door_enabled_var.get()
-    ):
-        for cell in self.get_door_layout_cells():
-            key = self._door_layout_cell_key(cell)
+    designer = getattr(self, "fold_designer_app", None)
+    saved = getattr(designer, "_phase6_input_snapshot", None)
+    saved_multi_door = (
+        isinstance(saved, Mapping)
+        and manufacturing_api.normalize_operator_settings_boolean(
+            saved.get("multi_door_enabled", False)
+        )
+    )
+    if isinstance(saved, Mapping):
+        multi_door = saved_multi_door
+    else:
+        multi_door = manufacturing_api.normalize_operator_settings_boolean(
+            self.multi_door_enabled_var.get()
+        )
+    if multi_door:
+        if not saved_multi_door:
+            cells = tuple(self.get_door_layout_cells())
+            if not cells:
+                return
             states = getattr(self, "door_layout_indicator_states", None)
-            raw = (states.get(key) if isinstance(states, Mapping)
-                   else self._door_layout_indicator_state_for_key(key))
-            state = manufacturing_api.project_operator_door_cell_indicator_manufacturing_source(raw)
-            if state["mode"] != "none":
-                self._validate_door_layout_indicator_fit(cell, state, val)
+            if not isinstance(states, Mapping):
+                states = {
+                    self._door_layout_cell_key(cell): self._door_layout_indicator_state_for_key(
+                        self._door_layout_cell_key(cell),
+                    )
+                    for cell in cells
+                }
+            source = cells
+            source_kwargs = {
+                "door_layout_features": self.door_layout_features,
+                "door_layout_indicator_states": states,
+                "corner_policy": self._manual_corner_policy(
+                    "door", self._door_material_frame_width(val["fw"], val["t"]),
+                ),
+                "nameplate_center_datum_top": getattr(self, "door_nameplate_center_datum_top", None),
+            }
+            model_name = self._baseline_source_model()
+        else:
+            source = saved
+            source_kwargs = {}
+            model_name = saved.get("model")
+        manufacturing_api.validate_operator_multi_door_indicator_export_fit(
+            source, val, model_name=model_name,
+            **source_kwargs,
+        )
     else:
         self._validate_single_door_indicator_fit(val)
 
@@ -215,6 +314,25 @@ def _current_authoritative_export_guard(
     return verify
 
 
+def _require_selected_upper_panel_main_owner(host, snapshot, flags):
+    # Existing selection semantics and owner resolution stay in Engine.
+    for key in manufacturing_api.selected_saved_upper_panel_marking_keys(snapshot, flags):
+        manufacturing_api.require_current_saved_upper_panel_occupant(
+            snapshot, host.workspace_controller.workspace_snapshot(),
+            expected_owner=manufacturing_api.resolve_saved_upper_panel_marking_owner(snapshot, key),
+        )
+    for key in manufacturing_api.selected_saved_upper_top_frame_marking_keys(snapshot, flags):
+        manufacturing_api.require_current_saved_upper_top_frame_occupant(
+            snapshot, host.workspace_controller.workspace_snapshot(),
+            expected_owner=manufacturing_api.resolve_saved_upper_top_frame_marking_owner(snapshot, key),
+        )
+    for key in manufacturing_api.selected_saved_upper_side_frame_marking_keys(snapshot, flags):
+        manufacturing_api.require_current_saved_upper_side_frame_occupant(
+            snapshot, host.workspace_controller.workspace_snapshot(), part_key=key,
+            expected_owner=manufacturing_api.resolve_saved_upper_side_frame_occupant(snapshot, key),
+        )
+
+
 def _export_selected_resolved_parts(self, folder, flags, *, owner_guard_sink=None, owner_session_guard=None):
     manufacturing_api.require_no_operator_v_miter_gui_check_for_export({
         "v_miter_gui_check_corners": getattr(self, "v_miter_gui_check_corners", {}),
@@ -234,12 +352,14 @@ def _export_selected_resolved_parts(self, folder, flags, *, owner_guard_sink=Non
     active_mode = normalize_quantity_snapshot(mode_source)["active_mode"]
     chosen = getattr(self, "receiving_dxf_group_mode_var", None)
     group_mode = chosen.get() if chosen is not None else None
-    manufacturing_api.plan_scoped_base_plate_normal_output(mode_source, flags, group_mode)
     source_guard = _current_authoritative_export_guard(designer, mode_source, host=self)
     marking_source = mode_source
     if workspace is not None:
         from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
-        marking_source = current_workspace_marking_source(designer) or mode_source
+        marking_source = current_workspace_marking_source(designer, host=self, include_custom_workspace=True) or mode_source
+    _require_selected_upper_panel_main_owner(self, marking_source, flags)
+    group_mode = manufacturing_api.normalize_saved_c_selected_export_mode(marking_source, flags, group_mode)
+    manufacturing_api.plan_scoped_base_plate_normal_output(mode_source, flags, group_mode)
     if workspace is not None and active_mode == "quantity":
         owner_keys = manufacturing_api.require_existing_normal_owner_marking_route(
             marking_source, flags, ordinary=True,
@@ -253,7 +373,7 @@ def _export_selected_resolved_parts(self, folder, flags, *, owner_guard_sink=Non
             source_guard()
             if owner_session_guard is not None:
                 owner_session_guard()
-            return current_workspace_marking_source(designer), geometry
+            return current_workspace_marking_source(designer, host=self, include_custom_workspace=True), geometry
         from phase6_manufacturing_adapter import (
             build_manufacturing_request, build_scene_payload_for_app,
             operator_finished_dimensions_for_app,
@@ -313,8 +433,8 @@ def _export_selected_resolved_parts(self, folder, flags, *, owner_guard_sink=Non
                 current = composition.receiving_bay_preview_request(
                     vars(receiving_bridge), set_index, bay_index,
                 )
-            return manufacturing_api.resolve_receiving_bay_local_export_geometry(
-                current.render_data.assembly_parts, source_plan.layout,
+            return manufacturing_api.resolve_receiving_bound_bay_export_geometry(
+                current, source_plan.layout,
                 set_index=set_index, bay_index=bay_index,
             )
 
@@ -322,7 +442,7 @@ def _export_selected_resolved_parts(self, folder, flags, *, owner_guard_sink=Non
             outputs = manufacturing_api.export_grouped_receiving_multibay_dxf(
                 receiving_live,
                 physical_bay_geometry_provider=actual_bay_geometry,
-                flags=flags, output_dir=folder, group_mode=group_mode,
+                require_bay_identity=True, flags=flags, output_dir=folder, group_mode=group_mode,
                 pre_commit_guard=source_guard, overwrite=True,
                 # Engine builds approved per-Bay NFB pair Requests from the
                 # saved source; GUI supplies neither hole X nor PartSpecs.
@@ -332,7 +452,7 @@ def _export_selected_resolved_parts(self, folder, flags, *, owner_guard_sink=Non
             outputs = manufacturing_api.export_current_receiving_multibay_dxf(
                 receiving_live,
                 physical_bay_geometry_provider=actual_bay_geometry,
-                flags=flags, output_dir=folder, overwrite=True,
+                require_bay_identity=True, flags=flags, output_dir=folder, overwrite=True,
                 pre_commit_guard=source_guard,
             )
         return ([os.path.basename(path) for path in outputs.values()], [])
@@ -373,9 +493,10 @@ def _export_selected_resolved_parts(self, folder, flags, *, owner_guard_sink=Non
         source_guard()
         if owner_session_guard is not None:
             owner_session_guard()
-        snapshot = current_workspace_marking_source(designer)
+        snapshot = current_workspace_marking_source(designer, host=self)
         if not snapshot:
             raise ValueError("ROOT_MARKING_PROJECT_SOURCE_REQUIRED")
+        _require_selected_upper_panel_main_owner(self, snapshot, flags)
         return snapshot, geometry
 
     outputs = manufacturing_api.save_selected_resolved_manufacturing_dxf(
@@ -388,7 +509,7 @@ def _export_selected_resolved_parts(self, folder, flags, *, owner_guard_sink=Non
     return ([os.path.basename(path) for path in outputs.values()], [])
 
 
-def _export_selected_parts(self, folder, val, flags, draw_stock, *, owner_guard_sink=None, owner_session_guard=None):
+def _export_selected_parts(self, folder, val, flags, draw_stock, *, owner_guard_sink=None, owner_session_guard=None, component_seals_sink=None):
     manufacturing_api.require_no_operator_v_miter_gui_check_for_export({
         "v_miter_gui_check_corners": getattr(self, "v_miter_gui_check_corners", {}),
     })
@@ -396,25 +517,61 @@ def _export_selected_parts(self, folder, val, flags, draw_stock, *, owner_guard_
     # Export its physical inventory directly; logical checkboxes only filter
     # operator intention and never become a second physical-part authority.
     self._phase6_nfb_partial_export_report = None
-    try:
-        canonical = _export_selected_resolved_parts(
-            self, folder, flags,
-            **({"owner_guard_sink": owner_guard_sink, "owner_session_guard": owner_session_guard}
-               if owner_guard_sink is not None else {}),
+    designer = getattr(self, "fold_designer_app", None)
+    saved = getattr(designer, "_phase6_input_snapshot", None)
+    if isinstance(saved, Mapping):
+        multi_door = manufacturing_api.normalize_operator_settings_boolean(
+            saved.get("multi_door_enabled", False)
         )
-    except Exception as ex:
-        return [], [f"canonical resolved export: {ex}"]
-    if canonical is not None:
-        return canonical
+    else:
+        multi_door = None
+    component_flags = bool(
+        multi_door and (flags.get("indicator_box", False) or flags.get("indicator_door", False))
+    )
+    canonical_flags = dict(flags)
+    if component_flags:
+        # IndicatorBox/SmallDoor are per-cell PartSpecs, not members of the
+        # quantity Door inventory. Keep them on the existing Engine component
+        # planner route while the canonical request handles any other checks.
+        canonical_flags["indicator_box"] = False
+        canonical_flags["indicator_door"] = False
+    if not component_flags or any(
+        value for key, value in canonical_flags.items()
+        if key not in ("indicator_box", "indicator_door")
+    ):
+        try:
+            canonical = _export_selected_resolved_parts(
+                self, folder, canonical_flags,
+                **({"owner_guard_sink": owner_guard_sink, "owner_session_guard": owner_session_guard}
+                   if owner_guard_sink is not None else {}),
+            )
+        except Exception as ex:
+            return [], [f"canonical resolved export: {ex}"]
+        if canonical is not None:
+            outputs, errors = canonical
+            if errors or not component_flags:
+                return outputs, errors
+            try:
+                component_outputs = self.export_multi_door_indicator_box_parts(
+                    folder, val, draw_stock=draw_stock,
+                    export_box=flags.get("indicator_box", False),
+                    export_door=flags.get("indicator_door", False),
+                    **({"verified_seals_sink": component_seals_sink}
+                       if component_seals_sink is not None else {}),
+                )
+            except Exception as ex:
+                return outputs, [f"multi-door indicator box parts: {ex}"]
+            return outputs + component_outputs, []
 
     # Preserve raw operator mode until the public Engine has validated it.
     if flags["door"] or flags["indicator_box"] or flags["indicator_door"]:
-        try:
-            multi_door = manufacturing_api.normalize_operator_settings_boolean(
-                self.multi_door_enabled_var.get()
-            )
-        except ValueError as exc:
-            return [], [f"多門格來源無效：{exc}"]
+        if multi_door is None:
+            try:
+                multi_door = manufacturing_api.normalize_operator_settings_boolean(
+                    self.multi_door_enabled_var.get()
+                )
+            except ValueError as exc:
+                return [], [f"多門格來源無效：{exc}"]
     else:
         multi_door = False
 
@@ -465,10 +622,10 @@ def _export_selected_parts(self, folder, val, flags, draw_stock, *, owner_guard_
                 # same physical indicator inputs. Never turn a failed enabled
                 # opening/group source into an apparently valid blank Door.
                 indicator_hole = None
-                box_enabled = manufacturing_api.normalize_operator_settings_boolean(
-                    self.is_indicator_box_var.get()
+                mode = manufacturing_api.project_operator_single_door_indicator_mode(
+                    self.is_indicator_box_var.get(), self.is_door_indicator_var.get(),
                 )
-                if box_enabled:
+                if mode in {"indicator_box", "both"}:
                     box_groups = _collect_live_indicator_groups(
                         self.indicator_l_var, self.indicator_layer_g_vars,
                         label="指示燈盒",
@@ -477,9 +634,7 @@ def _export_selected_parts(self, folder, val, flags, draw_stock, *, owner_guard_
                         box_groups, thickness=val["t"]
                     )
                 door_indicator = None
-                if manufacturing_api.normalize_operator_settings_boolean(
-                    self.is_door_indicator_var.get()
-                ):
+                if mode in {"indicator", "both"}:
                     door_indicator = _collect_live_indicator_groups(
                         self.door_indicator_l_var, self.door_indicator_layer_g_vars,
                         label="門上指示燈",
@@ -618,7 +773,7 @@ def _assert_staged_export_seal(stage_folder, sealed):
 
 def _commit_staged_project_export(
     stage_folder, output_folder, *, pre_commit_guard=None, expected_manifest=None,
-    verify_moved_bytes=False, allow_nfb_partial_manifest=False,
+    verify_moved_bytes=False, allow_nfb_partial_manifest=False, approved_destinations=None,
 ):
     """Publish staged files only while their original physical source is current.
 
@@ -653,6 +808,7 @@ def _commit_staged_project_export(
             verified_byte_seals=dict(expected_manifest) if expected_manifest is not None else None,
             verify_moved_bytes=verify_moved_bytes,
             allow_nfb_partial_manifest=allow_nfb_partial_manifest,
+            approved_destination_seals=approved_destinations,
         )
     except ValueError as exc:
         if str(exc).startswith(("WHD_STAGED_DXF_VERIFIED_BYTES_CHANGED",
@@ -833,7 +989,8 @@ def _selected_dxf_live_operator_sources(self):
         "door_layout_columns": live_door_rows,
         "surface_features": deepcopy(getattr(self, "surface_features", None)),
         "flags": _selected_export_flags(
-            self, self._phase6_current_existing_parts(), self._has_any_indicator_box(),
+            self, self._phase6_current_existing_parts(),
+            _selected_export_indicator_presence(self),
         ),
         "controls": {name: raw(control) for name, control in controls.items()},
         "indicator_groups": tuple(raw(v) for v in
@@ -855,8 +1012,137 @@ def _selected_dxf_live_operator_sources(self):
     }
 
 
+def _export_primary_wire_pull_saved_dxf(self, designer, source):
+    """Route Primary's saved wire-pull source to its existing Engine writer."""
+    controller = getattr(self, "project_controller", None)
+    controls = getattr(designer, "_wire_pull_source_controls", None)
+    parent = getattr(self, "root", None)
+
+    try:
+        if controller is None or controls is None:
+            raise ValueError("WIRE_PULL_PRIMARY_SAVED_SOURCE_REQUIRED")
+        if getattr(controls, "_dirty", False) or getattr(controls, "_preview", None) is not None:
+            raise ValueError("WIRE_PULL_PRIMARY_UNSAVED_EDIT")
+        project_path = getattr(controller, "project_path", None)
+        snapshot = controller.committed_snapshot()
+        if not project_path or snapshot is None:
+            raise ValueError("WIRE_PULL_PRIMARY_SAVED_PROJECT_REQUIRED")
+        controls._require_current_source()
+        if (self.fold_designer_app is not designer
+                or getattr(designer, "_phase6_committed_source_result", None) is not source
+                or getattr(designer, "_phase6_input_snapshot", None) != snapshot):
+            raise ValueError("WIRE_PULL_PRIMARY_PROJECT_SWITCHED")
+        project_path = os.path.abspath(os.fspath(project_path))
+        committed_snapshot = deepcopy(snapshot)
+        receipt = manufacturing_api.inspect_wire_pull_saved_export(
+            project_path, expected_snapshot=committed_snapshot,
+        )
+        if receipt.manufacturing_blocker is not None:
+            raise ValueError(receipt.manufacturing_blocker)
+    except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
+        messagebox.showerror("正式 DXF 出圖來源不可用", str(exc), parent=parent)
+        return None
+
+    epoch = controller.project_load_epoch
+    workspace = getattr(designer, "designer_workspace", None)
+
+    def assert_current_main_source():
+        if (getattr(self, "project_controller", None) is not controller
+                or getattr(self, "fold_designer_app", None) is not designer
+                or getattr(designer, "designer_workspace", None) is not workspace
+                or getattr(designer, "_wire_pull_source_controls", None) is not controls
+                or controller.project_load_epoch != epoch
+                or not controller.project_path
+                or os.path.abspath(os.fspath(controller.project_path)) != project_path
+                or controller.committed_snapshot() != committed_snapshot
+                or getattr(designer, "_phase6_committed_source_result", None) is not source
+                or getattr(designer, "_phase6_input_snapshot", None) != committed_snapshot):
+            raise ValueError("WIRE_PULL_PRIMARY_PROJECT_SWITCHED")
+        if getattr(controls, "_dirty", False) or getattr(controls, "_preview", None) is not None:
+            raise ValueError("WIRE_PULL_PRIMARY_UNSAVED_EDIT")
+        controls._require_current_source()
+
+    folder = filedialog.askdirectory(
+        parent=parent, title="選擇正式 DXF 輸出資料夾（已確認板件整組）",
+    )
+    if not folder:
+        return None
+
+    def save(overwrite):
+        assert_current_main_source()
+        return manufacturing_api.save_wire_pull_saved_project_dxf(
+            project_path, folder,
+            expected_source_sha256=receipt.source_sha256,
+            overwrite=overwrite,
+            pre_commit_guard=assert_current_main_source,
+        )
+
+    try:
+        try:
+            outputs = save(False)
+        except FileExistsError:
+            if not messagebox.askyesno(
+                "覆寫既有正式 DXF",
+                "輸出資料夾已有同名 DXF，是否覆寫已確認的整組板件？",
+                default="no", parent=parent,
+            ):
+                return None
+            outputs = save(True)
+    except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
+        messagebox.showerror("正式 DXF 出圖失敗", str(exc), parent=parent)
+        return None
+
+    messagebox.showinfo(
+        "正式 DXF 出圖完成",
+        f"已輸出 {len(outputs)} 件：{', '.join(outputs)}\n資料夾：{folder}",
+        parent=parent,
+    )
+    return outputs
+
+
+def _export_confirmed_tail_v_first_article(designer, flags, draw_stock, group_mode, guard):
+    """Collect consent and forward the live source to Engine, not a CHECK DXF."""
+    from phase6_manufacturing_adapter import (
+        build_manufacturing_request, build_scene_payload_for_app,
+        operator_finished_dimensions_for_app,
+    )
+    try:
+        guard()
+        request = build_manufacturing_request(
+            designer,
+            scene_payload_builder=lambda key: build_scene_payload_for_app(designer, key),
+            render_data_provider=designer._scene_query_callback,
+            part_spec_provider=designer._part_spec_query_callback,
+            finished_dimensions_provider=lambda key=None: operator_finished_dimensions_for_app(designer, key),
+        )
+        guard()
+        accepted = messagebox.askyesno(
+            "封尾 V 型單件試產",
+            "只輸出已確認的 T2／尖點 15 封尾一片，含切割、折線與打標。"
+            "\n只供首件試折，不開放量產。是否繼續？",
+            default="no",
+        )
+        if not accepted:
+            return
+        folder = filedialog.askdirectory(title="選擇首件 DXF 儲存資料夾")
+        if not folder:
+            return
+        paths = manufacturing_api.save_tail_v_first_article_dxf(
+            request, flags, folder, draw_stock=draw_stock, group_mode=group_mode,
+            confirmed=True, pre_commit_guard=guard,
+        )
+    except Exception as exc:
+        messagebox.showerror("V 首件無法輸出", str(exc))
+        return
+    messagebox.showinfo("封尾 V 型單件試產 DXF", "\n".join(paths.values()))
+
+
 def export_selected_dxf(self):
     """Batch export selected existing parts through authoritative manufacturing APIs."""
+    designer = getattr(self, "fold_designer_app", None)
+    source = getattr(designer, "_phase6_committed_source_result", None)
+    if source is not None:
+        return _export_primary_wire_pull_saved_dxf(self, designer, source)
     # Run before file dialogs or staging; neither a CHECK preview nor an
     # old four-CornerType FinalScene may silently publish as V manufacture.
     try:
@@ -869,7 +1155,9 @@ def export_selected_dxf(self):
     self._flush_phase6_authoritative_state()
     existing_parts = self._phase6_current_existing_parts()
     try:
-        flags = _selected_export_flags(self, existing_parts, self._has_any_indicator_box())
+        flags = _selected_export_flags(
+            self, existing_parts, _selected_export_indicator_presence(self),
+        )
     except ValueError as exc:
         messagebox.showerror("出圖來源無法套用", str(exc))
         return
@@ -920,12 +1208,27 @@ def export_selected_dxf(self):
         scoped_mark_source = reader() if callable(reader) else None
     try:
         group = getattr(self, "receiving_dxf_group_mode_var", None)
+        group_mode = group.get() if group is not None else None
+        if group_mode == manufacturing_api.SAVED_C_PHYSICAL_EXPORT_MODE and designer is not None:
+            from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
+            group_mode = manufacturing_api.normalize_saved_c_selected_export_mode(
+                current_workspace_marking_source(designer, host=self), flags, group_mode,
+            )
         manufacturing_api.plan_scoped_base_plate_normal_output(
-            scoped_mark_source or {}, flags, group.get() if group is not None else None,
+            scoped_mark_source or {}, flags, group_mode,
         )
     except ValueError as exc:
         messagebox.showerror("底板無法輸出", str(exc))
         return
+    if not callable(getattr(designer, "_phase6_resolve_manufacturing_geometry", None)):
+        if isinstance(scoped_mark_source, Mapping):
+            try:
+                manufacturing_api.require_existing_normal_owner_marking_route(
+                    scoped_mark_source, flags, ordinary=False,
+                )
+            except ValueError as exc:
+                messagebox.showerror("DXF", str(exc))
+                return
     if isinstance(source_snapshot, Mapping):
         try:
             final_publish_guard = _current_authoritative_export_guard(
@@ -943,12 +1246,27 @@ def export_selected_dxf(self):
         # Compatibility callers without Phase6 have no Workspace source.
         final_publish_guard = None
 
+    if isinstance(source_snapshot, Mapping):
+        try:
+            first_article = manufacturing_api.requires_tail_v_first_article_confirmation(
+                source_snapshot, flags, draw_stock=draw_stock, group_mode=group_mode,
+            )
+        except ValueError as exc:
+            messagebox.showerror("V 首件無法輸出", str(exc))
+            return
+        if first_article:
+            return _export_confirmed_tail_v_first_article(
+                designer, flags, draw_stock, group_mode, final_publish_guard,
+            )
+
     owner_transport = []
+    component_transport = []
     owner_session_guard = None
     if designer is not None and getattr(designer, "designer_workspace", None) is not None:
         from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
         try:
-            marking_source = current_workspace_marking_source(designer)
+            marking_source = current_workspace_marking_source(designer, host=self)
+            _require_selected_upper_panel_main_owner(self, marking_source, flags)
             if manufacturing_api.require_existing_normal_owner_marking_route(marking_source, flags, ordinary=True):
                 owner_session_guard = final_publish_guard
         except ValueError as exc:
@@ -958,7 +1276,8 @@ def export_selected_dxf(self):
     def remember_owner_transport(guard, verified_bytes):
         owner_transport.append((guard, verified_bytes))
 
-    owner_ports = ({"owner_guard_sink": remember_owner_transport, "owner_session_guard": owner_session_guard}
+    owner_ports = ({"owner_guard_sink": remember_owner_transport, "owner_session_guard": owner_session_guard,
+                    "component_seals_sink": component_transport.append}
                    if owner_session_guard is not None else {})
 
     folder = filedialog.askdirectory(title="選擇 DXF 檔案儲存資料夾")
@@ -996,6 +1315,7 @@ def export_selected_dxf(self):
                 # the explicitly excluded base plate removed from selection.
                 # Other source/provenance failures must continue to block.
                 owner_transport.clear()
+                component_transport.clear()
                 exported, errors = _export_selected_parts(
                     self, stage_folder, val, other_flags, draw_stock, **owner_ports
                 )
@@ -1016,7 +1336,13 @@ def export_selected_dxf(self):
             if owner_session_guard is not None and not owner_transport:
                 raise ValueError(_STAGED_DXF_MANIFEST_MISMATCH)
             if owner_transport:
-                if len(owner_transport) != 1 or dict(staged_manifest) != dict(owner_transport[0][1]):
+                if len(owner_transport) != 1 or len(component_transport) > 1:
+                    raise ValueError(_STAGED_DXF_MANIFEST_MISMATCH)
+                partitions = [owner_transport[0][1], *component_transport]
+                verified = manufacturing_api.reconcile_verified_project_dxf_seals(
+                    stage_folder, partitions,
+                )
+                if verified != staged_manifest:
                     raise ValueError(_STAGED_DXF_MANIFEST_MISMATCH)
         except (ValueError, TypeError, OSError) as exc:
             messagebox.showerror("輸出失敗", str(exc))
@@ -1043,14 +1369,18 @@ def export_selected_dxf(self):
             isinstance(live, Mapping) and
             manufacturing_api.resolve_live_cabinet_family(live) in {"受電箱", "金庫型"}
         )
+        approved_destinations = None
         if new_named_mode:
-            existing = [
-                name for name in exported
-                if os.path.isfile(os.path.join(folder, name))
-            ]
-            if existing and not messagebox.askyesno(
+            try:
+                approved_destinations = manufacturing_api.snapshot_existing_staged_project_dxf_destinations(
+                    folder, exported,
+                )
+            except (OSError, ValueError) as ex:
+                messagebox.showerror("輸出失敗", f"無法確認既有 DXF：{ex}")
+                return
+            if approved_destinations and not messagebox.askyesno(
                 "DXF 檔名已存在",
-                "以下 DXF 已存在，確定要覆寫嗎？\n" + "\n".join(existing),
+                "以下 DXF 已存在，確定要覆寫嗎？\n" + "\n".join(approved_destinations),
                 default="no",
             ):
                 return
@@ -1064,6 +1394,7 @@ def export_selected_dxf(self):
                 stage_folder, folder, pre_commit_guard=commit_guard,
                 expected_manifest=staged_manifest, verify_moved_bytes=True,
                 allow_nfb_partial_manifest=partial_report is not None,
+                approved_destinations=approved_destinations,
             )
         except Exception as ex:
             messagebox.showerror("輸出失敗", f"批次提交失敗：{ex}")

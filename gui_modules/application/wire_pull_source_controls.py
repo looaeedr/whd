@@ -1,0 +1,2005 @@
+"""Wire-pull source inputs mounted in the existing Primary global settings.
+
+Only operator input and view selection live here. The Primary controller owns
+committed state; the common resolver owns material, faces, joints and mesh.
+"""
+from copy import deepcopy
+from dataclasses import replace
+import tkinter as tk
+from tkinter import ttk
+
+from ae_engine import manufacturing_api as api
+
+
+_REAR_FACE = ('box_body', 'rear')
+_RIGHT_FACE = ('box_body', 'right')
+_LEFT_FACE = ('box_body', 'left')
+_HEAD_FACE = ('head', 'outer')
+_TAIL_FACE = ('tail', 'outer')
+_FACE_LABELS = {
+    ('lid', 'outer'): '前面（lid/outer）',
+    ('head', 'outer'): '封頭上面（head/outer）',
+    ('tail', 'outer'): '封尾下面（tail/outer）',
+    _REAR_FACE: '後面（box_body/rear）',
+    ('box_body', 'left'): '左側（box_body/left）',
+    ('box_body', 'right'): '右側（box_body/right）',
+}
+
+
+class WirePullSourceControls:
+    def __init__(self, host):
+        self.host = host
+        self.designer = designer = host.fold_designer_app
+        self.controller = host.project_controller
+        from gui_modules.application.receiving_scroll_view import make_scrollable_frame
+        self._scroll_host, self.frame, self._scroll_viewport = make_scrollable_frame(
+            designer.parameter_settings_window, tk=tk, ttk=ttk, width=620, height=480,
+        )
+        self.show_in_parameter_window()
+        designer.parameter_lock_button.state(("!disabled",))
+        self.fields = {name: designer.left_global_vars[key] for name, key in
+                       zip(('width', 'height', 'depth', 'thickness'), ('w', 'h', 'd', 't'))}
+        self._parked_dimensions = tuple(var.get() for var in self.fields.values())
+        # Reuse the ordinary W/H/D/T entries. The legacy settings callback is
+        # already gated by the source-result mode, not a second geometry owner.
+        for cell in designer.left_global_cells.values():
+            for widget in cell.winfo_children():
+                if isinstance(widget, ttk.Entry):
+                    widget.state(('!disabled',))
+        self._opening_override_widgets = []
+        self._opening_manual_override = tk.BooleanVar(self.frame, value=False)
+        ttk.Checkbutton(self.frame, text="進階：手動開口 U/V（預設用 FW）",
+                        variable=self._opening_manual_override,
+                        command=self._sync_opening_override_visibility).pack(anchor="w")
+        self.front_seal_enabled = tk.BooleanVar(self.frame)
+        self.front_seal_button = ttk.Checkbutton(
+            self.frame, text='前蓋封印孔', variable=self.front_seal_enabled,
+            command=self._front_seal_changed,
+        )
+        self.front_seal_button.pack(anchor='w')
+        self.rear_opening_enabled = tk.BooleanVar(self.frame)
+        self.rear_face_bounds = tk.StringVar(self.frame)
+        self.status = tk.StringVar(self.frame)
+        self._corner_preview_active = False
+        self._head_corner_pending = None
+        self._head_corner_frame = ttk.LabelFrame(self.frame, text='封頭後側兩角｜截角尺寸（T 倍數）')
+        self.head_corner_amount = tk.StringVar(self.frame)
+        ttk.Label(self._head_corner_frame, text='截角類型不變；確認後可保存 CHECK，不可正式出圖。').pack(anchor='w')
+        corner_row = ttk.Frame(self._head_corner_frame)
+        corner_row.pack(anchor='w')
+        ttk.Entry(corner_row, textvariable=self.head_corner_amount, width=9).pack(side='left')
+        self.head_corner_preview_button = ttk.Button(
+            corner_row, text='預覽截角', command=self.preview_head_corner)
+        self.head_corner_preview_button.pack(side='left')
+        self.head_corner_confirm_button = ttk.Button(
+            corner_row, text='確認截角', command=self.confirm_head_corner)
+        self.head_corner_confirm_button.pack(side='left')
+        ttk.Button(corner_row, text='預覽還原原截角',
+                   command=lambda: self.preview_head_corner(withdraw=True)).pack(side='left')
+        ttk.Button(corner_row, text='取消截角預覽', command=self.cancel_head_corner).pack(side='left')
+        self._strip_pending = None
+        self._strip_frame = ttk.LabelFrame(self.frame, text='左側共用開口｜折邊固定條 CHECK')
+        self._strip_input_row = ttk.Frame(self._strip_frame)
+        self._strip_input_row.pack(anchor='w')
+        self.strip_fields = {}
+        for key, label in (('seam', '分割 U'), ('thickness', '固定條厚度 mm')):
+            ttk.Label(self._strip_input_row, text=label).pack(side='left')
+            var = self.strip_fields[key] = tk.StringVar(self.frame)
+            ttk.Entry(self._strip_input_row, textvariable=var, width=7).pack(side='left')
+        self._strip_screw_frame = ttk.Frame(self._strip_frame)
+        self._strip_screw_frame.pack(anchor='w')
+        self.strip_screw_fields = []
+        for i in range(2):
+            row = ttk.Frame(self._strip_screw_frame)
+            row.pack(anchor='w')
+            ttk.Label(row, text=f'第 {i+1} 片蓋板').pack(side='left')
+            fields = {}
+            for key, label in (('u', 'U'), ('v', 'V'), ('slot_width', '長孔寬'),
+                               ('slot_length', '長孔長'), ('angle', '角度'), ('diameter', '固定條孔徑')):
+                ttk.Label(row, text=label).pack(side='left')
+                var = fields[key] = tk.StringVar(self.frame)
+                ttk.Entry(row, textvariable=var, width=5).pack(side='left')
+            self.strip_screw_fields.append(fields)
+        ttk.Label(self._strip_frame, text='從組合體選左面；蓋板厚度用原箱體 TH。每片先指定一組配對孔。').pack(anchor='w')
+        row = ttk.Frame(self._strip_frame)
+        row.pack(anchor='w')
+        self.strip_preview_button = ttk.Button(row, text='預覽固定條', command=self.preview_strip)
+        self.strip_remove_button = ttk.Button(row, text='預覽撤除固定條', command=lambda: self.preview_strip(remove=True))
+        self.strip_confirm_button = ttk.Button(row, text='確認固定條變更', command=self.confirm_strip)
+        self.strip_cancel_button = ttk.Button(row, text='取消固定條預覽', command=self.cancel_strip)
+        for widget in (self.strip_preview_button, self.strip_remove_button,
+                       self.strip_confirm_button, self.strip_cancel_button):
+            widget.pack(side='left')
+        self.rear_opening_fields = {}
+        rear = ttk.Frame(self.frame)
+        rear.pack(fill='x')
+        self.rear_button = ttk.Checkbutton(rear, text='後側開口', variable=self.rear_opening_enabled)
+        self.rear_button.pack(side='left')
+        for key, label in zip(('left', 'bottom', 'right', 'top'), ('U左','V下','U右','V上')):
+            self._opening_override_widgets.append(ttk.Label(rear, text=label))
+            var = self.rear_opening_fields[key] = tk.StringVar(self.frame)
+            self._opening_override_widgets.append(ttk.Entry(rear, textvariable=var, width=6))
+        ttk.Label(self.frame, textvariable=self.rear_face_bounds).pack(anchor='w')
+        self.right_opening_enabled = tk.BooleanVar(self.frame)
+        self.right_face_bounds = tk.StringVar(self.frame)
+        self.right_opening_fields = {}
+        right = ttk.Frame(self.frame)
+        right.pack(fill='x')
+        self.right_button = ttk.Checkbutton(
+            right, text='右側開口', variable=self.right_opening_enabled,
+        )
+        self.right_button.pack(side='left')
+        for key, label in zip(('left', 'bottom', 'right', 'top'), ('U左','V下','U右','V上')):
+            self._opening_override_widgets.append(ttk.Label(right, text=label))
+            var = self.right_opening_fields[key] = tk.StringVar(self.frame)
+            self._opening_override_widgets.append(ttk.Entry(right, textvariable=var, width=6))
+        ttk.Label(self.frame, textvariable=self.right_face_bounds).pack(anchor='w')
+        self.left_opening_enabled = tk.BooleanVar(self.frame)
+        self.left_face_bounds = tk.StringVar(self.frame)
+        self.left_opening_fields = {}
+        left_side = ttk.Frame(self.frame)
+        left_side.pack(fill='x')
+        self.left_button = ttk.Checkbutton(
+            left_side, text='左側開口', variable=self.left_opening_enabled,
+        )
+        self.left_button.pack(side='left')
+        for key, label in zip(('left', 'bottom', 'right', 'top'), ('U左','V下','U右','V上')):
+            self._opening_override_widgets.append(ttk.Label(left_side, text=label))
+            var = self.left_opening_fields[key] = tk.StringVar(self.frame)
+            self._opening_override_widgets.append(ttk.Entry(left_side, textvariable=var, width=6))
+        ttk.Label(self.frame, textvariable=self.left_face_bounds).pack(anchor='w')
+        self.head_opening_enabled = tk.BooleanVar(self.frame)
+        self.head_face_bounds = tk.StringVar(self.frame)
+        self.head_opening_fields = {}
+        head = ttk.Frame(self.frame)
+        head.pack(fill='x')
+        self.head_opening_button = ttk.Checkbutton(
+            head, text='封頭上面開口', variable=self.head_opening_enabled,
+        )
+        self.head_opening_button.pack(side='left')
+        for key, label in zip(('left', 'bottom', 'right', 'top'), ('U左','V下','U右','V上')):
+            self._opening_override_widgets.append(ttk.Label(head, text=label))
+            var = self.head_opening_fields[key] = tk.StringVar(self.frame)
+            self._opening_override_widgets.append(ttk.Entry(head, textvariable=var, width=6))
+        ttk.Label(self.frame, textvariable=self.head_face_bounds).pack(anchor='w')
+        self.tail_opening_enabled = tk.BooleanVar(self.frame)
+        self.tail_face_bounds = tk.StringVar(self.frame)
+        self.tail_opening_fields = {}
+        tail = ttk.Frame(self.frame)
+        tail.pack(fill='x')
+        self.tail_opening_button = ttk.Checkbutton(
+            tail, text='封尾下面開口', variable=self.tail_opening_enabled,
+        )
+        self.tail_opening_button.pack(side='left')
+        for key, label in zip(('left', 'bottom', 'right', 'top'), ('U左','V下','U右','V上')):
+            self._opening_override_widgets.append(ttk.Label(tail, text=label))
+            var = self.tail_opening_fields[key] = tk.StringVar(self.frame)
+            self._opening_override_widgets.append(ttk.Entry(tail, textvariable=var, width=6))
+        ttk.Label(self.frame, textvariable=self.tail_face_bounds).pack(anchor='w')
+        cover = ttk.Frame(self.frame)
+        cover.pack(fill='x')
+        self.cover_enabled = tk.BooleanVar(self.frame)
+        self.cover_thickness = tk.StringVar(self.frame)
+        self.cover_button = ttk.Checkbutton(cover, text='後面平板外貼蓋', variable=self.cover_enabled)
+        self.cover_button.pack(side='left')
+        self.cover_thickness_entry = ttk.Entry(cover, textvariable=self.cover_thickness, width=6)
+        left_cover=ttk.Frame(self.frame)
+        left_cover.pack(fill='x')
+        self.left_cover_enabled=tk.BooleanVar(self.frame)
+        self.left_cover_thickness=tk.StringVar(self.frame)
+        self.left_cover_button=ttk.Checkbutton(left_cover,text='左側平板外貼蓋',
+                                                variable=self.left_cover_enabled)
+        self.left_cover_button.pack(side='left')
+        self.left_cover_thickness_entry=ttk.Entry(left_cover,textvariable=self.left_cover_thickness,width=6)
+        right_cover=ttk.Frame(self.frame)
+        right_cover.pack(fill='x')
+        self.right_cover_enabled=tk.BooleanVar(self.frame)
+        self.right_cover_thickness=tk.StringVar(self.frame)
+        self.right_cover_button=ttk.Checkbutton(right_cover,text='右側平板外貼蓋',
+                                                 variable=self.right_cover_enabled)
+        self.right_cover_button.pack(side='left')
+        self.right_cover_thickness_entry=ttk.Entry(right_cover,textvariable=self.right_cover_thickness,width=6)
+        self._left_opening_widgets = tuple(w for w in left_side.winfo_children() if isinstance(w, (ttk.Entry, ttk.Checkbutton)))
+        self._raw_widgets = [w for row in (rear, right, left_side, head, tail)
+                             for w in row.winfo_children() if isinstance(w, (ttk.Entry, ttk.Checkbutton))]
+        self._raw_widgets.extend(w for cell in designer.left_global_cells.values()
+                                 for w in cell.winfo_children() if isinstance(w, ttk.Entry))
+        bar = ttk.Frame(self.frame)
+        bar.pack(fill='x')
+        self.preview_button = ttk.Button(bar, text='預覽開口／尺寸', command=self.preview)
+        self.confirm_button = ttk.Button(bar, text='確認', command=self.confirm)
+        self.cancel_button = ttk.Button(bar, text='取消', command=self.cancel)
+        self.manual_holes_button = ttk.Button(bar, text='編輯所選板件人工孔', command=self.open_manual_holes)
+        for button in (self.preview_button, self.confirm_button, self.cancel_button,
+                       self.manual_holes_button):
+            button.pack(side='left')
+        fixed_groups = ttk.LabelFrame(
+            self.frame, text='固定成對孔組（多選；箱身與外蓋同步）', padding=(4, 3),
+        )
+        fixed_groups.pack(fill='x', pady=(4, 0))
+        self.fixed_group_list = tk.Listbox(
+            fixed_groups, height=4, width=46, selectmode=tk.EXTENDED,
+            exportselection=False,
+        )
+        self.fixed_group_list.pack(side='left', fill='both', expand=True)
+        fixed_group_actions = ttk.Frame(fixed_groups)
+        fixed_group_actions.pack(side='left', fill='y', padx=(4, 0))
+        self.remove_fixed_groups_button = ttk.Button(
+            fixed_group_actions, text='批次刪除', command=self.remove_fixed_groups,
+        )
+        self.remove_fixed_groups_button.pack(fill='x', pady=(0, 2))
+        self.restore_fixed_groups_button = ttk.Button(
+            fixed_group_actions, text='復原所選', command=self.restore_fixed_groups,
+        )
+        self.restore_fixed_groups_button.pack(fill='x')
+        self._fixed_group_rows = ()
+        folded = ttk.LabelFrame(self.frame, text='左面折邊蓋 CHECK（僅檢視）')
+        folded.pack(fill='x', pady=(4,0))
+        self.fold_check_fields = {name: tk.StringVar(self.frame) for name in
+                                  ('face','edge','axis','angle','relation','fold_length','core_length','span','thickness')}
+        for name,label,choices in (('face','面',('left','right')),('edge','邊',('u_min','v_max')),
+                                   ('axis','軸',('X','Y')),('angle','角度',('-90','90')),
+                                   ('relation','接合',('OVERLAY','INSERT'))):
+            ttk.Label(folded,text=label).pack(side='left')
+            ttk.Combobox(folded,textvariable=self.fold_check_fields[name],values=choices,
+                         state='readonly',width=7).pack(side='left')
+        dims = ttk.Frame(self.frame); dims.pack(fill='x')
+        for name,label in (('fold_length','折料'),('core_length','主料'),('span','跨度'),('thickness','厚度')):
+            ttk.Label(dims,text=label).pack(side='left')
+            ttk.Entry(dims,textvariable=self.fold_check_fields[name],width=6).pack(side='left')
+        actions=ttk.Frame(self.frame);actions.pack(fill='x')
+        self.fold_add_preview_button=ttk.Button(actions,text='預覽折蓋',command=self.preview_fold_check)
+        self.fold_remove_preview_button=ttk.Button(actions,text='預覽撤蓋',command=self.preview_fold_withdraw)
+        self.fold_confirm_button=ttk.Button(actions,text='確認折蓋變更',command=self.confirm_fold_check)
+        self.fold_cancel_button=ttk.Button(actions,text='取消折蓋變更',command=self.cancel_fold_check)
+        for button in (self.fold_add_preview_button,self.fold_remove_preview_button,self.fold_confirm_button,self.fold_cancel_button):
+            button.pack(side='left')
+        self._fold_check_pending=None
+        pairs=ttk.LabelFrame(self.frame,text='左平蓋配對孔 CHECK（僅檢視）')
+        pairs.pack(fill='x',pady=(4,0))
+        self.left_pair_fields={name:tk.StringVar(self.frame) for name in
+            ('group','host_type','host_diameter','host_u','host_v','cover_type','cover_diameter',
+             'cover_u','cover_v','cover_slot_width','cover_slot_length','cover_slot_direction')}
+        for side,label in (('host','箱身左面'),('cover','左蓋外面')):
+            row=ttk.Frame(pairs);row.pack(fill='x')
+            ttk.Label(row,text=label).pack(side='left')
+            ttk.Label(row,text='孔型').pack(side='left')
+            choices = ('圓孔',) if side == 'host' else ('圓孔', '長條孔')
+            ttk.Combobox(row,textvariable=self.left_pair_fields[side+'_type'],values=choices,state='readonly',width=6).pack(side='left')
+            for suffix,text in (('diameter','直徑'),('u','U'),('v','V')):
+                ttk.Label(row,text=text).pack(side='left')
+                ttk.Entry(row,textvariable=self.left_pair_fields[side+'_'+suffix],width=6).pack(side='left')
+        slot=ttk.Frame(pairs);slot.pack(fill='x')
+        for name,label in (('cover_slot_width','長條孔寬'),('cover_slot_length','長')):
+            ttk.Label(slot,text=label).pack(side='left')
+            ttk.Entry(slot,textvariable=self.left_pair_fields[name],width=6).pack(side='left')
+        ttk.Label(slot,text='方向').pack(side='left')
+        ttk.Combobox(slot,textvariable=self.left_pair_fields['cover_slot_direction'],
+                     values=('沿 U','沿 V'),state='readonly',width=6).pack(side='left')
+        row=ttk.Frame(pairs);row.pack(fill='x')
+        ttk.Label(row,text='配對識別').pack(side='left')
+        ttk.Entry(row,textvariable=self.left_pair_fields['group'],width=12).pack(side='left')
+        self.left_pair_preview_button=ttk.Button(row,text='預覽配對',command=self.preview_left_pair)
+        self.left_pair_remove_button=ttk.Button(row,text='預覽撤配對',command=self.preview_left_pair_withdraw)
+        self.left_pair_confirm_button=ttk.Button(row,text='確認配對變更',command=self.confirm_left_pair)
+        self.left_pair_cancel_button=ttk.Button(row,text='取消配對變更',command=self.cancel_left_pair)
+        for button in (self.left_pair_preview_button,self.left_pair_remove_button,self.left_pair_confirm_button,self.left_pair_cancel_button):
+            button.pack(side='left')
+        self._left_pair_pending=None
+        self._left_seal_frame = ttk.LabelFrame(self.frame, text='左蓋封印孔')
+        self._left_seal_frame.pack(fill='x')
+        self.left_seal_enabled = tk.BooleanVar(self.frame)
+        self.left_seal_positions = tk.StringVar(self.frame)
+        ttk.Checkbutton(self._left_seal_frame,text='啟用左蓋封印孔',
+                        variable=self.left_seal_enabled).pack(anchor='w')
+        self.left_seal_auto = tk.BooleanVar(self.frame)
+        self.left_seal_offset = tk.StringVar(self.frame)
+        self.left_seal_flip = tk.BooleanVar(self.frame)
+        mode=ttk.Frame(self._left_seal_frame);mode.pack(fill='x')
+        ttk.Checkbutton(mode,text='依實際開口留邊排孔',variable=self.left_seal_auto).pack(side='left')
+        ttk.Label(mode,text='沿邊距角端（mm）').pack(side='left')
+        ttk.Entry(mode,textvariable=self.left_seal_offset,width=7).pack(side='left')
+        ttk.Checkbutton(mode,text='換對角',variable=self.left_seal_flip).pack(side='left')
+        ttk.Label(self._left_seal_frame,text='識別,U,V（毫米），以分號分隔；以左側實體面為基準').pack(anchor='w')
+        ttk.Entry(self._left_seal_frame,textvariable=self.left_seal_positions).pack(fill='x')
+        row=ttk.Frame(self._left_seal_frame);row.pack(fill='x')
+        self.left_seal_preview_button=ttk.Button(row,text='預覽封印',command=self.preview_left_seal)
+        self.left_seal_confirm_button=ttk.Button(row,text='確認封印',command=self.confirm_left_seal)
+        self.left_seal_cancel_button=ttk.Button(row,text='取消封印變更',command=self.cancel_fold_check)
+        self.left_seal_remove_button=ttk.Button(row,text='預覽撤除設定',
+            command=lambda:self.preview_left_seal(remove=True))
+        for widget in (self.left_seal_preview_button,self.left_seal_confirm_button,
+                       self.left_seal_cancel_button,self.left_seal_remove_button):
+            widget.pack(side='left')
+        self._left_seal_pending=None
+        self._check_banner = tk.Label(designer.left_global_controls, text='折邊蓋 CHECK：僅供檢視，未授權正式 DXF 出圖。',
+                                      fg='#a00000', font=('TkDefaultFont', 11, 'bold'), wraplength=480)
+        ttk.Label(self.frame, textvariable=self.status, wraplength=480).pack(anchor='w')
+        selection = ttk.Frame(self.frame)
+        selection.pack(fill='x')
+        ttk.Label(selection, text='3D 實體面').pack(side='left')
+        self._mesh_face_selector = ttk.Combobox(selection, state='readonly', width=18)
+        self._mesh_face_selector.configure(values=('未選取',))
+        self._mesh_face_selector.current(0)
+        self._mesh_face_selector.pack(side='left')
+        self._mesh_face_selector.bind('<<ComboboxSelected>>', self._from_list)
+        self._mesh_confirm_face_button = ttk.Button(selection, text='確認選取', command=self._confirm_face)
+        self._mesh_cancel_face_button = ttk.Button(selection, text='取消選取', command=self._cancel_face)
+        self._mesh_confirm_face_button.pack(side='left')
+        self._mesh_cancel_face_button.pack(side='left')
+        self._mesh_selected_face = self._confirmed_face = None
+        self._edited_opening_face = None
+        self._face_selection_opening_draft = None
+        self._writing_face_selection_draft = False
+        self._geometry = None
+        self._identities = ()
+        self._artist_colors = {}
+        self._press = None
+        self._loading = False
+        self._preview = None
+        self._fixed_pair_check = None
+        self._pending_part_fold_edit = None
+        self._dirty_fields = set()
+        self._dirty = False
+        self._draft_removed = ()
+        self._source_snapshot = None
+        self._source_epoch = None
+        canvas = self.axis.figure.canvas
+        panel = designer._phase6_assembly_panel_owner
+        self._assembly_cover_actions = ttk.Frame(panel.host)
+        self._assembly_cover_actions.pack(fill='x', before=panel.canvas.master, pady=(0, 4))
+        mode_row = ttk.Frame(self._assembly_cover_actions)
+        mode_row.pack(fill='x')
+        action_row = ttk.Frame(self._assembly_cover_actions)
+        action_row.pack(fill='x')
+        self._assembly_face_mode = tk.StringVar(master=panel.host, value='opening')
+        self.assembly_opening_mode_button = ttk.Radiobutton(mode_row, text='開口選面', variable=self._assembly_face_mode, value='opening', command=self._assembly_face_mode_changed)
+        self.assembly_cover_mode_button = ttk.Radiobutton(mode_row, text='套蓋選面', variable=self._assembly_face_mode, value='cover', command=self._assembly_face_mode_changed)
+        for button in (self.assembly_opening_mode_button, self.assembly_cover_mode_button):
+            button.pack(side='left')
+        self.assembly_cover_preview_button = ttk.Button(action_row, text='預覽所選面蓋板', command=self._preview_assembly_cover)
+        self.assembly_cover_confirm_button = ttk.Button(action_row, text='確認蓋板', command=self.confirm)
+        self.assembly_cover_cancel_button = ttk.Button(action_row, text='取消預覽', command=self.cancel)
+        for button in (self.assembly_cover_preview_button, self.assembly_cover_confirm_button, self.assembly_cover_cancel_button):
+            button.pack(side='left')
+        ttk.Label(self._assembly_cover_actions, textvariable=self.status, wraplength=280).pack(fill='x')
+        self._connections = [canvas.mpl_connect('button_press_event', self._on_press),
+                             canvas.mpl_connect('button_release_event', self._on_release)]
+        self._traces = [
+            (var, var.trace_add('write', lambda *_args, field=name: self._changed(field)))
+            for name, var in self.fields.items()
+        ]
+        self._traces.extend(
+            (var, var.trace_add('write', lambda *_args, face=face: self._changed(opening_face=face)))
+            for face, enabled, fields in (
+                (_REAR_FACE, self.rear_opening_enabled, self.rear_opening_fields),
+                (_RIGHT_FACE, self.right_opening_enabled, self.right_opening_fields),
+                (_LEFT_FACE, self.left_opening_enabled, self.left_opening_fields),
+                (_HEAD_FACE, self.head_opening_enabled, self.head_opening_fields),
+                (_TAIL_FACE, self.tail_opening_enabled, self.tail_opening_fields),
+            )
+            for var in (enabled, *fields.values())
+        )
+
+        self._traces.extend((var, var.trace_add('write', lambda *_: self._cover_changed()))
+                            for var in (self.cover_enabled, self.cover_thickness,
+                                        self.left_cover_enabled,self.left_cover_thickness,
+                                        self.right_cover_enabled,self.right_cover_thickness))
+        self._raw_widgets.extend((self.manual_holes_button, self.remove_fixed_groups_button,
+                                  self.restore_fixed_groups_button))
+
+    def _cover_transaction(self):
+        committed = getattr(self, '_committed_proposal', None)
+        return bool(self.cover_enabled.get() or self.left_cover_enabled.get() or self.right_cover_enabled.get() or
+                    (committed is not None and committed.spec.rear_flat_cover_thickness_mm is not None) or
+                    (committed is not None and committed.spec.left_flat_cover_thickness_mm is not None) or
+                    (committed is not None and committed.spec.right_flat_cover_thickness_mm is not None) or
+                    (self._preview is not None and (
+                        self._preview[0].spec.rear_flat_cover_thickness_mm is not None
+                        or self._preview[0].spec.left_flat_cover_thickness_mm is not None
+                        or self._preview[0].spec.right_flat_cover_thickness_mm is not None)))
+
+    def _lock_raw_controls(self):
+        state = ('disabled',) if self._cover_transaction() else ('!disabled',)
+        for widget in self._raw_widgets:
+            widget.state(state)
+        raw = self.controller.committed_snapshot().get('wire_pull_standard', {})
+        editable_seal = raw.get('version') == 1 and not self._cover_transaction()
+        self.front_seal_button.state(('!disabled',) if editable_seal else ('disabled',))
+        if self._cover_transaction() and raw.get('version') == 3:
+            for widget in self._left_opening_widgets:
+                widget.state(('!disabled',))
+        self.cover_thickness_entry.state(('!disabled',) if self.cover_enabled.get() else ('disabled',))
+        self.left_cover_thickness_entry.state(('!disabled',) if self.left_cover_enabled.get() else ('disabled',))
+        self.right_cover_thickness_entry.state(('!disabled',) if self.right_cover_enabled.get() else ('disabled',))
+
+    def _front_seal_changed(self):
+        self._dirty = True
+        self.status.set('前蓋封印孔設定已變更；請預覽、確認或取消。')
+
+    def _cover_changed(self):
+        if self._loading:
+            return
+        self._dirty = True
+        self._lock_raw_controls()
+        self.status.set('外蓋來源已變更；預覽／確認或取消。')
+
+    @property
+    def axis(self):
+        return self.designer.final_scene_view.renderer.ax3d
+
+    def _sync_opening_override_visibility(self):
+        show = self._opening_manual_override.get()
+        for widget in self._opening_override_widgets:
+            if show:
+                widget.pack(side="left")
+            elif widget.winfo_manager() == "pack":
+                widget.pack_forget()
+
+    def show_in_parameter_window(self):
+        for name in ("settings_center", "assembly_diagnostics_frame"):
+            widget = getattr(self.designer, name, None)
+            if widget is not None and widget.winfo_manager() == "pack":
+                widget.pack_forget()
+        if not self._scroll_host.winfo_manager():
+            self._scroll_host.pack(fill="both", expand=True, padx=10, pady=(2, 8))
+        self.designer.parameter_settings_window.title("3D 參數設定｜拉線箱")
+        if hasattr(self, '_head_corner_frame'):
+            self._refresh_head_corner_controls()
+
+    def _refresh_head_corner_controls(self):
+        source = self._source_snapshot or {}
+        eligible = (self.designer.designer_workspace.active_part == 'head'
+                    and source.get('wire_pull_standard', {}).get('version') in (1, 10)
+                    and self.proposal.spec.head_form == 'folded')
+        if eligible and not self._head_corner_frame.winfo_manager():
+            first = self.frame.pack_slaves()[0]
+            self._head_corner_frame.pack(fill='x', before=first)
+        elif not eligible:
+            self._head_corner_frame.pack_forget()
+
+    def preview_head_corner(self, *, withdraw=False):
+        try:
+            self._require_current_source()
+            if self.designer.designer_workspace.active_part != 'head':
+                raise ValueError('請先選取封頭。')
+            if (self._dirty or self.controller.has_draft
+                    or (self._preview is not None and not self._corner_preview_active)):
+                raise ValueError('請先確認或取消目前變更。')
+            snapshot = self.controller.committed_snapshot()
+            amount = None if withdraw else float(self.head_corner_amount.get())
+            candidate, proposal, result = self._solve_head_corner(snapshot, amount)
+            self._preview = (proposal, candidate, result)
+            self._head_corner_pending = (deepcopy(snapshot), amount, candidate)
+            self._corner_preview_active = True
+            self._display(proposal, result, render=False)
+            self._bind_active_part_profiles('head', result)
+            self._check_banner.configure(text='截角 CHECK：僅預覽，未授權正式 DXF 出圖。')
+            self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
+            self.status.set('截角預覽已更新；未修改已確認的專案。')
+            return True
+        except (ValueError, TypeError, KeyError, OverflowError) as exc:
+            self.status.set(str(exc))
+            return False
+
+    def _solve_head_corner(self, snapshot, amount):
+        if amount is not None:
+            return api.confirm_wire_pull_head_rear_corner_check(snapshot, amount_t=amount)
+        candidate = api.withdraw_wire_pull_head_rear_corner_check(snapshot)
+        proposal, _ = api.restore_wire_pull_project_snapshot(candidate)
+        result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=candidate))
+        return candidate, proposal, result
+
+    def confirm_head_corner(self):
+        try:
+            self._require_current_source()
+            if (self._head_corner_pending is None or self._dirty or self.controller.has_draft
+                    or self.designer.designer_workspace.active_part != 'head'):
+                raise ValueError('請先對目前封頭重新預覽截角。')
+            source, amount, candidate = self._head_corner_pending
+            if source != self.controller.committed_snapshot():
+                raise ValueError('WIRE_PULL_HEAD_REAR_CORNER_CHECK_SOURCE_CHANGED')
+            if amount is not None and amount != float(self.head_corner_amount.get()):
+                raise ValueError('截角尺寸已變更，請先重新預覽。')
+            again, proposal, result = self._solve_head_corner(source, amount)
+            if again != candidate:
+                raise ValueError('WIRE_PULL_HEAD_REAR_CORNER_CHECK_SOURCE_CHANGED')
+            self.controller.confirm_designer(again)
+            self.designer._phase6_input_snapshot.clear()
+            self.designer._phase6_input_snapshot.update(deepcopy(again))
+            self.designer._phase6_committed_source_result = result
+            self.restore(again)
+            self._display(proposal, result, confirmed=True, render=False)
+            self._bind_active_part_profiles('head', result)
+            self.status.set('已確認並可存檔；截角 CHECK 未授權正式出圖。' if amount is not None
+                            else '已還原原截角；可儲存原製造來源。')
+            return True
+        except (ValueError, TypeError, KeyError, OverflowError) as exc:
+            self.status.set(str(exc))
+            return False
+
+    def cancel_head_corner(self):
+        if self._corner_preview_active:
+            self.cancel()
+            self.status.set('已取消截角預覽，還原原幾何。')
+
+
+    def _refresh_strip_controls(self):
+        version = (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version')
+        available = version == 1 and self._source_opening_bounds[2] is not None
+        if (version == 11 or available) and not self._strip_frame.winfo_manager():
+            self._strip_frame.pack(fill='x', before=self.frame.pack_slaves()[0])
+        elif version != 11 and not available:
+            self._strip_frame.pack_forget()
+        self.strip_preview_button.state(('!disabled',) if available else ('disabled',))
+        self.strip_remove_button.state(('!disabled',) if version == 11 else ('disabled',))
+        for frame in (self._strip_input_row, self._strip_screw_frame):
+            for widget in frame.winfo_children():
+                for entry in ([widget] if isinstance(widget, ttk.Entry) else widget.winfo_children()):
+                    if isinstance(entry, ttk.Entry):
+                        entry.state(('!disabled',) if available else ('disabled',))
+
+    def _strip_inputs(self):
+        return (
+            float(self.strip_fields['seam'].get()), float(self.strip_fields['thickness'].get()),
+            tuple(tuple((int if field == 'angle' else float)(fields[field].get())
+                        for field in ('u', 'v', 'slot_width', 'slot_length', 'angle', 'diameter'))
+                  for fields in self.strip_screw_fields),
+        )
+
+    def _solve_strip(self, source, inputs, *, identity):
+        if inputs is None:
+            candidate = api.withdraw_wire_pull_left_shared_opening_strip_check(source)
+            proposal, _ = api.restore_wire_pull_project_snapshot(candidate)
+            result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=candidate))
+        else:
+            seam, thickness, rows = inputs
+            keys = ('host_u', 'host_v', 'cover_slot_width_mm', 'cover_slot_length_mm',
+                    'cover_slot_rotation_deg', 'strip_diameter_mm')
+            screws = tuple(dict(group_id=f'operator-{i+1}', cover_index=i, **dict(zip(keys, values)))
+                           for i, values in enumerate(rows))
+            candidate, _ = api.confirm_wire_pull_operator_left_shared_opening_strip_check(
+                source, expected_snapshot=self._source_snapshot, identity=identity,
+                seam_u=seam, strip_thickness_mm=thickness, screw_rows=screws,
+            )
+            proposal, result, _ = api.project_wire_pull_left_shared_opening_strip_workspace(candidate)
+        return candidate, proposal, result
+
+    def preview_strip(self, *, remove=False):
+        try:
+            self._require_current_source()
+            if self._dirty or self.controller.has_draft or self._preview is not None:
+                raise ValueError('請先確認或取消目前變更。')
+            source = self.controller.committed_snapshot()
+            if not remove and (source['wire_pull_standard']['version'] != 1
+                               or self._mesh_selected_face != _LEFT_FACE
+                               or self._confirmed_face != _LEFT_FACE):
+                raise ValueError('請先在組合體確認已保存的左側開口面。')
+            inputs = None if remove else self._strip_inputs()
+            identity = self._mesh_selected_face
+            candidate, proposal, result = self._solve_strip(source, inputs, identity=identity)
+            self._strip_pending = (source, candidate, inputs, identity)
+            self._preview = (proposal, candidate, result)
+            self._display(proposal, result, keep_selected_opening=True)
+            self._check_banner.configure(text='固定條 CHECK 預覽：未確認，不可正式出圖。')
+            self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
+            self.status.set('固定條預覽已更新；尚未修改專案。')
+            return True
+        except (ValueError, TypeError, KeyError, OverflowError) as exc:
+            self.status.set(str(exc))
+            return False
+
+    def confirm_strip(self):
+        try:
+            self._require_current_source()
+            if self._strip_pending is None or self._dirty or self.controller.has_draft:
+                raise ValueError('請先重新預覽固定條。')
+            source, candidate, inputs, identity = self._strip_pending
+            if source != self.controller.committed_snapshot():
+                raise ValueError('WIRE_PULL_SHARED_STRIP_PROJECT_SOURCE_CHANGED')
+            # The additional CHECK parts intentionally have no production selection identities.
+            # After rendering them, keep the already-validated source face pinned for replay.
+            if inputs is not None and (self._strip_inputs() != inputs
+                                       or self._mesh_selected_face not in (None, identity)):
+                raise ValueError('固定條輸入或所選面已變更，請重新預覽。')
+            again, proposal, result = self._solve_strip(source, inputs, identity=identity)
+            if again != candidate:
+                raise ValueError('WIRE_PULL_SHARED_STRIP_PROJECT_SOURCE_CHANGED')
+            self.controller.confirm_designer(again)
+            self.designer._phase6_input_snapshot.clear()
+            self.designer._phase6_input_snapshot.update(deepcopy(again))
+            self.designer._phase6_committed_source_result = result
+            self.restore(again)
+            self._display(proposal, result, confirmed=True)
+            self.status.set('已撤除固定條及分割蓋板。' if inputs is None
+                            else '固定條 CHECK 已確認並可存檔；未授權正式出圖。')
+            return True
+        except (ValueError, TypeError, KeyError, OverflowError) as exc:
+            self.status.set(str(exc))
+            return False
+
+    def cancel_strip(self):
+        if self._strip_pending is None:
+            return False
+        try:
+            self._require_current_source()
+            self.designer._phase6_committed_source_result = self._committed_result
+            self.restore(self.controller.committed_snapshot())
+            self._display(self.proposal, self._committed_result, confirmed=True)
+            self.status.set('已取消固定條預覽。')
+            return True
+        except (ValueError, TypeError, KeyError) as exc:
+            self.status.set(str(exc))
+            return False
+
+    def close(self):
+        self._select(None)
+        if getattr(self.designer, "_phase6_parameters_unlocked", False):
+            self.designer.parameter_settings_close_button.invoke()
+        for var, trace in self._traces:
+            var.trace_remove('write', trace)
+        for cid in self._connections:
+            self.axis.figure.canvas.mpl_disconnect(cid)
+        for var, value in zip(self.fields.values(), self._parked_dimensions):
+            var.set(value)
+        self._check_banner.destroy()
+        self._assembly_cover_actions.destroy()
+        self._scroll_host.destroy()
+
+    def _changed(self, field=None, *, opening_face=None):
+        if self._loading:
+            return
+        self._edited_opening_face = opening_face
+        if field in self.fields:
+            self._dirty_fields.add(field)
+        self._dirty = True
+        # Opening a blank face-selection draft (or discarding it) is not
+        # an operator edit of the confirmed face. Keep that selection for
+        # Cancel; real dimension/opening edits still invalidate it.
+        if not self._writing_face_selection_draft:
+            self._confirmed_face = None
+            self._select(None)
+        self.status.set('設定已變更，請重新預覽／確認。')
+
+    def _show_bounds(self, spec):
+        try:
+            topology = api.resolve_standard_cabinet_topology(spec)
+            body = topology.part('box_body')
+            head = topology.part('head')
+            tail = topology.part('tail')
+        except (ValueError, TypeError, StopIteration):
+            self.rear_face_bounds.set('尺寸有效後顯示 Engine 後側面範圍')
+            self.right_face_bounds.set('尺寸有效後顯示 Engine 右側面範圍')
+            self.left_face_bounds.set('尺寸有效後顯示 Engine 左側面範圍')
+            self.head_face_bounds.set('尺寸有效後顯示 Engine head/outer 範圍')
+            self.tail_face_bounds.set('尺寸有效後顯示 Engine tail/outer 範圍')
+            return
+        for part, face_id, label, variable, fallback in (
+            (body, 'rear', 'rear', self.rear_face_bounds, '尺寸有效後顯示 Engine 後側面範圍'),
+            (body, 'right', 'right', self.right_face_bounds, '尺寸有效後顯示 Engine 右側面範圍'),
+            (body, 'left', 'left', self.left_face_bounds, '尺寸有效後顯示 Engine 左側面範圍'),
+            (head, 'outer', 'head/outer', self.head_face_bounds,
+             '尺寸有效後顯示 Engine head/outer 範圍'),
+            (tail, 'outer', 'tail/outer', self.tail_face_bounds,
+             '尺寸有效後顯示 Engine tail/outer 範圍'),
+        ):
+            faces = tuple(face for face in part.mounting_faces if face.face_id == face_id)
+            if len(faces) != 1:
+                variable.set(fallback)
+                continue
+            left, bottom, right, top = faces[0].flat_bounds
+            variable.set(
+                'Engine %s 範圍：U %.3f…%.3f；V %.3f…%.3f'
+                % (label, left, right, bottom, top)
+            )
+
+    def restore(self, snapshot):
+        is_fold_check = snapshot.get('wire_pull_standard', {}).get('version') == 8
+        is_left_pair = snapshot.get('wire_pull_standard', {}).get('version') == 9
+        is_corner_check = snapshot.get('wire_pull_standard', {}).get('version') == 10
+        is_strip_check = snapshot.get('wire_pull_standard', {}).get('version') == 11
+        standard=snapshot.get('wire_pull_standard', {})
+        is_left_seal=standard.get('version')==12
+        corner_amount = ''
+        if is_corner_check:
+            self.proposal, _, self._source_opening_bounds, corner_amount = api.project_wire_pull_head_rear_corner_check_view(snapshot)
+        elif is_strip_check:
+            self.proposal, _, self._source_opening_bounds = api.project_wire_pull_left_shared_opening_strip_workspace(snapshot)
+        elif is_fold_check:
+            self.proposal, _, self._source_opening_bounds = api.project_wire_pull_folded_cover_check_view(snapshot)
+        else:
+            self.proposal, self._source_opening_bounds = api.project_wire_pull_opening_controls(snapshot)
+        self._source_snapshot = deepcopy(snapshot)
+        self._source_epoch = self.controller.project_load_epoch
+        self._draft_removed = tuple(self.proposal.removed)
+        self._committed_proposal = self.proposal
+        self._committed_result = self.designer._phase6_committed_source_result
+        self._loading = True
+        try:
+            for name, var in self.fields.items():
+                var.set(str(float(getattr(self.proposal.spec, name))))
+            bounds, right_bounds, left_bounds, head_bounds, tail_bounds = self._source_opening_bounds
+            thickness = self.proposal.spec.rear_flat_cover_thickness_mm
+            left_thickness = self.proposal.spec.left_flat_cover_thickness_mm
+            right_thickness = self.proposal.spec.right_flat_cover_thickness_mm
+            setting=standard.get('left_flat_cover_seal_check', {}) if is_left_seal else {}
+            self.left_seal_enabled.set(setting.get('enabled',False))
+            self.left_seal_positions.set('; '.join(f'{group},{u},{v}' for group,u,v in setting.get('positions',())))
+            placement=setting.get('default_placement')
+            self.left_seal_auto.set(placement is not None)
+            self.left_seal_offset.set('' if placement is None else str(placement['rail_offset_mm']))
+            self.left_seal_flip.set(self.proposal.options.opposite_diagonal if placement is None else placement['opposite_diagonal'])
+            self.front_seal_enabled.set(self.proposal.options.seal)
+            self.cover_enabled.set(thickness is not None)
+            self.cover_thickness.set('' if thickness is None else str(thickness))
+            self.left_cover_enabled.set(left_thickness is not None)
+            self.left_cover_thickness.set('' if left_thickness is None else str(left_thickness))
+            self.right_cover_enabled.set(right_thickness is not None)
+            self.right_cover_thickness.set('' if right_thickness is None else str(right_thickness))
+            self.rear_opening_enabled.set(bounds is not None)
+            self.right_opening_enabled.set(right_bounds is not None)
+            self.left_opening_enabled.set(left_bounds is not None)
+            self.head_opening_enabled.set(head_bounds is not None)
+            self.tail_opening_enabled.set(tail_bounds is not None)
+            for var, value in zip(self.rear_opening_fields.values(), bounds or ('',)*4):
+                var.set(str(value))
+            for var, value in zip(self.right_opening_fields.values(), right_bounds or ('',)*4):
+                var.set(str(value))
+            for var, value in zip(self.left_opening_fields.values(), left_bounds or ('',)*4):
+                var.set(str(value))
+            for var, value in zip(self.head_opening_fields.values(), head_bounds or ('',)*4):
+                var.set(str(value))
+            for var, value in zip(self.tail_opening_fields.values(), tail_bounds or ('',)*4):
+                var.set(str(value))
+        finally:
+            self._loading = False
+        if (self.proposal.spec.rear_flat_cover_thickness_mm is None
+                and self.proposal.spec.left_flat_cover_thickness_mm is None
+                and self.proposal.spec.right_flat_cover_thickness_mm is None):
+            self._show_bounds(self.proposal.spec)
+        elif (self.proposal.spec.left_flat_cover_thickness_mm is not None
+              and self.proposal.spec.right_flat_cover_thickness_mm is not None):
+            for var in (self.rear_face_bounds,self.left_face_bounds,self.right_face_bounds,
+                        self.head_face_bounds,self.tail_face_bounds):
+                var.set('左右外蓋使用原箱身面；原板編輯鎖定。')
+        elif self.proposal.spec.right_flat_cover_thickness_mm is not None:
+            self.right_face_bounds.set('右外蓋使用原箱身面；原板編輯鎖定。')
+            for var in (self.rear_face_bounds,self.left_face_bounds,self.head_face_bounds,self.tail_face_bounds):
+                var.set('右外蓋來源：原板編輯鎖定')
+        elif self.proposal.spec.left_flat_cover_thickness_mm is not None:
+            self.rear_face_bounds.set('左外蓋使用原箱身面；左側開口與其他原板編輯鎖定。')
+            for var in (self.right_face_bounds,self.head_face_bounds,self.tail_face_bounds):
+                var.set('左外蓋來源：其他原板編輯鎖定')
+            self.left_face_bounds.set('Engine 左側外皮基準；W%.3f 箱身外貼 T%.3f 後包外 W%.3f。'
+                %(self.proposal.spec.width,left_thickness,self.proposal.spec.width+left_thickness))
+        else:
+            self.rear_face_bounds.set('後開口 U/V 為原專案來源；已裝蓋時鎖定原板編輯。')
+            for var in (self.right_face_bounds, self.head_face_bounds, self.tail_face_bounds):
+                var.set('單後蓋來源：原板編輯鎖定')
+            if snapshot.get('wire_pull_standard', {}).get('version') == 3:
+                self.left_face_bounds.set('左側開口依原專案面 U/V 編輯；實際可用位置由 Engine 檢核。')
+            else:
+                self.left_face_bounds.set('單後蓋來源：原板編輯鎖定')
+        self._edited_opening_face = None
+        self._preview = None
+        self._fold_check_pending = None
+        self._corner_preview_active = False
+        self._head_corner_pending = None
+        self._strip_pending = None
+        self._refresh_strip_controls()
+        self.head_corner_amount.set(str(corner_amount))
+        self._refresh_head_corner_controls()
+        self._left_seal_pending=None
+        self.left_seal_remove_button.state(('!disabled',) if is_left_seal else ('disabled',))
+        for widget in (self.left_pair_preview_button,self.left_pair_remove_button):
+            widget.state(('!disabled',))
+        if standard.get('version') in (4,9,12):
+            if not self._left_seal_frame.winfo_manager():
+                self._left_seal_frame.pack(fill='x')
+        else:
+            self._left_seal_frame.pack_forget()
+        self._left_pair_pending = None
+        self._pending_part_fold_edit = None
+        self._face_selection_opening_draft = None
+        self._dirty_fields.clear()
+        self._dirty = False
+        selected = (
+            _RIGHT_FACE if right_bounds is not None
+            else _REAR_FACE if bounds is not None
+            else _HEAD_FACE if head_bounds is not None
+            else _TAIL_FACE if tail_bounds is not None
+            else None
+        )
+        self._mesh_selected_face = selected
+        self._confirmed_face = None if (thickness is not None or left_thickness is not None or right_thickness is not None) else selected
+        self._select(self._mesh_selected_face)
+        self._refresh_fixed_group_list(self.proposal, snapshot=snapshot)
+        self._lock_raw_controls()
+        if is_strip_check:
+            warning = '固定條組件 CHECK：只供檢視與存檔，未授權正式 DXF 出圖。'
+            self._check_banner.configure(text=warning)
+            self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
+            for widget in (*self._raw_widgets, self.preview_button, self.confirm_button, self.cancel_button,
+                           self.cover_button, self.left_cover_button, self.right_cover_button,
+                           self.cover_thickness_entry, self.left_cover_thickness_entry, self.right_cover_thickness_entry):
+                widget.state(('disabled',))
+            self.status.set(warning)
+        elif is_fold_check:
+            self._check_banner.configure(text='折邊蓋 CHECK：僅供檢視，未授權正式 DXF 出圖。')
+            self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
+            for widget in (*self._raw_widgets, self.preview_button, self.confirm_button, self.cancel_button,
+                           self.cover_button, self.left_cover_button, self.right_cover_button,
+                           self.cover_thickness_entry, self.left_cover_thickness_entry, self.right_cover_thickness_entry):
+                widget.state(('disabled',))
+            self.status.set('折邊蓋 CHECK：僅供檢視，未授權正式 DXF 出圖。')
+        elif is_corner_check:
+            self._check_banner.configure(text='封頭截角 CHECK：未授權正式 DXF 出圖。')
+            self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
+            for widget in (*self._raw_widgets, self.preview_button, self.confirm_button, self.cancel_button,
+                           self.cover_button, self.left_cover_button, self.right_cover_button,
+                           self.cover_thickness_entry, self.left_cover_thickness_entry, self.right_cover_thickness_entry):
+                widget.state(('disabled',))
+            self.status.set('已讀回封頭截角 CHECK；可調整尺寸或還原原截角。')
+        elif is_left_seal:
+            for widget in (*self._raw_widgets,self.preview_button,self.confirm_button,
+                           self.cover_button,self.left_cover_button,self.right_cover_button,
+                           self.cover_thickness_entry,self.left_cover_thickness_entry,self.right_cover_thickness_entry,
+                           self.left_pair_preview_button,self.left_pair_remove_button):
+                widget.state(('disabled',))
+            warnings=self._committed_result.diagnostics.warnings
+            if warnings:
+                self._check_banner.configure(text='左蓋封印：'+ '、'.join(warnings))
+                self._check_banner.grid(row=2,column=0,columnspan=5,sticky='w')
+            else:
+                self._check_banner.grid_remove()
+            self.status.set('已還原左蓋封印設定。')
+        elif is_left_pair:
+            for widget in (self.preview_button,self.confirm_button,self.cancel_button,
+                           self.cover_button,self.left_cover_button,self.right_cover_button):
+                widget.state(('!disabled',))
+            self._check_banner.configure(text='左蓋配對孔 CHECK：僅供檢視，未授權正式 DXF 出圖。')
+            self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
+            self.status.set('左蓋配對孔 CHECK：僅供檢視，未授權正式 DXF 出圖。')
+        else:
+            self._check_banner.grid_remove()
+            for widget in (self.preview_button,self.confirm_button,self.cancel_button,
+                           self.cover_button,self.left_cover_button,self.right_cover_button):
+                widget.state(('!disabled',))
+            self.status.set('已還原確認的專案來源。')
+
+    def _left_seal_inputs(self):
+        if self.left_seal_auto.get():
+            raw_offset=self.left_seal_offset.get().strip()
+            try:
+                offset=float(raw_offset) if raw_offset else None
+            except ValueError:
+                raise ValueError('封印孔距角端請輸入毫米數。') from None
+            return self.left_seal_enabled.get(),'default',(offset,self.left_seal_flip.get())
+        raw=self.left_seal_positions.get().strip()
+        positions=None
+        if raw:
+            try:
+                positions=tuple((group.strip(),float(u),float(v)) for group,u,v in
+                    (row.split(',') for row in raw.replace('；',';').split(';')))
+            except ValueError:
+                raise ValueError('封印孔格式：識別,U,V；每列一組。') from None
+        return self.left_seal_enabled.get(),'explicit',positions
+
+    def _left_seal_candidate(self,source,inputs,remove):
+        if remove:
+            return api.withdraw_wire_pull_left_cover_seal_pairs_check(source,expected_snapshot=source)
+        enabled,mode,settings=inputs
+        if mode=='default':
+            offset,opposite=settings
+            return api.configure_wire_pull_left_cover_default_seal_pairs(source,
+                expected_snapshot=source,identity=_LEFT_FACE,enabled=enabled,
+                rail_offset_mm=offset,opposite_diagonal=opposite)[0]
+        return api.configure_wire_pull_left_cover_seal_pairs_check(source,
+            expected_snapshot=source,identity=_LEFT_FACE,enabled=enabled,positions=settings)[0]
+
+    def preview_left_seal(self,remove=False):
+        from pathlib import Path
+        from hashlib import sha256
+        try:
+            self._require_current_source()
+            if self._dirty or self.controller.has_draft or self._preview is not None:
+                raise ValueError('請先確認或取消目前變更。')
+            source=self.controller.committed_snapshot()
+            if source.get('wire_pull_standard',{}).get('version') not in (4,9,12):
+                raise ValueError('請先確認符合條件的左側平蓋。')
+            epoch=self.controller.project_load_epoch
+            target=self.controller.project_path
+            digest=sha256(Path(target).read_bytes()).hexdigest() if target else None
+            inputs=None if remove else self._left_seal_inputs()
+            candidate=self._left_seal_candidate(source,inputs,remove)
+            proposal,result=self._fold_preview_result(candidate)
+            self._left_seal_pending=(source,candidate,inputs,remove,epoch,target,digest)
+            self._preview=(proposal,candidate,result)
+            self._display(proposal,result)
+            self.status.set('左蓋封印預覽，尚未確認。')
+            return True
+        except (OSError,ValueError,TypeError,OverflowError,KeyError) as exc:
+            self.status.set(str(exc))
+            return False
+
+    def confirm_left_seal(self):
+        from pathlib import Path
+        from hashlib import sha256
+        try:
+            self._require_current_source()
+            if self._left_seal_pending is None:
+                raise ValueError('請先預覽左蓋封印變更。')
+            source,candidate,inputs,remove,epoch,target,digest=self._left_seal_pending
+
+            def ensure_current():
+                if (self.controller.has_draft or self.controller.project_load_epoch!=epoch
+                        or self.controller.project_path!=target or self.controller.committed_snapshot()!=source
+                        or (target and sha256(Path(target).read_bytes()).hexdigest()!=digest)):
+                    raise ValueError('WIRE_PULL_LEFT_SEAL_SOURCE_CHANGED')
+                if not remove and self._left_seal_inputs()!=inputs:
+                    raise ValueError('封印孔輸入已變更；請重新預覽。')
+
+            ensure_current()
+            again=self._left_seal_candidate(source,inputs,remove)
+            if again!=candidate:
+                raise ValueError('WIRE_PULL_LEFT_SEAL_SOURCE_CHANGED')
+            proposal,result=self._fold_preview_result(again)
+            self._require_current_source()
+            ensure_current()
+            self.controller.confirm_designer(again)
+            self.designer._phase6_input_snapshot.clear()
+            self.designer._phase6_input_snapshot.update(deepcopy(again))
+            self.designer._phase6_committed_source_result=result
+            self.restore(again)
+            self._display(proposal,result,confirmed=True)
+            self.status.set('已撤除左蓋封印設定。' if remove else '已確認左蓋封印設定；請存檔。')
+            return True
+        except (OSError,ValueError,TypeError,OverflowError,KeyError) as exc:
+            self.status.set(str(exc))
+            return False
+
+    def _left_pair_inputs(self):
+        f=self.left_pair_fields
+        try:
+            cover_type=f['cover_type'].get()
+            group=f['group'].get()
+            if f['host_type'].get()!='圓孔' or cover_type not in ('圓孔','長條孔') or not group.strip():
+                raise ValueError('配對的孔型或識別未指定。')
+
+            def number(name):
+                return float(f[name].get())
+
+            def circle(side):
+                return api.CircleFeature(number(side+'_diameter'), api.FeatureAnchor.ABSOLUTE_FINISHED_FACE,
+                                         api.Vec2(number(side+'_u'),number(side+'_v')))
+
+            if cover_type == '長條孔':
+                rotation = {'沿 U': 0, '沿 V': 90}[f['cover_slot_direction'].get()]
+                cover = api.build_wire_pull_left_pair_cover_slot_feature(
+                    u=number('cover_u'), v=number('cover_v'), width_mm=number('cover_slot_width'),
+                    length_mm=number('cover_slot_length'), rotation_deg=rotation,
+                )
+            else:
+                cover = circle('cover')
+            return dict(identity=_LEFT_FACE,group_id=group,axis=(1,0,0),
+                        host_feature=circle('host'),cover_feature=cover)
+        except (KeyError,ValueError,OverflowError):
+            raise ValueError('請明示兩側孔型、尺寸、各自 U/V 與配對識別；長條孔須選方向。') from None
+
+    def _left_pair_preview(self, remove):
+        from pathlib import Path
+        try:
+            self._require_current_source()
+            if self._dirty or self.controller.has_draft or self._preview is not None:
+                raise ValueError('請先確認或取消目前變更。')
+            source=self.controller.committed_snapshot()
+            epoch=self.controller.project_load_epoch
+            path=self.controller.project_path
+            inputs=None if remove else self._left_pair_inputs()
+            digest=None
+            if remove:
+                candidate=api.withdraw_wire_pull_left_fixed_pair_source(source)
+            else:
+                if not path:
+                    raise ValueError('請先保存左蓋專案。')
+                path=str(Path(path).absolute())
+                digest=api.inspect_wire_pull_saved_export(path,expected_snapshot=source).source_sha256
+                candidate=api.confirm_wire_pull_left_fixed_pair_source(path,expected_source_sha256=digest,**inputs)
+            proposal,result=self._fold_preview_result(candidate)
+            self._left_pair_pending=(deepcopy(source),candidate,inputs,remove,epoch,path,digest)
+            self._preview=(proposal,candidate,result)
+            self._display(proposal,result)
+            self._check_banner.configure(text='左蓋配對孔 CHECK：僅供檢視，未授權正式 DXF 出圖。')
+            self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
+            self.status.set('撤配對預覽；未確認。' if remove else '左蓋配對孔 CHECK 預覽；未確認，不能出圖。')
+            return True
+        except (OSError,ValueError,TypeError,OverflowError,KeyError) as exc:
+            self.status.set(str(exc));return False
+
+    def preview_left_pair(self):
+        return self._left_pair_preview(False)
+
+    def preview_left_pair_withdraw(self):
+        return self._left_pair_preview(True)
+
+    def confirm_left_pair(self):
+        from pathlib import Path
+        from hashlib import sha256
+        try:
+            self._require_current_source()
+            if self._left_pair_pending is None:
+                raise ValueError('請先預覽配對變更。')
+            source,candidate,inputs,remove,epoch,path,digest=self._left_pair_pending
+            if (self.controller.has_draft or self.controller.project_load_epoch!=epoch or self.controller.committed_snapshot()!=source
+                    or self._source_snapshot!=source or (not remove and str(Path(self.controller.project_path or '').absolute())!=path)):
+                raise ValueError('WIRE_PULL_LEFT_PAIR_SOURCE_CHANGED')
+            if not remove and self._left_pair_inputs()!=inputs:
+                raise ValueError('配對輸入已變更；請重新預覽。')
+            again=(api.withdraw_wire_pull_left_fixed_pair_source(source) if remove else
+                   api.confirm_wire_pull_left_fixed_pair_source(path,expected_source_sha256=digest,**inputs))
+            if again!=candidate:
+                raise ValueError('WIRE_PULL_LEFT_PAIR_SOURCE_CHANGED')
+            proposal,result=self._fold_preview_result(again)
+            self._require_current_source()
+            if (self.controller.has_draft or self.controller.project_load_epoch != epoch
+                    or (not remove and (str(Path(self.controller.project_path or '').absolute()) != path
+                                        or sha256(Path(path).read_bytes()).hexdigest() != digest))):
+                raise ValueError('WIRE_PULL_LEFT_PAIR_SOURCE_CHANGED')
+            self.controller.confirm_designer(again)
+            self.designer._phase6_input_snapshot.clear()
+            self.designer._phase6_input_snapshot.update(deepcopy(again))
+            self.designer._phase6_committed_source_result=result
+            self.restore(again)
+            self._display(proposal,result,confirmed=True)
+            self.status.set('已撤除配對。' if remove else '已確認左蓋配對孔 CHECK；未授權出圖。')
+            return True
+        except (OSError,ValueError,TypeError,OverflowError,KeyError) as exc:
+            self.status.set(str(exc));return False
+
+    def cancel_left_pair(self):
+        result=self.cancel_fold_check()
+        if result:
+            self.status.set('已取消配對變更。')
+        return result
+
+    def _fold_inputs(self):
+        f=self.fold_check_fields
+        try:
+            return dict(face=f['face'].get(),edge=f['edge'].get(),axis=f['axis'].get(),
+                angle=float(f['angle'].get()),relation=f['relation'].get(),
+                fold_length=float(f['fold_length'].get()),core_length=float(f['core_length'].get()),
+                span=float(f['span'].get()),thickness=float(f['thickness'].get()))
+        except (ValueError,OverflowError):
+            raise ValueError('請明示折料、主料、跨度、厚度及角度。') from None
+
+    def _fold_preview_result(self, candidate):
+        if candidate['wire_pull_standard']['version']==8:
+            proposal,result,_=api.project_wire_pull_folded_cover_check_view(candidate)
+        else:
+            proposal,_=api.restore_wire_pull_project_snapshot(candidate)
+            result=api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=candidate))
+        return proposal,result
+
+    def _fold_preview(self, remove):
+        try:
+            self._require_current_source()
+            if self._dirty or self.controller.has_draft or self._preview is not None:
+                raise ValueError('請先確認或取消目前變更。')
+            source=self.controller.committed_snapshot()
+            inputs=None if remove else self._fold_inputs()
+            candidate=(api.withdraw_wire_pull_folded_cover_check_source(source) if remove else
+                       api.confirm_wire_pull_operator_folded_cover_check(source,**inputs))
+            proposal,result=self._fold_preview_result(candidate)
+            self._fold_check_pending=(deepcopy(source),candidate,inputs,remove)
+            self._preview=(proposal,candidate,result)
+            self._display(proposal,result)
+            self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
+            self.status.set('撤蓋預覽；未確認。' if remove else '折邊蓋 CHECK 預覽；未確認，不能出圖。')
+            return True
+        except (ValueError,TypeError,OverflowError,KeyError) as exc:
+            self.status.set(str(exc));return False
+
+    def preview_fold_check(self):
+        return self._fold_preview(False)
+
+    def preview_fold_withdraw(self):
+        return self._fold_preview(True)
+
+    def confirm_fold_check(self):
+        try:
+            self._require_current_source()
+            if self._fold_check_pending is None:
+                raise ValueError('請先預覽折蓋變更。')
+            source,candidate,inputs,remove=self._fold_check_pending
+            if self.controller.committed_snapshot()!=source or self._source_snapshot!=source:
+                raise ValueError('WIRE_PULL_FOLD_CHECK_SOURCE_CHANGED')
+            if not remove and self._fold_inputs()!=inputs:
+                raise ValueError('折蓋輸入已變更；請重新預覽。')
+            again=(api.withdraw_wire_pull_folded_cover_check_source(source) if remove else
+                   api.confirm_wire_pull_operator_folded_cover_check(source,**inputs))
+            if again!=candidate:
+                raise ValueError('WIRE_PULL_FOLD_CHECK_SOURCE_CHANGED')
+            proposal,result=self._fold_preview_result(again)
+            self.controller.confirm_designer(again)
+            self.designer._phase6_input_snapshot.clear()
+            self.designer._phase6_input_snapshot.update(deepcopy(again))
+            self.designer._phase6_committed_source_result=result
+            self.restore(again)
+            self._display(proposal,result,confirmed=True)
+            self.status.set('已撤除折蓋。' if remove else '已確認折邊蓋 CHECK；未授權出圖。')
+            return True
+        except (ValueError,TypeError,OverflowError,KeyError) as exc:
+            self.status.set(str(exc));return False
+
+    def cancel_fold_check(self):
+        source=self.controller.committed_snapshot()
+        try:
+            proposal,result=self._fold_preview_result(source)
+            self.designer._phase6_committed_source_result=result
+            self.restore(source)
+            self._display(proposal,result,confirmed=True)
+            self.status.set('已取消折蓋變更。')
+            return True
+        except (ValueError,TypeError,KeyError) as exc:
+            self.status.set(str(exc));return False
+
+    def _require_current_source(self):
+        snapshot = self.controller.committed_snapshot()
+        if (self._source_snapshot is None
+                or self._source_epoch != self.controller.project_load_epoch
+                or snapshot != self._source_snapshot
+                or getattr(self.designer, '_phase6_input_snapshot', None) != self._source_snapshot
+                or self.host.fold_designer_app is not self.designer
+                or getattr(self.designer, '_wire_pull_source_controls', None) is not self):
+            raise ValueError('WIRE_PULL_FIXED_GROUP_SOURCE_STALE')
+
+    def _refresh_fixed_group_list(self, proposal, *, snapshot=None):
+        if proposal.spec.rear_flat_cover_thickness_mm is not None:
+            source = snapshot or self._source_snapshot or self.controller.committed_snapshot()
+            try:
+                check = api.propose_wire_pull_rear_flat_cover_fixed_holes_check(
+                    source, _REAR_FACE,
+                )
+            except (TypeError, ValueError, OverflowError) as exc:
+                self._fixed_pair_check = None
+                self._fixed_group_rows = ()
+                self.fixed_group_list.delete(0, 'end')
+                self.status.set(str(exc))
+                return
+            self._fixed_pair_check = check
+            groups = tuple(dict.fromkeys(member.group_id for member in check.members))
+            self._fixed_group_rows = tuple((group, 'candidate') for group in groups)
+            self.fixed_group_list.delete(0, 'end')
+            for group in groups:
+                self.fixed_group_list.insert('end', f'Engine CHECK 候選  {group}')
+            return
+
+        self._fixed_pair_check = None
+        active = tuple(dict.fromkeys(
+            member.group_id for member in proposal.members if member.kind == 'fixed'
+        ))
+        added = tuple(addition.group_id for addition in proposal.additions
+                      if addition.kind == 'fixed')
+        removed = tuple(group for group in proposal.removed
+                        if group.startswith('fixed:') or group in added)
+        groups = tuple(dict.fromkeys((*active, *added, *removed)))
+        removed_set = set(proposal.removed)
+        self._fixed_group_rows = tuple((group, 'removed' if group in removed_set else 'active')
+                                       for group in groups)
+        self.fixed_group_list.delete(0, 'end')
+        for group, state in self._fixed_group_rows:
+            label = '已移除' if state == 'removed' else '現存'
+            self.fixed_group_list.insert('end', f'{label}  {group}')
+
+    def _selected_fixed_group_rows(self):
+        return tuple(self._fixed_group_rows[index]
+                     for index in self.fixed_group_list.curselection())
+
+    def _stage_fixed_group_removals(self, removed):
+        self._require_current_source()
+        previous = self._draft_removed
+        self._draft_removed = tuple(removed)
+        try:
+            candidate = self._candidate()
+        except (ValueError, TypeError, OverflowError) as exc:
+            self._draft_removed = previous
+            self.status.set(str(exc))
+            return False
+        self._preview = candidate
+        self._dirty = True
+        self._display(candidate[0], candidate[2])
+        self._refresh_fixed_group_list(candidate[0], snapshot=candidate[1])
+        self.status.set('Engine 預覽；固定孔組批次變更尚未確認。')
+        return True
+
+    def remove_fixed_groups(self):
+        try:
+            self._require_current_source()
+        except ValueError as exc:
+            self.status.set(str(exc))
+            return False
+        selected = self._selected_fixed_group_rows()
+        if not selected:
+            self.status.set('WIRE_PULL_FIXED_GROUP_SELECTION_REQUIRED')
+            return False
+        if len(selected) < 2:
+            self.status.set('WIRE_PULL_FIXED_GROUP_BATCH_REQUIRED')
+            return False
+        if any(state != 'active' for _, state in selected):
+            self.status.set('WIRE_PULL_FIXED_GROUP_STATE_CHANGED')
+            return False
+        return self._stage_fixed_group_removals(
+            (*self._draft_removed, *(group for group, _ in selected)),
+        )
+
+    def restore_fixed_groups(self):
+        try:
+            self._require_current_source()
+        except ValueError as exc:
+            self.status.set(str(exc))
+            return False
+        selected = self._selected_fixed_group_rows()
+        if not selected:
+            self.status.set('WIRE_PULL_FIXED_GROUP_SELECTION_REQUIRED')
+            return False
+        if len(selected) < 2:
+            self.status.set('WIRE_PULL_FIXED_GROUP_BATCH_REQUIRED')
+            return False
+        if any(state != 'removed' for _, state in selected):
+            self.status.set('WIRE_PULL_FIXED_GROUP_STATE_CHANGED')
+            return False
+        restored = {group for group, _ in selected}
+        return self._stage_fixed_group_removals(
+            tuple(group for group in self._draft_removed if group not in restored),
+        )
+
+    def _candidate(self):
+        self._require_current_source()
+        if self._left_seal_pending is not None or self._source_snapshot.get('wire_pull_standard',{}).get('version')==12:
+            raise ValueError('請先確認、取消或撤除左蓋封印設定，再編輯箱體。')
+        seal = self.front_seal_enabled.get()
+        if seal != self._committed_proposal.options.seal and (
+            self._cover_transaction()
+            or self.controller.committed_snapshot().get('wire_pull_standard', {}).get('version') != 1
+        ):
+            raise ValueError('請先確認或取消外蓋變更，再調整標準前蓋封印孔。')
+        defaults = []
+        explicit = []
+        for identity, name, enabled, fields in (
+            (_REAR_FACE, "REAR", self.rear_opening_enabled, self.rear_opening_fields),
+            (_RIGHT_FACE, "RIGHT", self.right_opening_enabled, self.right_opening_fields),
+            (_LEFT_FACE, "LEFT", self.left_opening_enabled, self.left_opening_fields),
+            (_HEAD_FACE, "HEAD", self.head_opening_enabled, self.head_opening_fields),
+            (_TAIL_FACE, "TAIL", self.tail_opening_enabled, self.tail_opening_fields),
+        ):
+            values = tuple(var.get().strip() for var in fields.values())
+            if not enabled.get():
+                explicit.append(None)
+            elif all(values):
+                explicit.append(tuple(float(value) for value in values))
+            elif any(values):
+                raise ValueError(f"WIRE_PULL_{name}_OPENING_BOUNDS_REQUIRED")
+            elif self._source_opening_bounds[len(explicit)] is not None:
+                # A saved FW-derived opening need not occupy the hidden U/V
+                # inputs. Keep its confirmed Engine geometry on later edits.
+                explicit.append(self._source_opening_bounds[len(explicit)])
+            else:
+                defaults.append((len(explicit), identity))
+                explicit.append(None)
+        bounds, right_bounds, left_bounds, head_bounds, tail_bounds = explicit
+        if defaults and self._cover_transaction():
+            raise ValueError("WIRE_PULL_DEFAULT_OPENING_SOURCE_UNSUPPORTED")
+        if self._cover_transaction():
+            # The confirmed source owns the opening, not the shortened body's UV.
+            committed = self.controller.committed_snapshot()
+            committed_spec = self._committed_proposal.spec
+            unrelated_preview = (committed_spec.rear_flat_cover_thickness_mm is None
+                                 and committed_spec.left_flat_cover_thickness_mm is None
+                                 and committed_spec.right_flat_cover_thickness_mm is None
+                                 and self._preview is not None
+                                 and self._preview[0].spec.rear_flat_cover_thickness_mm is None
+                                 and self._preview[0].spec.left_flat_cover_thickness_mm is None
+                                 and self._preview[0].spec.right_flat_cover_thickness_mm is None
+                                 and self._preview[1] != committed)
+            if (self._pending_part_fold_edit is not None or self._dirty_fields
+                    or unrelated_preview
+                    or any(float(var.get()) != getattr(committed_spec, name)
+                           for name, var in self.fields.items())
+                    or self._draft_removed != tuple(self._committed_proposal.removed)
+                    or (bounds, right_bounds, head_bounds, tail_bounds) != tuple(self._source_opening_bounds[i] for i in (0, 1, 3, 4))):
+                raise ValueError('WIRE_PULL_REAR_COVER_PROJECT_SOURCE_REQUIRED')
+            version=committed.get('wire_pull_standard',{}).get('version')
+            if version in (3,7) and (self.left_cover_enabled.get()
+                                      or committed_spec.left_flat_cover_thickness_mm is not None):
+                if (not self.cover_enabled.get() or self.right_cover_enabled.get()
+                        or left_bounds != self._source_opening_bounds[2]):
+                    raise ValueError('WIRE_PULL_REAR_LEFT_PROJECT_EDIT_REQUIRED')
+                if self.left_cover_enabled.get():
+                    text=self.left_cover_thickness.get().strip()
+                    snapshot=api.edit_wire_pull_left_flat_cover_source(committed,enabled=True,
+                        cover_thickness_mm=float(text) if text else None)
+                else:
+                    snapshot=api.edit_wire_pull_left_flat_cover_source(committed,enabled=False)
+                proposal,_=api.restore_wire_pull_project_snapshot(snapshot)
+                result=api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=snapshot))
+                return proposal,snapshot,result
+            if (self.right_cover_enabled.get() or self.left_cover_enabled.get()
+                    or committed_spec.right_flat_cover_thickness_mm is not None
+                    or committed_spec.left_flat_cover_thickness_mm is not None):
+                if self.cover_enabled.get() or committed_spec.rear_flat_cover_thickness_mm is not None:
+                    raise ValueError('WIRE_PULL_MULTIPLE_FLAT_COVERS_UNSUPPORTED')
+                if left_bounds != self._source_opening_bounds[2]:
+                    raise ValueError('WIRE_PULL_SIDE_COVER_PROJECT_SOURCE_REQUIRED')
+                snapshot=committed
+                controls=((self.left_cover_enabled,self.left_cover_thickness,
+                           committed_spec.left_flat_cover_thickness_mm,api.edit_wire_pull_left_flat_cover_source),
+                          (self.right_cover_enabled,self.right_cover_thickness,
+                           committed_spec.right_flat_cover_thickness_mm,api.edit_wire_pull_right_flat_cover_source))
+                # Withdraw first, then install or change thickness. Every step is
+                # an immutable Engine candidate; Confirm commits only the result.
+                for enabled,entry,prior,edit in controls:
+                    if not enabled.get() and prior is not None:
+                        snapshot=edit(snapshot,enabled=False)
+                for enabled,entry,prior,edit in controls:
+                    if enabled.get():
+                        text=entry.get().strip()
+                        requested=float(text) if text else None
+                        if prior is None or (requested is not None and requested != prior):
+                            snapshot=edit(snapshot,enabled=True,cover_thickness_mm=requested)
+                proposal,_=api.restore_wire_pull_project_snapshot(snapshot)
+                result=api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=snapshot))
+                return proposal,snapshot,result
+            if self.cover_enabled.get() and self.left_cover_enabled.get():
+                raise ValueError('WIRE_PULL_MULTIPLE_FLAT_COVERS_UNSUPPORTED')
+            if committed.get('wire_pull_standard', {}).get('version') == 3:
+                text = self.cover_thickness.get().strip()
+                if not self.cover_enabled.get():
+                    if left_bounds != self._source_opening_bounds[2]:
+                        raise ValueError('WIRE_PULL_REAR_COVER_PROJECT_SOURCE_REQUIRED')
+                    snapshot = api.edit_wire_pull_rear_flat_cover_source(committed, enabled=False)
+                elif text and float(text) != committed_spec.rear_flat_cover_thickness_mm:
+                    raise ValueError('WIRE_PULL_REAR_FIXED_HOLES_PROJECT_EDIT_REQUIRED')
+                elif left_bounds == self._source_opening_bounds[2]:
+                    snapshot = committed
+                else:
+                    snapshot = api.edit_wire_pull_rear_fixed_left_opening_source(
+                        committed, identity=self._mesh_selected_face or self._edited_opening_face, bounds=left_bounds)
+            elif left_bounds != self._source_opening_bounds[2]:
+                raise ValueError('WIRE_PULL_REAR_COVER_PROJECT_SOURCE_REQUIRED')
+            elif self.cover_enabled.get():
+                text = self.cover_thickness.get().strip()
+                snapshot = api.edit_wire_pull_rear_flat_cover_source(
+                    committed, enabled=True, cover_thickness_mm=float(text) if text else None)
+            elif self._committed_proposal.spec.rear_flat_cover_thickness_mm is not None:
+                snapshot = api.edit_wire_pull_rear_flat_cover_source(committed, enabled=False)
+            else:
+                snapshot = committed
+            proposal, _ = api.restore_wire_pull_project_snapshot(snapshot)
+            result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=snapshot))
+            return proposal, snapshot, result
+        source_snapshot = (
+            self._preview[1] if self._preview is not None
+            else self.controller.committed_snapshot()
+        )
+        pending = self._pending_part_fold_edit
+        if pending is not None:
+            part_key, axis, rows = pending
+            source_snapshot = api.edit_wire_pull_part_fold_source(
+                source_snapshot, part_key, axis, rows,
+                opening_bounds=(bounds, right_bounds, left_bounds, head_bounds, tail_bounds),
+            )
+        base, _ = api.restore_wire_pull_project_snapshot(source_snapshot)
+        source_values = {
+            name: float(self.fields[name].get()) for name in self._dirty_fields
+        }
+        spec = replace(base.spec, **source_values) if source_values else base.spec
+        self._show_bounds(spec)
+        def propose(current):
+            rear, right, left, head, tail = current
+            return api.propose_wire_pull_holes_with_openings(
+                spec, replace(base.options, seal=seal), rear_bounds=rear, right_bounds=right,
+                left_bounds=left, head_bounds=head, tail_bounds=tail,
+                **{key: getattr(base, key) for key in ("manual", "overrides", "additions", "sizes")},
+                removed=self._draft_removed,
+            )
+
+        proposal = propose(explicit)
+        if defaults:
+            # The same draft Fold and dimensions supply the default, not the
+            # previous project or a rectangle inferred in this widget.
+            seed = api.build_wire_pull_project_snapshot(spec, proposal)
+            for index, identity in defaults:
+                explicit[index] = api.project_wire_pull_default_opening_bounds(
+                    seed, identity=identity,
+                )
+            proposal = propose(explicit)
+        if proposal.conflicts:
+            raise ValueError('WIRE_PULL_HOLE_CONFLICT: ' + '; '.join(proposal.conflicts))
+        snapshot = api.build_wire_pull_project_snapshot(spec, proposal)
+        result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=snapshot))
+        return proposal, snapshot, result
+
+    def _sync_dimension_fields(self, spec):
+        self._loading = True
+        try:
+            for name, var in self.fields.items():
+                value = str(float(getattr(spec, name)))
+                if var.get() != value:
+                    var.set(value)
+        finally:
+            self._loading = False
+
+    @staticmethod
+    def _profile_rows(part, axis):
+        result = []
+        for segment in getattr(part, axis.lower() + '_profile'):
+            if isinstance(segment, dict):
+                row = deepcopy(segment)
+                row['len'] = float(row['len'])
+            else:
+                row = {'len': float(segment.length)}
+                if segment.angle is not None:
+                    row['angle'] = float(segment.angle)
+                if segment.core is not None:
+                    row['core'] = segment.core
+                if segment.phase6_key is not None:
+                    row['phase6_key'] = segment.phase6_key
+                if segment.formed_length is not None:
+                    row['formed_length'] = float(segment.formed_length)
+            result.append(row)
+        return result
+
+    def stage_part_fold_inputs(self, axis, controls):
+        if self._strip_pending is not None or (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') == 11:
+            self.status.set('已儲存的固定條 CHECK 只供檢視。')
+            return
+        if self._corner_preview_active or (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') == 10:
+            self.status.set('請先取消預覽或還原原截角。')
+            return
+        if (self.controller.committed_snapshot() or {}).get('wire_pull_standard', {}).get('version') == 8:
+            self.status.set('折邊蓋 CHECK 僅供檢視；請先使用撤蓋交易。')
+            return
+        if self._cover_transaction():
+            self.status.set('WIRE_PULL_REAR_COVER_PROJECT_SOURCE_REQUIRED')
+            return
+        key = str(self.designer.designer_workspace.active_part or '')
+        rows = []
+        for control in controls:
+            row = {'len': control['len'].get()}
+            if 'angle' in control:
+                row['angle'] = control['angle'].get()
+            rows.append(row)
+        self._pending_part_fold_edit = (key, str(axis), tuple(rows))
+        self._dirty = True
+
+    def _bind_active_part_profiles(self, key, result=None):
+        # Mounting legacy settings can seed W/H/D/T entries. This is a view
+        # update, not an operator edit: retain the current face and draft.
+        was_loading = self._loading
+        self._loading = True
+        try:
+            return self._project_active_part_profiles(key, result)
+        finally:
+            self._loading = was_loading
+
+    def _project_active_part_profiles(self, key, result):
+        snapshot = self.controller.committed_snapshot() or {}
+        check = snapshot.get('wire_pull_standard', {})
+        check_part = (check.get('folded_cover_check', {}).get('joint', {}).get('subject_part')
+                      if check.get('version') == 8 else None)
+        result = result or (self._preview[2] if self._preview is not None
+                            else self.designer._phase6_committed_source_result)
+        geometry = getattr(result, 'geometry', None)
+        if geometry is None:
+            return False
+        if key not in ('box_body','head','tail','lid') and key != check_part and (
+                check.get('version') != 11 or key not in {p.part_key for p in geometry.parts}):
+            return False
+        import fold_designer_bridge as bridge
+
+        app = self.designer
+        workspace = app.designer_workspace
+        part = geometry.part(key)
+        profiles = {axis: self._profile_rows(part, axis) for axis in ('X', 'Y')}
+        if not any(profiles.values()):
+            return False
+        app.state.profiles['X'] = bridge.clone_profile(profiles['X'])
+        app.state.profiles['Y'] = bridge.clone_profile(profiles['Y'])
+        tabs = [axis for axis in ('X', 'Y') if profiles[axis]]
+        app.state.phase6_fold_ui_profiles = None
+        app.state.phase6_fold_ui_vault_key = None
+        app.state.phase6_fold_ui_tabs = tabs
+        app.state.struct_mode = 'standard'
+        app.state.active_bend = tabs[0]
+        app.state.enable_y = bool(profiles['Y'])
+        app.state.phase6_thickness = float(app._phase6_committed_source_dimensions[3])
+        if app.v_ey.get() != app.state.enable_y:
+            app.v_ey.set(app.state.enable_y)
+        if app.v_mode.get() != 'standard':
+            app.v_mode.set('standard')
+        app.bend_ui.activate_standard_part_controls(app.v_mode)
+        app.bend_ui.set_wire_pull_part_mode(True)
+        app._phase6_3d_display_mode = 'single'
+        navigation = bridge._phase6_workspace_navigation(app)
+        navigation.set_active_part(key)
+        navigation.set_selected_part(key)
+        bridge._phase6_select_corner_data_part(app, key, refresh_view=False)
+        dimension_values = {name: var.get() for name, var in self.fields.items()}
+        bridge._phase6_hide_corner_data_canvas(app)
+        bridge._phase6_mount_shared_content(app, 'single')
+        bridge._navigation_view_project_active_part_selector(
+            app, key=key, label=bridge._phase6_part_label(key), removable=False,
+            refresh_part_button_states=getattr(app, '_refresh_part_button_states', None),
+        )
+        bridge._navigation_view_finalize_single_part_layout(
+            app, settings_context=key,
+            render_settings_context=lambda context: bridge._phase6_render_settings_context(app, context),
+            pack_right_panel=lambda widget: bridge._phase6_pack_right_panel_above_canvas(app, widget),
+            render_active_drawing_edge_controls=lambda: bridge._phase6_render_active_drawing_edge_controls(app),
+            tk_both=bridge.original.tk.BOTH,
+        )
+        # The legacy Settings renderer can seed its parked cabinet defaults
+        # while arranging the shared single-part area. Keep the P1 W/H/D/T
+        # fields on the current Engine source instead of accepting that seed.
+        for name, value in dimension_values.items():
+            if self.fields[name].get() != value:
+                self.fields[name].set(value)
+        self._refresh_head_corner_controls()
+        bridge._phase6_render_committed_view(app)
+        return True
+
+    def activate_part(self, key):
+        if self._cover_transaction():
+            import fold_designer_bridge as bridge
+            bridge._phase6_show_assembly(self.designer)
+            identity = next((face for face in self._identities if face[0] == key), None)
+            cover_faces={'rear_flat_cover':_REAR_FACE,'left_flat_cover':_LEFT_FACE,'right_flat_cover':_RIGHT_FACE}
+            self._select(cover_faces.get(key,identity))
+            return True
+        if self.designer._phase6_3d_display_mode == 'assembly':
+            self._cancel_face()
+        self._pending_part_fold_edit = None
+        return self._bind_active_part_profiles(key)
+
+    def _display(self, proposal, result, *, confirmed=False, render=True,
+                 keep_selected_opening=False):
+        import fold_designer_bridge as bridge
+        self.proposal = proposal
+        spec = proposal.spec
+        self.designer._phase6_committed_source_result = result
+        self.designer._phase6_committed_source_dimensions = (spec.width, spec.height, spec.depth, spec.thickness)
+        installed = (spec.rear_flat_cover_thickness_mm is not None
+                     or spec.left_flat_cover_thickness_mm is not None
+                     or spec.right_flat_cover_thickness_mm is not None)
+        if installed:
+            bounds = self._source_opening_bounds
+        else:
+            bounds = tuple(read(proposal) for read in (
+                api.wire_pull_rear_opening_bounds, api.wire_pull_right_opening_bounds,
+                api.wire_pull_left_opening_bounds, api.wire_pull_head_opening_bounds,
+                api.wire_pull_tail_opening_bounds))
+        self._displayed_opening_bounds = bounds
+        opening_faces = tuple(face for face, value in zip(
+            (_LEFT_FACE, _RIGHT_FACE, _REAR_FACE, _HEAD_FACE, _TAIL_FACE),
+            (bounds[2], bounds[1], bounds[0], bounds[3], bounds[4])) if value is not None)
+        workspace = self.designer.designer_workspace
+        keys = tuple(part.part_key for part in result.geometry.parts)
+        if set(workspace.available_parts) != set(keys):
+            workspace.replace_available_parts(keys)
+            if workspace.active_part not in keys:
+                workspace.active_part = None
+            self.designer._refresh_part_buttons()
+            self.designer._phase6_3d_display_mode = 'assembly'
+            render = True
+        # During an edit keep the active opening, rather than jumping to an
+        # older opening on another face. Restore and removal retain the fallback.
+        requested = self._mesh_selected_face or self._edited_opening_face
+        selected = (
+            requested
+            if keep_selected_opening and requested in opening_faces
+            else next(iter(opening_faces), None)
+        )
+        self._mesh_selected_face = selected
+        self._confirmed_face = selected if confirmed else None
+        self._select(selected)
+        if render:
+            if getattr(self.designer, '_phase6_3d_display_mode', 'assembly') == 'single':
+                bridge._phase6_render_committed_view(self.designer)
+            else:
+                bridge._phase6_show_assembly(self.designer)
+
+    def preview(self):
+        try:
+            if self._strip_pending is not None:
+                raise ValueError('請先確認或取消固定條預覽。')
+            if (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') == 11:
+                raise ValueError('已儲存的固定條 CHECK 只供檢視。')
+            if (self._corner_preview_active
+                    or (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') == 10):
+                raise ValueError('請先取消預覽或還原原截角。')
+            if self._left_pair_pending is not None:
+                raise ValueError('請先確認或取消配對預覽。')
+            cover_transaction = self._cover_transaction()
+            candidate = self._candidate()
+            self._preview = candidate
+            self._pending_part_fold_edit = None
+            self._dirty_fields.clear()
+            self._dirty = False
+            self._sync_dimension_fields(candidate[0].spec)
+            single_part = (self.designer._phase6_3d_display_mode == 'single'
+                           and not self._cover_transaction())
+            if not single_part:
+                self.designer._phase6_3d_display_mode = 'assembly'
+            self._display(candidate[0], candidate[2], render=not single_part,
+                          keep_selected_opening=True)
+            self._refresh_fixed_group_list(candidate[0], snapshot=candidate[1])
+            if cover_transaction:
+                self._lock_raw_controls()
+            key = self.designer.designer_workspace.active_part
+            if single_part and key:
+                self._bind_active_part_profiles(key, candidate[2])
+            self.status.set('Engine 預覽；未確認，不寫入專案。')
+            return True
+        except (ValueError, TypeError, OverflowError) as exc:
+            self.status.set(str(exc))
+            return False
+
+    def preview_part_fold_inputs(self):
+        if self._pending_part_fold_edit is None:
+            import fold_designer_bridge as bridge
+            return bridge._phase6_render_committed_view(self.designer)
+        return self.preview()
+
+    def confirm(self):
+        if self._strip_pending is not None:
+            self.status.set('請使用固定條的確認按鈕。')
+            return False
+        if self._corner_preview_active:
+            self.status.set('截角 CHECK 不能確認；請先取消預覽。')
+            return False
+        if self._fixed_pair_check is not None and self._selected_fixed_group_rows():
+            return self._confirm_fixed_pair_selection()
+        cover_transaction = self._cover_transaction()
+        if not self.preview():
+            return False
+        proposal, snapshot, result = self._preview
+        self.controller.confirm_designer(snapshot)
+        self._source_snapshot = deepcopy(snapshot)
+        self._source_epoch = self.controller.project_load_epoch
+        self._draft_removed = tuple(proposal.removed)
+        self.designer._phase6_input_snapshot.clear()
+        self.designer._phase6_input_snapshot.update(deepcopy(snapshot))
+        self._committed_proposal, self._committed_result = proposal, result
+        self._preview = None
+        self._pending_part_fold_edit = None
+        self._dirty_fields.clear()
+        self._dirty = False
+        self._confirmed_face = self._mesh_selected_face
+        if cover_transaction:
+            self.restore(snapshot)
+            self._display(proposal, result, confirmed=True)
+        else:
+            self._source_opening_bounds = self._displayed_opening_bounds
+        key = self.designer.designer_workspace.active_part
+        if key and self.designer._phase6_3d_display_mode == 'single':
+            self._bind_active_part_profiles(key, result)
+        self.status.set('已確認設定。')
+        return True
+
+    def _confirm_fixed_pair_selection(self):
+        try:
+            self._require_current_source()
+        except ValueError as exc:
+            self.status.set(str(exc))
+            return False
+        committed = self.controller.committed_snapshot()
+        if (self._dirty or self._dirty_fields or self._pending_part_fold_edit is not None
+                or (self._preview is not None and self._preview[1] != committed)):
+            self.status.set('WIRE_PULL_REAR_FIXED_GROUP_SOURCE_CHANGED')
+            return False
+        if self.controller.has_draft:
+            self.status.set('WIRE_PULL_REAR_FIXED_GROUP_DRAFT_ACTIVE')
+            return False
+        selected_group_ids = tuple(group for group, _state in self._selected_fixed_group_rows())
+        try:
+            self.controller.begin_designer(self.controller.committed_snapshot)
+        except (TypeError, ValueError, RuntimeError) as exc:
+            self.status.set(str(exc))
+            return False
+        try:
+            confirmed = self.controller.confirm_wire_pull_rear_fixed_holes(
+                identity=self._confirmed_face,
+                selected_group_ids=selected_group_ids,
+            )
+        except (TypeError, ValueError, OverflowError) as exc:
+            self.controller.cancel_designer()
+            self.status.set(str(exc))
+            return False
+
+        result = api.resolve_manufacturing_request(
+            api.ManufacturingResolveRequest(input_snapshot=confirmed),
+        )
+        self.designer._phase6_committed_source_result = result
+        self.designer._phase6_input_snapshot.clear()
+        self.designer._phase6_input_snapshot.update(deepcopy(confirmed))
+        self._preview = None
+        self._pending_part_fold_edit = None
+        self._dirty_fields.clear()
+        self._dirty = False
+        self.restore(confirmed)
+        self._display(self.proposal, result, confirmed=True)
+        self._confirmed_face = None
+        self.status.set('已確認後蓋配對孔；請存檔後使用正式 DXF 出圖。')
+        return True
+
+    def open_manual_holes(self):
+        """Open the ordinary detached editor on the current navigator selection."""
+        from gui_modules.application.physical_part_hole_editor import _present_physical_sheet_editor
+        from phase6_part_navigation import operator_part_label
+
+        workspace = self.designer.designer_workspace
+        key = workspace.active_part
+        epoch = self.controller.project_load_epoch
+
+        def require_current():
+            if (self.host.fold_designer_app is not self.designer
+                    or getattr(self.designer, "_wire_pull_source_controls", None) is not self
+                    or self.designer.designer_workspace is not workspace
+                    or self.controller.project_load_epoch != epoch
+                    or workspace.active_part != key or self._dirty or self._preview is not None):
+                raise ValueError("WIRE_PULL_MANUAL_HOLE_EDITOR_SOURCE_CHANGED")
+
+        try:
+            require_current()
+            opened = api.open_wire_pull_manual_hole_editor(self.controller.committed_snapshot(), key)
+        except (TypeError, ValueError) as exc:
+            self.status.set(str(exc))
+            return None
+
+        def confirm(pending):
+            require_current()
+            snapshot = api.apply_wire_pull_manual_hole_editor(
+                self.controller.committed_snapshot(), key, opened, pending,
+            )
+            result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=snapshot))
+            self.controller.confirm_designer(snapshot)
+            self._source_snapshot = deepcopy(snapshot)
+            self._source_epoch = self.controller.project_load_epoch
+            self.designer._phase6_input_snapshot.clear()
+            self.designer._phase6_input_snapshot.update(deepcopy(snapshot))
+            proposal, _ = api.restore_wire_pull_project_snapshot(snapshot)
+            self._draft_removed = tuple(proposal.removed)
+            self._committed_proposal, self._committed_result = proposal, result
+            self._display(proposal, result, confirmed=True)
+            self._source_opening_bounds = self._displayed_opening_bounds
+            self._refresh_fixed_group_list(proposal, snapshot=snapshot)
+            self.status.set('已確認人工孔。')
+
+        return _present_physical_sheet_editor(
+            self.host, key, f'{operator_part_label(key)}人工孔',
+            opened.context, opened.holes, None, confirm,
+        )
+
+    def cancel(self):
+        if self._strip_pending is not None:
+            return self.cancel_strip()
+        key = self.designer.designer_workspace.active_part
+        self.fixed_group_list.selection_clear(0, 'end')
+        self._preview = None
+        self._pending_part_fold_edit = None
+        self._dirty_fields.clear()
+        self._dirty = False
+        snapshot = self.controller.committed_snapshot()
+        if snapshot.get('wire_pull_standard', {}).get('version') == 10:
+            _, result, _, _ = api.project_wire_pull_head_rear_corner_check_view(snapshot)
+        else:
+            result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=snapshot))
+        self.designer._phase6_committed_source_result = result
+        self.restore(snapshot)
+        single_part = self.designer._phase6_3d_display_mode == 'single'
+        self._display(self.proposal, result, confirmed=True, render=not single_part)
+        if single_part and key:
+            self._bind_active_part_profiles(key, result)
+
+    def sync_selection(self):
+        result = self.designer._phase6_committed_source_result
+        geometry = getattr(result, 'geometry', None)
+        self._geometry = geometry
+        self._identities = api.wire_pull_selectable_face_ids(geometry) if geometry is not None else ()
+        labels = tuple(_FACE_LABELS[identity] for identity in self._identities
+                       if identity in _FACE_LABELS)
+        self._mesh_face_selector.configure(values=('未選取', *labels))
+        if self._mesh_selected_face not in self._identities:
+            self._mesh_selected_face = None
+        if self._confirmed_face not in self._identities:
+            self._confirmed_face = None
+        self._select(self._mesh_selected_face)
+
+    def _select(self, value, *, activate_rear=False, activate_right=False,
+                activate_left=False, activate_head=False, activate_tail=False):
+        if value is not None and value not in self._identities:
+            return
+        if self._cover_transaction():
+            activate_rear = activate_right = activate_head = activate_tail = False
+            if self.controller.committed_snapshot().get('wire_pull_standard', {}).get('version') != 3:
+                activate_left = False
+        if activate_rear or activate_right or activate_left or activate_head or activate_tail:
+            self._edited_opening_face = None
+        previous = self._mesh_selected_face
+        if (previous != value and self._face_selection_opening_draft == previous):
+            self._discard_blank_face_opening(previous)
+            self._face_selection_opening_draft = None
+        if activate_rear and value == _REAR_FACE and not self.rear_opening_enabled.get():
+            # A physical rear selection enters the existing opening transaction;
+            # its bounds and all manufacturing validation still come from the
+            # operator inputs and the existing public Engine proposal API.
+            self._face_selection_opening_draft = value
+            self._write_face_selection_draft(self.rear_opening_enabled, True)
+        if activate_right and value == _RIGHT_FACE and not self.right_opening_enabled.get():
+            # Right-side entry remains an operator-authored CUTTING source;
+            # the Engine validates it against its actual right MountFace.
+            self._face_selection_opening_draft = value
+            self._write_face_selection_draft(self.right_opening_enabled, True)
+        if activate_left and value == _LEFT_FACE and not self.left_opening_enabled.get():
+            # Left-side bounds and material validation come from the same
+            # public Engine proposal path as the other physical openings.
+            self._face_selection_opening_draft = value
+            self._write_face_selection_draft(self.left_opening_enabled, True)
+        if activate_head and value == _HEAD_FACE and not self.head_opening_enabled.get():
+            # Head bounds come from the actual Engine outer MountFace; the
+            # dedicated source remains unqualified until a joint is verified.
+            self._face_selection_opening_draft = value
+            self._write_face_selection_draft(self.head_opening_enabled, True)
+        if activate_tail and value == _TAIL_FACE and not self.tail_opening_enabled.get():
+            # Tail bounds come from the actual Engine outer MountFace; the
+            # dedicated source remains unqualified until a joint is verified.
+            self._face_selection_opening_draft = value
+            self._write_face_selection_draft(self.tail_opening_enabled, True)
+        self._mesh_selected_face = value
+        current = 0 if value is None else self._identities.index(value) + 1
+        if self._mesh_face_selector['values']:
+            self._mesh_face_selector.current(current)
+        selected_part = (api.wire_pull_selectable_face_render_part(self._geometry, value)
+                         if value is not None and self._geometry is not None else None)
+        artists = {
+            artist: key for artist, key in self.designer.final_scene_view._hole_pick_artists
+            if key in {'lid', 'head', 'tail', 'box_body', 'rear_flat_cover', 'left_flat_cover', 'right_flat_cover'}
+        }
+        self._artist_colors = {
+            artist: self._artist_colors.get(artist, artist.get_facecolor()[0].copy())
+            for artist in artists
+        }
+        for artist, key in artists.items():
+            base_color = self._artist_colors[artist]
+            if key == 'box_body' and key == selected_part:
+                # Use the existing rendered mesh order. If the scene was
+                # superseded, do not apply a mask to another mesh or fall
+                # back to painting the whole body.
+                geometry = self._geometry
+                rendered = self.designer.final_scene_view._formed_pick_meshes.get(artist)
+                if (geometry is not None and rendered is not None
+                        and rendered == geometry.part(key).formed_world_triangles):
+                    indices = set(api.wire_pull_body_outer_face_triangle_indices(geometry, value))
+                    artist.set_facecolor([
+                        '#e8ad42' if i in indices else base_color for i in range(len(rendered))
+                    ])
+                else:
+                    artist.set_facecolor(base_color)
+            else:
+                artist.set_facecolor('#e8ad42' if key == selected_part else base_color)
+        self.axis.figure.canvas.draw_idle()
+
+    def _from_list(self, _event):
+        index = self._mesh_face_selector.current()
+        value = self._identities[index - 1] if 0 < index <= len(self._identities) else None
+        self._select(
+            value, activate_rear=True, activate_right=True, activate_left=True,
+            activate_head=True, activate_tail=True,
+        )
+
+    def _discard_blank_face_opening(self, face):
+        if face == _REAR_FACE:
+            enabled, fields = self.rear_opening_enabled, self.rear_opening_fields
+        elif face == _RIGHT_FACE:
+            enabled, fields = self.right_opening_enabled, self.right_opening_fields
+        elif face == _LEFT_FACE:
+            enabled, fields = self.left_opening_enabled, self.left_opening_fields
+        elif face == _HEAD_FACE:
+            enabled, fields = self.head_opening_enabled, self.head_opening_fields
+        elif face == _TAIL_FACE:
+            enabled, fields = self.tail_opening_enabled, self.tail_opening_fields
+        else:
+            return
+        if enabled.get() and all(not var.get().strip() for var in fields.values()):
+            self._write_face_selection_draft(enabled, False)
+
+    def _write_face_selection_draft(self, enabled, value):
+        """Update a selection-owned blank checkbox without losing Cancel's target."""
+        previous = self._writing_face_selection_draft
+        self._writing_face_selection_draft = True
+        try:
+            enabled.set(value)
+        finally:
+            self._writing_face_selection_draft = previous
+
+    def _confirm_face(self):
+        self._confirmed_face = self._mesh_selected_face
+        self._face_selection_opening_draft = None
+
+    def _cancel_face(self):
+        self._edited_opening_face = None
+        selected = self._mesh_selected_face
+        if selected == self._face_selection_opening_draft:
+            self._discard_blank_face_opening(selected)
+        self._face_selection_opening_draft = None
+        self._select(self._confirmed_face)
+
+    def _assembly_face_mode_changed(self):
+        self._select(None)
+        self.status.set('請在組合體 3D 選取蓋板面。' if self._assembly_face_mode.get() == 'cover'
+                        else '請在組合體 3D 選取開口面。')
+
+    def _preview_assembly_cover(self):
+        if self._assembly_face_mode.get() != 'cover':
+            self.status.set('請先選擇套蓋選面模式。')
+            return False
+        if self.designer._phase6_3d_display_mode != 'assembly':
+            self.status.set('請先回到組合體 3D。')
+            return False
+        face = self._mesh_selected_face
+        controls = {_LEFT_FACE: self.left_cover_enabled, _RIGHT_FACE: self.right_cover_enabled,
+                    _REAR_FACE: self.cover_enabled}
+        target = controls.get(face)
+        if target is None:
+            self.status.set('請先選擇支援的實體蓋板面。')
+            return False
+        if self._face_selection_opening_draft == face:
+            self._discard_blank_face_opening(face)
+            self._face_selection_opening_draft = None
+        target.set(True)
+        return self.preview()
+
+    def _on_press(self, event):
+        self._press = ((event.x, event.y) if event.inaxes is self.axis and event.button == 1 else None)
+
+    def _on_release(self, event):
+        start, self._press = self._press, None
+        if (start is None or event.inaxes is not self.axis or event.button != 1
+                or abs(event.x-start[0]) > 4 or abs(event.y-start[1]) > 4):
+            return
+        from mpl_toolkits.mplot3d import proj3d
+        import numpy as np
+
+        projected_x, projected_y = self.axis.transData.inverted().transform((event.x, event.y))
+        inverse_projection = np.linalg.inv(self.axis.get_proj())
+        clip_near = tuple(float(np.asarray(value).reshape(-1)[0]) for value in
+                          proj3d.inv_transform(projected_x, projected_y, -1.0, inverse_projection))
+        clip_far = tuple(float(np.asarray(value).reshape(-1)[0]) for value in
+                         proj3d.inv_transform(projected_x, projected_y, 1.0, inverse_projection))
+        direction = tuple(start - end for start, end in zip(clip_near, clip_far))
+        geometry = self._geometry
+        try:
+            identity = api.pick_wire_pull_selectable_face(geometry, clip_far, direction)
+        except (TypeError, ValueError):
+            identity = None
+        if self.designer._phase6_3d_display_mode != 'assembly':
+            return
+        hit_part = self.designer.final_scene_view.pick_visible_part(event)
+        render_part = api.wire_pull_selectable_face_render_part(geometry, identity) if identity else None
+        if hit_part is None or hit_part != render_part:
+            identity = None
+        if self._assembly_face_mode.get() == 'cover':
+            self._select(identity)
+        else:
+            self._select(identity, activate_rear=True, activate_right=True, activate_left=True,
+                         activate_head=True, activate_tail=True)
+        if identity == _REAR_FACE:
+            self.status.set('已選取箱身後面；可預覽所選面蓋板。' if self._assembly_face_mode.get() == 'cover' else '已選取箱身後面；輸入開口 U/V 範圍後可預覽。')
+        elif identity == _RIGHT_FACE:
+            self.status.set('已選取箱身右側；可預覽所選面蓋板。' if self._assembly_face_mode.get() == 'cover' else '已選取箱身右側；輸入右側 CUTTING U/V 範圍後可預覽。')
+        elif identity == _LEFT_FACE:
+            self.status.set('已選取箱身左側；可預覽所選面蓋板。' if self._assembly_face_mode.get() == 'cover' else '已選取箱身左側；輸入左側 CUTTING U/V 範圍後可預覽。')
+        elif identity == _HEAD_FACE:
+            self.status.set('已選取封頭上面；輸入 head/outer 開口 U/V 範圍後可預覽。')
+        elif identity == _TAIL_FACE:
+            self.status.set('已選取封尾下面；輸入 tail/outer 開口 U/V 範圍後可預覽。')

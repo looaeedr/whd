@@ -151,6 +151,9 @@ def build_settings_center(self, namespace):
     panel = self.settings_panel(namespace)
     panel.build_settings_center(window)
     self.registry_panel(namespace).build_assembly_diagnostics(window)
+    app.assembly_relief_clearance_var.set(str(manufacturing_api.normalize_operator_relief_clearance(
+        (app._phase6_input_snapshot.get("assembly_relief") or {}).get("clearance")
+    )))
     renderer_widget.pack(fill=tk.BOTH, expand=True)
     self.sync_settings_panel_compat()
 
@@ -702,6 +705,17 @@ def settings_application_project_ui_values(
             # submitted NFB with the old Bay on the next UI refresh.
             # Rebind it to the committed new Family source before projecting.
             self.receiving_adapter(namespace, reset=True)
+        exit_mode_source = getattr(plan, "exit_mode_source", None)
+        if exit_mode_source is not None:
+            # The Family transaction already validated the new mode. Rebind
+            # the existing workspace owner from its live physical sources,
+            # rather than restoring the stale loaded Designer snapshot.
+            source = app.designer_workspace.snapshot()
+            source["model"] = new_model
+            source.pop("receiving_layout", None)
+            source.pop("receiving_quantity_box", None)
+            source.update(deepcopy(exit_mode_source))
+            self.capabilities.workspace.navigation().replace_receiving_mode(source)
         remembered = getattr(plan, "remember_non_receiving_structure", None)
         if remembered is not None:
             app._phase6_non_receiving_structure_state = deepcopy(remembered)

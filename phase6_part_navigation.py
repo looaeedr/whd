@@ -98,6 +98,10 @@ def operator_part_label(
     import re
     key = str(value or "")
     labels = dict(base_labels or {})
+    if key == "lid":
+        return "前蓋"
+    if key == "rear_flat_cover":
+        return "後蓋（平板外貼）"
     if key in labels:
         return str(labels[key])
     piece_labels = {

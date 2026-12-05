@@ -55,7 +55,7 @@ from phase6_final_scene_contracts import (
 from phase6_final_scene_renderer import Phase6FinalSceneRenderer
 from phase6_corner_data_view_adapter import Phase6CornerDataViewAdapter
 from phase6_assembly_panel import Phase6AssemblyPanel
-from phase6_manufacturing_adapter import operator_finished_dimensions_for_app
+from phase6_manufacturing_adapter import operator_finished_dimensions_for_app, _relief_clearance
 from phase6_final_scene_view import Phase6FinalSceneViewAdapter
 from gui_modules.application.state_sync import Phase6DerivedCacheOwner
 from phase6_derived_part_projection import (
@@ -151,6 +151,10 @@ def corner_transaction_payload(self, namespace):
                 getattr(app, "_phase6_input_snapshot", {}) or {}
             )
         ),
+        "endcap_bottom_wrap": deepcopy(
+            getattr(app, "_phase6_endcap_bottom_wrap_state", None)
+            or normalize_endcap_bottom_wrap_state(source)
+        ),
         "corner_state": deepcopy(
             getattr(app, "_phase6_corner_state", {})
         ),
@@ -187,6 +191,8 @@ def publish_live_state(self, namespace, *, force=False):
     """Own the live-sync plan -> callback -> application-state effect boundary."""
     app = self.app
     callback = getattr(app, "_live_sync_callback", None)
+    if getattr(app, "_phase6_committed_source_result", None) is not None:
+        return False
     if (
         not callable(callback)
         or getattr(app, "_phase6_live_sync_guard", False)
@@ -197,6 +203,13 @@ def publish_live_state(self, namespace, *, force=False):
     ):
         return False
 
+    # A display-only fallback must never advance the committed live source.
+    try:
+        _relief_clearance(app)
+    except ValueError as exc:
+        if hasattr(app, "settings_status_var"):
+            app.settings_status_var.set(f"即時同步失敗：{exc}")
+        return False
     state = self.corner_transaction_payload(namespace)
     input_snapshot = getattr(app, "_phase6_input_snapshot", {}) or {}
     host_relief_present = (
@@ -305,6 +318,8 @@ def refresh_status_bar(self, namespace):
 def reset_initial_values(self, namespace):
     """Route immutable factory defaults through the Settings coordinator."""
     app = self.app
+    if getattr(app, "_phase6_committed_source_result", None) is not None:
+        return None
     self.flush_pending_settings(namespace)
     coordinator = self.settings_coordinator(
         self.settings_application_ports(namespace)
@@ -492,6 +507,7 @@ def serialize_assembly_relief_state(self, namespace):
         manufacturing_api.normalize_operator_settings_boolean(enabled_var.get())
         if enabled_var is not None else True
     )
+    clearance = _relief_clearance(app)
     solutions = dict(
         getattr(app, "_phase6_last_relief_solutions", {}) or {}
     )
@@ -519,7 +535,7 @@ def serialize_assembly_relief_state(self, namespace):
         source_signature=source_signature,
         prior_state=prior,
         fallback_enabled=fallback_enabled,
-        clearance=required("_phase6_assembly_relief_clearance")(app),
+        clearance=clearance,
     )
 
 def build_project_snapshot(self, namespace):
@@ -723,6 +739,18 @@ def toggle_parameter_panel(self, namespace):
     diagnostics = getattr(app, "assembly_diagnostics_frame", None)
     window = getattr(app, "parameter_settings_window", None)
     if window is not None and window.winfo_exists():
+        # Keep the shared lock and settings Toplevel; WirePull has its own
+        # source fields, not legacy part settings or a second owner.
+        wire_pull = getattr(app, "_wire_pull_source_controls", None)
+        if wire_pull is not None:
+            if unlocked:
+                wire_pull.show_in_parameter_window()
+                window.deiconify()
+                window.lift()
+                window.focus_set()
+            else:
+                window.withdraw()
+            return unlocked
         # Both views live under a single non-modal Toplevel. Never repack them
         # above the 3D canvas; the lock flag remains the only state owner.
         if unlocked and assembly_selected:
@@ -848,6 +876,8 @@ def flush_pending_settings(self, namespace):
 def stage_setting_update(self, namespace, key, value):
     """Own Tk debounce timing while the Settings service owns pending state."""
     app = self.app
+    if getattr(app, "_phase6_committed_source_result", None) is not None:
+        return None
     service = self.settings_service()
     plan = service.stage_setting_update(
         key,

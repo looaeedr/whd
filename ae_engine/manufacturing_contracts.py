@@ -100,18 +100,18 @@ class FrozenMapping(Mapping[str, Any]):
         return self._items
 
 
-def _freeze_dataclass(value: Any) -> FrozenMapping:
+def _freeze_dataclass(value: Any, *, preserve_reals: bool = False) -> FrozenMapping:
     payload = {
         "__dataclass_type__": f"{value.__class__.__module__}.{value.__class__.__qualname__}",
     }
     for field in fields(value):
         payload[field.name] = getattr(value, field.name)
-    frozen = freeze_manufacturing_value(payload)
+    frozen = freeze_manufacturing_value(payload, preserve_reals=preserve_reals)
     assert isinstance(frozen, FrozenMapping)
     return frozen
 
 
-def freeze_manufacturing_value(value: Any) -> Any:
+def freeze_manufacturing_value(value: Any, *, preserve_reals: bool = False) -> Any:
     """Defensively freeze supported manufacturing data.
 
     Unsupported arbitrary objects and callbacks fail closed instead of leaking
@@ -122,7 +122,7 @@ def freeze_manufacturing_value(value: Any) -> Any:
     if value is None or isinstance(value, (bool, str)):
         return value
     if isinstance(value, Enum):
-        return freeze_manufacturing_value(value.value)
+        return freeze_manufacturing_value(value.value, preserve_reals=preserve_reals)
     # Receiving Set/Bay and NFB slot IDs are integers, not decimal
     # dimensions.  Casting 0 to 0.0 here makes the canonical scope validator
     # reject a perfectly matched committed physical Bay during Quantity/BOM
@@ -131,7 +131,7 @@ def freeze_manufacturing_value(value: Any) -> Any:
     if isinstance(value, Integral):
         return int(value)
     if isinstance(value, Real):
-        return round(float(value), 12)
+        return float(value) if preserve_reals else round(float(value), 12)
     if callable(value):
         raise TypeError(f"callable is not valid manufacturing DTO data: {value!r}")
     if isinstance(value, Mapping):
@@ -142,15 +142,15 @@ def freeze_manufacturing_value(value: Any) -> Any:
             if skey in seen:
                 raise ValueError(f"duplicate mapping key after string normalization: {skey!r}")
             seen.add(skey)
-            frozen_items.append((skey, freeze_manufacturing_value(item)))
+            frozen_items.append((skey, freeze_manufacturing_value(item, preserve_reals=preserve_reals)))
         return FrozenMapping(tuple(frozen_items))
     if isinstance(value, (list, tuple)):
-        return tuple(freeze_manufacturing_value(item) for item in value)
+        return tuple(freeze_manufacturing_value(item, preserve_reals=preserve_reals) for item in value)
     if isinstance(value, (set, frozenset)):
-        frozen = [freeze_manufacturing_value(item) for item in value]
+        frozen = [freeze_manufacturing_value(item, preserve_reals=preserve_reals) for item in value]
         return tuple(sorted(frozen, key=repr))
     if is_dataclass(value):
-        return _freeze_dataclass(value)
+        return _freeze_dataclass(value, preserve_reals=preserve_reals)
 
     module = str(getattr(value.__class__, "__module__", "") or "")
     if module == "tkinter" or module.startswith("tkinter."):
@@ -190,8 +190,8 @@ def manufacturing_fingerprint(value: Any) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
-def _as_frozen_mapping(value: Any, *, field_name: str) -> FrozenMapping:
-    frozen = freeze_manufacturing_value({} if value is None else value)
+def _as_frozen_mapping(value: Any, *, field_name: str, preserve_reals: bool = False) -> FrozenMapping:
+    frozen = freeze_manufacturing_value({} if value is None else value, preserve_reals=preserve_reals)
     if not isinstance(frozen, FrozenMapping):
         raise TypeError(f"{field_name} must be mapping-like")
     return frozen
@@ -287,6 +287,19 @@ class ManufacturingResolveRequest:
         object.__setattr__(self, "source_revision", str(self.source_revision or ""))
         object.__setattr__(self, "source_fingerprint", str(self.source_fingerprint or ""))
         object.__setattr__(self, "cache_key_fingerprint", str(self.cache_key_fingerprint or ""))
+        # P1 persisted Features use the canonical project codec, not a lossy
+        # generic dataclass thaw. Keep the source round-trip through this DTO.
+        from .cabinet_types.wire_pull_project import KEY as wire_pull_source_key, is_wire_pull_project_snapshot
+        preserve_source_reals = False
+        if isinstance(self.input_snapshot, Mapping) and is_wire_pull_project_snapshot(self.input_snapshot):
+            from .project_feature_codec import _encode
+            source = self.input_snapshot
+            record = source.get(wire_pull_source_key)
+            # V9 hashes the original authored slot vertices. The general DTO
+            # precision normalization would alter that signed project source.
+            preserve_source_reals = isinstance(record, Mapping) and record.get("version") == 9
+            if not isinstance(source, FrozenMapping):
+                object.__setattr__(self, "input_snapshot", _encode(dict(source)))
         for name in (
             "input_snapshot",
             "settings",
@@ -299,7 +312,10 @@ class ManufacturingResolveRequest:
             object.__setattr__(
                 self,
                 name,
-                _as_frozen_mapping(getattr(self, name), field_name=name),
+                _as_frozen_mapping(
+                    getattr(self, name), field_name=name,
+                    preserve_reals=(name == "input_snapshot" and preserve_source_reals),
+                ),
             )
 
         part_keys: list[str] = []

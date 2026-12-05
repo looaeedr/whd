@@ -198,6 +198,67 @@ def _assert_verified_dxf_bytes(path, expected):
         raise ValueError("WHD_STAGED_DXF_VERIFIED_BYTES_CHANGED: " + Path(path).name)
 
 
+def reconcile_verified_project_dxf_seals(stage_folder, partitions):
+    """Verify disjoint writer seals against the entire current staging directory."""
+    stage = Path(stage_folder)
+    if stage.is_symlink() or not stage.is_dir():
+        raise ValueError("WHD_STAGED_DXF_VERIFIED_ROWS_CHANGED")
+    combined = {}
+    for partition in partitions:
+        for name, digest in partition:
+            if (not isinstance(name, str) or Path(name).name != name
+                    or not name or name in combined
+                    or not isinstance(digest, str)
+                    or re.fullmatch(r"[0-9a-f]{64}", digest) is None):
+                raise ValueError("WHD_STAGED_DXF_VERIFIED_ROWS_CHANGED")
+            combined[name] = digest
+    if not combined or set(combined) != {path.name for path in stage.iterdir()}:
+        raise ValueError("WHD_STAGED_DXF_VERIFIED_ROWS_CHANGED")
+    for name, digest in combined.items():
+        _assert_verified_dxf_bytes(stage / name, digest)
+    return tuple(sorted(combined.items()))
+
+
+def _existing_destination_seal(path):
+    from hashlib import file_digest
+    import stat
+
+    def identity(row):
+        if not stat.S_ISREG(row.st_mode):
+            raise ValueError("WHD_DXF_DESTINATION_NOT_REGULAR: " + path.name)
+        return (row.st_dev, row.st_ino, row.st_size, row.st_mtime_ns)
+
+    before = identity(path.lstat())
+    with path.open("rb") as stream:
+        if before != identity(os.fstat(stream.fileno())):
+            raise ValueError("WHD_DXF_DESTINATION_CHANGED: " + path.name)
+        digest = file_digest(stream, "sha256").hexdigest()
+        if before != identity(os.fstat(stream.fileno())):
+            raise ValueError("WHD_DXF_DESTINATION_CHANGED: " + path.name)
+    if before != identity(path.lstat()):
+        raise ValueError("WHD_DXF_DESTINATION_CHANGED: " + path.name)
+    return before + (digest,)
+
+
+def snapshot_existing_staged_project_dxf_destinations(output_folder, names):
+    """Capture exact regular files before showing the operator's overwrite dialog."""
+    output = Path(output_folder)
+    names = tuple(names)
+    if len(set(names)) != len(names) or any(
+        not isinstance(name, str) or Path(name).name != name or not name
+        or "/" in name or chr(92) in name or ":" in name or name in (".", "..")
+        for name in names
+    ):
+        raise ValueError("WHD_STAGED_DXF_VERIFIED_ROWS_CHANGED")
+    existing = {}
+    for name in names:
+        try:
+            existing[name] = _existing_destination_seal(output / name)
+        except FileNotFoundError:
+            continue
+    return existing
+
+
 def _atomic_commit_staged_dxfs(
     staged: dict[str, Path],
     root: Path,
@@ -207,6 +268,8 @@ def _atomic_commit_staged_dxfs(
     verified_byte_seals=None,
     backup_prefix=".whd-dxf-backup-",
     verify_moved_bytes=True,
+    no_replace_race_safe=False,
+    approved_destination_seals=None,
 ) -> dict[str, str]:
     """Commit verified DXFs; roll back if original source or sealed bytes change."""
     if pre_commit_guard is not None and not callable(pre_commit_guard):
@@ -219,20 +282,41 @@ def _atomic_commit_staged_dxfs(
     names = [path.name for path in destinations.values()]
     if len(names) != len(set(names)):
         raise ValueError('duplicate DXF filename in requested manufacturing batch')
-    if not overwrite:
+    if not overwrite and approved_destination_seals is None:
         existing = [str(path) for path in destinations.values() if path.exists()]
         if existing:
             raise FileExistsError(existing[0])
 
     backup_dir = Path(tempfile.mkdtemp(prefix=backup_prefix, dir=str(root)))
     moved: list[Path] = []
+    linked_sources: dict[Path, Path] = {}
     backups: dict[Path, Path] = {}
     cleanup_backups = False
     try:
+        if approved_destination_seals:
+            # Check that this actual output volume supports no-clobber links
+            # before moving any confirmed original out of its visible path.
+            with tempfile.TemporaryDirectory(dir=backup_dir, prefix=".link-check-") as folder:
+                os.link(next(iter(staged.values())), Path(folder) / "probe")
         if pre_commit_guard is not None:
             pre_commit_guard()
         for destination in destinations.values():
-            if destination.exists():
+            if approved_destination_seals is not None:
+                expected = approved_destination_seals.get(destination.name)
+                if expected is None:
+                    if os.path.lexists(destination):
+                        raise FileExistsError(str(destination))
+                    continue
+                if _existing_destination_seal(destination) != expected:
+                    raise ValueError("WHD_DXF_DESTINATION_CHANGED: " + destination.name)
+                backup = backup_dir / destination.name
+                os.replace(destination, backup)
+                backups[destination] = backup
+                # The move claims the actual file; recheck what moved before
+                # publishing anything under its former name.
+                if _existing_destination_seal(backup) != expected:
+                    raise ValueError("WHD_DXF_DESTINATION_CHANGED: " + destination.name)
+            elif not no_replace_race_safe and destination.exists():
                 backup = backup_dir / destination.name
                 os.replace(destination, backup)
                 backups[destination] = backup
@@ -242,7 +326,13 @@ def _atomic_commit_staged_dxfs(
             destination = destinations[key]
             if verified_byte_seals is not None:
                 _assert_verified_dxf_bytes(stage_path, verified_byte_seals[key])
-            os.replace(stage_path, destination)
+            if not no_replace_race_safe:
+                os.replace(stage_path, destination)
+            else:
+                # Both paths are on the same volume. Linking fails atomically
+                # if another writer has claimed the final name.
+                os.link(stage_path, destination)
+                linked_sources[destination] = stage_path
             moved.append(destination)
             if verify_destination:
                 _assert_verified_dxf_bytes(destination, verified_byte_seals[key])
@@ -256,15 +346,27 @@ def _atomic_commit_staged_dxfs(
     except Exception as export_error:
         failed = []
         for destination in reversed(moved):
-            if destination in backups:
+            if destination in backups and approved_destination_seals is None:
                 continue  # Restore by replace; avoid deleting a good copy first.
             try:
+                if destination in linked_sources:
+                    # If a concurrent writer replaced our name, do not remove it.
+                    try:
+                        if not destination.samefile(linked_sources[destination]):
+                            continue
+                    except FileNotFoundError:
+                        continue
                 destination.unlink(missing_ok=True)
             except OSError:
                 failed.append(destination.name)
         for destination, backup in backups.items():
             try:
-                os.replace(backup, destination)
+                if approved_destination_seals is not None:
+                    # Never clobber a different process's result during recovery.
+                    # Retain the original backup if the name cannot be restored.
+                    os.link(backup, destination, follow_symlinks=False)
+                else:
+                    os.replace(backup, destination)
             except OSError:
                 # Continue recovering unrelated outputs, but never discard the
                 # still-unrestored originals if a target is locked or denied.
@@ -284,10 +386,12 @@ def _atomic_commit_staged_dxfs(
 
 def publish_staged_project_dxf_files(
     stage_folder, output_folder, names, *, pre_commit_guard=None, verified_byte_seals=None,
-    verify_moved_bytes=True, allow_nfb_partial_manifest=False,
+    verify_moved_bytes=True, allow_nfb_partial_manifest=False, overwrite=True,
+    approved_destination_seals=None,
 ):
     """Transport verified DXFs and the confirmed partial-export receipt atomically."""
     from .receiving_nfb_export_manifest import NFB_PARTIAL_MANIFEST_FILENAME
+    require_dxf_overwrite_boolean(overwrite)
     if type(allow_nfb_partial_manifest) is not bool:
         raise ValueError("WHD_STAGED_DXF_VERIFIED_ROWS_CHANGED")
     stage, output = Path(stage_folder), Path(output_folder)
@@ -306,10 +410,22 @@ def publish_staged_project_dxf_files(
     staged = {name: stage / name for name in names}
     if any(path.is_symlink() or not path.is_file() for path in staged.values()):
         raise ValueError("WHD_STAGED_DXF_VERIFIED_BYTES_CHANGED")
+    if approved_destination_seals is not None:
+        if (not isinstance(approved_destination_seals, Mapping)
+                or not set(approved_destination_seals) <= set(names)
+                or any(not isinstance(seal, tuple) or len(seal) != 5
+                       or any(type(item) is not int for item in seal[:4])
+                       or not isinstance(seal[4], str)
+                       or re.fullmatch(r"[0-9a-f]{64}", seal[4]) is None
+                       for seal in approved_destination_seals.values())):
+            raise ValueError("WHD_STAGED_DXF_DESTINATION_APPROVAL_INVALID")
+        approved_destination_seals = dict(approved_destination_seals)
     published = _atomic_commit_staged_dxfs(
-        staged, output, overwrite=True, pre_commit_guard=pre_commit_guard,
+        staged, output, overwrite=overwrite, pre_commit_guard=pre_commit_guard,
         verified_byte_seals=verified_byte_seals, backup_prefix=".whd-export-backup-",
         verify_moved_bytes=verify_moved_bytes,
+        no_replace_race_safe=not overwrite or approved_destination_seals is not None,
+        approved_destination_seals=approved_destination_seals,
     )
     return tuple(published)
 

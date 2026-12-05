@@ -219,6 +219,9 @@ def _query_fold_designer_render_data(self, part_key, payload):
         )
     """Return the same authoritative final geometry used by 2D consumers."""
     key = str(part_key or "")
+    source = getattr(getattr(self, "fold_designer_app", None), "_phase6_committed_source_result", None)
+    if source is not None:
+        return source.geometry.part(key).render_data
     source_plan = manufacturing_api.plan_operator_manufacturing_part_source(key)
     if source_plan.input_adapter == "indicator":
         payload = collect_indicator_box_input(payload)
@@ -307,26 +310,18 @@ def _payload_policy(self, data, corner_state, part, fw, unknown, thickness):
 def _door_part_spec_from_payload_context(
     self, data, w, h, t, fw, model, unknown, features, policy, door_cell
 ):
-    """Only forward original Door/Cell inputs; Engine owns real indicator holes."""
+    """Only forward saved Door/Cell inputs; Engine owns cell identity and holes."""
     cell_source = None
     if door_cell is not None:
-        cell_key = f"{door_cell.column_index}:{door_cell.row_index}"
-        # A present persisted inventory (including {}) outranks a stale GUI
-        # mirror. Only a truly absent legacy field may use the live editor.
-        if "door_layout_indicator_states" in data:
-            states = data["door_layout_indicator_states"]
-        else:
-            states = getattr(self, "door_layout_indicator_states", None)
-            if states is None:
-                states = {}
-        # Engine owns the entire saved physical-hole source schema. Do not
-        # replace False/[]/None with an empty inventory or skip a damaged cell.
-        manufacturing_api.project_operator_door_layout_indicator_snapshot_states(
-            states,
+        # The saved request is the only manufacturing source. A missing field
+        # has no cell rows; the Main editor mirror is input UI state and may
+        # not supply a manufacturing fallback during Phase6 resolution.
+        cell_source = manufacturing_api.project_operator_door_layout_cell_indicator_source(
+            door_cell,
+            data.get("door_layout_indicator_states", {}),
         )
         # An absent legacy cell is a plain Door. A present malformed row
         # must reach the Engine unmodified, not the GUI display-repair path.
-        cell_source = states.get(cell_key)
         if cell_source is None:
             cell_source = {"mode": "none"}
         # This public Engine gate must run BEFORE the PartSpec adapter: a
@@ -354,6 +349,8 @@ def _door_part_spec_from_payload_context(
 
 def _fold_designer_part_spec_from_payload(self, part_key, payload):
     """Convert Fold Designer draft state to the canonical manufacturing request."""
+    if getattr(getattr(self, "fold_designer_app", None), "_phase6_committed_source_result", None) is not None:
+        raise ValueError("WIRE_PULL_LEGACY_PART_SPEC_FORBIDDEN")
     (
         data, key, w, h, d, t, fw, model, unknown, corner_state,
         features, face_features, door_cell, base_plate_cell,

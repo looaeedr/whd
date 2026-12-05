@@ -44,7 +44,7 @@ def _native_callback_host(monkeypatch, snapshot, calls):
             anchor=receiving_bay_assembly_offsets(
                 snapshot["receiving_layout"],set_index=si,
             )[bi]
-            return SimpleNamespace(render_data=SimpleNamespace(
+            return SimpleNamespace(receiving_collision_geometry=real, receiving_collision_identity=(snapshot["receiving_layout"]["sets"][si]["stable_id"], snapshot["receiving_layout"]["sets"][si]["bays"][bi]["stable_id"]), render_data=SimpleNamespace(
                 assembly_parts=tuple(AssemblyScenePart(
                     part_key=p.part_key,
                     render_data=p.render_data,
@@ -150,9 +150,12 @@ def test_gui_multi_bay_second_source_missing_no_partial_output(
         if bi==1:
             parts=tuple(p for p in request.render_data.assembly_parts
                         if p.part_key!="base_plate")
-            request=SimpleNamespace(render_data=SimpleNamespace(
-                assembly_parts=parts,
+            geometry=replace(request.receiving_collision_geometry, parts=tuple(
+                p for p in request.receiving_collision_geometry.parts if p.part_key!="base_plate"
             ))
+            request=SimpleNamespace(receiving_collision_geometry=geometry,
+                receiving_collision_identity=request.receiving_collision_identity,
+                render_data=SimpleNamespace(assembly_parts=parts))
         return request
     source_composition.receiving_bay_preview_request=missing
     errors=[]

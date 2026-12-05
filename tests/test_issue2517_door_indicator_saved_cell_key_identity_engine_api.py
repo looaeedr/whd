@@ -87,10 +87,19 @@ def test_real_gui_snapshot_project_reload_and_same_owner_engine_dxf_reopen(tmp_p
             render, filepath, overwrite=True, verify_reopen=True,
         )
         assert api.verify_saved_part_render_data_dxf(render, saved).ok
-        published.append(Path(saved))
+        path = Path(saved)
+        assert path.name == "indicator_box_c1_r1.dxf"
+        assert path.parent.parent == out_dir
+        assert path.parent.name.startswith(".whd-multi-door-indicator-stage-")
+        assert path.is_file()
+        published.append(path)
 
     adapter = SimpleNamespace(
         get_door_layout_cells=lambda: (cell,),
+        _baseline_source_model=lambda: "金庫型",
+        _manual_corner_policy=lambda *_: None,
+        _door_material_frame_width=lambda fw, _t: fw,
+        door_layout_features={},
         _door_layout_cell_key=lambda _: "0:0",
         door_layout_indicator_states=restored,
         _validate_door_layout_indicator_fit=lambda *_: None,
@@ -104,14 +113,18 @@ def test_real_gui_snapshot_project_reload_and_same_owner_engine_dxf_reopen(tmp_p
     out_dir = tmp_path / "real-verified-dxf"
     out_dir.mkdir()
     exported = gui_export.export_multi_door_indicator_box_parts(
-        adapter, str(out_dir), {"model": "金庫型", "t": 2.0},
+        adapter, str(out_dir), dict(model="金庫型", w=400., h=500., t=2., fw=25.,
+                           door_gap_w=3.5, door_gap_h=3.5, door_fold_l=12.,
+                           door_fold_r=12., door_fold_t=12., door_fold_b=12.),
         export_box=True, export_door=False,
     )
     assert exported == ["indicator_box_c1_r1.dxf"]
-    assert published == [out_dir / exported[0]]
-    assert published[0].is_file()
-    assert any(obj.dxf.layer == "CUTTING"
-               for obj in ezdxf.readfile(published[0]).modelspace())
+    assert len(published) == 1 and published[0].name == exported[0]
+    final = out_dir / exported[0]
+    assert final.is_file() and not published[0].parent.exists()
+    drawing = ezdxf.readfile(final)
+    assert drawing.units == 4 and not drawing.audit().errors
+    assert any(obj.dxf.layer == "CUTTING" for obj in drawing.modelspace())
     assert original == before
 
 

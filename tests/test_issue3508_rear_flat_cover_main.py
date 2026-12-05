@@ -1,0 +1,212 @@
+"""Original Main lifecycle for a single source-owned rear overlay (CHECK only)."""
+from copy import deepcopy
+from hashlib import sha256
+import json
+import os
+import sys
+from pathlib import Path
+import tkinter as tk
+from tkinter import filedialog, messagebox
+
+import pytest
+from ae_engine import manufacturing_api as api
+from ae_engine.assembly_geometry_primitives import triangle_bounds
+from phase6_project_file import PROJECT_SCHEMA, read_project, write_project
+
+
+BLOCKER = 'WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED'
+PARTS = {'box_body', 'head', 'tail', 'lid', 'rear_flat_cover'}
+
+
+def fingerprints(paths):
+    return {str(p): (sha256(p.read_bytes()).hexdigest(), p.stat().st_mtime_ns) for p in paths}
+
+
+def exercise_main(source, original, opened, old_dxfs, tmp_path, monkeypatch):
+    import gui
+    from mpl_toolkits.mplot3d import proj3d
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+
+    two = read_project(source)['snapshot']
+    bare = read_project(original)['snapshot']
+    opening = read_project(opened)['snapshot']
+    old = fingerprints(old_dxfs.glob('*.dxf'))
+    assert len(old) == 4
+    four = api.edit_wire_pull_rear_flat_cover_source(two, enabled=True, cover_thickness_mm=4)
+    resolved = {t: api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=s))
+                for t, s in ((2, two), (4, four), (0, bare))}
+    root = tk.Tk()
+    errors, messages, picker = [], [], []
+    root.report_callback_exception = lambda *args: errors.append(str(args[1]))
+    monkeypatch.setattr(messagebox, 'showerror', lambda *a, **kw: messages.append(a))
+    monkeypatch.setattr(filedialog, 'askdirectory', lambda **kw: picker.append(kw) or str(old_dxfs))
+    try:
+        host = gui.Phase6PrimaryApplication(root)
+        root.update()
+        designer, controller = host.fold_designer_app, host.project_controller
+        workspace = designer.designer_workspace
+        toplevels = tuple(w for w in root.winfo_children() if isinstance(w, tk.Toplevel))
+
+        def open_main(path):
+            monkeypatch.setattr(filedialog, 'askopenfilename', lambda **kw: str(path))
+            designer.project_file_menu.invoke(0)
+            root.update()
+            assert host.fold_designer_app is designer and host.project_controller is controller
+            assert designer.designer_workspace is workspace
+            return designer._wire_pull_source_controls
+
+        def view(t, snapshot):
+            assert not errors, errors
+            assert controller.committed_snapshot() == snapshot
+            g = designer._phase6_committed_source_result.geometry
+            assert g == resolved[t].geometry
+            expected_keys = PARTS if t else PARTS - {'rear_flat_cover'}
+            assert set(workspace.available_parts) == expected_keys
+            assert set(p.part_key for p in g.parts) == expected_keys
+            assert tuple(hi-lo for lo,hi in triangle_bounds(tuple(tri for p in g.parts for tri in p.formed_world_triangles))) == (637,411,223)
+            assert g.part('lid').formed_world_triangles == resolved[0].geometry.part('lid').formed_world_triangles
+            assert g.joints[:4] == resolved[0].geometry.joints
+            meshes = designer.final_scene_view._formed_pick_meshes
+            artists = dict(designer.final_scene_view._hole_pick_artists)
+            visible = {artists[a]: mesh for a,mesh in meshes.items() if a in artists}
+            assert set(visible) == expected_keys, visible.keys()
+            assert all(visible[k] == g.part(k).formed_world_triangles for k in expected_keys)
+            assert tuple(w for w in root.winfo_children() if isinstance(w, tk.Toplevel)) == toplevels
+            if t:
+                z = triangle_bounds(g.part('rear_flat_cover').formed_world_triangles)[2]
+                assert z == (-111.5, -111.5+t)
+                body = g.part('box_body')
+                assert triangle_bounds(body.formed_world_triangles)[2][0] == z[1]
+                # Actual rear outer skin cutout, not nominal UV on a shortened blank.
+                skin = unary_union([Polygon([(x,y) for x,y,_ in tri]) for tri in body.formed_world_triangles
+                                    if all(abs(p[2]-z[1])<1e-6 for p in tri)])
+                aperture = [Polygon(r) for r in skin.interiors if abs(Polygon(r).area-6000)<1e-6]
+                assert len(aperture)==1
+                assert aperture[0].bounds == pytest.approx((-154.5,-55.5,-54.5,4.5))
+            print('MAIN VIEW',t,sorted(visible),'D223',flush=True)
+
+        controls = open_main(source)
+        assert not messages, messages
+        if not designer.parameter_settings_window.winfo_viewable():
+            designer.parameter_lock_button.invoke()
+            root.update()
+        assert controls.frame.winfo_viewable() and controls.cover_button.winfo_viewable()
+        assert controls.cover_enabled.get() and float(controls.cover_thickness.get()) == 2
+        assert controls.rear_button.instate(('disabled',))
+        view(2, two)
+        # Click the actual cover, mapped by the existing physical rear Joint to the rear source.
+        face = resolved[2].geometry.part('rear_flat_cover').mounting_faces[0]
+        a = controls.axis
+        a.view_init(elev=0, azim=180, vertical_axis='y')
+        canvas=a.figure.canvas;canvas.draw()
+        u0,v0,u1,v1=face.flat_bounds
+        point=tuple(o+(u1-u0)/2*u+(v1-v0)/2*v for o,u,v in zip(face.world_origin,face.u_direction,face.v_direction))
+        x,y,_=proj3d.proj_transform(*point,a.get_proj());x,y=a.transData.transform((x,y))
+        w=canvas.get_tk_widget();x,y=round(x),w.winfo_height()-round(y)
+        w.event_generate('<ButtonPress-1>',x=x,y=y);w.event_generate('<ButtonRelease-1>',x=x,y=y);root.update()
+        assert controls._mesh_selected_face == ('box_body','rear')
+        assert api.wire_pull_selectable_face_render_part(controls._geometry,controls._mesh_selected_face)=='rear_flat_cover'
+        print('MAIN REAR PHYSICAL CLICK PASS',flush=True)
+        before=source.read_bytes()
+        controls.cover_thickness.set('4');controls.preview_button.invoke();root.update()
+        assert controls._preview is not None, controls.status.get()
+        view(4,two)
+        assert source.read_bytes()==before
+        controls.cancel_button.invoke();root.update()
+        assert float(controls.cover_thickness.get())==2 and controls._preview is None
+        view(2,two)
+        # Invalid thickness cannot replace the prior source/result.
+        controls.cover_thickness.set('0');controls.confirm_button.invoke();root.update()
+        assert controller.committed_snapshot()==two and source.read_bytes()==before
+        assert 'rear_cover_thickness' in controls.status.get(), controls.status.get()
+        controls.cover_thickness.set('4');controls.confirm_button.invoke();root.update()
+        view(4,four)
+        assert four['wire_pull_standard']['manual']==two['wire_pull_standard']['manual']
+        assert four['wire_pull_standard']['identity']['holes']==two['wire_pull_standard']['identity']['holes']
+        designer.project_file_menu.invoke(1);root.update()
+        assert read_project(source)['snapshot']==four
+        saved=tmp_path/'main-save-as-4.p6fold'
+        monkeypatch.setattr(filedialog,'asksaveasfilename',lambda **kw:str(saved))
+        designer.project_file_menu.invoke(2);root.update()
+        assert read_project(saved)['snapshot']==four and json.loads(saved.read_text())['final_geometry']=={}
+        controls=open_main(saved);view(4,four)
+        assert float(controls.cover_thickness.get())==4
+        assert not messages, messages
+        # Corrupt a detached on-disk source. Original working source/path and files survive.
+        bad=tmp_path/'wrong-owner.p6fold'
+        raw=json.loads(saved.read_text());raw['snapshot']['wire_pull_standard']['rear_flat_cover']['host_face']='right'
+        bad.write_text(json.dumps(raw,ensure_ascii=False))
+        files_before=fingerprints((source,saved,bad))
+        open_main(bad)
+        assert messages and 'WIRE_PULL_REAR_COVER_PROJECT_OWNER_INVALID' in messages[-1][1],messages
+        assert Path(controller.project_path)==saved
+        view(4,four)
+        assert fingerprints((source,saved,bad))==files_before
+        designer.output_export_button.invoke();root.update()
+        assert messages[-1][1]==BLOCKER,messages
+        assert not picker and fingerprints(old_dxfs.glob('*.dxf'))==old
+        print('MAIN SAVE SAVE_AS REOPEN WRONG_OWNER DXF_BLOCK PASS',flush=True)
+        # Withdraw the confirmed cover through the same controls; no v1 migration.
+        controls.cover_button.invoke();controls.confirm_button.invoke();root.update()
+        assert controller.committed_snapshot()==bare,controls.status.get()
+        view(0,bare)
+        assert not controls.cover_enabled.get() and not controls.rear_opening_enabled.get()
+        assert controls.rear_button.instate(('!disabled',))
+        withdrawn=tmp_path/'main-withdrawn.p6fold'
+        monkeypatch.setattr(filedialog,'asksaveasfilename',lambda **kw:str(withdrawn))
+        designer.project_file_menu.invoke(2);root.update()
+        assert read_project(withdrawn)['snapshot']==bare
+        controls=open_main(withdrawn);view(0,bare)
+        assert read_project(original)['snapshot']==bare and read_project(opened)['snapshot']==opening
+        assert fingerprints(old_dxfs.glob('*.dxf'))==old
+        print('MAIN WITHDRAW SAVE REOPEN V1 PASS',flush=True)
+        # Original no-cover v1 with an already-confirmed rear opening: use the
+        # very same visible cover checkbox/preview/confirm and original file menu.
+        controls=open_main(opened)
+        assert controller.committed_snapshot()==opening and not controls.cover_enabled.get()
+        assert controls.rear_opening_enabled.get()
+        assert controls.rear_button.instate(('!disabled',))
+        assert set(workspace.available_parts)==PARTS-{'rear_flat_cover'}
+        # Never silently discard an unconfirmed original-panel dimension edit.
+        controls.fields['width'].set('638')
+        controls.cover_button.invoke();controls.confirm_button.invoke();root.update()
+        assert controller.committed_snapshot()==opening
+        assert controls.status.get()=='WIRE_PULL_REAR_COVER_PROJECT_SOURCE_REQUIRED'
+        controls.cancel_button.invoke();root.update()
+        controls.cover_button.invoke();controls.cover_thickness.set('2')
+        controls.preview_button.invoke();root.update()
+        view(2,opening)
+        controls.cover_button.invoke();controls.confirm_button.invoke();root.update()
+        assert controller.committed_snapshot()==opening
+        assert controls.rear_button.instate(('!disabled',))
+        assert controls.rear_opening_enabled.get()
+        assert set(workspace.available_parts)==PARTS-{'rear_flat_cover'}
+        controls.cover_button.invoke();controls.cover_thickness.set('2')
+        controls.confirm_button.invoke();root.update()
+        view(2,two)
+        new_path=tmp_path/'main-installed-from-v1.p6fold'
+        monkeypatch.setattr(filedialog,'asksaveasfilename',lambda **kw:str(new_path))
+        designer.project_file_menu.invoke(2);root.update()
+        assert read_project(new_path)['snapshot']==two
+        controls=open_main(new_path);view(2,two)
+        assert not errors
+        assert read_project(opened)['snapshot']==opening
+        assert fingerprints(old_dxfs.glob('*.dxf'))==old
+        print('MAIN V1 INSTALL CONFIRMED_SOURCE DRAFT_GUARD SAVE_REOPEN PASS',flush=True)
+    finally:
+        root.destroy()
+
+
+@pytest.mark.skipif(sys.platform.startswith('linux') and not os.environ.get('DISPLAY'),
+                    reason='requires native Tk or X display')
+def test_main_rear_flat_cover_source_roundtrip(tmp_path, monkeypatch):
+    from test_issue3508_wire_pull_physical_face_selection_engine_api import _rear_project_source
+    bare, opening = _rear_project_source()
+    two = api.edit_wire_pull_rear_flat_cover_source(opening, enabled=True, cover_thickness_mm=2)
+    paths = tuple(write_project(tmp_path/name, {'schema':PROJECT_SCHEMA,'snapshot':snapshot})
+                  for name,snapshot in (('installed-2.p6fold',two),('no-cover.p6fold',bare),('opening.p6fold',opening)))
+    old = tmp_path/'old-dxfs';old.mkdir()
+    receipt=api.inspect_wire_pull_saved_export(paths[1])
+    api.save_wire_pull_saved_project_dxf(paths[1],old,expected_source_sha256=receipt.source_sha256)
+    exercise_main(*paths, old, tmp_path, monkeypatch)

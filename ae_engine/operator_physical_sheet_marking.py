@@ -106,10 +106,15 @@ def _require_draft(draft):
 def validate_physical_sheet_marking_draft(draft, features):
     """Use the same existing full-stroke/material/hole validator for all receipts."""
     from .operator_selected_marking_receipt import SelectedPhysicalMarkingReceipt
+    from .operator_custom_marking_stock import CustomPlacementDraft
+    if isinstance(draft, CustomPlacementDraft):
+        return draft.validate(features)
     if isinstance(draft, SelectedPhysicalMarkingReceipt) and draft.output_capability == "verified_normal":
         from .operator_manual_marking import is_manual_mark
         parts = tuple(features)
         role_rows = tuple(row for row in parts if not is_manual_mark(row))
+        if draft.marking_only and role_rows:
+            raise ValueError("C_DIVIDER_MARKING_ONLY")
         accepted_role = propose_operator_physical_sheet_hole_features(draft.part_key, draft.context, role_rows)
         from .operator_manual_marking import _validate_manual_strokes
         candidates = tuple(row for row in parts if is_manual_mark(row))

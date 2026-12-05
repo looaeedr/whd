@@ -48,6 +48,37 @@ def logical_part_present(existing_parts, logical_key):
     return key in existing
 
 
+def _saved_multi_door_indicator_component_kinds(snapshot):
+    """Return component kinds owned by saved physical Door-cell sources.
+
+    The Main GUI's legacy presence list has only logical ``door`` rows. A
+    saved multi-door IndicatorBox is a per-cell component source and is not a
+    Workspace root part. Resolve its cells and states here so checkboxes are
+    enabled by the same saved identity the Engine component planner consumes,
+    never by a stale GUI presence mirror.
+    """
+    if not isinstance(snapshot, Mapping):
+        return frozenset()
+    if not normalize_operator_settings_boolean(
+        snapshot.get("multi_door_enabled", False)
+    ):
+        return frozenset()
+
+    from .door_operator_part_spec import _saved_multi_door_indicator_export_inputs
+    cells, _door_features, states, _box_features, _small_door_features = (
+        _saved_multi_door_indicator_export_inputs(snapshot)
+    )
+    from .sheetmetal_part_adapters import door_layout_source_key
+    for cell in cells:
+        state = states.get(door_layout_source_key(cell))
+        if state is not None and state["mode"] == "indicator_box":
+            # Both exported physical components are children of this exact
+            # saved IndicatorBox cell; direct Door indicators do not create
+            # either independent component.
+            return frozenset(("indicator_box", "indicator_door"))
+    return frozenset()
+
+
 def selected_project_export_flags(
     input_snapshot, existing_parts, workspace_parts, requested_flags,
     *, has_indicator_box=False,
@@ -80,10 +111,24 @@ def selected_project_export_flags(
         result[key] = bool(
             flags.get(key) and logical_part_present(real_parts, key)
         )
-    for key in ("indicator_box", "indicator_door"):
-        result[key] = bool(
-            flags.get(key) and key in existing and indicator_present
+    saved_multi_door = (
+        isinstance(input_snapshot, Mapping)
+        and normalize_operator_settings_boolean(
+            input_snapshot.get("multi_door_enabled", False)
         )
+    )
+    if saved_multi_door:
+        indicator_components = _saved_multi_door_indicator_component_kinds(
+            input_snapshot,
+        )
+        for key in ("indicator_box", "indicator_door"):
+            result[key] = bool(flags.get(key) and key in indicator_components)
+    else:
+        # Preserve the legacy single-Door checkbox/presence contract.
+        for key in ("indicator_box", "indicator_door"):
+            result[key] = bool(
+                flags.get(key) and key in existing and indicator_present
+            )
     return result
 
 
@@ -125,12 +170,16 @@ def receiving_export_part_selected(part_key, flags):
     return validated_flags.get(resolved_export_intention_key(key), False)
 
 
-def select_resolved_export_geometry(resolved_geometry, flags):
+def select_resolved_export_geometry(resolved_geometry, flags, *, include_quantity_custom=False):
     """Filter actual physical inventory without manufacturing a missing part."""
     validated_flags = normalize_operator_selected_export_flags(flags)
+    from .custom_part_catalog import is_custom_part
+    if type(include_quantity_custom) is not bool:
+        raise ValueError("QUANTITY_CUSTOM_SELECTION_INVALID")
     selected = tuple(
         part for part in tuple(getattr(resolved_geometry, "parts", ()) or ())
         if receiving_export_part_selected(part.part_key, validated_flags)
+        or (include_quantity_custom and is_custom_part(part.part_key))
     )
     return replace(resolved_geometry, parts=selected)
 
@@ -181,3 +230,63 @@ def resolve_receiving_bay_local_export_geometry(
             offset=local,
         ))
     return ResolvedManufacturingGeometry(parts=tuple(physical))
+
+
+# This handoff is only a same-operation source identity, not marking or
+# manufacturing qualification. Legacy headless calls keep their old contract.
+from dataclasses import dataclass
+from copy import deepcopy
+from weakref import ref
+
+# Process-local issued-object registry prevents ordinary dataclass replacement
+# from pairing a foreign scene with a valid carrier. This is not cryptography.
+_receiving_bay_handoffs = {}
+
+@dataclass(frozen=True)
+class ReceivingBayExportHandoff:
+    set_id: str
+    bay_id: str
+    owner: object
+    layout: object
+    geometry: ResolvedManufacturingGeometry
+
+def resolve_receiving_bound_bay_export_geometry(request, saved_layout, *, set_index, bay_index):
+    from .receiving_layout import normalize_receiving_layout
+    from .receiving_bay_preview_source import project_receiving_bay_preview_assembly_members
+    layout = normalize_receiving_layout(saved_layout)
+    group = layout['sets'][set_index]
+    bay = group['bays'][bay_index]
+    ids = (str(group['stable_id']), str(bay['stable_id']))
+    if getattr(request, 'receiving_collision_identity', None) != ids:
+        raise ValueError('RECEIVING_BAY_EXPORT_IDENTITY_MISMATCH')
+    resolved = getattr(request, 'receiving_collision_geometry', None)
+    if not isinstance(resolved, ResolvedManufacturingGeometry):
+        raise ValueError('RECEIVING_BAY_EXPORT_SOURCE_REQUIRED')
+    projected = project_receiving_bay_preview_assembly_members(layout, resolved.parts, set_index=set_index, bay_index=bay_index)
+    world = tuple(request.render_data.assembly_parts)
+    if len(world) != len(projected.part_placements):
+        raise ValueError('RECEIVING_BAY_EXPORT_SCENE_MISMATCH')
+    # Preserve the public localizer's physical XYZ diagnostics before
+    # comparing the scene to its same-operation source.
+    geometry = resolve_receiving_bay_local_export_geometry(world, layout, set_index=set_index, bay_index=bay_index)
+    for observed, (part, offset) in zip(world, projected.part_placements):
+        if (observed.part_key != part.part_key or observed.render_data is not part.render_data
+                or observed.placement != part.placement or tuple(observed.offset) != tuple(offset)
+                or observed.x_profile != part.x_profile or observed.y_profile != part.y_profile):
+            raise ValueError('RECEIVING_BAY_EXPORT_SCENE_MISMATCH')
+    handoff = ReceivingBayExportHandoff(*ids, deepcopy(bay.get('horizontal_divider_occupancy')), deepcopy(layout), geometry)
+    key = id(handoff)
+    _receiving_bay_handoffs[key] = (ref(handoff, lambda _, k=key: _receiving_bay_handoffs.pop(k, None)), geometry)
+    return handoff
+
+def require_receiving_bound_bay_export_geometry(handoff, saved_layout, *, set_index, bay_index):
+    from .receiving_layout import normalize_receiving_layout
+    layout = normalize_receiving_layout(saved_layout)
+    group = layout['sets'][set_index]; bay = group['bays'][bay_index]
+    issued = _receiving_bay_handoffs.get(id(handoff))
+    if (not isinstance(handoff, ReceivingBayExportHandoff)
+            or issued is None or issued[0]() is not handoff or issued[1] is not handoff.geometry
+            or handoff.set_id != str(group['stable_id']) or handoff.bay_id != str(bay['stable_id'])
+            or handoff.owner != bay.get('horizontal_divider_occupancy') or handoff.layout != layout):
+        raise ValueError('RECEIVING_BAY_EXPORT_IDENTITY_MISMATCH')
+    return handoff.geometry

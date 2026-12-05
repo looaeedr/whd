@@ -83,6 +83,7 @@ def _build_saved_endcap_copy_part_spec(snapshot, part_key):
         folds = api.build_linked_endcap_xy_fold_profiles(vals, body)[part_key]
     for name in ("w", "h", "d", "t", "fw"):
         vals[name] = api.normalize_operator_source_dimension(vals[name], field=name)
+    enclosure_whd = {key: vals[key] for key in ("w", "h", "d")}
     # Save materializes the project's effective settings and box controls at root.
     # Fold readback is authoritative for the selected part dimensions and folds.
     vals.update(api.resolve_endcap_xy_outside_dimensions(folds, vals))
@@ -117,8 +118,16 @@ def _build_saved_endcap_copy_part_spec(snapshot, part_key):
     relief = raw.get("assembly_relief", {})
     cuts = ()
     if api.normalize_operator_settings_boolean(relief.get("enabled", False)):
+        relief_values = values
+        available = raw.get("existing_parts") or ()
+        if (model == "金庫型" and part_key in ("head", "tail") and "box_body" in available
+                and api.selected_endcap_marking_request_part_keys(raw, available, part_key)
+                == ("box_body", part_key)):
+            # The saved assembly witness is signed against the authored cabinet.
+            # Keep the endcap's Fold readback dimensions in its actual PartSpec.
+            relief_values = {**values, **enclosure_whd}
         cuts = api.resolve_operator_committed_relief_cuts(
-            part_key, values, relief_state=relief,
+            part_key, relief_values, relief_state=relief,
             joint_state=vals, structure_state=authored_structure, cabinet_family=model,
             box_body_profile=body, part_profiles=folds,
         )

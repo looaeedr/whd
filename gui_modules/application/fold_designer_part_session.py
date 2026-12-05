@@ -34,10 +34,29 @@ class Phase6PartSessionOwner:
         self.app = host
         return self
 
+    def refresh_tail_reselection_after_publication(self, revision_before, render):
+        """Rebuild only an open recovery page captured before live publication."""
+        app = self.app
+        if (getattr(app, "_phase6_sync_revision", None) == revision_before
+                or not getattr(app, "_phase6_parameters_unlocked", False)
+                or getattr(getattr(app, "designer_workspace", None), "active_part", None) != "tail"):
+            return
+        panel = getattr(app, "settings_panel", None)
+        page = getattr(panel, "page_cache", {}).get("tail", {})
+        extension = page.get("extension_state", {})
+        left = extension.get("tail_lower_v_first_bottom_left_var")
+        right = extension.get("tail_lower_v_first_bottom_right_var")
+        recovery = getattr(left, "_phase6_first_bend_reselection", None)
+        if recovery is not None and recovery is getattr(right, "_phase6_first_bend_reselection", None):
+            render("tail")
+
+
     def save_current_part(self, notify=True):
         app = self.app
 
         bridge = __import__('fold_designer_bridge')
+        if getattr(app, "_phase6_committed_source_result", None) is not None:
+            return
         if app.designer_workspace.switching:
             return
         key = app.designer_workspace.active_part
@@ -194,6 +213,21 @@ class Phase6PartSessionOwner:
         navigation = bridge._phase6_workspace_navigation(app)
         if not navigation.has_part(key):
             return
+        if getattr(app, "_phase6_committed_source_result", None) is not None:
+            navigation.set_active_part(key)
+            navigation.set_selected_part(key)
+            # P1 source-backed sheets keep the existing shared Fold editor and
+            # the same Engine-resolved physical part in 3D. Corner Data remains
+            # available through its explicit view, not as a substitute for
+            # the selected part's dimensions.
+            source_controls = getattr(app, "_wire_pull_source_controls", None)
+            if source_controls is not None:
+                return source_controls.activate_part(key)
+            bridge._phase6_show_corner_data(app)
+            return bridge._phase6_select_corner_data_part(app, key)
+        bend_ui = getattr(app, "bend_ui", None)
+        if callable(getattr(bend_ui, "set_wire_pull_part_mode", None)):
+            bend_ui.set_wire_pull_part_mode(False)
         from gui_modules.application.custom_part_controls import build_custom_part_editor
         custom = getattr(app.designer_workspace, "custom_part", lambda _: None)(key)
         custom_frame = getattr(app, "_custom_part_editor", None)
@@ -429,11 +463,16 @@ class Phase6PartSessionOwner:
         except Exception:
             after_signature = None
         reason = 'display' if not initial and before_signature is not None and (before_signature == after_signature) else 'geometry'
+        revision_before = getattr(app, "_phase6_sync_revision", None)
         submit = getattr(app, 'submit_update_intent', None)
         if callable(submit):
             submit(reason, commit=True)
         else:
             app.do_update()
+        self.refresh_tail_reselection_after_publication(
+            revision_before,
+            lambda context: bridge._phase6_render_settings_context(app, context),
+        )
         bridge._phase6_refresh_persistent_structure_controls(app)
         bridge._phase6_refresh_box_body_piece_selector(app)
         bridge._phase6_refresh_receiving_set_bay_control(app)

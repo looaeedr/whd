@@ -199,7 +199,7 @@ def export_current_receiving_multibay_dxf(
     saved_snapshot, *, physical_bay_geometry_provider,
     flags, output_dir, overwrite=False,
     group_mode=None, pre_commit_guard=None, nfb_pair_requests=None,
-    include_saved_nfb_pairs=False, emit_debug=False,
+    include_saved_nfb_pairs=False, emit_debug=False, require_bay_identity=False,
 ):
     """Write once for each CURRENT physical Set/Bay, with no source borrowing.
 
@@ -349,10 +349,13 @@ def export_current_receiving_multibay_dxf(
             saved_snapshot,set_index=si,bay_index=bi,
         )
         selection=source["_receiving_runtime_selection"]
+        actual=physical_bay_geometry_provider(si,bi)
+        if require_bay_identity:
+            from .manufacturing_export_selection import require_receiving_bound_bay_export_geometry
+            actual = require_receiving_bound_bay_export_geometry(actual, layout, set_index=si, bay_index=bi)
         ns=receiving_instance_namespace(
             set_id=selection["set_id"],bay_id=selection["bay_id"],
         )
-        actual=physical_bay_geometry_provider(si,bi)
         if (not isinstance(actual,ResolvedManufacturingGeometry)
                 or not tuple(actual.parts or ())):
             raise ValueError("RECEIVING_MULTIBAY_CURRENT_FINALSCENE_MISSING")
@@ -662,5 +665,5 @@ def export_current_receiving_multibay_dxf(
             pre_commit_guard()
         return _atomic_commit_staged_dxfs(
             staged,root,overwrite=overwrite,
-            pre_commit_guard=scoped_guard if scoped_marks else None,
+            pre_commit_guard=scoped_guard,
         )

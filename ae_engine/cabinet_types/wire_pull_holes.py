@@ -14,6 +14,10 @@ from .policy import resolve_standard_cabinet_topology as resolve
 from .wire_pull_topology import TOL
 
 
+FIXED_LAYOUT_LEGACY = "legacy_pitch"
+FIXED_LAYOUT_SPAN_TIERS = "span_tiers_600_1300_1900"
+
+
 @dataclass(frozen=True)
 class HoleDefaults:
     fixed_pitch: float = 500.
@@ -31,6 +35,19 @@ class HoleOptions:
     seal: bool = True
     anchor: bool = True
     opposite_diagonal: bool = False
+    # Legacy persisted snapshots omit this key and retain their exact pitch.
+    fixed_layout: str = FIXED_LAYOUT_LEGACY
+
+
+def _fixed_division_count(span, options):
+    if options.fixed_layout == FIXED_LAYOUT_SPAN_TIERS:
+        # Endpoints already belong to the support. Strict tiers add interior
+        # centers, not a cumulative number of holes or a maximum pitch.
+        return 1 + sum(span > limit for limit in (600., 1300., 1900.))
+    count = max(1, ceil(span / options.defaults.fixed_pitch))
+    if count > 10000:
+        raise ValueError("WIRE_PULL_HOLE_COUNT_EXCESSIVE")
+    return count
 
 
 @dataclass(frozen=True)
@@ -213,6 +230,526 @@ def _protected_ink(render):
             raise ValueError("WIRE_PULL_HOLE_PROTECTED_INK_UNSUPPORTED")
 
 
+# One rear opening on the original body in the first P2 slice. The shared
+# ProfileFeature serializer persists the source tag along with the contour.
+REAR_OPENING = "WIRE_PULL:box_body:rear:cover_opening"
+RIGHT_OPENING = "WIRE_PULL:box_body:right:side_opening"
+LEFT_OPENING = "WIRE_PULL:box_body:left:side_opening"
+LEFT_SPLIT_OPENING = "WIRE_PULL:box_body:left:split_opening:v1"
+HEAD_OPENING = "WIRE_PULL:head:outer:cover_opening"
+TAIL_OPENING = "WIRE_PULL:tail:outer:cover_opening"
+_UNSET_LEFT_OPENING_BOUNDS = object()
+_UNSET_HEAD_OPENING_BOUNDS = object()
+_UNSET_TAIL_OPENING_BOUNDS = object()
+
+
+def _opening_profile(bounds, source_type, error_prefix):
+    if not isinstance(bounds, (tuple, list)) or len(bounds) != 4:
+        raise ValueError(error_prefix + "_BOUNDS_INVALID")
+    x, y, right, top = bounds
+    if any(type(n) not in (float, int) or not isfinite(n) for n in bounds) or right <= x or top <= y:
+        raise ValueError(error_prefix + "_BOUNDS_INVALID")
+    w, h = right-x, top-y
+    return ProfileFeature(tuple(Vec2(u,v) for u,v in ((0,0),(w,0),(w,h),(0,h))),
+                          FeatureAnchor.ABSOLUTE_FINISHED_FACE, Vec2(x,y), source_type=source_type)
+
+
+def _rear_profile(bounds):
+    if not isinstance(bounds, (tuple, list)) or len(bounds) != 4:
+        raise ValueError("WIRE_PULL_REAR_OPENING_BOUNDS_INVALID")
+    x, y, right, top = bounds
+    if any(type(n) not in (float, int) or not isfinite(n) for n in bounds) or right <= x or top <= y:
+        raise ValueError("WIRE_PULL_REAR_OPENING_BOUNDS_INVALID")
+    w, h = right-x, top-y
+    return ProfileFeature(tuple(Vec2(u,v) for u,v in ((0,0),(w,0),(w,h),(0,h))),
+                          FeatureAnchor.ABSOLUTE_FINISHED_FACE, Vec2(x,y), source_type=REAR_OPENING)
+
+
+def _right_profile(bounds):
+    return _opening_profile(bounds, RIGHT_OPENING, "WIRE_PULL_RIGHT_OPENING")
+
+
+def _left_profile(bounds):
+    return _opening_profile(bounds, LEFT_OPENING, "WIRE_PULL_LEFT_OPENING")
+
+
+def _head_profile(bounds):
+    return _opening_profile(bounds, HEAD_OPENING, "WIRE_PULL_HEAD_OPENING")
+
+
+def _tail_profile(bounds):
+    return _opening_profile(bounds, TAIL_OPENING, "WIRE_PULL_TAIL_OPENING")
+
+
+def _set_body_opening(proposal, source_type, profile_factory, bounds):
+    confirm(proposal.spec, proposal, manual=proposal.manual)
+    manual = dict(proposal.manual)
+    previous = manual.get("box_body", ())
+    retained = tuple(f for f in previous if f.source_type != source_type)
+    if bounds is None and retained == previous:
+        return proposal
+    if bounds is not None:
+        retained += (profile_factory(bounds),)
+    if retained:
+        manual["box_body"] = retained
+    else:
+        manual.pop("box_body", None)
+    fresh = propose(proposal.spec, proposal.options, manual=manual.items(),
+                    overrides=proposal.overrides, additions=proposal.additions,
+                    removed=proposal.removed, sizes=proposal.sizes)
+    confirm(proposal.spec, fresh, manual=fresh.manual)
+    return fresh
+
+
+def _body_opening_bounds(proposal, source_type, profile_factory, error_prefix):
+    confirm(proposal.spec, proposal, manual=proposal.manual)
+    openings = tuple(f for f in dict(proposal.manual).get("box_body", ())
+                     if f.source_type == source_type)
+    if not openings:
+        return None
+    if len(openings) != 1 or not isinstance(openings[0], ProfileFeature):
+        raise ValueError(error_prefix + "_PROFILE_INVALID")
+    feature = openings[0]
+    if len(feature.points) != 4:
+        raise ValueError(error_prefix + "_PROFILE_INVALID")
+    x, y = feature.offset.x, feature.offset.y
+    corner = feature.points[2]
+    bounds = (x, y, x + corner.x, y + corner.y)
+    if feature != profile_factory(bounds):
+        raise ValueError(error_prefix + "_PROFILE_INVALID")
+    return bounds
+
+
+def set_rear_opening(proposal, bounds):
+    """Replace the single rear configuration, or selectively cancel with None."""
+    confirm(proposal.spec, proposal, manual=proposal.manual)
+    manual = dict(proposal.manual)
+    retained = tuple(f for f in manual.get("box_body", ()) if f.source_type != REAR_OPENING)
+    if bounds is None and retained == manual.get("box_body", ()):
+        return proposal
+    if bounds is not None:
+        retained += (_rear_profile(bounds),)
+    if retained:
+        manual["box_body"] = retained
+    else:
+        manual.pop("box_body", None)
+    fresh = propose(proposal.spec, proposal.options, manual=manual.items(),
+                    overrides=proposal.overrides, additions=proposal.additions,
+                    removed=proposal.removed, sizes=proposal.sizes)
+    confirm(proposal.spec, fresh, manual=fresh.manual)
+    return fresh
+
+
+def rear_opening_bounds(proposal):
+    """Read the saved canonical rear opening bounds from an Engine proposal."""
+    confirm(proposal.spec, proposal, manual=proposal.manual)
+    openings = tuple(f for f in dict(proposal.manual).get("box_body", ())
+                     if f.source_type == REAR_OPENING)
+    if not openings:
+        return None
+    if len(openings) != 1 or not isinstance(openings[0], ProfileFeature):
+        raise ValueError("WIRE_PULL_REAR_OPENING_PROFILE_INVALID")
+    feature = openings[0]
+    if len(feature.points) != 4:
+        raise ValueError("WIRE_PULL_REAR_OPENING_PROFILE_INVALID")
+    x, y = feature.offset.x, feature.offset.y
+    corner = feature.points[2]
+    bounds = (x, y, x + corner.x, y + corner.y)
+    if feature != _rear_profile(bounds):
+        raise ValueError("WIRE_PULL_REAR_OPENING_PROFILE_INVALID")
+    return bounds
+
+
+def set_right_opening(proposal, bounds):
+    """Replace the operator-entered CUTTING rectangle on the Engine right MountFace."""
+    return _set_body_opening(proposal, RIGHT_OPENING, _right_profile, bounds)
+
+
+def right_opening_bounds(proposal):
+    """Read the saved canonical right-side opening bounds, or None."""
+    return _body_opening_bounds(
+        proposal, RIGHT_OPENING, _right_profile, "WIRE_PULL_RIGHT_OPENING",
+    )
+
+
+def set_left_opening(proposal, bounds):
+    """Replace the operator-entered CUTTING rectangle on the Engine left MountFace."""
+    return _set_body_opening(proposal, LEFT_OPENING, _left_profile, bounds)
+
+
+def left_opening_bounds(proposal):
+    """Read the saved canonical left-side opening bounds, or None."""
+    return _body_opening_bounds(
+        proposal, LEFT_OPENING, _left_profile, "WIRE_PULL_LEFT_OPENING",
+    )
+
+
+def _left_split_opening_id(value):
+    if (not isinstance(value, str) or not value or len(value) > 64
+            or not value[0].isascii() or not value[0].isalnum()
+            or any(not (c.isascii() and (c.isalnum() or c in "._-")) for c in value)):
+        raise ValueError("WIRE_PULL_LEFT_SPLIT_OPENING_ID_INVALID")
+    return value
+
+
+def _left_split_profile(opening_id, bounds):
+    opening_id = _left_split_opening_id(opening_id)
+    feature = _left_profile(bounds)
+    return replace(
+        feature,
+        source_type=LEFT_SPLIT_OPENING,
+        source_params=(("face_id", "left"), ("opening_id", opening_id)),
+    )
+
+
+def _left_split_opening_record(feature):
+    if not isinstance(feature, ProfileFeature) or len(feature.points) != 4:
+        raise ValueError("WIRE_PULL_LEFT_SPLIT_OPENING_PROFILE_INVALID")
+    params = feature.source_params
+    if (not isinstance(params, tuple) or len(params) != 2
+            or params[0] != ("face_id", "left")
+            or not isinstance(params[1], tuple) or len(params[1]) != 2
+            or params[1][0] != "opening_id"):
+        raise ValueError("WIRE_PULL_LEFT_SPLIT_OPENING_FACE_SOURCE_INVALID")
+    opening_id = _left_split_opening_id(params[1][1])
+    x, y = feature.offset.x, feature.offset.y
+    corner = feature.points[2]
+    bounds = (x, y, x + corner.x, y + corner.y)
+    if feature != _left_split_profile(opening_id, bounds):
+        raise ValueError("WIRE_PULL_LEFT_SPLIT_OPENING_PROFILE_INVALID")
+    return opening_id, bounds
+
+
+def set_left_split_openings(proposal, openings):
+    """Replace only explicitly ID-tagged left-face split openings.
+
+    Each row is ``(opening_id, (left, bottom, right, top))`` in the actual
+    Engine left MountFace UV frame. No spacing, size, or cutout is inferred.
+    The legacy single-opening source remains an independent compatible owner.
+    """
+    confirm(proposal.spec, proposal, manual=proposal.manual)
+    if not isinstance(openings, (tuple, list)):
+        raise ValueError("WIRE_PULL_LEFT_SPLIT_OPENINGS_REQUIRED")
+    parsed = []
+    seen = set()
+    for row in openings:
+        if not isinstance(row, (tuple, list)) or len(row) != 2:
+            raise ValueError("WIRE_PULL_LEFT_SPLIT_OPENING_SOURCE_INVALID")
+        opening_id = _left_split_opening_id(row[0])
+        if opening_id in seen:
+            raise ValueError("WIRE_PULL_LEFT_SPLIT_OPENING_ID_DUPLICATE")
+        seen.add(opening_id)
+        parsed.append(_left_split_profile(opening_id, row[1]))
+
+    manual = dict(proposal.manual)
+    previous = tuple(manual.get("box_body", ()))
+    retained = tuple(f for f in previous if f.source_type != LEFT_SPLIT_OPENING)
+    updated = retained + tuple(parsed)
+    if updated:
+        manual["box_body"] = updated
+    else:
+        manual.pop("box_body", None)
+    fresh = propose(
+        proposal.spec, proposal.options, manual=manual.items(),
+        overrides=proposal.overrides, additions=proposal.additions,
+        removed=proposal.removed, sizes=proposal.sizes,
+    )
+    confirm(fresh.spec, fresh, manual=fresh.manual)
+    return fresh
+
+
+def left_split_openings(proposal):
+    """Return canonical stable IDs and bounds for saved left split openings."""
+    confirm(proposal.spec, proposal, manual=proposal.manual)
+    rows = []
+    for feature in dict(proposal.manual).get("box_body", ()):
+        if feature.source_type == LEFT_SPLIT_OPENING:
+            rows.append(_left_split_opening_record(feature))
+    ids = [opening_id for opening_id, _ in rows]
+    if len(ids) != len(set(ids)):
+        raise ValueError("WIRE_PULL_LEFT_SPLIT_OPENING_ID_DUPLICATE")
+    return tuple(sorted(rows, key=lambda row: row[0]))
+
+
+def remove_left_split_opening(proposal, opening_id):
+    """Remove exactly one saved split opening while preserving other sources."""
+    opening_id = _left_split_opening_id(opening_id)
+    rows = left_split_openings(proposal)
+    if not any(current_id == opening_id for current_id, _ in rows):
+        raise ValueError("WIRE_PULL_LEFT_SPLIT_OPENING_NOT_FOUND")
+    return set_left_split_openings(
+        proposal, tuple(row for row in rows if row[0] != opening_id),
+    )
+
+
+def set_head_opening(proposal, bounds):
+    """Replace the operator-entered CUTTING rectangle on head/outer."""
+    confirm(proposal.spec, proposal, manual=proposal.manual)
+    manual = dict(proposal.manual)
+    previous = manual.get("head", ())
+    retained = tuple(f for f in previous if f.source_type != HEAD_OPENING)
+    if bounds is None and retained == previous:
+        return proposal
+    if bounds is not None:
+        retained += (_head_profile(bounds),)
+    if retained:
+        manual["head"] = retained
+    else:
+        manual.pop("head", None)
+    fresh = propose(proposal.spec, proposal.options, manual=manual.items(),
+                    overrides=proposal.overrides, additions=proposal.additions,
+                    removed=proposal.removed, sizes=proposal.sizes)
+    confirm(proposal.spec, fresh, manual=fresh.manual)
+    return fresh
+
+
+def head_opening_bounds(proposal):
+    """Read the Engine-owned canonical head/outer opening bounds, or None."""
+    confirm(proposal.spec, proposal, manual=proposal.manual)
+    openings = tuple(f for f in dict(proposal.manual).get("head", ())
+                     if f.source_type == HEAD_OPENING)
+    if not openings:
+        return None
+    if len(openings) != 1 or not isinstance(openings[0], ProfileFeature):
+        raise ValueError("WIRE_PULL_HEAD_OPENING_PROFILE_INVALID")
+    feature = openings[0]
+    if len(feature.points) != 4:
+        raise ValueError("WIRE_PULL_HEAD_OPENING_PROFILE_INVALID")
+    x, y = feature.offset.x, feature.offset.y
+    corner = feature.points[2]
+    bounds = (x, y, x + corner.x, y + corner.y)
+    if feature != _head_profile(bounds):
+        raise ValueError("WIRE_PULL_HEAD_OPENING_PROFILE_INVALID")
+    return bounds
+
+
+def set_tail_opening(proposal, bounds):
+    """Replace the operator-entered CUTTING rectangle on tail/outer."""
+    confirm(proposal.spec, proposal, manual=proposal.manual)
+    manual = dict(proposal.manual)
+    previous = manual.get("tail", ())
+    retained = tuple(f for f in previous if f.source_type != TAIL_OPENING)
+    if bounds is None and retained == previous:
+        return proposal
+    if bounds is not None:
+        retained += (_tail_profile(bounds),)
+    if retained:
+        manual["tail"] = retained
+    else:
+        manual.pop("tail", None)
+    fresh = propose(proposal.spec, proposal.options, manual=manual.items(),
+                    overrides=proposal.overrides, additions=proposal.additions,
+                    removed=proposal.removed, sizes=proposal.sizes)
+    confirm(proposal.spec, fresh, manual=fresh.manual)
+    return fresh
+
+
+def tail_opening_bounds(proposal):
+    """Read the Engine-owned canonical tail/outer opening bounds, or None."""
+    confirm(proposal.spec, proposal, manual=proposal.manual)
+    openings = tuple(f for f in dict(proposal.manual).get("tail", ())
+                     if f.source_type == TAIL_OPENING)
+    if not openings:
+        return None
+    if len(openings) != 1 or not isinstance(openings[0], ProfileFeature):
+        raise ValueError("WIRE_PULL_TAIL_OPENING_PROFILE_INVALID")
+    feature = openings[0]
+    if len(feature.points) != 4:
+        raise ValueError("WIRE_PULL_TAIL_OPENING_PROFILE_INVALID")
+    x, y = feature.offset.x, feature.offset.y
+    corner = feature.points[2]
+    bounds = (x, y, x + corner.x, y + corner.y)
+    if feature != _tail_profile(bounds):
+        raise ValueError("WIRE_PULL_TAIL_OPENING_PROFILE_INVALID")
+    return bounds
+
+
+def propose_with_rear_opening(spec, options=HoleOptions(), *, flat_bounds,
+                              manual=(), overrides=(), additions=(), removed=(), sizes=()):
+    """Atomically replace or clear the rear opening before validating a proposal."""
+    manual_map = dict(manual)
+    retained = tuple(feature for feature in manual_map.get("box_body", ())
+                     if feature.source_type != REAR_OPENING)
+    if flat_bounds is not None:
+        retained += (_rear_profile(flat_bounds),)
+    if retained:
+        manual_map["box_body"] = retained
+    else:
+        manual_map.pop("box_body", None)
+    return propose(spec, options, manual=tuple(manual_map.items()), overrides=overrides,
+                   additions=additions, removed=removed, sizes=sizes)
+
+
+def propose_with_openings(spec, options=HoleOptions(), *, rear_bounds, right_bounds,
+                          left_bounds=_UNSET_LEFT_OPENING_BOUNDS,
+                          head_bounds=_UNSET_HEAD_OPENING_BOUNDS,
+                          tail_bounds=_UNSET_TAIL_OPENING_BOUNDS,
+                          manual=(), overrides=(), additions=(), removed=(), sizes=()):
+    """Replace requested openings before validating one proposal.
+
+    A same-edit dimension change and opening replacement are checked together;
+    the existing proposal path remains the sole geometry and material authority.
+    Omitted ``left_bounds`` preserves the current left source for validation;
+    passing None clears it explicitly.
+    """
+    manual_map = dict(manual)
+    left_was_provided = left_bounds is not _UNSET_LEFT_OPENING_BOUNDS
+    head_was_provided = head_bounds is not _UNSET_HEAD_OPENING_BOUNDS
+    tail_was_provided = tail_bounds is not _UNSET_TAIL_OPENING_BOUNDS
+    retained = tuple(
+        feature for feature in manual_map.get("box_body", ())
+        if feature.source_type not in (REAR_OPENING, RIGHT_OPENING)
+        and (not left_was_provided or feature.source_type != LEFT_OPENING)
+    )
+    if rear_bounds is not None:
+        retained += (_rear_profile(rear_bounds),)
+    if right_bounds is not None:
+        retained += (_right_profile(right_bounds),)
+    if left_was_provided and left_bounds is not None:
+        retained += (_left_profile(left_bounds),)
+    if retained:
+        manual_map["box_body"] = retained
+    else:
+        manual_map.pop("box_body", None)
+    head_features = tuple(
+        feature for feature in manual_map.get("head", ())
+        if not head_was_provided or feature.source_type != HEAD_OPENING
+    )
+    if head_was_provided and head_bounds is not None:
+        head_features += (_head_profile(head_bounds),)
+    if head_features:
+        manual_map["head"] = head_features
+    else:
+        manual_map.pop("head", None)
+    tail_features = tuple(
+        feature for feature in manual_map.get("tail", ())
+        if not tail_was_provided or feature.source_type != TAIL_OPENING
+    )
+    if tail_was_provided and tail_bounds is not None:
+        tail_features += (_tail_profile(tail_bounds),)
+    if tail_features:
+        manual_map["tail"] = tail_features
+    else:
+        manual_map.pop("tail", None)
+    return propose(spec, options, manual=tuple(manual_map.items()), overrides=overrides,
+                   additions=additions, removed=removed, sizes=sizes)
+
+
+def _check_rear_opening(part, features):
+    openings = [f for f in features if f.source_type == REAR_OPENING]
+    if not openings:
+        return
+    if len(openings) != 1 or part.part_key != "box_body":
+        raise ValueError("WIRE_PULL_REAR_OPENING_OWNER_INVALID")
+    opening = openings[0]
+    if not isinstance(opening, ProfileFeature) or len(opening.points) != 4:
+        raise ValueError("WIRE_PULL_REAR_OPENING_PROFILE_INVALID")
+    x, y = opening.offset.x, opening.offset.y
+    corner = opening.points[2]
+    bounds = (x,y,x+corner.x,y+corner.y)
+    if opening != _rear_profile(bounds):
+        raise ValueError("WIRE_PULL_REAR_OPENING_PROFILE_INVALID")
+    footprint = box(*bounds)
+    rear = box(*_face(part,"rear").flat_bounds)
+    prior = with_physical_sheet_features(part.part_key, part.render_data,
+                                         tuple(f for f in features if f is not opening))
+    from ..operator_manual_marking import _circle_crosses_path
+    if (not rear.contains_properly(footprint) or not prior.material.contains_properly(footprint)
+            or any(ink.intersects(footprint) for ink in _protected_ink(prior))
+            or any(isinstance(p, CirclePrimitive) and p.layer == "MARKING"
+                   and _circle_crosses_path(p, footprint.exterior) for p in prior.scene.primitives)):
+        raise ValueError("WIRE_PULL_REAR_OPENING_MATERIAL_CONFLICT")
+
+
+def _check_right_opening(part, features):
+    _check_body_opening(
+        part, features, RIGHT_OPENING, "right", _right_profile,
+        "WIRE_PULL_RIGHT_OPENING",
+    )
+
+
+def _check_left_opening(part, features):
+    _check_body_opening(
+        part, features, LEFT_OPENING, "left", _left_profile,
+        "WIRE_PULL_LEFT_OPENING",
+    )
+    split_rows = [(index, feature) for index, feature in enumerate(features)
+                  if feature.source_type == LEFT_SPLIT_OPENING]
+    if not split_rows:
+        return
+    if part.part_key != "box_body":
+        raise ValueError("WIRE_PULL_LEFT_SPLIT_OPENING_OWNER_INVALID")
+    identifiers = []
+    for index, opening in split_rows:
+        opening_id, bounds = _left_split_opening_record(opening)
+        identifiers.append(opening_id)
+        footprint = box(*bounds)
+        face_region = box(*_face(part, "left").flat_bounds)
+        prior_features = tuple(features[:index]) + tuple(features[index + 1:])
+        prior = with_physical_sheet_features(
+            part.part_key, part.render_data, prior_features,
+        )
+        from ..operator_manual_marking import _circle_crosses_path
+        if (not face_region.contains_properly(footprint)
+                or not prior.material.contains_properly(footprint)
+                or any(ink.intersects(footprint) for ink in _protected_ink(prior))
+                or any(isinstance(p, CirclePrimitive) and p.layer == "MARKING"
+                       and _circle_crosses_path(p, footprint.exterior)
+                       for p in prior.scene.primitives)):
+            raise ValueError("WIRE_PULL_LEFT_SPLIT_OPENING_MATERIAL_CONFLICT")
+    if len(identifiers) != len(set(identifiers)):
+        raise ValueError("WIRE_PULL_LEFT_SPLIT_OPENING_ID_DUPLICATE")
+
+
+def _check_head_opening(part, features):
+    _check_owned_opening(
+        part, features, HEAD_OPENING, "head", "outer", _head_profile,
+        "WIRE_PULL_HEAD_OPENING",
+    )
+
+
+def _check_tail_opening(part, features):
+    _check_owned_opening(
+        part, features, TAIL_OPENING, "tail", "outer", _tail_profile,
+        "WIRE_PULL_TAIL_OPENING",
+    )
+
+
+def _check_body_opening(part, features, source_type, face_id, profile_factory, error_prefix):
+    _check_owned_opening(
+        part, features, source_type, "box_body", face_id, profile_factory,
+        error_prefix,
+    )
+
+
+def _check_owned_opening(part, features, source_type, owner, face_id,
+                         profile_factory, error_prefix):
+    openings = [f for f in features if f.source_type == source_type]
+    if not openings:
+        return
+    if len(openings) != 1 or part.part_key != owner:
+        raise ValueError(error_prefix + "_OWNER_INVALID")
+    opening = openings[0]
+    if not isinstance(opening, ProfileFeature) or len(opening.points) != 4:
+        raise ValueError(error_prefix + "_PROFILE_INVALID")
+    x, y = opening.offset.x, opening.offset.y
+    corner = opening.points[2]
+    bounds = (x,y,x+corner.x,y+corner.y)
+    if opening != profile_factory(bounds):
+        raise ValueError(error_prefix + "_PROFILE_INVALID")
+    footprint = box(*bounds)
+    face_region = box(*_face(part, face_id).flat_bounds)
+    prior = with_physical_sheet_features(part.part_key, part.render_data,
+                                         tuple(f for f in features if f is not opening))
+    from ..operator_manual_marking import _circle_crosses_path
+    if (not face_region.contains_properly(footprint)
+            or not prior.material.contains_properly(footprint)
+            or any(ink.intersects(footprint) for ink in _protected_ink(prior))
+            or any(isinstance(p, CirclePrimitive) and p.layer == "MARKING"
+                   and _circle_crosses_path(p, footprint.exterior) for p in prior.scene.primitives)):
+        raise ValueError(error_prefix + "_MATERIAL_CONFLICT")
+
+
 def _build(spec, options, *, manual=(), overrides=(), additions=(), removed=(), sizes=(), topology=None):
     """Pure candidate generation. Manual is ((part_key, tuple(Feature)), ...).
 
@@ -224,6 +761,8 @@ def _build(spec, options, *, manual=(), overrides=(), additions=(), removed=(), 
     for v in vars(options.defaults).values(): _positive(v)
     if any(type(v) is not bool for v in (options.fixed,options.seal,options.anchor,options.opposite_diagonal)):
         raise ValueError("WIRE_PULL_HOLE_ENABLE_INVALID")
+    if options.fixed_layout not in (FIXED_LAYOUT_LEGACY, FIXED_LAYOUT_SPAN_TIERS):
+        raise ValueError("WIRE_PULL_FIXED_LAYOUT_INVALID")
     d=options.defaults
     topology=resolve(spec) if topology is None else topology
     body=topology.part("box_body"); lid=topology.part("lid")
@@ -273,8 +812,7 @@ def _build(spec, options, *, manual=(), overrides=(), additions=(), removed=(), 
         high=min(b[1][1] for _,b in supports)-setback
         if high<=low: conflicts.append("WIRE_PULL_FIXED_MATERIAL_INSUFFICIENT")
         else:
-            n=max(1,ceil((high-low)/d.fixed_pitch))
-            if n>10000: raise ValueError("WIRE_PULL_HOLE_COUNT_EXCESSIVE")
+            n=_fixed_division_count(high-low,options)
             for side,(face,b) in enumerate(supports):
                 x=sum(b[0])/2
                 for i in range(n+1):
@@ -363,6 +901,11 @@ def _build(spec, options, *, manual=(), overrides=(), additions=(), removed=(), 
     # Validate complete footprints against both the actual face and material.
     occupied={}
     for part in topology.parts:
+        _check_rear_opening(part, manual_map.get(part.part_key, ()))
+        _check_right_opening(part, manual_map.get(part.part_key, ()))
+        _check_left_opening(part, manual_map.get(part.part_key, ()))
+        _check_head_opening(part, manual_map.get(part.part_key, ()))
+        _check_tail_opening(part, manual_map.get(part.part_key, ()))
         old=with_physical_sheet_features(part.part_key,part.render_data,manual_map.get(part.part_key,()))
         occupied[part.part_key]=[]
         protected=tuple(_protected_ink(old))
@@ -400,7 +943,8 @@ def _build(spec, options, *, manual=(), overrides=(), additions=(), removed=(), 
             rows=sorted((m.world[1] for m in members if m.kind=="fixed" and m.part_key=="box_body" and m.face_id==face.face_id))
             if len(rows)<2:
                 conflicts.append("WIRE_PULL_FIXED_SUPPORT_COUNT_INSUFFICIENT:"+face.face_id)
-            if any(b-a>d.fixed_pitch+TOL for a,b in zip(rows,rows[1:])):
+            if (options.fixed_layout == FIXED_LAYOUT_LEGACY
+                    and any(b-a>d.fixed_pitch+TOL for a,b in zip(rows,rows[1:]))):
                 conflicts.append("WIRE_PULL_FIXED_PITCH_EXCEEDED:"+face.face_id)
     return HoleProposal(spec,options,overrides,manual,tuple(members),tuple(dict.fromkeys(conflicts)),additions,removed,sizes=sizes)
 
@@ -455,9 +999,14 @@ def choose_alternative(spec, proposal, alternative, *, manual=()):
     return chosen
 
 
-def _confirmed_renders(spec, proposal, *, manual=()):
+def _confirmed_renders(spec, proposal, *, manual=(), rear_flat_cover=None, left_flat_cover=None):
     """One source check and canonical render owner, independent of hole meshing."""
-    source=resolve(spec)
+    if rear_flat_cover is None and left_flat_cover is None:
+        source=resolve(spec)
+    else:
+        from .wire_pull_topology import resolve as resolve_physical
+        source=resolve_physical(spec, rear_flat_cover=rear_flat_cover,
+                                left_flat_cover=left_flat_cover)
     fresh=_build(spec,proposal.options,manual=manual,overrides=proposal.overrides,
                  additions=proposal.additions,removed=proposal.removed,sizes=proposal.sizes,
                  topology=source)
@@ -479,14 +1028,33 @@ def _confirmed_renders(spec, proposal, *, manual=()):
     return source,renders
 
 
-def confirm_topology(spec, proposal, *, manual=()):
+def confirm_topology(spec, proposal, *, manual=(), rear_flat_cover=None, left_flat_cover=None,
+                     _head_rear_amount_check=None):
     """Atomic confirmed canonical scene + matching closed physical mesh."""
-    source,renders=_confirmed_renders(spec,proposal,manual=manual)
+    source,renders=_confirmed_renders(spec,proposal,manual=manual,
+        rear_flat_cover=rear_flat_cover,left_flat_cover=left_flat_cover)
     by_key=dict(renders)
     from .wire_pull_topology import resolve as resolve_physical
     # Consume the already-confirmed renders. The physical resolver retains
     # its own source identity, exact triangulation and closed-shell checks.
-    result=resolve_physical(spec,render_transform=lambda key,render:by_key[key])
+    def render_transform(key, render):
+        if key != "head" or _head_rear_amount_check is None:
+            return by_key[key]
+        # Apply the original feature sources to the new structural scene, not
+        # the old CUTTING. The shared feature owner rejects invalid stock.
+        features = (*dict(manual).get(key, ()),
+                    *(member.feature for member in proposal.members if member.part_key == key))
+        return with_physical_sheet_features(key, render, features)
+
+    result=resolve_physical(spec,render_transform=render_transform,
+                            rear_flat_cover=rear_flat_cover,left_flat_cover=left_flat_cover,
+                            _head_rear_amount_check=_head_rear_amount_check)
+    if _head_rear_amount_check is not None:
+        old_material = by_key["head"].material
+        new_material = result.part("head").render_data.material
+        if (new_material.difference(old_material).area > TOL
+                or not old_material.covers(new_material)):
+            raise ValueError("WIRE_PULL_HEAD_REAR_CORNER_CHECK_ADDS_MATERIAL")
     if (result.joint_graph!=source.joint_graph or result.manufacturing_verified
             or any(a.mounting_faces!=b.mounting_faces for a,b in zip(result.parts,source.parts))
             or any(abs(a-b)>TOL for ab,bb in zip(result.outside_bounds,source.outside_bounds) for a,b in zip(ab,bb))):
@@ -497,3 +1065,135 @@ def confirm_topology(spec, proposal, *, manual=()):
 def confirm(spec, proposal, *, manual=()):
     """Canonical 2D only; no perforated mesh or manufacturing admission."""
     return _confirmed_renders(spec,proposal,manual=manual)[1]
+
+
+@dataclass(frozen=True)
+class RearFixedHoleCheck:
+    """Detached paired-hole CHECK; neither saved state nor export authority."""
+    joint_id: str
+    pitch_mm: float | None
+    support_bounds_xy: tuple
+    opening_bounds_xy: tuple
+    members: tuple
+    existing_member_ids: tuple
+    geometry: object
+    warnings: tuple = ("WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED",
+                       "WIRE_PULL_REAR_FIXED_HOLES_CHECK_ONLY")
+
+
+def _rear_fixed_ring(support, opening, options):
+    """PR-29: center of each real retained strip, corners shared once."""
+    x0, y0, x1, y1 = support.bounds
+    a, b, c, d = opening.bounds
+    left, right = (x0+a)/2, (x1+c)/2
+    bottom, top = (y0+b)/2, (y1+d)/2
+    corners = ((left,bottom), (right,bottom), (right,top), (left,top))
+    labels = ("bl", "br", "tr", "tl")
+    for i, (x,y) in enumerate(corners):
+        u,v = corners[(i+1)%4]
+        count = _fixed_division_count(((u-x)**2+(v-y)**2)**.5, options)
+        for j in range(count):
+            label = labels[i] if j == 0 else labels[i]+":"+str(j)
+            yield label, (x+(u-x)*j/count, y+(v-y)*j/count)
+
+
+def _propose_rear_flat_cover_fixed_holes_check_from_source(proposal, physical, identity):
+    """Resolve the detached candidate from an already restored project source."""
+    from shapely.geometry import Polygon
+    from .wire_pull_project import (_bare_proposal, _resolved_geometry,
+                                    _rear_flat_cover_contact_skins, _verify_rear_flat_cover_check)
+    from .wire_pull_face_selection import _rear_overlay_face
+    from .wire_pull_topology import resolve as resolve_physical
+
+    if identity != ("box_body", "rear"):
+        raise ValueError("WIRE_PULL_REAR_FIXED_FACE_REQUIRED")
+    if physical is None:
+        raise ValueError("WIRE_PULL_REAR_FIXED_INSTALLED_SOURCE_REQUIRED")
+    body, cover = physical.part("box_body"), physical.part("rear_flat_cover")
+    host_face, cover_face = _face(body,"rear"), _face(cover,"outer")
+    if (_rear_overlay_face(_resolved_geometry(physical)) != cover_face
+            or any((f.u_direction,f.v_direction,f.outward_normal) != ((1,0,0),(0,1,0),(0,0,-1))
+                   for f in (host_face,cover_face))):
+        raise ValueError("WIRE_PULL_REAR_FIXED_JOINT_SOURCE_REQUIRED")
+    bare = _bare_proposal(proposal)
+    old_face = _face(resolve(bare.spec).part("box_body"),"rear")
+    u0,v0,u1,v1 = rear_opening_bounds(bare)
+    opening = Polygon([_world(old_face,u,v)[:2] for u,v in
+                       ((u0,v0),(u1,v0),(u1,v1),(u0,v1))])
+    # The prior solver has already established opposed contact. Reuse its
+    # exact skin union, then exclude the non-cuttable formed fold extension.
+    plane = host_face.world_origin[2]
+    host, inner = _rear_flat_cover_contact_skins(physical,plane)
+    contact = host.intersection(inner)
+    if contact.geom_type != "Polygon" or not contact.is_valid:
+        raise ValueError("WIRE_PULL_REAR_FIXED_CONTACT_SOURCE_REQUIRED")
+    exterior = Polygon(contact.exterior)
+    (lx,hx),(ly,hy),_ = _face_world_bounds(host_face)
+    support = exterior.intersection(box(lx,ly,hx,hy))
+    if (support.geom_type != "Polygon" or not support.is_valid
+            or not support.equals(box(*support.bounds))
+            or not opening.equals(box(*opening.bounds))
+            or not support.contains_properly(opening)):
+        raise ValueError("WIRE_PULL_REAR_FIXED_RIM_SOURCE_REQUIRED")
+    options = proposal.options
+    pitch = (_positive(options.defaults.fixed_pitch)
+             if options.fixed_layout == FIXED_LAYOUT_LEGACY else None)
+    members, footprints = [], {body.part_key: [], cover.part_key: []}
+    for index,(label,center) in enumerate(_rear_fixed_ring(support,opening,options)):
+        group = "fixed:rear_flat_cover:"+label
+        for part,face,diameter,rotation in ((body,host_face,5.3,None),
+                                            (cover,cover_face,5.3,90*(index%2))):
+            m = _member(group,"fixed",part,face,center,diameter,slot_rotation=rotation)
+            footprint = _feature_footprint(m.feature,0.,0.)
+            if not box(*face.flat_bounds).contains_properly(footprint):
+                raise ValueError(group+":"+part.part_key+":FACE_MATERIAL_INSUFFICIENT")
+            render = part.render_data
+            if not render.material.contains_properly(footprint):
+                raise ValueError(group+":"+part.part_key+":EXISTING_CUTTING_OR_MATERIAL")
+            if any(footprint.intersects(ink) for ink in _protected_ink(render)):
+                raise ValueError(group+":"+part.part_key+":EXISTING_MARKING_OR_BLIND_HOLE")
+            projected = Polygon([_world(face,u,v)[:2] for u,v in footprint.exterior.coords])
+            if not contact.contains_properly(projected):
+                raise ValueError(group+":"+part.part_key+":CONTACT_MATERIAL_INSUFFICIENT")
+            if any(footprint.intersects(other) for other in footprints[part.part_key]):
+                raise ValueError(group+":"+part.part_key+":OVERLAP")
+            footprints[part.part_key].append(footprint)
+            members.append(m)
+    # Keep every confirmed render, add only the new paired features with the
+    # shared cutting owner, then let the original topology remesh all parts.
+    renders = {p.part_key:p.render_data for p in physical.parts}
+    for key in footprints:
+        renders[key] = with_physical_sheet_features(key,renders[key],
+                        tuple(m.feature for m in members if m.part_key==key))
+    cu0,cv0,cu1,cv1 = cover_face.flat_bounds
+    replay = resolve_physical(bare.spec,render_transform=lambda key,_:renders[key],
+                   rear_flat_cover=(cu1-cu0,cv1-cv0,proposal.spec.rear_flat_cover_thickness_mm))
+    if (replay.joint_graph != physical.joint_graph or replay.outside_bounds != physical.outside_bounds
+            or replay.manufacturing_verified
+            or any(a.mounting_faces != b.mounting_faces for a,b in zip(replay.parts,physical.parts))):
+        raise ValueError("WIRE_PULL_REAR_FIXED_ASSEMBLY_SOURCE_CHANGED")
+    _verify_rear_flat_cover_check(replay,bare.spec.thickness,opening)
+    return RearFixedHoleCheck("rear_flat_cover:rear",pitch,support.bounds,opening.bounds,tuple(members),
+               tuple((m.group_id,m.kind,m.part_key,m.face_id) for m in proposal.members),
+               _resolved_geometry(replay))
+
+
+def propose_rear_flat_cover_fixed_holes_check(snapshot, identity):
+    """Single saved rear OVERLAY: derive a detached fixed pair candidate.
+
+    Source UV comes from the confirmed opening and the same actual MountFace
+    transforms as P1. The four real common, unbent retained strips own the
+    centers, not nominal cover size or front rail end setbacks. No collision
+    adjustment is implicit, and this CHECK API does not persist its result.
+    """
+    from ..project_feature_codec import _decode
+    from .wire_pull_project import _restore_project
+    source = _decode(snapshot)
+    proposal, _, physical, saved_check = _restore_project(
+        source, include_rear_fixed_holes=False, return_fixed_holes=True,
+    )
+    if identity != ("box_body", "rear"):
+        raise ValueError("WIRE_PULL_REAR_FIXED_FACE_REQUIRED")
+    if saved_check is not None:
+        return saved_check
+    return _propose_rear_flat_cover_fixed_holes_check_from_source(proposal, physical, identity)

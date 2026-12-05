@@ -73,6 +73,35 @@ def plan_operator_manufacturing_part_source(part_key, *, has_saved_profiles=True
 def canonical_manufacturing_request_part_keys(snapshot, available_parts):
     """Resolve source-backed RAW canonical inputs, preserving legacy order."""
     values = tuple(available_parts or ())
+    # A selected logical Door may be represented by a saved multi-door grid.
+    # Keep that physical source at the Engine request boundary so ordinary
+    # FinalScene resolution and Quantity export use the same per-cell IDs as
+    # the public multi-door PartSpec planner. The persisted grid is the only
+    # authority here; never borrow the Primary editor's live cell mirror.
+    if (isinstance(snapshot, Mapping) and "door" in values
+            and canonical_family_name(snapshot) != "受電箱"):
+        from .operator_settings_transactions import normalize_operator_settings_boolean
+        if normalize_operator_settings_boolean(snapshot.get("multi_door_enabled", False)):
+            from .sheetmetal_part_adapters import derive_door_layout_cells, door_layout_part_key
+
+            from .door_layout_feature_projection import project_operator_saved_door_layout_columns
+
+            columns = project_operator_saved_door_layout_columns(
+                snapshot.get("door_layout_columns"),
+            )
+            if columns:
+                door_keys = tuple(
+                    door_layout_part_key(cell)
+                    for cell in derive_door_layout_cells(columns)
+                )
+                expanded_values = []
+                for key in values:
+                    if key == "door":
+                        expanded_values.extend(door_keys)
+                    else:
+                        expanded_values.append(key)
+                values = tuple(expanded_values)
+
     receiving_submitted = (
         isinstance(snapshot, Mapping)
         and canonical_family_name(snapshot) == "受電箱"
@@ -110,3 +139,20 @@ def canonical_manufacturing_request_part_keys(snapshot, available_parts):
         and not str(key).startswith("base_plate:nfb_layer:")
         and not str(key).startswith("nfb_pad:")
     )
+
+
+def selected_endcap_marking_request_part_keys(snapshot, available_parts, selected_part):
+    """Select the body and committed endcaps needed for one marking stock."""
+    if selected_part not in ("head", "tail"):
+        raise ValueError("selected endcap source requires head or tail")
+    canonical = canonical_manufacturing_request_part_keys(snapshot, available_parts)
+    if selected_part not in canonical or "box_body" not in canonical:
+        raise ValueError("selected endcap and box body sources are required")
+    dependencies = {"box_body", "head", "tail"}
+    if (canonical_family_name(snapshot) == "受電箱"
+            and snapshot.get("nfb_config_submitted") is True
+            and "base_plate" in tuple(available_parts or ())):
+        # The committed CSV resolver must validate its actual saved material.
+        # Only forward a base plate already present in the canonical inventory.
+        dependencies.add("base_plate")
+    return tuple(key for key in canonical if key in dependencies)

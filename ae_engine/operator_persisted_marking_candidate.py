@@ -69,6 +69,30 @@ def require_ordinary_selected_marking_stock(snapshot, geometry, part_key):
         raise ValueError("OWNER_MARKING_UNMARKED_BASELINE_REQUIRED")
     api.require_verified_operator_baseline_sources(canonical_family_name(snapshot))
     api._require_single_part_dxf_source(render)
+    # Existing certification proves that the sheet can be manufactured, not
+    # that it is the current saved C occupant's stock. This is a restriction
+    # only; it does not admit this part to the modal, owner store or writer.
+    from .receiving_saved_c_divider_source import is_c_divider_source_guard_key
+    if canonical_family_name(snapshot) == "受電箱" and is_c_divider_source_guard_key(part_key):
+        api.require_saved_receiving_c_divider_source(snapshot, geometry, part_key)
+    from .receiving_upper_inner_panel_owner import UPPER_PANEL_KEY, resolve_saved_upper_panel_marking_owner
+    if part_key == UPPER_PANEL_KEY:
+        if resolve_saved_upper_panel_marking_owner(snapshot, part_key) is None:
+            raise ValueError("PHYSICAL_MARKING_DURABLE_OWNER_REQUIRED")
+        owner = api.open_receiving_upper_inner_panel_owner_receipt(snapshot, part_key, set_index=0, bay_index=0)
+        api.require_saved_receiving_upper_panel_source(snapshot, geometry, part_key, expected_owner=owner)
+    from .receiving_upper_inner_top_frame_owner import TOP_FRAME_KEY, resolve_saved_upper_top_frame_marking_owner
+    if part_key == TOP_FRAME_KEY:
+        if resolve_saved_upper_top_frame_marking_owner(snapshot, part_key) is None:
+            raise ValueError("PHYSICAL_MARKING_DURABLE_OWNER_REQUIRED")
+        owner = api.open_receiving_upper_top_frame_owner_receipt(snapshot, part_key, set_index=0, bay_index=0)
+        api.require_saved_receiving_upper_top_frame_source(snapshot, geometry, part_key, expected_owner=owner)
+    from .receiving_upper_inner_side_frame_marking import is_upper_side_frame_marking_key
+    if is_upper_side_frame_marking_key(part_key):
+        if api.resolve_saved_upper_side_frame_occupant(snapshot, part_key) is None:
+            raise ValueError("PHYSICAL_MARKING_DURABLE_OWNER_REQUIRED")
+        owner = api.open_receiving_upper_side_frame_owner_receipt(snapshot, part_key, set_index=0, bay_index=0)
+        api.require_saved_receiving_upper_side_frame_source(snapshot, geometry, part_key, expected_owner=owner)
     return selected
 
 
@@ -77,6 +101,11 @@ def _read_current(snapshot, geometry, part_key):
     require_ordinary_selected_marking_stock(snapshot, geometry, part_key)
     receipt = api.open_physical_sheet_marking(part_key, snapshot=snapshot, geometry=geometry)
     if receipt.output_capability == "check_only":
+        # Durable identity alone must not broaden the existing ordinary
+        # marking admission (the modal source uses the same predicate).
+        from .workspace_state import _ordinary_explicit_root_key
+        if not _ordinary_explicit_root_key(part_key, snapshot):
+            raise ValueError("PHYSICAL_MARKING_NORMAL_OUTPUT_UNSUPPORTED")
         # Here the ordinary selected stock gate above has already passed;
         # publication still additionally requires _verify_original.
         receipt = replace(receipt, output_capability="verified_normal")
@@ -123,6 +152,19 @@ def read_verified_owner_marking_candidate(snapshot, geometry, part_key):
     return evidence
 
 
+def _read_verified_custom_owner_marking(snapshot, geometry, part_key):
+    """Rebuild the custom stock proof and persisted typed marks independently."""
+    from .operator_custom_marking_stock import open_custom_placement_draft
+    stock = open_custom_placement_draft(snapshot, part_key, geometry)
+    draft = open_workspace_owner_marking_draft(snapshot, stock)
+    if not draft.saved_marks:
+        raise ValueError("OWNER_MARKING_PERSISTED_RECORD_REQUIRED")
+    ink = project_selected_physical_marking_features(stock.source, draft.saved_marks, _allow_shapes=True)
+    return stock, draft, VerifiedOwnerMarkingCandidate(
+        part_key, stock.owner_id, stock.source_sha256, ink, False,
+    )
+
+
 class _SingleSelectedOwnerMarkingWitness:
     """Single existing verified-writer invocation; never batch authorization."""
 
@@ -152,9 +194,9 @@ class _SingleSelectedOwnerMarkingWitness:
         self.assert_render(rows[0][2])
 
     def assert_current(self, current_source=None):
-        from .workspace_state import resolve_workspace_physical_root_owner
+        from .operator_root_marking_store import resolve_workspace_marking_owner
         snapshot, geometry = self._read() if current_source is None else current_source
-        owner = self._resolve_owner or resolve_workspace_physical_root_owner
+        owner = self._resolve_owner or resolve_workspace_marking_owner
         if owner(snapshot, self._evidence.part_key) != self._evidence.owner_id:
             raise ValueError("ROOT_MARKING_OWNER_STALE")
         receipt, draft, candidate = self._read_candidate(snapshot, geometry, self._evidence.part_key)
@@ -174,6 +216,19 @@ def _prepare_single_selected_owner_marking(part_key, read_current):
     witness.assert_current()
     return witness
 
+
+def _prepare_single_verified_custom_owner_marking(part_key, read_current):
+    """Create a fresh normal-writer witness; never upgrade the CHECK receipt."""
+    if not callable(read_current):
+        raise TypeError("PHYSICAL_MARKING_CURRENT_SOURCE_REQUIRED")
+    snapshot, geometry = read_current()
+    receipt, draft, evidence = _read_verified_custom_owner_marking(snapshot, geometry, part_key)
+    witness = _SingleSelectedOwnerMarkingWitness(
+        receipt, draft, evidence, read_current, read_candidate=_read_verified_custom_owner_marking,
+    )
+    witness.assert_current()
+    return witness
+
 def _selected_render_signature(render):
     return (
         tuple(render.scene.primitives), render.material.wkb,
@@ -184,13 +239,14 @@ def _selected_render_signature(render):
 class _SelectedOwnerMarkingBatchWitness:
     """The same per-owner witness for each marked row, one live batch source."""
 
-    def __init__(self, selected, owner_rows, legacy, flags, read_current, *, intent_keys=None):
+    def __init__(self, selected, owner_rows, legacy, flags, read_current, *, intent_keys=None, include_quantity_custom=False):
         self._ordinary = tuple((key, _selected_render_signature(render)) for key, render in selected)
         self._owners = dict(owner_rows)
         self.selected = tuple(self._owners)
         self._intent_keys = frozenset(self._owners if intent_keys is None else intent_keys)
         self._legacy = legacy
         self._flags = dict(flags)
+        self._include_quantity_custom = include_quantity_custom
         self._read = read_current
 
     def owner_row(self, key):
@@ -216,7 +272,8 @@ class _SelectedOwnerMarkingBatchWitness:
         if set(selected_workspace_owner_marking_keys(snapshot, self._flags)) != self._intent_keys:
             raise ValueError("ROOT_MARKING_OWNER_SELECTION_STALE")
         rows = tuple((key, _selected_render_signature(render)) for key, render in
-                     resolved_physical_render_parts(select_resolved_export_geometry(geometry, self._flags)))
+                     resolved_physical_render_parts(select_resolved_export_geometry(
+                         geometry, self._flags, include_quantity_custom=self._include_quantity_custom)))
         if rows != self._ordinary:
             raise ValueError("OWNER_MARKING_ORDINARY_BATCH_SOURCE_CHANGED")
         self._legacy.assert_current()
@@ -227,13 +284,15 @@ def _prepare_selected_ordinary_marking_batch(expected_snapshot, resolved, flags,
     from .manufacturing_export import resolved_physical_render_parts
     from .manufacturing_export_selection import select_resolved_export_geometry
     from .operator_manual_marking_batch import witness_selected_manual_marking_rows
-    from .operator_root_marking_store import read_workspace_marking_owner_record
-    from .workspace_state import resolve_workspace_physical_root_owner
+    from .operator_root_marking_store import read_workspace_marking_owner_record, resolve_workspace_marking_owner
 
     if not callable(read_current):
         raise ValueError("PHYSICAL_MARKING_CURRENT_SOURCE_REQUIRED")
     snapshot, geometry = read_current()
-    rows = tuple(resolved_physical_render_parts(select_resolved_export_geometry(resolved, flags)))
+    from .custom_part_catalog import is_custom_part
+    include_custom = snapshot.get("active_mode") == "quantity" and any(is_custom_part(key) for key in owner_keys)
+    rows = tuple(resolved_physical_render_parts(select_resolved_export_geometry(
+        resolved, flags, include_quantity_custom=include_custom)))
     from .box_body_structure_state import _SIDE_BACK_PIECES
     from .operator_box_body_piece_marking import (
         box_body_piece_marking_owner, read_persisted_box_body_piece_evidence,
@@ -245,8 +304,8 @@ def _prepare_selected_ordinary_marking_batch(expected_snapshot, resolved, flags,
             resolve_owner = box_body_piece_marking_owner
             read_candidate = read_persisted_box_body_piece_evidence
         else:
-            resolve_owner = resolve_workspace_physical_root_owner
-            read_candidate = _read_current
+            resolve_owner = resolve_workspace_marking_owner
+            read_candidate = _read_verified_custom_owner_marking if is_custom_part(key) else _read_current
         expected_owner = resolve_owner(expected_snapshot, key)
         if expected_owner is None or resolve_owner(snapshot, key) != expected_owner:
             raise ValueError("ROOT_MARKING_OWNER_STALE")
@@ -268,6 +327,7 @@ def _prepare_selected_ordinary_marking_batch(expected_snapshot, resolved, flags,
     legacy = witness_selected_manual_marking_rows((key, render) for key, render in rows if key not in physical_keys)
     witness = _SelectedOwnerMarkingBatchWitness(
         rows, owner_results, legacy, flags, read_current, intent_keys=owner_keys,
+        include_quantity_custom=include_custom,
     )
     witness.assert_current()
     return rows, witness

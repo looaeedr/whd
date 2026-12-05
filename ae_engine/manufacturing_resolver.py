@@ -39,6 +39,7 @@ from .receiving_pairing_marking import (
 )
 from .assembly_intent import normalize_assembly_intent_id
 from .assembly_scene_part import AssemblyScenePart
+from .assembly_placement import resolve_endcap_occupied_height_offset
 # Preserve Phase6's operator text-number coercion for the legacy request path.
 def _num(value, default=0.0):
     try:
@@ -106,6 +107,12 @@ def resolve(request):
     settings = thaw_manufacturing_value(request.settings)
     if not isinstance(snapshot, dict) or not isinstance(settings, dict):
         raise TypeError("manufacturing request snapshot/settings must thaw to mappings")
+    from .cabinet_types.wire_pull_project import is_wire_pull_project_snapshot
+    if is_wire_pull_project_snapshot(snapshot):
+        from .cabinet_types.wire_pull_project import resolve_committed_manufacturing
+        return resolve_committed_manufacturing(request, snapshot)
+    if canonical_family_name(request.cabinet_model) == "拉線箱":
+        raise ValueError("WIRE_PULL_PROJECT_SOURCE_REQUIRED")
     if canonical_family_name(snapshot) == "受電箱":
         from .receiving_nfb_manufacturing_transport import (
             restore_receiving_nfb_dto_selectors,
@@ -146,6 +153,10 @@ def resolve(request):
             placement, offset = "standalone", (0.0,0.0,0.0)
         else:
             placement, offset = resolve_scene_assembly_placement(snapshot, key)
+            if key in {"head", "tail"}:
+                offset = resolve_endcap_occupied_height_offset(
+                    placement, offset, part_input.part_spec,
+                )
         parts.append(
             AssemblyScenePart(
                 part_key=key,

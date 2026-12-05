@@ -198,26 +198,27 @@ def legacy_single_part_dxf_filename(part_kind: str) -> str:
         raise ValueError("LEGACY_SINGLE_PART_EXPORT_KIND_INVALID")
     return _LEGACY_SINGLE_PART_DXF_FILENAMES[part_kind]
 
-def door_layout_feature_map_to_part_features(columns, feature_map) -> dict[str, list]:
-    """Project both saved Door-cell key forms through one physical ID owner.
+def door_layout_source_key(cell: DoorLayoutCell) -> str:
+    """Original zero-based operator-store identity for a physical Door cell."""
+    return f"{cell.column_index}:{cell.row_index}"
 
-    Current string keys and legacy (column,row) tuple keys refer to the same
-    physical Door cell. A tuple-only authored hole must not disappear during
-    Project Save→Reload; competing forms are ambiguous and fail closed.
-    """
+
+def door_layout_cell_source_features(cell: DoorLayoutCell, source) -> list:
+    """Read the two existing persistent cell-key forms without ambiguity."""
+    key = door_layout_source_key(cell)
+    tuple_key = (cell.column_index, cell.row_index)
+    if key in source and tuple_key in source:
+        raise ValueError("DOOR_LAYOUT_FEATURE_AMBIGUOUS_CELL_SOURCE")
+    return list((source[key] if key in source else source.get(tuple_key, ())) or ())
+
+
+def door_layout_feature_map_to_part_features(columns, feature_map) -> dict[str, list]:
+    """Project both saved Door-cell key forms through one physical ID owner."""
     source = dict(feature_map or {})
-    result = {}
-    for cell in derive_door_layout_cells(columns):
-        legacy_key = f"{cell.column_index}:{cell.row_index}"
-        tuple_key = (cell.column_index, cell.row_index)
-        if legacy_key in source and tuple_key in source:
-            raise ValueError("DOOR_LAYOUT_FEATURE_AMBIGUOUS_CELL_SOURCE")
-        raw_features = (
-            source[legacy_key] if legacy_key in source
-            else source.get(tuple_key, ())
-        )
-        result[door_layout_part_key(cell)] = list(raw_features or ())
-    return result
+    return {
+        door_layout_part_key(cell): door_layout_cell_source_features(cell, source)
+        for cell in derive_door_layout_cells(columns)
+    }
 
 
 def door_part_features_to_layout_feature_map(columns, part_features) -> dict[str, list]:

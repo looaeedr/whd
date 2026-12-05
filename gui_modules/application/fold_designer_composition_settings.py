@@ -266,6 +266,9 @@ def settings_context_extension_projection(self, namespace, context):
         mode_labels = required("_CORNER_MODE_LABEL")
         pair_rows = []
         for pair_key in ("top", "bottom"):
+            if pair_key == "bottom" and bottom_wrap_projection(part_key) is not None:
+                # WRAP's own Engine-backed U/V controls are shown separately.
+                continue
             targets = (
                 (pair_key,)
                 if pairs[pair_key]
@@ -418,6 +421,14 @@ def settings_context_extension_projection(self, namespace, context):
             )
         except (ValueError,TypeError) as exc:
             lower_v["first_bend_source_error"]=str(exc)
+            if str(exc)==_TAIL_FIRST_BEND_STALE and lower_v.get("choice")=="v90":
+                try:
+                    options,confirm=self.project_selected_tail_first_bend_reselection_for_app()
+                    lower_v["first_bend_options"]=options
+                    lower_v["first_bend_reselection"]=confirm
+                    lower_v["first_bend_status"]={"bottom_left":None,"bottom_right":None,"selected":False}
+                except (ValueError,TypeError) as recovery_error:
+                    lower_v["first_bend_source_error"]=str(recovery_error)
     return {
         "receiving_base_plate": receiving_base,
         "box_structure": (
@@ -440,6 +451,9 @@ def settings_context_extension_projection(self, namespace, context):
             "tail_lower_v": lower_v,
         },
     }
+
+_TAIL_FIRST_BEND_STALE = "V_MITER_FIRST_BEND_SOURCE_CHANGED_RESELECT_REQUIRED"
+
 
 def show_tail_d4_check(self, namespace):
     """Source-qualified Ø4 inspection from CURRENT native project/Factory.
@@ -593,6 +607,8 @@ def show_tail_d4_check(self, namespace):
                     "Ø4 CHECK 來源折線身分已變更或無效，請重新選擇第一道折線："
                     +error
                 )
+                if error==_TAIL_FIRST_BEND_STALE:
+                    app.root.after_idle(lambda: self.refresh_tail_first_bend_settings())
             else:
                 status.set("Ø4 CHECK 無法安全產生："+error)
         return None
@@ -681,79 +697,91 @@ def select_tail_lower_v_first_bends(self, namespace, left_var, right_var):
     app=self.app
     status=getattr(app,"settings_status_var",None)
     try:
-        from phase6_manufacturing_adapter import build_scene_payload_for_app
-        values=dict(build_scene_payload_for_app(app,"tail"))
-        values["_use_committed_relief"]=False
-        source_spec=getattr(app,"_part_spec_query_callback",None)
-        source_render=getattr(app,"_scene_query_callback",None)
-        resolver=getattr(app,"_phase6_resolve_manufacturing_geometry",None)
-        if (not callable(source_spec) or not callable(source_render)
-                or not callable(resolver)):
-            raise ValueError("V_MITER_FIRST_BEND_ENGINE_SOURCE_UNAVAILABLE")
-        spec_tuple=source_spec("tail",dict(values))
-        if not isinstance(spec_tuple,tuple) or spec_tuple[0] is None:
-            raise ValueError("V_MITER_FIRST_BEND_PART_SPEC_MISSING")
-        spec=spec_tuple[0]
-        raw=source_render("tail",dict(values))
-        current=resolver()
-        active_tail=current.part("tail") if current is not None else None
-        if active_tail is None or active_tail.render_data is None:
-            raise ValueError("V_MITER_FIRST_BEND_ACTIVE_V_FINAL_SCENE_REQUIRED")
-        options=manufacturing_api.project_operator_tail_lower_v_first_bend_options(
-            spec,raw,active_v_render_data=active_tail.render_data,
-        )
-        # Match the CURRENT V FinalScene display label, not the pre-V
-        # guide's original starting point. Engine still commits and
-        # stale-checks original `bend`/`source_bends` from `raw`.
-        axis={}
-        for corner,var in (("bottom_left",left_var),("bottom_right",right_var)):
-            label=str(var.get())
-            axis[corner]=next((
-                candidate for candidate in ("x","y")
-                if label==options[corner][candidate]["label"]
-            ),None)
-        next_source=manufacturing_api.commit_operator_tail_lower_v_first_bends(
-            app._phase6_input_snapshot,axis,spec=spec,render_data=raw,
-        )
-        from phase6_manufacturing_adapter import (
-            build_manufacturing_request,
-            operator_finished_dimensions_for_app,
-        )
-        # One immutable native request recomputes non-V resolved relief
-        # BEFORE V projection. Never reinterpret the current V preview as raw.
-        # The adapter owns the source patch, Engine owns the actual solve.
-        first_key=manufacturing_api.TAIL_LOWER_V_FIRST_BENDS_KEY
-        from phase6_manufacturing_contracts import (
-            manufacturing_request_fingerprint,
-        )
-        request=build_manufacturing_request(
-            app,
-            scene_payload_builder=lambda key: build_scene_payload_for_app(app,key),
-            render_data_provider=source_render,
-            part_spec_provider=source_spec,
-            finished_dimensions_provider=lambda key=None:
-                operator_finished_dimensions_for_app(app,key),
-        )
-        candidate=replace(
-            request,input_snapshot={
-                **dict(request.input_snapshot),
-                first_key:deepcopy(next_source[first_key]),
-            },
-        )
-        candidate=replace(
-            candidate,
-            source_fingerprint=manufacturing_request_fingerprint(candidate),
-        )
-        response=manufacturing_api.resolve_manufacturing_request(candidate)
-        tail=response.geometry.part("tail")
-        if tail is None or tail.render_data is None:
-            raise ValueError("V_MITER_FIRST_BEND_RESOLVED_TAIL_REQUIRED")
-        if (tail.render_data.metadata.get("tail_lower_v_first_fold_basis")
-                != "OPERATOR_SELECTED_PHYSICAL_BEND"):
-            raise ValueError("V_MITER_FIRST_BEND_CANDIDATE_NOT_PROJECTED")
+        recovery=getattr(left_var,"_phase6_first_bend_reselection",None)
+        if recovery is not getattr(right_var,"_phase6_first_bend_reselection",None):
+            raise ValueError("V_MITER_FIRST_BEND_RESELECT_SOURCE_REQUIRED")
+        if recovery is not None:
+            options,commit=recovery
+            axis={corner:next((a for a in ("x","y")
+                    if str(var.get())==options[corner][a]["label"]),None)
+                  for corner,var in (("bottom_left",left_var),("bottom_right",right_var))}
+            next_source={manufacturing_api.TAIL_LOWER_V_FIRST_BENDS_KEY:commit(axis)}
+        else:
+            from phase6_manufacturing_adapter import build_scene_payload_for_app
+            values=dict(build_scene_payload_for_app(app,"tail"))
+            values["_use_committed_relief"]=False
+            source_spec=getattr(app,"_part_spec_query_callback",None)
+            source_render=getattr(app,"_scene_query_callback",None)
+            resolver=getattr(app,"_phase6_resolve_manufacturing_geometry",None)
+            if (not callable(source_spec) or not callable(source_render)
+                    or not callable(resolver)):
+                raise ValueError("V_MITER_FIRST_BEND_ENGINE_SOURCE_UNAVAILABLE")
+            spec_tuple=source_spec("tail",dict(values))
+            if not isinstance(spec_tuple,tuple) or spec_tuple[0] is None:
+                raise ValueError("V_MITER_FIRST_BEND_PART_SPEC_MISSING")
+            spec=spec_tuple[0]
+            raw=source_render("tail",dict(values))
+            current=resolver()
+            active_tail=current.part("tail") if current is not None else None
+            if active_tail is None or active_tail.render_data is None:
+                raise ValueError("V_MITER_FIRST_BEND_ACTIVE_V_FINAL_SCENE_REQUIRED")
+            options=manufacturing_api.project_operator_tail_lower_v_first_bend_options(
+                spec,raw,active_v_render_data=active_tail.render_data,
+            )
+            # Match the CURRENT V FinalScene display label, not the pre-V
+            # guide's original starting point. Engine still commits and
+            # stale-checks original `bend`/`source_bends` from `raw`.
+            axis={}
+            for corner,var in (("bottom_left",left_var),("bottom_right",right_var)):
+                label=str(var.get())
+                axis[corner]=next((
+                    candidate for candidate in ("x","y")
+                    if label==options[corner][candidate]["label"]
+                ),None)
+            next_source=manufacturing_api.commit_operator_tail_lower_v_first_bends(
+                app._phase6_input_snapshot,axis,spec=spec,render_data=raw,
+            )
+            from phase6_manufacturing_adapter import (
+                build_manufacturing_request,
+                operator_finished_dimensions_for_app,
+            )
+            # One immutable native request recomputes non-V resolved relief
+            # BEFORE V projection. Never reinterpret the current V preview as raw.
+            # The adapter owns the source patch, Engine owns the actual solve.
+            first_key=manufacturing_api.TAIL_LOWER_V_FIRST_BENDS_KEY
+            from phase6_manufacturing_contracts import (
+                manufacturing_request_fingerprint,
+            )
+            request=build_manufacturing_request(
+                app,
+                scene_payload_builder=lambda key: build_scene_payload_for_app(app,key),
+                render_data_provider=source_render,
+                part_spec_provider=source_spec,
+                finished_dimensions_provider=lambda key=None:
+                    operator_finished_dimensions_for_app(app,key),
+            )
+            candidate=replace(
+                request,input_snapshot={
+                    **dict(request.input_snapshot),
+                    first_key:deepcopy(next_source[first_key]),
+                },
+            )
+            candidate=replace(
+                candidate,
+                source_fingerprint=manufacturing_request_fingerprint(candidate),
+            )
+            response=manufacturing_api.resolve_manufacturing_request(candidate)
+            tail=response.geometry.part("tail")
+            if tail is None or tail.render_data is None:
+                raise ValueError("V_MITER_FIRST_BEND_RESOLVED_TAIL_REQUIRED")
+            if (tail.render_data.metadata.get("tail_lower_v_first_fold_basis")
+                    != "OPERATOR_SELECTED_PHYSICAL_BEND"):
+                raise ValueError("V_MITER_FIRST_BEND_CANDIDATE_NOT_PROJECTED")
     except (ValueError,TypeError) as exc:
         if status is not None:
             status.set(str(exc))
+        if str(exc)==_TAIL_FIRST_BEND_STALE:
+            app.root.after_idle(lambda: self.refresh_tail_first_bend_settings())
         return False
     app._phase6_input_snapshot[
         manufacturing_api.TAIL_LOWER_V_FIRST_BENDS_KEY
@@ -890,6 +918,16 @@ def render_settings_context(self, namespace, context):
     required = lambda name: self._required(namespace, name)
     app._phase6_settings_rendering = True
     try:
+        if (context=="tail" and getattr(app,"_phase6_parameters_unlocked",False)
+                and "tail" in app.settings_panel.page_cache):
+            try:
+                stale=self.selected_tail_first_bend_source_is_stale()
+            except (ValueError,TypeError):
+                # Any other source error still goes through the normal error
+                # projection; never treat it as permission to reselect.
+                stale=False
+            if stale:
+                app.settings_panel.invalidate_context("tail")
         page = app.settings_panel.render_context(
             str(context or required("GLOBAL_CONTEXT"))
         )
@@ -906,8 +944,11 @@ def on_baseline_model_changed(self, namespace, *_args):
     required = lambda name: self._required(namespace, name)
     if getattr(app, "_phase6_baseline_guard", False):
         return None
-    app._phase6_corner_param_unlocked = {}
     new_model = str(app.baseline_model_var.get() or "").strip()
+    source_family = getattr(app, "_phase6_source_family_callback", None)
+    if callable(source_family) and source_family(new_model):
+        return None
+    app._phase6_corner_param_unlocked = {}
     old_model = str(
         getattr(app, "_phase6_baseline_last_model", "") or ""
     ).strip()

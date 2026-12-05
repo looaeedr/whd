@@ -81,6 +81,20 @@ class Phase6ProjectController:
             return self._session.commit_draft(committed_snapshot)
         return self._session.capture_committed(committed_snapshot)
 
+    def confirm_wire_pull_rear_fixed_holes(self, *, identity, selected_group_ids) -> dict:
+        """Commit the Engine-validated rear pair source through this session."""
+        if not self._route_wire_pull:
+            raise ValueError("WIRE_PULL_PROJECT_CONTROLLER_ROUTE_REQUIRED")
+        if not self._session.has_draft:
+            raise RuntimeError("Phase6ProjectController 尚無 active draft，不能確認後蓋配對孔")
+        snapshot = self._session.draft_snapshot()
+        if not manufacturing_api.is_wire_pull_project_snapshot(snapshot):
+            raise ValueError("WIRE_PULL_PROJECT_SOURCE_REQUIRED")
+        confirmed = manufacturing_api.confirm_wire_pull_rear_flat_cover_fixed_holes(
+            snapshot, identity=identity, selected_group_ids=selected_group_ids,
+        )
+        return self._session.commit_draft(confirmed)
+
     @staticmethod
     def _with_active_part_hint(snapshot: Mapping[str, object], active_part_hint=None) -> dict:
         result = deepcopy(dict(snapshot))
@@ -129,9 +143,32 @@ class Phase6ProjectController:
         """
         if snapshot is None:
             snapshot = self._read_project(path)["snapshot"]
-        proposal, renders = manufacturing_api.restore_wire_pull_project_snapshot(snapshot)
+        if snapshot.get('wire_pull_standard', {}).get('version') == 8:
+            proposal, view, _ = manufacturing_api.project_wire_pull_folded_cover_check_view(snapshot)
+            renders = tuple((part.part_key,part.render_data) for part in view.geometry.parts)
+        elif snapshot.get('wire_pull_standard', {}).get('version') == 10:
+            proposal, view, _, _ = manufacturing_api.project_wire_pull_head_rear_corner_check_view(snapshot)
+            renders = tuple((part.part_key, part.render_data) for part in view.geometry.parts)
+        elif snapshot.get('wire_pull_standard', {}).get('version') == 11:
+            proposal, view, _ = manufacturing_api.project_wire_pull_left_shared_opening_strip_workspace(snapshot)
+            renders = tuple((part.part_key, part.render_data) for part in view.geometry.parts)
+        else:
+            proposal, renders = manufacturing_api.restore_wire_pull_project_snapshot(snapshot)
         committed = self._session.load_project(path, snapshot)
         return committed, proposal, renders
+
+    def resolve_committed_source_geometry(self):
+        """Resolve a source-complete committed project through the common API.
+
+        No draft or UI fields participate in this read-only projection.
+        Legacy workspaces still supply their established part-input request.
+        """
+        snapshot = self.committed_snapshot()
+        if snapshot is None:
+            raise ValueError("MANUFACTURING_COMMITTED_SOURCE_REQUIRED")
+        return manufacturing_api.resolve_manufacturing_request(
+            manufacturing_api.ManufacturingResolveRequest(input_snapshot=snapshot),
+        )
 
     @staticmethod
     def build_designer_payload(

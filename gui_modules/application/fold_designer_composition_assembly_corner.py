@@ -185,6 +185,10 @@ def update_assembly_diagnostic_status(self, namespace):
     size_var = getattr(app, "assembly_relief_size_var", None)
     if status_var is None:
         return None
+    source = getattr(app, "_phase6_committed_source_result", None)
+    if source is not None:
+        status_var.set("；".join(source.diagnostics.warnings) or "Joint UV 映射未接入：未驗干涉")
+        return None
 
     enabled_var = getattr(
         app, "assembly_ignore_fixed_corner_var", None
@@ -405,6 +409,9 @@ def corner_data_info_request_for_key(
     required = lambda name: self._required(namespace, name)
     snapshot = getattr(app, "_phase6_input_snapshot", {}) or {}
     settings = getattr(app, "_settings_values", {}) or {}
+    source = getattr(app, "_phase6_committed_source_result", None)
+    if source is not None:
+        settings = {"t": app._phase6_committed_source_dimensions[3]}
     return self.corner_data_view().info_request(
         part_key=part_key,
         render_data=render_data,
@@ -453,15 +460,20 @@ def corner_data_unfold_projection_for_key(
     required = lambda name: self._required(namespace, name)
 
     def render_provider(selected):
+        source = getattr(app, "_phase6_committed_source_result", None)
+        if source is not None:
+            return source.geometry.part(selected).render_data
         if required("_phase6_is_box_body_physical_piece_key")(selected):
             render = required("_phase6_box_body_piece_render_data")(app, selected)
         else:
             render = required("_phase6_render_data_for_blank")(app, selected)
         from .physical_part_hole_editor import current_workspace_marking_source
 
+        reader = getattr(app, "_phase6_marking_view_workspace_reader", None)
         return manufacturing_api.project_workspace_owner_marking_display(
             current_workspace_marking_source(app), selected, render,
             resolve_geometry=getattr(app, "_phase6_resolve_manufacturing_geometry", None),
+            current_workspace=reader() if callable(reader) else None,
         )
 
     return self.corner_data_view().unfold_projection(

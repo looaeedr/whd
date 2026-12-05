@@ -18,6 +18,29 @@ from .assembly_intent_transactions import (
 from .corner_state_transactions import apply_corner_preset
 from .endcap_bottom_wrap_state import normalize_endcap_bottom_wrap_state
 from .operator_settings_transactions import normalize_operator_source_dimension
+from .receiving_quantity_versions import normalize_quantity_snapshot, SET_BAY_MODE
+
+
+def project_operator_family_exit_mode_source(previous_model, target_model, workspace_source):
+    """Explicit Set/Bay Family exit: seed the non-Receiving Quantity owner.
+
+    This is a transition of a valid live Receiving source, not a repair of an
+    invalid saved Custom snapshot. Only current physical Head/Tail features
+    seed the existing non-Receiving Quantity model; no Bay is promoted.
+    """
+    if (cabinet_family_policy.canonical_family_name(previous_model) != "受電箱"
+            or cabinet_family_policy.canonical_family_name(target_model) == "受電箱"):
+        return None
+    source = deepcopy(dict(workspace_source or {}))
+    source["model"] = previous_model
+    prior = normalize_quantity_snapshot(source)
+    if prior["active_mode"] != SET_BAY_MODE:
+        return None
+    target = normalize_quantity_snapshot({
+        "model": target_model,
+        "part_features": deepcopy(prior.get("part_features") or {}),
+    })
+    return {key: target[key] for key in ("active_mode", "quantity")}
 
 
 @dataclass(frozen=True)
@@ -45,6 +68,7 @@ class FamilyModelTransition:
     assembly_type: object
     structure_state: dict[str, object] | None
     remember_non_receiving_structure: dict[str, object] | None
+    exit_mode_source: dict[str, object] | None = None
 
 
 @dataclass(frozen=True)
@@ -74,6 +98,7 @@ def plan_cabinet_family_model_transition(
     available_parts: tuple[object, ...] | list[object] = (),
     current_structure: Mapping[str, object] | None = None,
     previous_non_receiving_structure: Mapping[str, object] | None = None,
+    workspace_mode_source: Mapping[str, object] | None = None,
 ) -> FamilyModelPlan:
     target_model = str(new_model or "").strip()
     previous_model = str(old_model or "").strip()
@@ -98,7 +123,24 @@ def plan_cabinet_family_model_transition(
         corners = preset.corner_state
         pairs = preset.corner_pair_same
 
+    exit_mode_source = project_operator_family_exit_mode_source(
+        old_snapshot_model, target_model,
+        workspace_mode_source if workspace_mode_source is not None else snapshot,
+    )
     snapshot["model"] = target_model
+    if exit_mode_source is not None:
+        # A completed Family change retires Receiving-only transport at both
+        # source levels. The strict load/save normalizer remains unchanged.
+        for key in ("receiving_layout", "receiving_quantity_box", "receiving_switch_layout",
+                    "_receiving_runtime_selection", "cabinet_type"):
+            snapshot.pop(key, None)
+        snapshot.update(deepcopy(exit_mode_source))
+        nested = snapshot.get("workspace")
+        if isinstance(nested, dict):
+            for key in ("receiving_layout", "receiving_quantity_box", "receiving_switch_layout",
+                        "_receiving_runtime_selection"):
+                nested.pop(key, None)
+            nested.update(deepcopy(exit_mode_source))
     defaults: dict[str, object] = {}
     family_values: dict[str, object] = {}
     old_snapshot_family = cabinet_family_policy.canonical_family_name(
@@ -198,6 +240,21 @@ def plan_cabinet_family_model_transition(
             not new_editable
             and cabinet_family_policy.canonical_family_name(target_model) != "受電箱"
         ):
+            # Retiring cell topology must preserve the presence of its real
+            # parent sheets when returning from an editable cell-based model.
+            from .physical_part_identity import (
+                door_display_part_role, is_derived_physical_part_key,
+            )
+            parts = list(snapshot.get("existing_parts") or ())
+            physical_parts = tuple(parts) + tuple(available_parts)
+            if any(door_display_part_role(key) == "outer" for key in physical_parts):
+                if "door" not in parts:
+                    parts.append("door")
+            if any((str(key).startswith("base_plate_c") and is_derived_physical_part_key(key))
+                   or key == "base_plate" for key in physical_parts):
+                if "base_plate" not in parts:
+                    parts.append("base_plate")
+            snapshot["existing_parts"] = parts
             snapshot["multi_door_enabled"] = False
             snapshot["door_layout_columns"] = []
             snapshot["door_layout_scope"] = "main"
@@ -273,6 +330,7 @@ def plan_cabinet_family_model_transition(
             None if remember_structure is None
             else deepcopy(remember_structure)
         ),
+        exit_mode_source=deepcopy(exit_mode_source),
     )
     return FamilyModelPlan(
         input_snapshot=snapshot,
