@@ -4086,12 +4086,31 @@ def preview_wire_pull_left_cover_seal_pairs(snapshot, *, expected_snapshot, iden
     return preview(snapshot,expected_snapshot=expected_snapshot,identity=identity,positions=positions)
 
 
+def preview_wire_pull_left_cover_default_seal_pairs(
+    snapshot, *, expected_snapshot, identity, rail_offset_mm=None, opposite_diagonal=None,
+):
+    """Preview canonical left-rim centers and validate both existing seal cuts."""
+    from .cabinet_types.wire_pull_left_seal_check import preview_default
+    return preview_default(snapshot, expected_snapshot=expected_snapshot, identity=identity,
+                           rail_offset_mm=rail_offset_mm, opposite_diagonal=opposite_diagonal)
+
+
 def configure_wire_pull_left_cover_seal_pairs_check(snapshot, *, expected_snapshot, identity,
                                                    enabled, positions=None):
     """Return checked project source for explicit left-seal positions."""
     from .cabinet_types.wire_pull_left_seal_project import configure
     return configure(snapshot,expected_snapshot=expected_snapshot,identity=identity,
                      enabled=enabled,positions=positions)
+
+
+def configure_wire_pull_left_cover_default_seal_pairs(
+    snapshot, *, expected_snapshot, identity, enabled, rail_offset_mm=None, opposite_diagonal=None,
+):
+    """Return a source-bound project retaining automatic rail-placement settings."""
+    from .cabinet_types.wire_pull_left_seal_project import configure_default
+    return configure_default(snapshot, expected_snapshot=expected_snapshot, identity=identity,
+                             enabled=enabled, rail_offset_mm=rail_offset_mm,
+                             opposite_diagonal=opposite_diagonal)
 
 
 def withdraw_wire_pull_left_cover_seal_pairs_check(snapshot, *, expected_snapshot):
