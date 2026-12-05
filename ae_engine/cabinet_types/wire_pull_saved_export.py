@@ -97,7 +97,7 @@ def inspect(project_path, *, expected_snapshot=None):
     if expected_snapshot is not None:
         # V3 replay already validates the persisted rear-hole identity against
         # current geometry; rebuilding from the bare proposal loses it.
-        current_source = (snapshot if snapshot['wire_pull_standard']['version'] in (3,7,9,11,12)
+        current_source = (snapshot if snapshot['wire_pull_standard']['version'] in (3,7,9,11,12,13)
                           else _source_snapshot(proposal.spec, proposal))
         if expected_snapshot != current_source:
             raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
@@ -480,11 +480,12 @@ def _validate_rear_left_cover_rows(proposal, renders, physical, fixed):
         body_thickness=spec.thickness)
 
 
-def _validate_enabled_left_seal_rows(snapshot, physical, renders):
+def _validate_enabled_side_seal_rows(snapshot, physical, renders):
     from .wire_pull_left_seal_project import validate
-    from .wire_pull_project import _bare_proposal, _left_flat_cover_baseline
+    from .wire_pull_project import _bare_proposal, _left_flat_cover_baseline, _right_flat_cover_baseline
 
     base,proposal,solved,check = validate(snapshot)
+    side='left' if snapshot['wire_pull_standard']['version']==12 else 'right'
     original,base_renders,base_physical,base_fixed = _restore_project(base, return_fixed_holes=True)
     # A seal never upgrades the existing cover or fixed-pair qualification.
     _validate_saved_rows(original, base_renders, base_physical, base_fixed, snapshot=base)
@@ -494,8 +495,9 @@ def _validate_enabled_left_seal_rows(snapshot, physical, renders):
         raise ValueError('WIRE_PULL_SAVED_PHYSICAL_IDENTITY_CHANGED')
     # Validate all actual output rows and finished material against the
     # established canonical left cover, after the source-aware seal replay.
-    thickness = proposal.spec.left_flat_cover_thickness_mm
-    baseline = _left_flat_cover_baseline(_bare_proposal(proposal), thickness)
+    thickness = getattr(proposal.spec,side+'_flat_cover_thickness_mm')
+    baseline_owner = _left_flat_cover_baseline if side=='left' else _right_flat_cover_baseline
+    baseline = baseline_owner(_bare_proposal(proposal), thickness)
     return _validate_attached_cover_rows(physical, renders, baseline,
         cover_joint=baseline.joints[-1], cover_thickness=thickness,
         body_thickness=proposal.spec.thickness)
@@ -509,11 +511,11 @@ def _validate_saved_rows(proposal, renders, physical, fixed, *, snapshot=None):
     # Circular cover pairs remain CHECK-only; do not misclassify their cut
     # as an unverified overlay contact gap.
     standard = snapshot.get('wire_pull_standard') if isinstance(snapshot, dict) else None
-    if isinstance(standard, dict) and standard.get('version') == 12:
+    if isinstance(standard, dict) and standard.get('version') in (12,13):
         from .wire_pull_left_seal_project import saved_manufacturing_base
         base, enabled = saved_manufacturing_base(snapshot)
         if enabled:
-            return _validate_enabled_left_seal_rows(snapshot, physical, renders)
+            return _validate_enabled_side_seal_rows(snapshot, physical, renders)
         # Restore returned the original physical rows, but the writer still
         # binds the transaction to the outer project and its fingerprint.
         snapshot = base

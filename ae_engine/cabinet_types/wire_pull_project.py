@@ -184,7 +184,7 @@ def _restore_project(snapshot, *, include_rear_fixed_holes=True, return_fixed_ho
         raise ValueError('WIRE_PULL_HEAD_REAR_CORNER_CHECK_ONLY')
     if isinstance(raw, dict) and raw.get('version') == 11:
         raise ValueError('WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY')
-    if isinstance(raw, dict) and raw.get('version') == 12:
+    if isinstance(raw, dict) and raw.get('version') in (12,13):
         from .wire_pull_left_seal_project import validate
         _,proposal,physical,_=validate(snapshot)
         renders=tuple((part.part_key,part.render_data) for part in physical.parts)
@@ -434,6 +434,8 @@ def _edit_side_cover_source(snapshot, *, side, enabled, cover_thickness_mm=None)
         raise ValueError('WIRE_PULL_'+side.upper()+'_COVER_PROJECT_EDIT_INVALID')
     decoded=_decode(snapshot)
     raw=decoded.get(KEY,{})
+    if isinstance(raw,dict) and raw.get('version')==13:
+        raise ValueError('WIRE_PULL_RIGHT_SEAL_PROJECT_EDIT_REQUIRED')
     if isinstance(raw,dict) and raw.get('version')==9:
         if side!='left' or enabled:
             raise ValueError('WIRE_PULL_LEFT_PAIR_PROJECT_EDIT_REQUIRED')
@@ -662,7 +664,7 @@ def edit_part_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bo
 
 
 def normalize_wire_pull_project_snapshot(snapshot):
-    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 12:
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') in (12,13):
         from .wire_pull_left_seal_project import validate
         validate(snapshot)
         return deepcopy(snapshot)
@@ -817,7 +819,8 @@ def resolve_committed_manufacturing(request, snapshot):
            for _, features in proposal.manual for feature in features):
         warnings += ("WIRE_PULL_LEFT_SPLIT_OPENINGS_CHECK_ONLY",)
     if installed:
-        warnings += (('WIRE_PULL_LEFT_SEAL_CHECK_ONLY',) if source[KEY]['version']==12
+        warnings += (('WIRE_PULL_RIGHT_SEAL_CHECK_ONLY',) if source[KEY]['version']==13
+                     else ('WIRE_PULL_LEFT_SEAL_CHECK_ONLY',) if source[KEY]['version']==12
                      else ('WIRE_PULL_LEFT_PAIR_CHECK_ONLY',) if source[KEY]['version']==9
                      else ('WIRE_PULL_OPPOSED_SIDE_COVERS_CHECK_ONLY',) if source[KEY]['version']==6
                      else ('WIRE_PULL_RIGHT_FLAT_COVER_CHECK_ONLY',) if source[KEY]['version']==5
@@ -853,14 +856,16 @@ def resolve_committed_manufacturing(request, snapshot):
             warnings = tuple(warning for warning in warnings if warning not in qualified)
         elif blocker not in warnings:
             warnings += (blocker,)
-    if source[KEY]['version']==12:
+    if source[KEY]['version'] in (12,13):
+        side='left' if source[KEY]['version']==12 else 'right'
+        seal_warning='WIRE_PULL_'+side.upper()+'_SEAL_CHECK_ONLY'
         from .wire_pull_saved_export import _saved_rows_blocker
         blocker=_saved_rows_blocker(proposal,renders,physical,None,snapshot=source)
         if blocker is None:
-            qualified={'WIRE_PULL_LEFT_SEAL_CHECK_ONLY','WIRE_PULL_LEFT_SIDE_OPENING_UNVERIFIED'}
+            qualified={seal_warning,'WIRE_PULL_'+side.upper()+'_SIDE_OPENING_UNVERIFIED'}
             warnings=tuple(warning for warning in warnings if warning not in qualified)
-        elif blocker!='WIRE_PULL_LEFT_SEAL_CHECK_ONLY':
-            warnings=tuple(warning for warning in warnings if warning!='WIRE_PULL_LEFT_SEAL_CHECK_ONLY')
+        elif blocker!=seal_warning:
+            warnings=tuple(warning for warning in warnings if warning!=seal_warning)
             if blocker not in warnings:
                 warnings+=(blocker,)
     if source[KEY]['version'] == 3:
@@ -1172,7 +1177,7 @@ def _left_flat_cover_baseline(proposal, cover_thickness_mm):
     return resolve_physical(proposal.spec, left_flat_cover=_left_flat_cover_source(proposal, cover_thickness_mm))
 
 
-def _attach_right_flat_cover(base, spec, thickness):
+def _attach_right_flat_cover(base, spec, thickness, *, render_transform=None):
     from ..assembly_joint import AssemblyJoint, AssemblyJointRelation, AssemblyJointSource, ResolvedAssemblyGraph
     from ..assembly_geometry_primitives import triangle_bounds
     from .wire_pull_face_selection import project_right_flat_cover_nominal_dimensions
@@ -1181,7 +1186,8 @@ def _attach_right_flat_cover(base, spec, thickness):
     host=base.part('box_body')
     face=next(f for f in host.mounting_faces if f.face_id=='right')
     cover=_flat_overlay_on_mount_face('right_flat_cover',*witness.nominal_size_uv_mm,thickness,
-        (spec.width,spec.height,spec.depth),face,witness.source_outer_bounds_uv_mm)
+        (spec.width,spec.height,spec.depth),face,witness.source_outer_bounds_uv_mm,
+        render_transform=render_transform)
     joint=AssemblyJoint('right_flat_cover:right','right_flat_cover','box_body','inner','right',
         AssemblyJointRelation.OVERLAY,source=AssemblyJointSource.FAMILY_GEOMETRY,direction='+X')
     parts=(*base.parts,cover)
