@@ -199,3 +199,80 @@ def test_disabled_left_seals_preserve_original_v9_manufacturing_decision(tmp_pat
                 expected_source_sha256=blocked.source_sha256)
         assert not (tmp_path/'still-invalid').exists()
     assert fixed_path.read_bytes()==fixed_bytes
+
+
+def test_default_left_seals_use_saved_retained_rail_and_common_explicit_owner(tmp_path):
+    identity = ('box_body','left')
+    spec = WirePullBoxSpec(637,411,223,3)
+    def saved_source(name, bounds):
+        proposal = api.propose_wire_pull_holes(spec)
+        if bounds is not None:
+            proposal = api.set_wire_pull_left_opening(proposal, flat_bounds=bounds)
+        bare = api.build_wire_pull_project_snapshot(spec, proposal)
+        left = api.edit_wire_pull_left_flat_cover_source(bare,enabled=True,cover_thickness_mm=spec.thickness)
+        path = write_project(tmp_path/name, {'schema': PROJECT_SCHEMA,'snapshot':left})
+        return path,read_project(path)['snapshot']
+
+    path,source = saved_source('default-rim.p6fold',(80.,100.,185.,290.))
+    original = path.read_bytes()
+    preview = api.preview_wire_pull_left_cover_default_seal_pairs
+    args = {'expected_snapshot': source,'identity':identity}
+    normal = preview(source, **args)
+    assert normal.rail_offset_mm == 100.
+    assert normal.rail_centerlines_u == (52.5,212.)
+    assert normal.rail_corner_ends_v == (50.5,350.)
+    assert [row[1:] for row in normal.positions] == [(52.5,250.),(212.,150.5)]
+    assert [(p.host_feature.diameter,p.cover_feature.diameter) for p in normal.check.pairs] == [(13.,16.),(13.,16.)]
+    assert all(p.host_world[1:]==p.cover_world[1:] for p in normal.check.pairs)
+    alternate = preview(source, **args, rail_offset_mm=105., opposite_diagonal=True)
+    assert [row[1:] for row in alternate.positions] == [(52.5,155.5),(212.,245.)]
+    assert [row[0] for row in normal.positions] == [row[0] for row in alternate.positions]
+    manual, check = api.configure_wire_pull_left_cover_seal_pairs_check(source,
+        **args, enabled=True, positions=alternate.positions)
+    assert check == alternate.check
+    saved = write_project(tmp_path/'explicit-receipt.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':manual})
+    assert read_project(saved)['snapshot'] == manual
+    assert path.read_bytes() == original
+
+    for updates, code in (
+        ({'expected_snapshot':{}},'SOURCE_CHANGED'),
+        ({'identity':('box_body','right')},'FACE_REQUIRED'),
+        ({'rail_offset_mm':True},'OFFSET_INVALID'),
+        ({'rail_offset_mm':float('nan')},'OFFSET_INVALID'),
+        ({'rail_offset_mm':300.},'OFFSET_EXCEEDS_SPAN'),
+        ({'opposite_diagonal':'true'},'DIAGONAL_INVALID'),
+    ):
+        with pytest.raises(ValueError,match=code):
+            preview(source,**(args|updates))
+    for filename,bounds,code in (
+        ('solid.p6fold',None,'RETAINED_RIM_REQUIRED'),
+        ('narrow.p6fold',(34.,100.,185.,290.),'MATERIAL_OR_MARKING_CONFLICT'),
+    ):
+        failed_path,failed_source = saved_source(filename,bounds)
+        failed_bytes = failed_path.read_bytes()
+        with pytest.raises(ValueError,match=code):
+            preview(failed_source,expected_snapshot=failed_source,identity=identity)
+        assert failed_path.read_bytes() == failed_bytes
+
+
+def test_saved_left_default_seals_replay_recipe_not_only_valid_explicit_centers(tmp_path):
+    from ae_engine.cabinet_types.wire_pull_folded_cover_project import _digest
+
+    spec=WirePullBoxSpec(637,411,223,3)
+    p=api.set_wire_pull_left_opening(api.propose_wire_pull_holes(spec),
+                                    flat_bounds=(80.,100.,185.,290.))
+    base=api.edit_wire_pull_left_flat_cover_source(api.build_wire_pull_project_snapshot(spec,p),
+                                                  enabled=True,cover_thickness_mm=3.)
+    args=dict(expected_snapshot=base,identity=('box_body','left'))
+    active,_=api.configure_wire_pull_left_cover_default_seal_pairs(base,**args,enabled=True,
+        rail_offset_mm=105.,opposite_diagonal=True)
+    f=write_project(tmp_path/'auto.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':active})
+    original=f.read_bytes()
+    assert read_project(f)['snapshot']==active
+    malformed=deepcopy(active)
+    row=malformed['wire_pull_standard']['left_flat_cover_seal_check']
+    row['positions'][0][2]+=1.
+    row['record_sha256']=_digest({k:v for k,v in row.items() if k!='record_sha256'})
+    with pytest.raises(ValueError,match='WIRE_PULL_LEFT_SEAL_DEFAULT_SOURCE_CHANGED'):
+        write_project(f,{'schema':PROJECT_SCHEMA,'snapshot':malformed})
+    assert f.read_bytes()==original

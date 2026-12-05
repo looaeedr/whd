@@ -86,3 +86,5 @@ def test_main_left_cover_seals_preview_save_export_and_disable(tmp_path, monkeyp
         assert original.read_bytes()==original_bytes and not callbacks and not errors
     finally:
         root.destroy()
+
+

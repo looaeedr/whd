@@ -286,12 +286,20 @@ class WirePullSourceControls:
         for button in (self.left_pair_preview_button,self.left_pair_remove_button,self.left_pair_confirm_button,self.left_pair_cancel_button):
             button.pack(side='left')
         self._left_pair_pending=None
-        self._left_seal_frame = ttk.LabelFrame(self.frame, text='左蓋封印孔（手動位置）')
+        self._left_seal_frame = ttk.LabelFrame(self.frame, text='左蓋封印孔')
         self._left_seal_frame.pack(fill='x')
         self.left_seal_enabled = tk.BooleanVar(self.frame)
         self.left_seal_positions = tk.StringVar(self.frame)
         ttk.Checkbutton(self._left_seal_frame,text='啟用左蓋封印孔',
                         variable=self.left_seal_enabled).pack(anchor='w')
+        self.left_seal_auto = tk.BooleanVar(self.frame)
+        self.left_seal_offset = tk.StringVar(self.frame)
+        self.left_seal_flip = tk.BooleanVar(self.frame)
+        mode=ttk.Frame(self._left_seal_frame);mode.pack(fill='x')
+        ttk.Checkbutton(mode,text='依實際開口留邊排孔',variable=self.left_seal_auto).pack(side='left')
+        ttk.Label(mode,text='沿邊距角端（mm）').pack(side='left')
+        ttk.Entry(mode,textvariable=self.left_seal_offset,width=7).pack(side='left')
+        ttk.Checkbutton(mode,text='換對角',variable=self.left_seal_flip).pack(side='left')
         ttk.Label(self._left_seal_frame,text='識別,U,V（毫米），以分號分隔；以左側實體面為基準').pack(anchor='w')
         ttk.Entry(self._left_seal_frame,textvariable=self.left_seal_positions).pack(fill='x')
         row=ttk.Frame(self._left_seal_frame);row.pack(fill='x')
@@ -717,6 +725,10 @@ class WirePullSourceControls:
             setting=standard.get('left_flat_cover_seal_check', {}) if is_left_seal else {}
             self.left_seal_enabled.set(setting.get('enabled',False))
             self.left_seal_positions.set('; '.join(f'{group},{u},{v}' for group,u,v in setting.get('positions',())))
+            placement=setting.get('default_placement')
+            self.left_seal_auto.set(placement is not None)
+            self.left_seal_offset.set('' if placement is None else str(placement['rail_offset_mm']))
+            self.left_seal_flip.set(self.proposal.options.opposite_diagonal if placement is None else placement['opposite_diagonal'])
             self.front_seal_enabled.set(self.proposal.options.seal)
             self.cover_enabled.set(thickness is not None)
             self.cover_thickness.set('' if thickness is None else str(thickness))
@@ -856,6 +868,13 @@ class WirePullSourceControls:
             self.status.set('已還原確認的專案來源。')
 
     def _left_seal_inputs(self):
+        if self.left_seal_auto.get():
+            raw_offset=self.left_seal_offset.get().strip()
+            try:
+                offset=float(raw_offset) if raw_offset else None
+            except ValueError:
+                raise ValueError('封印孔距角端請輸入毫米數。') from None
+            return self.left_seal_enabled.get(),'default',(offset,self.left_seal_flip.get())
         raw=self.left_seal_positions.get().strip()
         positions=None
         if raw:
@@ -864,14 +883,19 @@ class WirePullSourceControls:
                     (row.split(',') for row in raw.replace('；',';').split(';')))
             except ValueError:
                 raise ValueError('封印孔格式：識別,U,V；每列一組。') from None
-        return self.left_seal_enabled.get(),positions
+        return self.left_seal_enabled.get(),'explicit',positions
 
     def _left_seal_candidate(self,source,inputs,remove):
         if remove:
             return api.withdraw_wire_pull_left_cover_seal_pairs_check(source,expected_snapshot=source)
-        enabled,positions=inputs
+        enabled,mode,settings=inputs
+        if mode=='default':
+            offset,opposite=settings
+            return api.configure_wire_pull_left_cover_default_seal_pairs(source,
+                expected_snapshot=source,identity=_LEFT_FACE,enabled=enabled,
+                rail_offset_mm=offset,opposite_diagonal=opposite)[0]
         return api.configure_wire_pull_left_cover_seal_pairs_check(source,
-            expected_snapshot=source,identity=_LEFT_FACE,enabled=enabled,positions=positions)[0]
+            expected_snapshot=source,identity=_LEFT_FACE,enabled=enabled,positions=settings)[0]
 
     def preview_left_seal(self,remove=False):
         from pathlib import Path
