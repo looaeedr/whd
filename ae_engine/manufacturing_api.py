@@ -1264,6 +1264,39 @@ def project_wire_pull_left_split_openings(snapshot):
     return project(snapshot)
 
 
+def resolve_wire_pull_left_independent_flat_covers_check(project_path, *,
+        expected_source_sha256, identity, placements):
+    """Preview two independently seated flat covers on named saved openings."""
+    from .cabinet_types.wire_pull_independent_cover_check import preview
+    return preview(project_path, expected_source_sha256=expected_source_sha256,
+                   identity=identity, placements=placements)
+
+
+def confirm_wire_pull_left_independent_covers_check_source(
+        snapshot, *, expected_snapshot, identity, placements):
+    """Confirm source-only independently seated covers, for CHECK only."""
+    from .cabinet_types.wire_pull_independent_cover_project import confirm
+    return confirm(snapshot, expected_snapshot=expected_snapshot, identity=identity, placements=placements)
+
+
+def project_wire_pull_left_independent_covers_check(snapshot):
+    """Replay independently seated CHECK geometry."""
+    from .cabinet_types.wire_pull_independent_cover_project import project_view
+    return project_view(snapshot)
+
+
+def project_wire_pull_left_independent_covers_workspace(snapshot):
+    """Render both independent overlays in the normal workbench."""
+    from .cabinet_types.wire_pull_independent_cover_project import workspace_view
+    return workspace_view(snapshot)
+
+
+def withdraw_wire_pull_left_independent_cover_check_source(snapshot, *, expected_snapshot, opening_id):
+    """Withdraw one validated overlay without removing its opening or the other overlay."""
+    from .cabinet_types.wire_pull_independent_cover_project import withdraw
+    return withdraw(snapshot, expected_snapshot=expected_snapshot, opening_id=opening_id)
+
+
 def edit_wire_pull_left_split_openings_source(
         snapshot, *, identity, openings, expected_snapshot):
     """Return a source-only, stale-snapshot-guarded left split transaction."""
