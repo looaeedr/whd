@@ -25,6 +25,7 @@ class IndependentCoversCheck:
     contact_areas_mm2: tuple[float, ...]
     clearance_mm: float | None
     warning_code: str = 'WIRE_PULL_LEFT_INDEPENDENT_COVERS_CHECK_ONLY'
+    fixed_pairs: tuple = ()
 
 
 def _project_uv_rectangle(host, bounds):
@@ -92,7 +93,7 @@ def preview(project_path, *, expected_source_sha256, identity, placements):
     return result
 
 
-def _solve(proposal, inputs, digest):
+def _solve(proposal, inputs, digest, *, fixed_rows=()):
     """Solve physical contact from canonical source for both preview and replay."""
     opening_rows = left_split_openings(proposal)
     ids = tuple(key for key, _ in opening_rows)
@@ -124,10 +125,17 @@ def _solve(proposal, inputs, digest):
     joints = tuple(AssemblyJoint(key+':left', key, 'box_body', 'inner', 'left',
                    AssemblyJointRelation.OVERLAY, source=AssemblyJointSource.USER_ADDED, direction='-X')
                    for key in keys)
-    parts = (*physical.parts, *(row[0] for row in checked))
+    covers = tuple(row[0] for row in checked)
+    pairs = ()
+    areas = tuple(row[3] for row in checked)
+    if fixed_rows:
+        from .wire_pull_independent_cover_fixed_pairs import cut
+        physical,covers,pairs,areas = cut(physical,proposal,host,inputs,checked,
+                                     tuple(key for _,key in active),fixed_rows)
+    parts = (*physical.parts, *covers)
     graph = ResolvedAssemblyGraph(tuple(p.part_key for p in parts), (*physical.joints, *joints))
     bounds = triangle_bounds(tuple(t for p in parts for t in p.world_triangles))
     detached = replace(physical, parts=parts, joint_graph=graph, outside_bounds=bounds)
     return IndependentCoversCheck(digest, _resolved_geometry(detached),
                                   tuple(key for _, key in active),
-                                  tuple(row[3] for row in checked), clearance)
+                                  areas, clearance, fixed_pairs=pairs)
