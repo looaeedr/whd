@@ -23,10 +23,10 @@ def test_upper_shared_modal(actual_sources):
     assert not api.open_workspace_owner_marking_draft(s, opened).saved_marks
 
 
-def _check(path, marks):
+def _check(path, marks, cutting=1):
     doc = ezdxf.readfile(path)
     assert doc.header['$INSUNITS'] == 4 and not doc.audit().errors
-    expected = {'CUTTING': 1, 'BEND': 4}
+    expected = {'CUTTING': cutting, 'BEND': 4}
     if marks:
         expected['MARKING'] = marks
     assert Counter(e.dxf.layer for e in doc.modelspace()) == expected
@@ -119,10 +119,29 @@ def _button(window,text):
 
 
 def test_upper_native_main_mark_cancel_save_open_and_dxf(actual_sources,tmp_path,monkeypatch):
+    _native_upper_marking(actual_sources[0][0], tmp_path, monkeypatch, cutting=1)
+
+
+def _holed_upper(source):
+    from ae_engine.sheetmetal_feature_core import CircleFeature, FeatureAnchor
+    feature = CircleFeature(10., FeatureAnchor.PANEL_CENTER, Vec2(0,0))
+    holed = deepcopy(source)
+    holed['receiving_layout'] = api.edit_receiving_shared_setting(holed['receiving_layout'], set_index=0, bay_index=0, kind='inner_door_features', value={KEY:[feature]})
+    holed.setdefault('part_features', {})[KEY] = [feature]
+    holed['workspace'].setdefault('part_features', {})[KEY] = [feature]
+    return holed
+
+
+def test_upper_native_holed_panel_mark_cancel_save_open_and_dxf(actual_sources,tmp_path,monkeypatch):
+    _native_upper_marking(_holed_upper(actual_sources[0][0]), tmp_path, monkeypatch, cutting=2,
+                          foreign_geometry=actual_sources[0][2])
+
+
+def _native_upper_marking(source,tmp_path,monkeypatch,*,cutting,foreign_geometry=None):
     from gui import Phase6PrimaryApplication
     from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
     errors=_dialogs(monkeypatch)
-    path=write_project(tmp_path/'input.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':actual_sources[0][0]})
+    path=write_project(tmp_path/'input.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':source})
     root=tk.Tk();root.geometry('1400x900+0+0')
     try:
         host=Phase6PrimaryApplication(root)
@@ -163,6 +182,8 @@ def test_upper_native_main_mark_cancel_save_open_and_dxf(actual_sources,tmp_path
             return marks
         load(path);s,g=current()
         before=api.save_selected_resolved_manufacturing_dxf(s,g,{'door':True},tmp_path/'plain')
+        _check(before[KEY],0,cutting)
+        print('ordinary DXF before marking',cutting,'CUTTING, 4 BEND',flush=True)
         initial=host.fold_designer_app.designer_workspace.snapshot();original_bytes=path.read_bytes()
         w,state=marking();draw(w,state);_button(w,'取消全部').invoke();root.update()
         assert not w.winfo_exists() and not errors,errors
@@ -177,7 +198,22 @@ def test_upper_native_main_mark_cancel_save_open_and_dxf(actual_sources,tmp_path
         _button(w,'取消全部').invoke();root.update();assert not errors,errors
         single=tmp_path/'upper.dxf'
         api.save_confirmed_workspace_owner_marking_dxf(KEY,single,read_current=current)
-        _check(single,1);assert _raw(single,{'CUTTING','BEND'})==_raw(before[KEY],{'CUTTING','BEND'})
+        _check(single,1,cutting);assert _raw(single,{'CUTTING','BEND','BLIND_HOLE'})==_raw(before[KEY],{'CUTTING','BEND','BLIND_HOLE'})
+        if foreign_geometry is not None:
+            old_single = _bytes(tmp_path)
+            live, geom = current()
+            changed = False
+            def drift():
+                nonlocal changed
+                if any(tmp_path.glob('.whd-dxf-stage-*/*.dxf')):
+                    changed = True
+                    return live, foreign_geometry
+                return live, geom
+            with pytest.raises(ValueError, match='UPPER_PANEL_SAVED_SOURCE_MISMATCH'):
+                api.save_confirmed_workspace_owner_marking_dxf(KEY, single, read_current=drift, overwrite=True)
+            assert changed and _bytes(tmp_path) == old_single
+            assert not tuple(tmp_path.glob('.whd-dxf-stage-*'))
+            print('holed single writer late blank-stock drift rejected; SHA/mtime unchanged', old_single)
         for name in ('export_z_var','export_head_var','export_tail_var','export_door_var','export_base_plate_var','export_ib_var','export_ib_door_var'):
             getattr(host,name).set(name=='export_door_var')
         folder=tmp_path/'button';folder.mkdir()
@@ -186,7 +222,7 @@ def test_upper_native_main_mark_cancel_save_open_and_dxf(actual_sources,tmp_path
         _phase6_composition(host.fold_designer_app).export_selected_dxf_from_3d();assert not errors,errors
         dxfs=tuple(folder.glob('*.dxf'));print('native button files',[p.name for p in dxfs],flush=True)
         panel_file=next(p for p in dxfs if 'inner_door_upper_panel' in p.name)
-        _check(panel_file,1);assert _raw(panel_file,{'CUTTING','BEND','MARKING'})==_raw(single,{'CUTTING','BEND','MARKING'})
+        _check(panel_file,1,cutting);assert _raw(panel_file,{'CUTTING','BEND','MARKING'})==_raw(single,{'CUTTING','BEND','MARKING'})
         old=_bytes(folder)
         # Primary has no legacy 2D checkbox widgets. Use its same accepted
         # presence and Main commit callbacks before any idle processing.
@@ -236,34 +272,21 @@ def test_upper_native_main_mark_cancel_save_open_and_dxf(actual_sources,tmp_path
 def test_upper_legacy_and_feature_bearing_ordinary_holes_and_export(actual_sources,tmp_path,monkeypatch):
     from gui import Phase6PrimaryApplication
     from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
-    from ae_engine.sheetmetal_feature_core import CircleFeature, FeatureAnchor
     from ae_engine.manufacturing_scene_access import owner_render_data
     errors=_dialogs(monkeypatch)
     source=actual_sources[0][0]
     legacy=deepcopy(source);bay(legacy).pop('upper_inner_panel_occupancy')
-    feature=CircleFeature(10.,FeatureAnchor.PANEL_CENTER,Vec2(0,0))
-    holed=deepcopy(source)
-    holed['receiving_layout']=api.edit_receiving_shared_setting(holed['receiving_layout'],set_index=0,bay_index=0,kind='inner_door_features',value={KEY:[feature]})
-    holed.setdefault('part_features',{})[KEY]=[feature]
-    holed['workspace'].setdefault('part_features',{})[KEY]=[feature]
     root=tk.Tk();root.geometry('1400x900+0+0')
     try:
         host=Phase6PrimaryApplication(root)
-        for name,snapshot,count in [('legacy',legacy,1),('holed',holed,2)]:
+        for name,snapshot,count in [('legacy',legacy,1)]:
             path=write_project(tmp_path/(name+'.p6fold'),{'schema':PROJECT_SCHEMA,'snapshot':snapshot})
             raw=path.read_bytes()
             host.load_phase6_project(path,open_designer=True);root.update();assert not errors,errors
             app=host.fold_designer_app
             host.open_part_hole_editor(KEY);root.update();assert not errors,errors
             w=host.last_unified_hole_editor;assert w.winfo_exists()
-            if name=='legacy':
-                with pytest.raises(StopIteration): _button(w,'打標')
-            else:
-                before=app.designer_workspace.snapshot()
-                _button(w,'打標').invoke();root.update()
-                assert errors and 'RECEIVING_UPPER_PANEL_SAVED_FEATURE_SCOPE_UNSUPPORTED' in str(errors),errors
-                assert w.winfo_exists() and app.designer_workspace.snapshot()==before
-                errors.clear()
+            with pytest.raises(StopIteration): _button(w,'打標')
             _button(w,'取消全部').invoke();root.update();assert not errors,errors
             current=current_workspace_marking_source(app,host=host)
             geom=app._phase6_resolve_manufacturing_geometry()
@@ -278,6 +301,49 @@ def test_upper_legacy_and_feature_bearing_ordinary_holes_and_export(actual_sourc
             print(name,'ordinary editor and normal DXF',Counter(e.dxf.layer for e in doc.modelspace()))
     finally:
         root.destroy()
+
+
+def test_upper_holed_source_rejects_conflicting_or_unowned_features(actual_sources, tmp_path):
+    from dataclasses import replace
+    blank, _, blank_geometry = actual_sources[0]
+    source = _holed_upper(blank)
+    path = write_project(tmp_path/'holed.p6fold', {'schema':PROJECT_SCHEMA,'snapshot':source})
+    source = read_project(path)['snapshot']
+    owner = receipt(source)
+    saved_owner, geometry = api.resolve_saved_receiving_upper_panel_source(source, KEY)
+    assert saved_owner == owner
+    opened = api.open_selected_ordinary_marking_modal_source(source, geometry, KEY)
+    assert opened.output_capability == 'verified_normal'
+    with pytest.raises(ValueError, match='UPPER_PANEL_SAVED_SOURCE_MISMATCH'):
+        api.require_saved_receiving_upper_panel_source(source, blank_geometry, KEY, expected_owner=owner)
+    feature = source['part_features'][KEY][0]
+    changed = deepcopy(source)
+    changed['receiving_layout'] = api.edit_receiving_shared_setting(
+        changed['receiving_layout'], set_index=0,bay_index=0,kind='inner_door_features',
+        value={KEY:[replace(feature, diameter=12.)]})
+    assert receipt(changed).owner_id == owner.owner_id
+    with pytest.raises(ValueError, match='ROOT_MARKING_SOURCE_STALE'):
+        api.require_current_saved_upper_panel_occupant(source, changed, expected_owner=owner.owner_id)
+    for store in ('root', 'workspace', 'face', 'unowned', 'nfb'):
+        bad = deepcopy(source)
+        if store == 'root':
+            bad['part_features'][KEY] = [replace(feature, diameter=12.)]
+        elif store == 'workspace':
+            bad['workspace']['part_features'][KEY] = []
+        elif store == 'face':
+            bad['part_face_features'] = {KEY:{'other':[feature]}}
+        elif store == 'unowned':
+            bad['receiving_layout'] = api.edit_receiving_shared_setting(
+                bad['receiving_layout'], set_index=0,bay_index=0,kind='inner_door_features',value={})
+        else:
+            claimed = replace(feature, source_type='NFB_CSV_SOURCE')
+            bad['receiving_layout'] = api.edit_receiving_shared_setting(
+                bad['receiving_layout'],set_index=0,bay_index=0,kind='inner_door_features',value={KEY:[claimed]})
+            bad['part_features'][KEY] = [claimed]
+            bad['workspace']['part_features'][KEY] = [claimed]
+        with pytest.raises(ValueError, match='RECEIVING_UPPER_PANEL_SAVED_FEATURE_SCOPE_UNSUPPORTED'):
+            api.open_selected_ordinary_marking_modal_source(bad, geometry, KEY)
+    print('conflicting root/workspace, face alias, missing Bay owner, NFB feature claims rejected')
 
 
 @pytest.mark.parametrize("selector,prefix", (
