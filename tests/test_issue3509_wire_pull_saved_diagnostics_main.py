@@ -1,0 +1,126 @@
+"""True Main saved independent-cover export diagnostics."""
+from hashlib import sha256
+import os
+from pathlib import Path
+import tkinter as tk
+from tkinter import filedialog, messagebox
+
+from ae_engine import manufacturing_api as api
+from phase6_project_file import PROJECT_SCHEMA, read_project, write_project
+from test_issue3509_wire_pull_split_main import _dxf_files, _source, pytestmark
+
+
+def test_primary_main_independent_saved_export_diagnostics(tmp_path, monkeypatch):
+    """Saved-source qualification and workspace messages must agree."""
+    import json
+    from copy import deepcopy
+    import pytest
+    from gui import Phase6PrimaryApplication
+    from ae_engine.cabinet_types import wire_pull_independent_cover_project as owner
+    from ae_engine.project_feature_codec import _encode
+    from test_issue3509_independent_cover_fixed_pairs import WIDE_OPENINGS, WIDE, A, B
+
+    required = 'WIRE_PULL_LEFT_INDEPENDENT_COVERS_SAVED_EXPORT_REQUIRES_VALIDATION'
+    supplied = os.environ.get('WHD3509_SAVED_PAIRS')
+    if supplied:
+        fixture = Path(supplied)
+        original_bytes = fixture.read_bytes()
+        assert sha256(original_bytes).hexdigest() == '85c4ec105f8713f102e6e255dd04003be53049fad992397421c77e4e651372ff'
+        both = read_project(fixture)['snapshot']
+        base, _ = owner.validate(both)
+    else:
+        source, _ = _source()
+        base = api.edit_wire_pull_left_split_openings_source(source, identity=('box_body','left'), openings=WIDE_OPENINGS, expected_snapshot=source)
+    old = owner.confirm(base, expected_snapshot=base, identity=('box_body','left'), placements=WIDE)
+    one = owner.confirm_fixed_pairs(old, expected_snapshot=old, identity=('box_body','left'), opening_id='slice-a', corner_centers_uv=A, first_rotation_deg=0)
+    if not supplied:
+        both = owner.confirm_fixed_pairs(one, expected_snapshot=one, identity=('box_body','left'), opening_id='slice-b', corner_centers_uv=B, first_rotation_deg=90)
+    remaining = owner.withdraw(both, expected_snapshot=both, opening_id='slice-a')
+    paths = {}
+    for name, snapshot in (('both', both), ('old', old), ('one', one), ('remaining', remaining)):
+        path = tmp_path / (name + '.p6fold')
+        write_project(path, {'schema': PROJECT_SCHEMA, 'snapshot': snapshot})
+        paths[name] = path
+    raw = {p:p.read_bytes() for p in paths.values()}
+    witness_dir = os.environ.get('WHD3509_DXF_WITNESS')
+    witness = _dxf_files(Path(witness_dir)) if witness_dir else None
+    messages, errors, choosers = [], [], []
+    root = tk.Tk()
+    root.geometry('1400x900+0+0')
+    root.report_callback_exception = lambda *args: errors.append(args)
+    monkeypatch.setattr(messagebox, 'showerror', lambda *args, **kw: messages.append(args))
+    monkeypatch.setattr(messagebox, 'showinfo', lambda *args, **kw: messages.append(args))
+    monkeypatch.setattr(messagebox, 'askyesnocancel', lambda *args, **kw: False)
+    monkeypatch.setattr(messagebox, 'askyesno', lambda *args, **kw: False)
+    monkeypatch.setattr(filedialog, 'askdirectory', lambda **kw: pytest.fail('legacy folder chooser'))
+    monkeypatch.setattr(filedialog, 'asksaveasfilename', lambda **kw: choosers.append(kw) or '')
+    try:
+        host = Phase6PrimaryApplication(root)
+        root.update()
+        designer, controller = host.fold_designer_app, host.project_controller
+        menu = designer.project_file_menu
+
+        def load(path):
+            monkeypatch.setattr(filedialog, 'askopenfilename', lambda **kw: str(path))
+            menu.invoke(0)
+            root.update()
+            assert Path(controller.project_path) == path, messages
+            return designer._wire_pull_source_controls
+
+        controls = load(paths['both'])
+        receipt = api.inspect_wire_pull_saved_export(paths['both'], expected_snapshot=both)
+        warnings = api.project_wire_pull_left_independent_covers_workspace(both)[1].diagnostics.warnings
+        banner = controls._check_banner.cget('text')
+        print('saved blocker:', receipt.manufacturing_blocker, 'workspace:', warnings, 'Main:', banner, flush=True)
+        assert receipt.manufacturing_blocker is None
+        assert (warnings, banner) == ((required,), '獨立蓋板來源已確認；正式 DXF 需通過 Engine 來源驗證。')
+        designer.output_export_button.invoke()
+        assert len(choosers) == 1
+        single = tmp_path / 'only.dxf'
+        monkeypatch.setattr(filedialog, 'asksaveasfilename', lambda **kw: str(single))
+        designer.output_export_button.invoke()
+        import ezdxf
+        doc = ezdxf.readfile(single)
+        assert doc.units == 4 and not doc.audit().errors
+        assert len(tuple(tmp_path.glob('*.dxf'))) == 1
+        assert '已輸出一個合圖 DXF' in str(messages[-1])
+        saved_as = tmp_path/'saved-as.p6fold'
+        monkeypatch.setattr(filedialog, 'asksaveasfilename', lambda **kw: str(saved_as))
+        menu.invoke(2)
+        root.update()
+        controls = load(saved_as)
+        assert controls._check_banner.cget('text') == banner
+        assert read_project(saved_as)['snapshot'] == both
+        controls.independent_cover_remove_id.set('slice-a')
+        assert controls.preview_independent_covers(remove=True)
+        assert '不可正式出圖' in controls._check_banner.cget('text')
+        designer.output_export_button.invoke()
+        assert 'WIRE_PULL_PRIMARY_UNSAVED_EDIT' in str(messages[-1])
+        assert len(choosers) == 1
+        assert controls.cancel_independent_covers()
+        assert controls._check_banner.cget('text') == banner
+        assert controller.committed_snapshot() == both
+        for name in ('old', 'one', 'remaining'):
+            controls = load(paths[name])
+            assert owner.BLOCKER in designer._phase6_committed_source_result.diagnostics.warnings
+            assert '不可正式出圖' in controls._check_banner.cget('text')
+            designer.output_export_button.invoke()
+            assert owner.BLOCKER in str(messages[-1]) and len(choosers) == 1
+            print(name, 'blocked:', controls._check_banner.cget('text'), flush=True)
+        controls = load(paths['both'])
+        tampered = deepcopy(both)
+        tampered['wire_pull_standard'][owner.RECORD]['base_sha256'] = '0'*64
+        with pytest.raises(ValueError, match='SOURCE_CHANGED'):
+            api.project_wire_pull_left_independent_covers_workspace(tampered)
+        paths['both'].write_text(json.dumps(_encode({'schema':PROJECT_SCHEMA,'snapshot':tampered})), encoding='utf-8')
+        designer.output_export_button.invoke()
+        assert 'SOURCE_CHANGED' in str(messages[-1]) and len(choosers) == 1
+        paths['both'].write_bytes(raw[paths['both']])
+        assert all(p.read_bytes() == data for p,data in raw.items())
+        if supplied:
+            assert fixture.read_bytes() == original_bytes
+        if witness is not None:
+            assert _dxf_files(Path(witness_dir)) == witness
+        assert not errors, errors
+    finally:
+        root.destroy()

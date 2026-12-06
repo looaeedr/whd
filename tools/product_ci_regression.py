@@ -571,23 +571,25 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_wire_pull_split_openings.py": 5,
     "tests/test_issue3509_independent_cover_fixed_pairs.py": 4,
     "tests/test_issue3509_wire_pull_split_main.py": 6,
-    "tests/test_issue3509_wire_pull_fixed_pairs_main.py": 13,
+    "tests/test_issue3509_wire_pull_fixed_pairs_main.py": 0,
+    "tests/test_issue3509_wire_pull_saved_diagnostics_main.py": 10,
+    "tests/test_issue3509_independent_cover_saved_export.py": 17,
     "tests/test_issue3509_wire_pull_split_view.py": 14,
-    "tests/test_issue3509_left_shared_opening_folded_strip_check.py": 7,
-    "tests/test_issue3509_left_shared_opening_strip_project.py": 4,
+    "tests/test_issue3509_left_shared_opening_folded_strip_check.py": 17,
+    "tests/test_issue3509_left_shared_opening_strip_project.py": 14,
     "tests/test_issue3509_left_shared_opening_strip_main.py": 14,
     "tests/test_issue3508_left_fixed_pair_check.py": 7,
     "tests/test_issue3508_left_cover_seal_pairs_check.py": 12,
     "tests/test_issue3508_left_cover_seal_main.py": 5,
     "tests/test_issue3508_left_cover_auto_seal_main.py": 8,
-    "tests/test_issue3508_right_cover_seal_pairs.py": 12,
-    "tests/test_issue3508_right_cover_seal_main.py": 10,
-    "tests/test_issue3508_rear_cover_seal_project.py": 0,
+    "tests/test_issue3508_right_cover_seal_pairs.py": 17,
+    "tests/test_issue3508_right_cover_seal_main.py": 5,
+    "tests/test_issue3508_rear_cover_seal_project.py": 8,
     "tests/test_issue3508_rear_cover_seal_main.py": 6,
-    "tests/test_issue3508_left_fixed_pair_main.py": 13,
+    "tests/test_issue3508_left_fixed_pair_main.py": 3,
     "tests/test_issue3508_left_fixed_pair_formal_main.py": 11,
     "tests/test_issue3508_fw_opening_defaults.py": 11,
-    "tests/test_issue3508_fixed_screw_thresholds.py": 9,
+    "tests/test_issue3508_fixed_screw_thresholds.py": 2,
     "tests/test_issue3508_left_fixed_pair_drift_main.py": 4,
     "tests/test_issue3508_folded_cover_edge_check.py": 2,
     "tests/test_issue3508_folded_cover_project.py": 2,
@@ -602,7 +604,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3414_door_to_custom_target.py": 8,
     "tests/test_issue3414_r4_c_project_switch_probe.py": 12,
     "tests/test_issue3414_receiving_horizontal_divider_owner.py": 3,
-    "tests/test_issue3414_saved_c_copy_source.py": 5,
+    "tests/test_issue3414_saved_c_copy_source.py": 13,
     "tests/test_issue3414_saved_c_copy_target.py": 7,
     "tests/test_issue3414_added_head_saved_marking.py": 7,
     "tests/test_issue3414_saved_c_divider_marking.py": 9,
@@ -614,10 +616,10 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_front_rear_live_combined.py": 2,
     "tests/test_issue3508_front_seal_option_main.py": 2,
     # #3508: left flat-cover Main/Engine acceptance and malformed-joint guards.
-    "tests/test_issue3508_left_flat_cover_main.py": 0,
+    "tests/test_issue3508_left_flat_cover_main.py": 13,
     "tests/test_issue3508_right_cover_projection.py": 9,
-    "tests/test_issue3508_opposed_side_covers.py": 3,
-    "tests/test_issue3508_opposed_side_covers_openings.py": 5,
+    "tests/test_issue3508_opposed_side_covers.py": 1,
+    "tests/test_issue3508_opposed_side_covers_openings.py": 9,
     "tests/test_issue3508_opposed_side_covers_main.py": 15,
     "tests/test_issue3508_rear_left_project.py": 2,
     "tests/test_issue3508_rear_left_export.py": 2,
@@ -628,17 +630,17 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_rear_opening_gui.py": 8,
     "tests/test_issue3508_wire_pull_front_face_selection.py": 10,
     "tests/test_issue3508_common_resolved_source.py": 1,
-    "tests/test_issue3508_manual_hole_editor_source.py": 3,
+    "tests/test_issue3508_manual_hole_editor_source.py": 13,
     "tests/test_issue3508_primary_fixed_group_batch.py": 5,
     "tests/test_issue3508_primary_source_workspace.py": 7,
     "tests/test_issue3508_wire_pull_physical_face_selection_engine_api.py": 9,
-    "tests/test_issue3508_rear_fixed_pairs_project_persistence.py": 1,
+    "tests/test_issue3508_rear_fixed_pairs_project_persistence.py": 0,
     "tests/test_issue3508_remove_confirmed_rear_cover_main.py": 8,
     "tests/test_issue3511_primary_wire_pull_main_export.py": 11,
     "tests/test_issue3508_primary_part_dimensions_and_angles.py": 13,
     "tests/test_issue3508_head_corner_parameter_main.py": 2,
     "tests/test_issue3508_wire_pull_part_fold_inputs.py": 15,
-    "tests/test_issue3508_right_side_opening_main.py": 14,
+    "tests/test_issue3508_right_side_opening_main.py": 3,
     "tests/test_issue3414_upper_panel_owner.py": 2,
     "tests/test_issue3414_upper_panel_marking.py": 4,
     "tests/test_issue3414_upper_panel_copy_source.py": 6,
@@ -1083,13 +1085,15 @@ def run(index: int = 0, count: int = 1, junit_out: Path | None = None) -> int:
     with tempfile.TemporaryDirectory(prefix="whd-v15-acceptance-") as tmp:
         report = junit_out or (Path(tmp) / "product-regression.xml")
         report.parent.mkdir(parents=True, exist_ok=True)
-        # Verbose case names identify a stalled selector. Bound a complete
-        # shard to 15 minutes rather than leaving the runner stuck until its
-        # 50-minute job cancellation; timeout remains a hard CI failure.
+        # Canonical GUI shards include real save/reopen and geometry replay.
+        # Allow 20 minutes for pytest within the 30-minute CI job; a timed-out
+        # shard still fails, and canonical acceptance requires its full JUnit.
+        budget_seconds = 1200 if count == 18 else 900
         try:
-            rc = subprocess.call(_pytest_command(report, selected), cwd=ROOT, timeout=900)
+            rc = subprocess.call(_pytest_command(report, selected), cwd=ROOT,
+                                 timeout=budget_seconds)
         except subprocess.TimeoutExpired:
-            print(f"WHD_SHARD_TIMEOUT shard={index}/{count} limit=900s", flush=True)
+            print(f"WHD_SHARD_TIMEOUT shard={index}/{count} limit={budget_seconds}s", flush=True)
             rc = 124
         if rc == 0:
             if count == 1:

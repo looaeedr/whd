@@ -25,7 +25,7 @@ from .dxf_serialization import save_scene_dxf
 from .manufacturing_export import (
     _atomic_commit_staged_dxfs, _reject_unapproved_nfb_pad_ear_manufacturing,
     _validate_nfb_base_part_scope, reject_unverified_receiving_nfb_tier_base,
-    resolved_physical_render_parts,
+    resolved_physical_render_parts, verified_dxf_content_digest,
 )
 from .manufacturing_render_data import (
     PartRenderData, FoldGuide, BoxBodyStructureRenderData,
@@ -177,7 +177,7 @@ def _actual_signature(entity):
 
 
 def _source_rows(panels, *, preserve_input_order=False, box_body_owner_by_panel=None,
-                 _verified_nfb_pair_parts=None):
+                 _verified_nfb_pair_parts=None, _wire_pull_saved_source=None):
     """Return physically owned, canonical input rows; never forge certification."""
     groups = []
     names = set()
@@ -193,14 +193,22 @@ def _source_rows(panels, *, preserve_input_order=False, box_body_owner_by_panel=
         box_body_owner_by_panel, Mapping
     ):
         raise TypeError("COMPOSED_DXF_BOX_BODY_OWNER_MAPPING_REQUIRED")
-    for name, geometry in tuple(panels or ()):
+    panels = tuple(panels or ())
+    if _wire_pull_saved_source is not None:
+        from .cabinet_types.wire_pull_saved_export import _SavedProjectRows
+        if (type(_wire_pull_saved_source) is not _SavedProjectRows or len(panels) != 1
+                or verified_pairs or box_body_owner_by_panel is not None):
+            raise ValueError('WIRE_PULL_SAVED_COMPOSED_SOURCE_MISMATCH')
+    for name, geometry in panels:
         panel_name = normalize_panel_name(name)
         if panel_name.casefold() in names:
             raise ValueError("COMPOSED_DXF_DUPLICATE_PANEL_NAME")
         names.add(panel_name.casefold())
         if not isinstance(geometry, ResolvedManufacturingGeometry):
             raise ValueError("COMPOSED_DXF_FINAL_SCENE_REQUIRED")
-        rows = tuple(resolved_physical_render_parts(geometry))
+        rows = (tuple(resolved_physical_render_parts(geometry))
+                if _wire_pull_saved_source is None
+                else _wire_pull_saved_source.verified_composed_parts(geometry))
         verified = frozenset(verified_pairs.get(panel_name, ()))
         if verified:
             physical = {key for key, _ in rows}
@@ -435,7 +443,7 @@ def save_composed_panel_dxf(
     panels, output_path, *, pre_commit_guard, overwrite=False, gap=60.0,
     preserve_input_order=False, box_body_owner_by_panel=None,
     _verified_nfb_pair_parts=None, quantity_summary=False,
-    compact_quantity_total=False,
+    compact_quantity_total=False, _wire_pull_saved_source=None,
 ):
     """Publish one staged, independently reopened multi-panel flat DXF.
 
@@ -457,7 +465,10 @@ def save_composed_panel_dxf(
         panels, preserve_input_order=preserve_input_order,
         box_body_owner_by_panel=box_body_owner_by_panel,
         _verified_nfb_pair_parts=_verified_nfb_pair_parts,
+        _wire_pull_saved_source=_wire_pull_saved_source,
     )
+    if _wire_pull_saved_source is not None and (quantity_summary or compact_quantity_total):
+        raise ValueError('WIRE_PULL_SAVED_COMPOSED_QUANTITY_UNSUPPORTED')
     # Witness exactly the chosen sheets before compact quantity grouping;
     # unselected sheets elsewhere cannot poison this transaction.
     from .operator_manual_marking_batch import witness_selected_manual_marking_rows
@@ -524,6 +535,7 @@ def save_composed_panel_dxf(
         # Every original flat passed its own material/BEND/holes verification
         # above; now independently reopen the COMPOSED bytes and prove all of
         # each physical sheet's translated features appear exactly once.
+        byte_seal = verified_dxf_content_digest(staged) if _wire_pull_saved_source is not None else None
         reopened = ezdxf.readfile(staged)
         if reopened.header.get("$INSUNITS", 0) != ezdxf.units.MM:
             raise ValueError("COMPOSED_DXF_UNIT_MISMATCH")
@@ -551,6 +563,11 @@ def save_composed_panel_dxf(
         expected = Counter(_source_signature(p) for p in composite.scene.primitives)
         if actual != expected:
             raise ValueError("COMPOSED_DXF_EXACT_PRIMITIVE_READBACK_MISMATCH")
+        if _wire_pull_saved_source is not None:
+            if reopened.audit().errors:
+                raise ValueError('WIRE_PULL_SAVED_COMPOSED_AUDIT_FAILED')
+            if verified_dxf_content_digest(staged) != byte_seal:
+                raise ValueError('WHD_STAGED_DXF_VERIFIED_BYTES_CHANGED')
         marking_witness.assert_current()
         pre_commit_guard()  # Original live-owner check before commit.
         marking_witness.assert_current()
@@ -561,10 +578,13 @@ def save_composed_panel_dxf(
             # live owner revision has moved to another Project/Bay.
             pre_commit_guard()
             marking_witness.assert_current()
+            if _wire_pull_saved_source is not None:
+                _wire_pull_saved_source.assert_current()
 
         _atomic_commit_staged_dxfs(
             {"composed": staged}, root, overwrite=overwrite,
             pre_commit_guard=assert_current_owner_and_marks,
+            **({'verified_byte_seals': {'composed': byte_seal}} if byte_seal is not None else {}),
         )
         return ComposedPanelDxfResult(str(path), sheets)
     finally:

@@ -785,7 +785,7 @@ class WirePullSourceControls:
         elif is_strip_check:
             self.proposal, _, self._source_opening_bounds = api.project_wire_pull_left_shared_opening_strip_workspace(snapshot)
         elif is_independent_check:
-            self.proposal, _, self._source_opening_bounds = api.project_wire_pull_left_independent_covers_workspace(snapshot)
+            self.proposal, independent_result, self._source_opening_bounds = api.project_wire_pull_left_independent_covers_workspace(snapshot)
         elif is_fold_check:
             self.proposal, _, self._source_opening_bounds = api.project_wire_pull_folded_cover_check_view(snapshot)
         else:
@@ -912,7 +912,11 @@ class WirePullSourceControls:
                 widget.state(('disabled',))
             self.status.set(warning)
         elif is_independent_check:
-            warning = '獨立蓋板 CHECK：只供檢視，不可正式出圖。'
+            warnings = independent_result.diagnostics.warnings
+            if warnings == ('WIRE_PULL_LEFT_INDEPENDENT_COVERS_SAVED_EXPORT_REQUIRES_VALIDATION',):
+                warning = '獨立蓋板來源已確認；正式 DXF 需通過 Engine 來源驗證。'
+            else:
+                warning = '獨立蓋板 CHECK：不可正式出圖。' + '、'.join(warnings)
             self._check_banner.configure(text=warning)
             self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
             for widget in (*self._raw_widgets, self.preview_button, self.confirm_button, self.cancel_button,
@@ -1635,6 +1639,8 @@ class WirePullSourceControls:
             self._independent_pending = (source, candidate, inputs, remove, face, self._mesh_selected_face, fixed_pairs)
             for button in (self.independent_cover_confirm_button, self.independent_cover_cancel_button):
                 button.state(('!disabled',))
+            self._check_banner.configure(text='獨立蓋板預覽：未確認，不可正式出圖。')
+            self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
             self.status.set('單蓋配對孔預覽，還沒寫入專案。' if fixed_pairs else '獨立蓋板預覽，還沒寫入專案。')
             return True
         except (ValueError, TypeError, KeyError, OverflowError) as exc:
@@ -1665,7 +1671,10 @@ class WirePullSourceControls:
             split_controls = getattr(self.designer, '_wire_pull_split_controls', None)
             if split_controls is not None:
                 split_controls.restore(again)
-            self.status.set('已確認單蓋配對孔，可儲存專案。正式 DXF 未放行。' if fixed_pairs else '已確認獨立蓋板，可儲存專案。正式 DXF 未放行。')
+            message = '已確認單蓋配對孔。' if fixed_pairs else '已確認獨立蓋板變更。'
+            if again['wire_pull_standard']['version'] == 14:
+                message += self._check_banner.cget('text')
+            self.status.set(message + '請先儲存專案。')
             return True
         except (ValueError, TypeError, KeyError, OverflowError) as exc:
             self.status.set(str(exc))

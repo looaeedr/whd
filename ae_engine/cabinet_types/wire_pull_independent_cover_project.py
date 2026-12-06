@@ -1,4 +1,4 @@
-"""Source-only independent overlay transaction; formal manufacture stays blocked."""
+"""Independent overlay source transaction; saved export is separately validated."""
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 
@@ -10,6 +10,7 @@ from .wire_pull_project import KEY, _restore_project, _strict_record, normalize_
 VERSION = 14
 RECORD = 'left_independent_cover_check'
 BLOCKER = 'WIRE_PULL_LEFT_INDEPENDENT_COVERS_CHECK_ONLY'
+SAVED_EXPORT_REQUIRES_VALIDATION = 'WIRE_PULL_LEFT_INDEPENDENT_COVERS_SAVED_EXPORT_REQUIRES_VALIDATION'
 _CHANGED = 'WIRE_PULL_INDEPENDENT_COVER_SOURCE_CHANGED'
 _FIXED = 'ordinary_fixed_pairs'
 
@@ -157,7 +158,7 @@ def withdraw(snapshot, *, expected_snapshot, opening_id):
 
 def confirm_fixed_pairs(snapshot, *, expected_snapshot, identity, opening_id,
                         corner_centers_uv, first_rotation_deg):
-    """Confirm one explicit ordinary perimeter; never admit formal manufacture."""
+    """Confirm one explicit ordinary perimeter, not a saved export receipt."""
     _require_current(snapshot,expected_snapshot)
     if identity!=('box_body','left'):
         raise ValueError('WIRE_PULL_INDEPENDENT_COVER_FIXED_FACE_REQUIRED')
@@ -177,9 +178,19 @@ def workspace_view(snapshot):
         ManufacturingMutationResult, ManufacturingEffects, ManufacturingCacheReceipt)
     from .wire_pull_project import project_wire_pull_opening_controls
 
+    from .wire_pull_saved_export import _independent_cover_rows_from_replay
+
     base, check = validate(snapshot)
+    # This is still a workspace snapshot (possibly a staged preview). Reuse
+    # the same qualification as saved export without granting a file receipt.
+    try:
+        _independent_cover_rows_from_replay(_decode(snapshot), base, check)
+    except ValueError as exc:
+        warning = str(exc)
+    else:
+        warning = SAVED_EXPORT_REQUIRES_VALIDATION
     check = _selection_view(check)
     proposal, bounds = project_wire_pull_opening_controls(base)
     return proposal, ManufacturingResolveResult(check.geometry,
-        ManufacturingDiagnosticsResult(warnings=(BLOCKER,)), ManufacturingMutationResult(),
+        ManufacturingDiagnosticsResult(warnings=(warning,)), ManufacturingMutationResult(),
         ManufacturingEffects(), ManufacturingCacheReceipt()), bounds

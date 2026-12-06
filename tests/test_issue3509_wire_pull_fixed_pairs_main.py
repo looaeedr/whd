@@ -204,11 +204,39 @@ def test_primary_main_independent_cover_fixed_pairs(tmp_path, monkeypatch):
         check = api.project_wire_pull_left_independent_covers_check(both)
         assert designer._phase6_committed_source_result.geometry == check.geometry
         assert len(check.fixed_pairs) == 8
+        from collections import Counter
+        import ezdxf
+        from ae_engine.composed_panel_dxf import _actual_signature, _scene_bounds, _source_signature, _translated
+
         choosers = []
-        monkeypatch.setattr(filedialog, 'askdirectory', lambda **kw: choosers.append(kw) or str(output))
+        formal_pairs = tmp_path / 'formal-pairs.dxf'
+        monkeypatch.setattr(filedialog, 'asksaveasfilename',
+                            lambda **kw: choosers.append(('file', kw)) or str(formal_pairs))
+        monkeypatch.setattr(filedialog, 'askdirectory',
+                            lambda **kw: choosers.append(('directory', kw)) or '')
         designer.output_export_button.invoke()
         root.update()
-        assert not choosers and 'WIRE_PULL_LEFT_INDEPENDENT_COVERS_CHECK_ONLY' in str(messages[-1])
+        assert [kind for kind, _ in choosers] == ['file'], messages
+        assert list(tmp_path.glob('*.dxf')) == [formal_pairs], messages
+        doc = ezdxf.readfile(formal_pairs)
+        assert doc.units == 4 and not doc.audit().errors
+        labels = [e for e in doc.modelspace().query('MTEXT') if e.dxf.layer == 'CHECK']
+        parts = {part.part_key: part for part in check.geometry.parts}
+        counts = Counter(e.text for e in labels)
+        assert counts == Counter({**dict.fromkeys(parts, 1), '拉線箱': 1})
+        actual = Counter(_actual_signature(e) for e in doc.modelspace()
+                         if e.dxf.layer != 'CHECK')
+        expected = Counter()
+        for name, part in parts.items():
+            label = next(e for e in labels if e.text == name)
+            assert label.dxf.insert.y == -20
+            scene = part.render_data.scene
+            x0, y0, _, _ = _scene_bounds(scene)
+            dx, dy = label.dxf.insert.x - x0, -y0
+            expected.update(_source_signature(_translated(p, dx, dy)) for p in scene.primitives
+                            if p.layer != 'CHECK')
+        assert actual == expected
+        assert '已輸出一個合圖 DXF' in str(messages[-1])
         assert _dxf_files(output) == old_dxf
         controls.independent_cover_remove_id.set('slice-a')
         controls.independent_cover_remove_button.invoke()
