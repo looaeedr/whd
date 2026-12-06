@@ -99,6 +99,61 @@ def plan_unconfigured_receiving_base_export_retry(
     )
 
 
+def resolve_saved_vault_marked_head_export(
+    project_path, snapshot, flags, operator_source, *, live_head_controls, expected_sha256=None,
+):
+    """Authenticate one saved Vault head through the existing normal output."""
+    from hashlib import sha256
+    import json
+    from pathlib import Path
+    from . import manufacturing_api as api
+    from .operator_root_marking_store import require_existing_normal_owner_marking_route
+
+    selected = normalize_operator_selected_export_flags(flags)
+    if not require_existing_normal_owner_marking_route(snapshot, flags, ordinary=True):
+        return None
+    if (tuple(key for key, on in selected.items() if on) != ("head",)
+            or canonical_family_name(snapshot) != "金庫型"
+            or api.normalize_quantity_snapshot(snapshot)["quantity"] != api.QuantityModel().snapshot()):
+        require_existing_normal_owner_marking_route(snapshot, flags, ordinary=False)
+
+    live_family = operator_source["model_selection"]
+    if (live_family["reader_present"] is not True
+            or canonical_family_name(live_family["value"]) != "金庫型"
+            or api.normalize_operator_settings_boolean(operator_source["controls"]["stock"])):
+        raise ValueError("ROOT_MARKING_EXISTING_NORMAL_ROUTE_REQUIRED: head")
+    dimensions = operator_source["dimensions"]
+    if (any(key not in snapshot or dimensions.get(key) != snapshot[key]
+            for key in ("w", "h", "d", "t", "fw"))
+            or any(api.resolve_fold_designer_legacy_numeric_settings(
+                       dimensions, part_name=part,
+                   ) != api.resolve_fold_designer_legacy_numeric_settings(
+                       snapshot, part_name=part,
+                   ) for part in ("head", "box_body"))):
+        raise ValueError("VAULT_SAVED_HEAD_EXPORT_DIMENSIONS_CHANGED")
+    if (not isinstance(live_head_controls, Mapping)
+            or live_head_controls.get("assembly_relief") != (snapshot.get("assembly_relief") or {})
+            or api.normalize_endcap_fw_state(live_head_controls) != api.normalize_endcap_fw_state(snapshot)
+            or api.normalize_endcap_bottom_wrap_state({**live_head_controls, "model": live_family["value"]})
+               != api.normalize_endcap_bottom_wrap_state(snapshot)
+            or api.project_manufacturing_scene_joint_source(live_head_controls)
+               != api.project_manufacturing_scene_joint_source(snapshot)):
+        raise ValueError("VAULT_SAVED_HEAD_EXPORT_CONTROLS_CHANGED")
+    if not project_path:
+        raise ValueError("VAULT_SAVED_HEAD_EXPORT_SOURCE_REQUIRED")
+    payload = Path(project_path).read_bytes()
+    digest = sha256(payload).hexdigest()
+    if expected_sha256 is not None and expected_sha256 != digest:
+        raise ValueError("VAULT_SAVED_HEAD_EXPORT_SOURCE_CHANGED")
+    saved = api.project_operator_project_for_read(
+        api.decode_project_value(json.loads(payload)),
+    )["snapshot"]
+    if saved != snapshot:
+        raise ValueError("VAULT_SAVED_HEAD_EXPORT_SOURCE_CHANGED")
+    geometry = api.resolve_saved_endcap_copy_geometry(saved, "head")
+    return digest, saved, geometry
+
+
 def save_selected_resolved_manufacturing_dxf(
     receiving_snapshot, resolved, flags, folder, *, read_current_owner_source=None,
     owner_guard_sink=None,
