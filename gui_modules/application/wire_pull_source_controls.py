@@ -383,7 +383,7 @@ class WirePullSourceControls:
         row.pack(fill='x')
         self.independent_cover_preview_button = ttk.Button(row, text='預覽雙蓋',
                                                            command=self.preview_independent_covers)
-        self.independent_cover_confirm_button = ttk.Button(row, text='確認雙蓋',
+        self.independent_cover_confirm_button = ttk.Button(row, text='確認預覽',
                                                            command=self.confirm_independent_covers)
         self.independent_cover_cancel_button = ttk.Button(row, text='取消',
                                                           command=self.cancel_independent_covers)
@@ -398,6 +398,30 @@ class WirePullSourceControls:
         self.independent_cover_remove_button = ttk.Button(remove_row, text='預覽撤除所選蓋',
             command=lambda: self.preview_independent_covers(remove=True))
         self.independent_cover_remove_button.pack(side='left')
+        self._independent_fixed_frame = ttk.LabelFrame(self._independent_frame, text='單蓋普通配對孔 CHECK')
+        self.independent_fixed_id = tk.StringVar(master=panel.host)
+        self.independent_fixed_bounds = tk.StringVar(master=panel.host)
+        self.independent_fixed_rotation = tk.StringVar(master=panel.host)
+        fixed_row = ttk.Frame(self._independent_fixed_frame)
+        fixed_row.pack(fill='x')
+        ttk.Label(fixed_row, text='已裝開口 ID').pack(side='left')
+        self.independent_fixed_picker = ttk.Combobox(fixed_row,
+            textvariable=self.independent_fixed_id, state='readonly', width=15)
+        self.independent_fixed_picker.pack(side='left')
+        ttk.Label(self._independent_fixed_frame, text='四角孔中心 U0,V0,U1,V1（mm）',
+                  wraplength=300).pack(anchor='w')
+        self.independent_fixed_entry = ttk.Entry(self._independent_fixed_frame,
+                                                  textvariable=self.independent_fixed_bounds)
+        self.independent_fixed_entry.pack(fill='x')
+        fixed_action = ttk.Frame(self._independent_fixed_frame)
+        fixed_action.pack(fill='x')
+        ttk.Label(fixed_action, text='起始槽向').pack(side='left')
+        self.independent_fixed_rotation_picker = ttk.Combobox(fixed_action, values=('0', '90'),
+            textvariable=self.independent_fixed_rotation, state='readonly', width=5)
+        self.independent_fixed_rotation_picker.pack(side='left')
+        self.independent_fixed_preview_button = ttk.Button(fixed_action, text='預覽配對孔',
+            command=lambda: self.preview_independent_covers(fixed_pairs=True))
+        self.independent_fixed_preview_button.pack(side='left')
         ttk.Label(self._assembly_cover_actions, textvariable=self.status, wraplength=280).pack(fill='x')
         self._connections = [canvas.mpl_connect('button_press_event', self._on_press),
                              canvas.mpl_connect('button_release_event', self._on_release)]
@@ -1540,13 +1564,30 @@ class WirePullSourceControls:
         ids = api.project_wire_pull_left_independent_covers_check(snapshot).opening_ids if can_remove else ()
         self.independent_cover_remove_picker.configure(values=ids)
         self.independent_cover_remove_id.set('')
+        self.independent_fixed_picker.configure(values=ids)
+        for variable in (self.independent_fixed_id, self.independent_fixed_bounds,
+                         self.independent_fixed_rotation):
+            variable.set('')
+        if can_remove:
+            if not self._independent_fixed_frame.winfo_manager():
+                self._independent_fixed_frame.pack(fill='x')
+        else:
+            self._independent_fixed_frame.pack_forget()
+        self.independent_fixed_preview_button.state(('!disabled',) if can_remove else ('disabled',))
         self.independent_cover_preview_button.state(('!disabled',) if can_add else ('disabled',))
         self.independent_cover_entry.state(('!disabled',) if can_add else ('disabled',))
         self.independent_cover_remove_button.state(('!disabled',) if can_remove else ('disabled',))
         for button in (self.independent_cover_confirm_button, self.independent_cover_cancel_button):
             button.state(('disabled',))
 
-    def _independent_inputs(self, remove):
+    def _independent_inputs(self, remove, fixed_pairs=False):
+        if fixed_pairs:
+            key = self.independent_fixed_id.get().strip()
+            fields = tuple(field.strip() for field in self.independent_fixed_bounds.get().split(','))
+            rotation = self.independent_fixed_rotation.get()
+            if not key or len(fields) != 4 or rotation not in ('0', '90'):
+                raise ValueError('請選已裝開口 ID，輸入 U0,V0,U1,V1 與起始槽向 0/90°。')
+            return key, tuple(float(field) for field in fields), int(rotation)
         if remove:
             return self.independent_cover_remove_id.get()
         rows = tuple(tuple(field.strip() for field in row.split(','))
@@ -1556,8 +1597,13 @@ class WirePullSourceControls:
         return tuple((row[0], tuple(float(x) for x in row[1:5]), float(row[5])) for row in rows)
 
     @staticmethod
-    def _solve_independent_preview(source, inputs, remove, face):
-        if remove:
+    def _solve_independent_preview(source, inputs, remove, face, fixed_pairs=False):
+        if fixed_pairs:
+            key, bounds, rotation = inputs
+            candidate = api.confirm_wire_pull_left_independent_cover_fixed_pairs_check_source(
+                source, expected_snapshot=source, identity=face, opening_id=key,
+                corner_centers_uv=bounds, first_rotation_deg=rotation)
+        elif remove:
             candidate = api.withdraw_wire_pull_left_independent_cover_check_source(
                 source, expected_snapshot=source, opening_id=inputs)
         else:
@@ -1570,7 +1616,7 @@ class WirePullSourceControls:
             result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=candidate))
         return candidate, proposal, result
 
-    def preview_independent_covers(self, *, remove=False):
+    def preview_independent_covers(self, *, remove=False, fixed_pairs=False):
         try:
             self._require_current_source()
             if (self._dirty or self.controller.has_draft or self._preview is not None
@@ -1580,14 +1626,16 @@ class WirePullSourceControls:
             if not remove and (self._assembly_face_mode.get() != 'cover' or face != _LEFT_FACE):
                 raise ValueError('請使用套蓋選面，在 3D 組合體選擇箱身左側。')
             source = self.controller.committed_snapshot()
-            inputs = self._independent_inputs(remove)
-            candidate, proposal, result = self._solve_independent_preview(source, inputs, remove, face)
+            if fixed_pairs and (remove or source['wire_pull_standard']['version'] != 14):
+                raise ValueError('請先確認獨立蓋板，再預覽所選蓋的普通配對孔。')
+            inputs = self._independent_inputs(remove, fixed_pairs)
+            candidate, proposal, result = self._solve_independent_preview(source, inputs, remove, face, fixed_pairs)
             self._preview = (proposal, candidate, result)
-            self._display(proposal, result, keep_selected_opening=True)
-            self._independent_pending = (source, candidate, inputs, remove, face, self._mesh_selected_face)
+            self._display(proposal, result, keep_selected_opening=True, keep_selected_face=fixed_pairs)
+            self._independent_pending = (source, candidate, inputs, remove, face, self._mesh_selected_face, fixed_pairs)
             for button in (self.independent_cover_confirm_button, self.independent_cover_cancel_button):
                 button.state(('!disabled',))
-            self.status.set('獨立蓋板預覽，還沒寫入專案。')
+            self.status.set('單蓋配對孔預覽，還沒寫入專案。' if fixed_pairs else '獨立蓋板預覽，還沒寫入專案。')
             return True
         except (ValueError, TypeError, KeyError, OverflowError) as exc:
             self.status.set(str(exc))
@@ -1598,13 +1646,14 @@ class WirePullSourceControls:
             self._require_current_source()
             if self._independent_pending is None or self._dirty or self.controller.has_draft:
                 raise ValueError('請先重新預覽獨立蓋板。')
-            source, candidate, inputs, remove, face, selected = self._independent_pending
-            if (self.controller.committed_snapshot() != source or self._independent_inputs(remove) != inputs
+            source, candidate, inputs, remove, face, selected, fixed_pairs = self._independent_pending
+            if (self.controller.committed_snapshot() != source or self._independent_inputs(remove, fixed_pairs) != inputs
                     or self._mesh_selected_face != selected
+                    or (fixed_pairs and selected != face)
                     or self.designer._phase6_3d_display_mode != 'assembly'
                     or (not remove and self._assembly_face_mode.get() != 'cover')):
                 raise ValueError('專案、所選面或蓋板輸入已變更，請重新預覽。')
-            again, proposal, result = self._solve_independent_preview(source, inputs, remove, face)
+            again, proposal, result = self._solve_independent_preview(source, inputs, remove, face, fixed_pairs)
             if again != candidate:
                 raise ValueError('WIRE_PULL_PROJECT_SOURCE_CHANGED')
             self.controller.confirm_designer(again)
@@ -1616,7 +1665,7 @@ class WirePullSourceControls:
             split_controls = getattr(self.designer, '_wire_pull_split_controls', None)
             if split_controls is not None:
                 split_controls.restore(again)
-            self.status.set('已確認獨立蓋板，可儲存專案。正式 DXF 未放行。')
+            self.status.set('已確認單蓋配對孔，可儲存專案。正式 DXF 未放行。' if fixed_pairs else '已確認獨立蓋板，可儲存專案。正式 DXF 未放行。')
             return True
         except (ValueError, TypeError, KeyError, OverflowError) as exc:
             self.status.set(str(exc))
@@ -1783,7 +1832,7 @@ class WirePullSourceControls:
         return self._bind_active_part_profiles(key)
 
     def _display(self, proposal, result, *, confirmed=False, render=True,
-                 keep_selected_opening=False):
+                 keep_selected_opening=False, keep_selected_face=False):
         import fold_designer_bridge as bridge
         self.proposal = proposal
         spec = proposal.spec
@@ -1817,7 +1866,8 @@ class WirePullSourceControls:
         requested = self._mesh_selected_face or self._edited_opening_face
         selected = (
             requested
-            if keep_selected_opening and requested in opening_faces
+            if ((keep_selected_opening and requested in opening_faces)
+                or (keep_selected_face and requested in api.wire_pull_selectable_face_ids(result.geometry)))
             else next(iter(opening_faces), None)
         )
         self._mesh_selected_face = selected
@@ -2048,9 +2098,14 @@ class WirePullSourceControls:
                 activate_left=False, activate_head=False, activate_tail=False):
         if value is not None and value not in self._identities:
             return
-        if self._cover_transaction():
+        version = (self.controller.committed_snapshot() or {}).get('wire_pull_standard', {}).get('version')
+        if version == 14:
+            # An installed independent CHECK is a read-only host for selection;
+            # selecting a face must not start a new opening transaction.
+            activate_rear = activate_right = activate_left = activate_head = activate_tail = False
+        elif self._cover_transaction():
             activate_rear = activate_right = activate_head = activate_tail = False
-            if self.controller.committed_snapshot().get('wire_pull_standard', {}).get('version') != 3:
+            if version != 3:
                 activate_left = False
         if activate_rear or activate_right or activate_left or activate_head or activate_tail:
             self._edited_opening_face = None

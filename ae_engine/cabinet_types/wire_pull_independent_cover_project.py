@@ -1,5 +1,6 @@
 """Source-only independent overlay transaction; formal manufacture stays blocked."""
 from copy import deepcopy
+from dataclasses import dataclass, field, replace
 
 from ..project_feature_codec import _decode, _encode
 from .wire_pull_folded_cover_project import _digest
@@ -82,8 +83,61 @@ def validate(snapshot):
     return base, check
 
 
+@dataclass(frozen=True)
+class _SelectionSource:
+    """In-memory view evidence from the v14 replay owner, never saved or exported."""
+    opening_ids: tuple[str, ...]
+    source_sha256: str
+    parts: tuple = field(repr=False)
+    joints: tuple = field(repr=False)
+
+
+def _selection_view(check):
+    geometry = check.geometry
+    source = _SelectionSource(check.opening_ids, check.source_sha256,
+                              geometry.parts, geometry.joints)
+    return replace(check, geometry=replace(geometry, diagnostics=(*geometry.diagnostics, source)))
+
+
+def is_independent_cover_selection_scene(geometry):
+    """Recognize only the actual source-owned v14 view, not guessed part names.
+
+    The source owner already proved opening identity, contact and clearance.
+    Reuse that exact scene rather than re-solving or borrowing a v1 mesh.
+    """
+    from ..assembly_joint import AssemblyJoint, AssemblyJointRelation, AssemblyJointSource
+    from .wire_pull_topology import MountFace
+
+    sources = tuple(item for item in (geometry.diagnostics or ()) if isinstance(item, _SelectionSource))
+    if len(sources) != 1:
+        return False
+    source = sources[0]
+    ids = source.opening_ids
+    if (len(ids) not in (1, 2) or len(set(ids)) != len(ids)
+            or geometry.parts != source.parts or geometry.joints != source.joints):
+        return False
+    keys = tuple('left_independent_cover:' + key for key in ids)
+    if {p.part_key for p in geometry.parts} != {'box_body', 'head', 'tail', 'lid', *keys}:
+        return False
+    host_faces = tuple(f for f in geometry.part('box_body').mounting_faces
+                       if isinstance(f, MountFace) and (f.part_key, f.face_id) == ('box_body', 'left'))
+    if len(host_faces) != 1 or host_faces[0].outward_normal != (-1, 0, 0):
+        return False
+    for key in keys:
+        part = geometry.part(key)
+        joint = AssemblyJoint(key+':left', key, 'box_body', 'inner', 'left',
+                              AssemblyJointRelation.OVERLAY, source=AssemblyJointSource.USER_ADDED, direction='-X')
+        if geometry.joints_for(key) != (joint,) or not part.formed_world_triangles:
+            return False
+        faces = part.mounting_faces
+        if (len(faces) != 1 or not isinstance(faces[0], MountFace)
+                or (faces[0].part_key, faces[0].face_id, faces[0].outward_normal) != (key, 'outer', (-1, 0, 0))):
+            return False
+    return True
+
+
 def project_view(snapshot):
-    return validate(snapshot)[1]
+    return _selection_view(validate(snapshot)[1])
 
 
 def withdraw(snapshot, *, expected_snapshot, opening_id):
@@ -124,6 +178,7 @@ def workspace_view(snapshot):
     from .wire_pull_project import project_wire_pull_opening_controls
 
     base, check = validate(snapshot)
+    check = _selection_view(check)
     proposal, bounds = project_wire_pull_opening_controls(base)
     return proposal, ManufacturingResolveResult(check.geometry,
         ManufacturingDiagnosticsResult(warnings=(BLOCKER,)), ManufacturingMutationResult(),
