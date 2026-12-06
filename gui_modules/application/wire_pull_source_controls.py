@@ -364,6 +364,34 @@ class WirePullSourceControls:
         self.assembly_cover_cancel_button = ttk.Button(action_row, text='取消預覽', command=self.cancel)
         for button in (self.assembly_cover_preview_button, self.assembly_cover_confirm_button, self.assembly_cover_cancel_button):
             button.pack(side='left')
+        self._independent_pending = None
+        self.independent_cover_placements = tk.StringVar(master=panel.host)
+        self.independent_cover_remove_id = tk.StringVar(master=panel.host)
+        self._independent_frame = ttk.LabelFrame(self._assembly_cover_actions, text='左側獨立雙蓋 CHECK')
+        ttk.Label(self._independent_frame, text='開口 ID,U0,V0,U1,V1,板厚；兩列以分號分隔',
+                  wraplength=300).pack(anchor='w')
+        self.independent_cover_entry = ttk.Entry(self._independent_frame,
+                                                  textvariable=self.independent_cover_placements)
+        self.independent_cover_entry.pack(fill='x')
+        row = ttk.Frame(self._independent_frame)
+        row.pack(fill='x')
+        self.independent_cover_preview_button = ttk.Button(row, text='預覽雙蓋',
+                                                           command=self.preview_independent_covers)
+        self.independent_cover_confirm_button = ttk.Button(row, text='確認雙蓋',
+                                                           command=self.confirm_independent_covers)
+        self.independent_cover_cancel_button = ttk.Button(row, text='取消',
+                                                          command=self.cancel_independent_covers)
+        for button in (self.independent_cover_preview_button, self.independent_cover_confirm_button,
+                       self.independent_cover_cancel_button):
+            button.pack(side='left')
+        remove_row = ttk.Frame(self._independent_frame)
+        remove_row.pack(fill='x')
+        self.independent_cover_remove_picker = ttk.Combobox(
+            remove_row, textvariable=self.independent_cover_remove_id, state='readonly', width=15)
+        self.independent_cover_remove_picker.pack(side='left')
+        self.independent_cover_remove_button = ttk.Button(remove_row, text='預覽撤除所選蓋',
+            command=lambda: self.preview_independent_covers(remove=True))
+        self.independent_cover_remove_button.pack(side='left')
         ttk.Label(self._assembly_cover_actions, textvariable=self.status, wraplength=280).pack(fill='x')
         self._connections = [canvas.mpl_connect('button_press_event', self._on_press),
                              canvas.mpl_connect('button_release_event', self._on_release)]
@@ -700,6 +728,7 @@ class WirePullSourceControls:
         is_left_pair = snapshot.get('wire_pull_standard', {}).get('version') == 9
         is_corner_check = snapshot.get('wire_pull_standard', {}).get('version') == 10
         is_strip_check = snapshot.get('wire_pull_standard', {}).get('version') == 11
+        is_independent_check = snapshot.get('wire_pull_standard', {}).get('version') == 14
         standard=snapshot.get('wire_pull_standard', {})
         is_left_seal=standard.get('version')==12
         is_right_seal=standard.get('version')==13
@@ -713,6 +742,8 @@ class WirePullSourceControls:
             self.proposal, _, self._source_opening_bounds, corner_amount = api.project_wire_pull_head_rear_corner_check_view(snapshot)
         elif is_strip_check:
             self.proposal, _, self._source_opening_bounds = api.project_wire_pull_left_shared_opening_strip_workspace(snapshot)
+        elif is_independent_check:
+            self.proposal, _, self._source_opening_bounds = api.project_wire_pull_left_independent_covers_workspace(snapshot)
         elif is_fold_check:
             self.proposal, _, self._source_opening_bounds = api.project_wire_pull_folded_cover_check_view(snapshot)
         else:
@@ -794,6 +825,8 @@ class WirePullSourceControls:
         self._corner_preview_active = False
         self._head_corner_pending = None
         self._strip_pending = None
+        self._independent_pending = None
+        self._refresh_independent_controls(snapshot)
         self._refresh_strip_controls()
         self.head_corner_amount.set(str(corner_amount))
         self._refresh_head_corner_controls()
@@ -825,6 +858,15 @@ class WirePullSourceControls:
         self._lock_raw_controls()
         if is_strip_check:
             warning = '固定條組件已儲存；正式 DXF 需通過 Engine 來源驗證。'
+            self._check_banner.configure(text=warning)
+            self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
+            for widget in (*self._raw_widgets, self.preview_button, self.confirm_button, self.cancel_button,
+                           self.cover_button, self.left_cover_button, self.right_cover_button,
+                           self.cover_thickness_entry, self.left_cover_thickness_entry, self.right_cover_thickness_entry):
+                widget.state(('disabled',))
+            self.status.set(warning)
+        elif is_independent_check:
+            warning = '獨立蓋板 CHECK：只供檢視，不可正式出圖。'
             self._check_banner.configure(text=warning)
             self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
             for widget in (*self._raw_widgets, self.preview_button, self.confirm_button, self.cancel_button,
@@ -1436,6 +1478,116 @@ class WirePullSourceControls:
         result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=snapshot))
         return proposal, snapshot, result
 
+    def _refresh_independent_controls(self, snapshot):
+        standard = snapshot.get('wire_pull_standard', {})
+        version = standard.get('version')
+        can_add = version == 1 and len(api.project_wire_pull_left_split_openings(snapshot)) == 2
+        can_remove = version == 14
+        if can_add or can_remove:
+            if not self._independent_frame.winfo_manager():
+                self._independent_frame.pack(fill='x')
+        else:
+            self._independent_frame.pack_forget()
+        ids = api.project_wire_pull_left_independent_covers_check(snapshot).opening_ids if can_remove else ()
+        self.independent_cover_remove_picker.configure(values=ids)
+        self.independent_cover_remove_id.set('')
+        self.independent_cover_preview_button.state(('!disabled',) if can_add else ('disabled',))
+        self.independent_cover_entry.state(('!disabled',) if can_add else ('disabled',))
+        self.independent_cover_remove_button.state(('!disabled',) if can_remove else ('disabled',))
+        for button in (self.independent_cover_confirm_button, self.independent_cover_cancel_button):
+            button.state(('disabled',))
+
+    def _independent_inputs(self, remove):
+        if remove:
+            return self.independent_cover_remove_id.get()
+        rows = tuple(tuple(field.strip() for field in row.split(','))
+                     for row in self.independent_cover_placements.get().replace('；', ';').split(';'))
+        if len(rows) != 2 or any(len(row) != 6 for row in rows):
+            raise ValueError('請輸入兩列：開口 ID,U0,V0,U1,V1,板厚。')
+        return tuple((row[0], tuple(float(x) for x in row[1:5]), float(row[5])) for row in rows)
+
+    @staticmethod
+    def _solve_independent_preview(source, inputs, remove, face):
+        if remove:
+            candidate = api.withdraw_wire_pull_left_independent_cover_check_source(
+                source, expected_snapshot=source, opening_id=inputs)
+        else:
+            candidate = api.confirm_wire_pull_left_independent_covers_check_source(
+                source, expected_snapshot=source, identity=face, placements=inputs)
+        if candidate['wire_pull_standard']['version'] == 14:
+            proposal, result, _ = api.project_wire_pull_left_independent_covers_workspace(candidate)
+        else:
+            proposal, _ = api.restore_wire_pull_project_snapshot(candidate)
+            result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=candidate))
+        return candidate, proposal, result
+
+    def preview_independent_covers(self, *, remove=False):
+        try:
+            self._require_current_source()
+            if (self._dirty or self.controller.has_draft or self._preview is not None
+                    or self.designer._phase6_3d_display_mode != 'assembly'):
+                raise ValueError('請到 3D 組合體並先確認或取消目前變更。')
+            face = self._mesh_selected_face
+            if not remove and (self._assembly_face_mode.get() != 'cover' or face != _LEFT_FACE):
+                raise ValueError('請使用套蓋選面，在 3D 組合體選擇箱身左側。')
+            source = self.controller.committed_snapshot()
+            inputs = self._independent_inputs(remove)
+            candidate, proposal, result = self._solve_independent_preview(source, inputs, remove, face)
+            self._preview = (proposal, candidate, result)
+            self._display(proposal, result, keep_selected_opening=True)
+            self._independent_pending = (source, candidate, inputs, remove, face, self._mesh_selected_face)
+            for button in (self.independent_cover_confirm_button, self.independent_cover_cancel_button):
+                button.state(('!disabled',))
+            self.status.set('獨立蓋板預覽，還沒寫入專案。')
+            return True
+        except (ValueError, TypeError, KeyError, OverflowError) as exc:
+            self.status.set(str(exc))
+            return False
+
+    def confirm_independent_covers(self):
+        try:
+            self._require_current_source()
+            if self._independent_pending is None or self._dirty or self.controller.has_draft:
+                raise ValueError('請先重新預覽獨立蓋板。')
+            source, candidate, inputs, remove, face, selected = self._independent_pending
+            if (self.controller.committed_snapshot() != source or self._independent_inputs(remove) != inputs
+                    or self._mesh_selected_face != selected
+                    or self.designer._phase6_3d_display_mode != 'assembly'
+                    or (not remove and self._assembly_face_mode.get() != 'cover')):
+                raise ValueError('專案、所選面或蓋板輸入已變更，請重新預覽。')
+            again, proposal, result = self._solve_independent_preview(source, inputs, remove, face)
+            if again != candidate:
+                raise ValueError('WIRE_PULL_PROJECT_SOURCE_CHANGED')
+            self.controller.confirm_designer(again)
+            self.designer._phase6_input_snapshot.clear()
+            self.designer._phase6_input_snapshot.update(deepcopy(again))
+            self.designer._phase6_committed_source_result = result
+            self.restore(again)
+            self._display(proposal, result, confirmed=True)
+            split_controls = getattr(self.designer, '_wire_pull_split_controls', None)
+            if split_controls is not None:
+                split_controls.restore(again)
+            self.status.set('已確認獨立蓋板，可儲存專案。正式 DXF 未放行。')
+            return True
+        except (ValueError, TypeError, KeyError, OverflowError) as exc:
+            self.status.set(str(exc))
+            return False
+
+    def cancel_independent_covers(self):
+        if self._independent_pending is None:
+            return False
+        try:
+            self._require_current_source()
+            result = self._committed_result
+            self.designer._phase6_committed_source_result = result
+            self.restore(self.controller.committed_snapshot())
+            self._display(self.proposal, result, confirmed=True)
+            self.status.set('已取消獨立蓋板預覽，原專案未變更。')
+            return True
+        except (ValueError, TypeError, KeyError) as exc:
+            self.status.set(str(exc))
+            return False
+
     def _sync_dimension_fields(self, spec):
         self._loading = True
         try:
@@ -1467,6 +1619,9 @@ class WirePullSourceControls:
         return result
 
     def stage_part_fold_inputs(self, axis, controls):
+        if self._independent_pending is not None or (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') == 14:
+            self.status.set('需先撤除獨立蓋板，再編輯原板件。')
+            return
         if self._strip_pending is not None or (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') == 11:
             self.status.set('需先撤除已儲存的固定條，再編輯原板件。')
             return
@@ -1627,6 +1782,8 @@ class WirePullSourceControls:
 
     def preview(self):
         try:
+            if self._independent_pending is not None or (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') == 14:
+                raise ValueError('請先取消獨立蓋板預覽或撤除蓋板。')
             if self._strip_pending is not None:
                 raise ValueError('請先確認或取消固定條預覽。')
             if (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') == 11:
@@ -1668,6 +1825,8 @@ class WirePullSourceControls:
         return self.preview()
 
     def confirm(self):
+        if self._independent_pending is not None:
+            return self.confirm_independent_covers()
         if self._strip_pending is not None:
             self.status.set('請使用固定條的確認按鈕。')
             return False
@@ -1798,6 +1957,10 @@ class WirePullSourceControls:
         )
 
     def cancel(self):
+        if self._independent_pending is not None:
+            return self.cancel_independent_covers()
+        if (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') == 14:
+            return False
         if self._strip_pending is not None:
             return self.cancel_strip()
         key = self.designer.designer_workspace.active_part
@@ -1964,6 +2127,8 @@ class WirePullSourceControls:
             self.status.set('請先回到組合體 3D。')
             return False
         face = self._mesh_selected_face
+        if face == _LEFT_FACE and self._independent_frame.winfo_manager():
+            return self.preview_independent_covers()
         controls = {_LEFT_FACE: self.left_cover_enabled, _RIGHT_FACE: self.right_cover_enabled,
                     _REAR_FACE: self.cover_enabled}
         target = controls.get(face)

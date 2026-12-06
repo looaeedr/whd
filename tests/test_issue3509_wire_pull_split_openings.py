@@ -224,3 +224,89 @@ def test_split_source_fails_closed_before_saved_writer_touches_output(tmp_path):
     )
     assert tuple(outputs) == ("box_body", "head", "tail", "lid")
     assert len(tuple(legacy_output.glob("*.dxf"))) == 4
+
+
+def test_saved_independent_flat_covers_bind_openings_and_reject_pair_penetration(tmp_path):
+    from hashlib import sha256
+    from pathlib import Path
+
+    spec, proposal, _, _ = _source()
+    saved = api.build_wire_pull_project_snapshot(spec, api.set_wire_pull_left_split_openings(
+        proposal, openings=OPENINGS))
+    path = Path(write_project(tmp_path/'two-saved-openings.p6fold',
+                              {'schema':PROJECT_SCHEMA, 'snapshot':saved}))
+    original = path.read_bytes()
+    digest = sha256(original).hexdigest()
+    resolve = api.resolve_wire_pull_left_independent_flat_covers_check
+    host = ('box_body','left')
+    good = (('slice-a',(37,258,79.5,332),1), ('slice-b',(80.5,258,114,332),4))
+    result = resolve(path, expected_source_sha256=digest, identity=host, placements=good)
+    assert result.opening_ids == ('slice-a','slice-b')
+    assert result.contact_areas_mm2 == pytest.approx((1645.,1479.))
+    assert result.clearance_mm == pytest.approx(1.)
+    assert result.warning_code == 'WIRE_PULL_LEFT_INDEPENDENT_COVERS_CHECK_ONLY'
+    assert [j.target_region for j in result.geometry.joints[-2:]] == ['left','left']
+
+    swapped = ((good[1][0],*good[0][1:]), (good[0][0],*good[1][1:]))
+    with pytest.raises(ValueError, match='WIRE_PULL_INDEPENDENT_COVER_OPENING_MISMATCH'):
+        resolve(path, expected_source_sha256=digest, identity=host, placements=swapped)
+    for t1,t2,overlap_mm3 in ((1,4,148),(4,2,296),(3,3,444)):
+        crossed = (('slice-a',(37,258,81,332),t1), ('slice-b',(79,258,114,332),t2))
+        with pytest.raises(ValueError, match=f'WIRE_PULL_INDEPENDENT_COVER_PAIR_PENETRATION: {overlap_mm3}'):
+            resolve(path, expected_source_sha256=digest, identity=host, placements=crossed)
+    touch = (('slice-a',(37,258,80,332),3), ('slice-b',(80,258,114,332),3))
+    with pytest.raises(ValueError, match='WIRE_PULL_INDEPENDENT_COVER_PAIR_CLEARANCE_UNVERIFIED'):
+        resolve(path, expected_source_sha256=digest, identity=host, placements=touch)
+    assert path.read_bytes() == original
+    assert api.inspect_wire_pull_saved_export(path).manufacturing_blocker == 'WIRE_PULL_LEFT_SPLIT_OPENINGS_CHECK_ONLY'
+    path.write_bytes(original+b'\n')
+    with pytest.raises(ValueError, match='WIRE_PULL_SAVED_SOURCE_CHANGED'):
+        resolve(path, expected_source_sha256=digest, identity=host, placements=good)
+
+
+def test_independent_cover_project_roundtrip_and_withdraw_one(tmp_path):
+    from copy import deepcopy
+    from hashlib import sha256
+
+    spec, proposal, _, _ = _source()
+    base = api.build_wire_pull_project_snapshot(spec, api.set_wire_pull_left_split_openings(
+        proposal, openings=OPENINGS))
+    good = (('slice-a', (37, 258, 79.5, 332), 1), ('slice-b', (80.5, 258, 114, 332), 4))
+    confirm = api.confirm_wire_pull_left_independent_covers_check_source
+    saved = confirm(base, expected_snapshot=deepcopy(base), identity=('box_body', 'left'), placements=good)
+    path = tmp_path / 'independent-cover-check.p6fold'
+    write_project(path, {'schema': PROJECT_SCHEMA, 'snapshot': saved})
+    raw = path.read_bytes()
+    reopened = read_project(path)['snapshot']
+    assert reopened == saved
+    both = api.project_wire_pull_left_independent_covers_check(reopened)
+    assert both.opening_ids == ('slice-a', 'slice-b')
+    assert both.contact_areas_mm2 == (1645., 1479.)
+    assert both.clearance_mm == 1.
+    _, result, _ = api.project_wire_pull_left_independent_covers_workspace(reopened)
+    assert result.geometry == both.geometry
+    withdraw = api.withdraw_wire_pull_left_independent_cover_check_source
+    single = withdraw(reopened, expected_snapshot=deepcopy(reopened), opening_id='slice-a')
+    one_path = tmp_path / 'one-independent-cover.p6fold'
+    write_project(one_path, {'schema': PROJECT_SCHEMA, 'snapshot': single})
+    single = read_project(one_path)['snapshot']
+    one = api.project_wire_pull_left_independent_covers_check(single)
+    assert one.opening_ids == ('slice-b',)
+    assert one.geometry.parts[-1] == both.geometry.parts[-1]
+    assert one.geometry.parts[:-1] == both.geometry.parts[:-2]
+    assert withdraw(single, expected_snapshot=deepcopy(single), opening_id='slice-b') == base
+    assert api.project_wire_pull_left_split_openings(base) == OPENINGS
+    with pytest.raises(ValueError, match='WIRE_PULL_PROJECT_SOURCE_CHANGED'):
+        withdraw(reopened, expected_snapshot=single, opening_id='slice-a')
+    bad = deepcopy(reopened)
+    bad['wire_pull_standard']['left_independent_cover_check']['placements'][0][2] = 2
+    with pytest.raises(ValueError, match='WIRE_PULL_INDEPENDENT_COVER_SOURCE_CHANGED'):
+        write_project(path, {'schema': PROJECT_SCHEMA, 'snapshot': bad})
+    for spans, pattern in (((81., 79.), 'PAIR_PENETRATION: 444'), ((80., 80.), 'PAIR_CLEARANCE_UNVERIFIED')):
+        bad_pair = (('slice-a', (37, 258, spans[0], 332), 3), ('slice-b', (spans[1], 258, 114, 332), 3))
+        with pytest.raises(ValueError, match=pattern):
+            confirm(base, expected_snapshot=deepcopy(base), identity=('box_body', 'left'), placements=bad_pair)
+    output = tmp_path / 'formal'
+    with pytest.raises(ValueError, match='WIRE_PULL_LEFT_INDEPENDENT_COVERS_CHECK_ONLY'):
+        api.save_wire_pull_saved_project_dxf(path, output, expected_source_sha256=sha256(raw).hexdigest())
+    assert path.read_bytes() == raw and not output.exists()
