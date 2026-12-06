@@ -52,7 +52,8 @@ def test_primary_main_independent_saved_export_diagnostics(tmp_path, monkeypatch
     monkeypatch.setattr(messagebox, 'showinfo', lambda *args, **kw: messages.append(args))
     monkeypatch.setattr(messagebox, 'askyesnocancel', lambda *args, **kw: False)
     monkeypatch.setattr(messagebox, 'askyesno', lambda *args, **kw: False)
-    monkeypatch.setattr(filedialog, 'askdirectory', lambda **kw: choosers.append(kw) or '')
+    monkeypatch.setattr(filedialog, 'askdirectory', lambda **kw: pytest.fail('legacy folder chooser'))
+    monkeypatch.setattr(filedialog, 'asksaveasfilename', lambda **kw: choosers.append(kw) or '')
     try:
         host = Phase6PrimaryApplication(root)
         root.update()
@@ -75,6 +76,14 @@ def test_primary_main_independent_saved_export_diagnostics(tmp_path, monkeypatch
         assert (warnings, banner) == ((required,), '獨立蓋板來源已確認；正式 DXF 需通過 Engine 來源驗證。')
         designer.output_export_button.invoke()
         assert len(choosers) == 1
+        single = tmp_path / 'only.dxf'
+        monkeypatch.setattr(filedialog, 'asksaveasfilename', lambda **kw: str(single))
+        designer.output_export_button.invoke()
+        import ezdxf
+        doc = ezdxf.readfile(single)
+        assert doc.units == 4 and not doc.audit().errors
+        assert len(tuple(tmp_path.glob('*.dxf'))) == 1
+        assert '已輸出一個合圖 DXF' in str(messages[-1])
         saved_as = tmp_path/'saved-as.p6fold'
         monkeypatch.setattr(filedialog, 'asksaveasfilename', lambda **kw: str(saved_as))
         menu.invoke(2)

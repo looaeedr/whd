@@ -29,6 +29,7 @@ class WirePullSavedExportSource:
     source_sha256: str
     part_keys: tuple[str, ...]
     manufacturing_blocker: str | None = None
+    composed_output: bool = False
 
 
 def _endcap_blocker(spec):
@@ -109,7 +110,8 @@ def inspect(project_path, *, expected_snapshot=None):
     if tuple(key for key, _ in renders) != expected_keys:
         raise ValueError('WIRE_PULL_SAVED_PHYSICAL_IDENTITY_CHANGED')
     blocker = None if scoped_rows is not None else _saved_rows_blocker(proposal, renders, physical, fixed, snapshot=snapshot)
-    return WirePullSavedExportSource(digest, expected_keys, blocker)
+    composed_output = blocker is None and snapshot['wire_pull_standard']['version'] == 14
+    return WirePullSavedExportSource(digest, expected_keys, blocker, composed_output)
 
 
 def _saved_rows_blocker(proposal, renders, physical, fixed, *, snapshot=None):
@@ -717,6 +719,7 @@ class _SavedProjectRows:
     rows: tuple
     signature: tuple
     operator_guard: object
+    composed_geometry: object
 
     def __init__(self, project_path, expected_source_sha256, operator_guard=None):
         if operator_guard is not None and not callable(operator_guard):
@@ -733,6 +736,8 @@ class _SavedProjectRows:
         object.__setattr__(self,'rows',rows)
         object.__setattr__(self,'signature',_row_signature(rows))
         object.__setattr__(self,'operator_guard',operator_guard)
+        geometry = physical if scoped_rows is not None and snapshot['wire_pull_standard']['version'] == 14 else None
+        object.__setattr__(self, 'composed_geometry', geometry)
         self.assert_current()
 
     def assert_rows(self, rows):
@@ -741,6 +746,14 @@ class _SavedProjectRows:
             raise ValueError('WIRE_PULL_SAVED_EXPORT_ROWS_CHANGED')
         self.assert_current()
 
+    def verified_composed_parts(self, geometry):
+        if (geometry is None or geometry is not self.composed_geometry
+                or tuple(p.part_key for p in geometry.parts) != tuple(key for key, _, _ in self.rows)
+                or any(p.render_data is not render for p, (_, _, render) in zip(geometry.parts, self.rows))):
+            raise ValueError('WIRE_PULL_SAVED_COMPOSED_SOURCE_MISMATCH')
+        self.assert_rows(self.rows)
+        return tuple((key, render) for key, _, render in self.rows)
+
     def assert_current(self):
         if self.operator_guard is not None:
             self.operator_guard()
@@ -748,6 +761,19 @@ class _SavedProjectRows:
             raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
         if _row_signature(self.rows)!=self.signature:
             raise ValueError('WIRE_PULL_SAVED_EXPORT_ROWS_CHANGED')
+
+
+def save_composed(project_path, output_path, *, expected_source_sha256, overwrite=False, pre_commit_guard=None):
+    from ..composed_panel_dxf import save_composed_panel_dxf
+    from ..manufacturing_export import require_dxf_overwrite_boolean
+    require_dxf_overwrite_boolean(overwrite)
+    source = _SavedProjectRows(project_path, expected_source_sha256, pre_commit_guard)
+    if source.composed_geometry is None:
+        raise ValueError('WIRE_PULL_SAVED_COMPOSED_SOURCE_UNSUPPORTED')
+    return save_composed_panel_dxf(
+        (('拉線箱', source.composed_geometry),), output_path, overwrite=overwrite,
+        pre_commit_guard=source.assert_current, _wire_pull_saved_source=source,
+    )
 
 
 def save(project_path, output_dir, *, expected_source_sha256, overwrite=False, pre_commit_guard=None):

@@ -1457,6 +1457,15 @@ def save_wire_pull_saved_project_dxf(project_path, output_dir, *, expected_sourc
                 overwrite=overwrite, pre_commit_guard=pre_commit_guard)
 
 
+def save_wire_pull_saved_project_composed_dxf(
+    project_path, output_path, *, expected_source_sha256, overwrite=False, pre_commit_guard=None,
+):
+    """Export the already-qualified saved independent-cover assembly into one DXF."""
+    from .cabinet_types.wire_pull_saved_export import save_composed
+    return save_composed(project_path, output_path, expected_source_sha256=expected_source_sha256,
+                         overwrite=overwrite, pre_commit_guard=pre_commit_guard)
+
+
 def build_operator_part_render_data(
     spec: PartSpec, context: ManufacturingContext | None = None,
 ) -> PartRenderData | BoxBodyStructureRenderData:

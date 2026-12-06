@@ -1072,14 +1072,28 @@ def _export_primary_wire_pull_saved_dxf(self, designer, source):
             raise ValueError("WIRE_PULL_PRIMARY_UNSAVED_EDIT")
         controls._require_current_source()
 
-    folder = filedialog.askdirectory(
-        parent=parent, title="選擇正式 DXF 輸出資料夾（已確認板件整組）",
-    )
+    target = None
+    if receipt.composed_output:
+        target = filedialog.asksaveasfilename(
+            parent=parent, title="儲存正式合圖 DXF", defaultextension=".dxf",
+            filetypes=[("DXF", "*.dxf")], confirmoverwrite=False,
+        )
+        folder = os.path.dirname(target) if target else None
+    else:
+        folder = filedialog.askdirectory(
+            parent=parent, title="選擇正式 DXF 輸出資料夾（已確認板件整組）",
+        )
     if not folder:
         return None
 
     def save(overwrite):
         assert_current_main_source()
+        if target:
+            result = manufacturing_api.save_wire_pull_saved_project_composed_dxf(
+                project_path, target, expected_source_sha256=receipt.source_sha256,
+                overwrite=overwrite, pre_commit_guard=assert_current_main_source,
+            )
+            return {'合圖': result.path}
         return manufacturing_api.save_wire_pull_saved_project_dxf(
             project_path, folder,
             expected_source_sha256=receipt.source_sha256,
@@ -1093,7 +1107,8 @@ def _export_primary_wire_pull_saved_dxf(self, designer, source):
         except FileExistsError:
             if not messagebox.askyesno(
                 "覆寫既有正式 DXF",
-                "輸出資料夾已有同名 DXF，是否覆寫已確認的整組板件？",
+                ("同名正式合圖 DXF 已存在，是否覆寫？" if target else
+                 "輸出資料夾已有同名 DXF，是否覆寫已確認的整組板件？"),
                 default="no", parent=parent,
             ):
                 return None
@@ -1104,7 +1119,8 @@ def _export_primary_wire_pull_saved_dxf(self, designer, source):
 
     messagebox.showinfo(
         "正式 DXF 出圖完成",
-        f"已輸出 {len(outputs)} 件：{', '.join(outputs)}\n資料夾：{folder}",
+        (f"已輸出一個合圖 DXF：{target}" if target else
+         f"已輸出 {len(outputs)} 件：{', '.join(outputs)}\n資料夾：{folder}"),
         parent=parent,
     )
     return outputs
