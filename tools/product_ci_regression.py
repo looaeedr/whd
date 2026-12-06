@@ -1085,13 +1085,15 @@ def run(index: int = 0, count: int = 1, junit_out: Path | None = None) -> int:
     with tempfile.TemporaryDirectory(prefix="whd-v15-acceptance-") as tmp:
         report = junit_out or (Path(tmp) / "product-regression.xml")
         report.parent.mkdir(parents=True, exist_ok=True)
-        # Verbose case names identify a stalled selector. Bound a complete
-        # shard to 15 minutes rather than leaving the runner stuck until its
-        # 50-minute job cancellation; timeout remains a hard CI failure.
+        # Canonical GUI shards include real save/reopen and geometry replay.
+        # Allow 20 minutes for pytest within the 30-minute CI job; a timed-out
+        # shard still fails, and canonical acceptance requires its full JUnit.
+        budget_seconds = 1200 if count == 18 else 900
         try:
-            rc = subprocess.call(_pytest_command(report, selected), cwd=ROOT, timeout=900)
+            rc = subprocess.call(_pytest_command(report, selected), cwd=ROOT,
+                                 timeout=budget_seconds)
         except subprocess.TimeoutExpired:
-            print(f"WHD_SHARD_TIMEOUT shard={index}/{count} limit=900s", flush=True)
+            print(f"WHD_SHARD_TIMEOUT shard={index}/{count} limit={budget_seconds}s", flush=True)
             rc = 124
         if rc == 0:
             if count == 1:
