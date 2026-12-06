@@ -102,8 +102,8 @@ def _saved_upper_panel_context(snapshot, part_key, *, expected_owner):
 
     This is a source proof only, not a marking receipt or an export route.
     A distinct occupant may have identical stock: the caller must supply the
-    independently opened owner receipt. Feature-bearing and NFB assemblies
-    are intentionally outside this first proof.
+    independently opened owner receipt. Only the saved Bay's ordinary hole
+    features are eligible; NFB and ambiguous feature stores remain excluded.
     """
     from collections.abc import Mapping
     from . import manufacturing_api as api
@@ -126,11 +126,34 @@ def _saved_upper_panel_context(snapshot, part_key, *, expected_owner):
     source = api.project_receiving_bay_legacy_aliases(snapshot, set_index=0, bay_index=0)
     if any(row.get('nfb_config') or row.get('nfb_config_submitted') for row in (snapshot, source)):
         raise ValueError('RECEIVING_UPPER_PANEL_SAVED_FEATURE_SCOPE_UNSUPPORTED')
+    # The same per-Bay shared setting used by normal manufacturing owns the
+    # holes. Root/workspace aliases are witnesses, never independent owners.
+    from .receiving_shared_settings import setting_value
+    from .sheetmetal_feature_core import CircleFeature, RectFeature, ProfileFeature
+    features = tuple(setting_value(layout['sets'][0], 0, 'inner_door_features').get(part_key, ()))
+    feature_error = 'RECEIVING_UPPER_PANEL_SAVED_FEATURE_SCOPE_UNSUPPORTED'
     for container in (snapshot, workspace, source):
-        for field in ('part_features', 'part_face_features'):
+        rows = container.get('part_features', {})
+        if not isinstance(rows, Mapping):
+            raise ValueError(feature_error)
+        if part_key in rows and (not isinstance(rows[part_key], (tuple, list))
+                                 or tuple(rows[part_key]) != features):
+            raise ValueError(feature_error)
+        for field in ('part_face_features', 'surface_features'):
             rows = container.get(field, {})
             if not isinstance(rows, Mapping) or rows.get(part_key):
-                raise ValueError('RECEIVING_UPPER_PANEL_SAVED_FEATURE_SCOPE_UNSUPPORTED')
+                raise ValueError(feature_error)
+    # This is ordinary hole stock only, not another source for authored ink,
+    # NFB openings, face projections or a mixed-layer automatic feature.
+    for feature in features:
+        if (not isinstance(feature, (CircleFeature, RectFeature, ProfileFeature))
+                or feature.layer not in ('CUTTING', 'BLIND_HOLE')
+                or api.is_manual_mark(feature)
+                or str(feature.source_type or '').startswith(('NFB', 'PAD_SELECTED_NFB'))
+                or getattr(feature, 'add_centerline', False)
+                or any(layer not in ('CUTTING', 'BLIND_HOLE') or not closed
+                       for layer, _, closed in getattr(feature, 'layered_profiles', ()))):
+            raise ValueError(feature_error)
     # The initial proof only covers the original AB/DC dependencies, not
     # a custom joint or relief which might alter the panel's FinalScene.
     joints = snapshot.get('assembly_joints') or ()
@@ -141,11 +164,17 @@ def _saved_upper_panel_context(snapshot, part_key, *, expected_owner):
             or snapshot.get('joint_relief_state')):
         raise ValueError('RECEIVING_UPPER_PANEL_SAVED_DEPENDENCY_SCOPE_UNSUPPORTED')
     context = resolve_inner_door_hole_editor_context(source, part_key)
+    if features:
+        from dataclasses import replace
+        from .manufacturing_scene_orchestration import build_inner_door_panel_render_data
+        # Exactly the renderer used by the original inner-panel normal output.
+        context = replace(context, render=build_inner_door_panel_render_data(
+            context.panel, features=features))
     return owner, source, context
 
 
 def require_saved_receiving_upper_panel_source(snapshot, geometry, part_key, *, expected_owner):
-    """Bind the saved, unmodified upper AB/DC sheet to the selected FinalScene."""
+    """Bind the saved upper AB/DC sheet including ordinary holes to the selected FinalScene."""
     from . import manufacturing_api as api
 
     owner, source, context = _saved_upper_panel_context(snapshot, part_key, expected_owner=expected_owner)
@@ -161,7 +190,7 @@ def require_saved_receiving_upper_panel_source(snapshot, geometry, part_key, *, 
 
 
 def resolve_saved_receiving_upper_panel_source(snapshot, part_key):
-    """Replay existing certified blank AB/DC stock, never a caller render.
+    """Replay existing certified AB/DC stock, never a caller render.
 
     Only the same saved upper occupant accepted by the existing source proof
     is eligible. The common saved-copy path still independently opens the
