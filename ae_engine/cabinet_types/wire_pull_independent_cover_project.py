@@ -10,6 +10,7 @@ VERSION = 14
 RECORD = 'left_independent_cover_check'
 BLOCKER = 'WIRE_PULL_LEFT_INDEPENDENT_COVERS_CHECK_ONLY'
 _CHANGED = 'WIRE_PULL_INDEPENDENT_COVER_SOURCE_CHANGED'
+_FIXED = 'ordinary_fixed_pairs'
 
 
 def _require_current(snapshot, expected_snapshot):
@@ -31,9 +32,11 @@ def _rows(inputs, check):
     return [[key, list(inputs[key][0]), inputs[key][1]] for key in check.opening_ids]
 
 
-def _pack(base, rows):
+def _pack(base, rows, fixed_rows=()):
     result = deepcopy(base)
     body = {'base_sha256': _digest(base), 'placements': rows}
+    if fixed_rows:
+        body[_FIXED] = fixed_rows
     result[KEY]['version'] = VERSION
     result[KEY][RECORD] = {**body, 'record_sha256': _digest(body)}
     return result
@@ -55,15 +58,25 @@ def validate(snapshot):
     raw = base[KEY]
     if not isinstance(raw, dict) or raw.get('version') != VERSION:
         raise ValueError('WIRE_PULL_INDEPENDENT_COVER_PROJECT_REQUIRED')
-    row = _strict_record(raw.pop(RECORD, None), ('base_sha256', 'placements', 'record_sha256'))
+    row = raw.pop(RECORD, None)
+    fields = ('base_sha256', 'placements', 'record_sha256')
+    if isinstance(row,dict) and _FIXED in row:
+        fields = (*fields,_FIXED)
+    _strict_record(row,fields)
     raw['version'] = 1
     digest = _digest(base)
     if (row['base_sha256'] != digest or row['record_sha256'] != _digest(
-            {'base_sha256': digest, 'placements': row['placements']})):
+            {k:v for k,v in row.items() if k!='record_sha256'})):
         raise ValueError(_CHANGED)
     proposal = _proposal(base)
     inputs = _parse_placements(row['placements'], partial=True)
-    check = _solve(proposal, inputs, digest)
+    fixed_rows = row.get(_FIXED,())
+    if _FIXED in row:
+        from .wire_pull_independent_cover_fixed_pairs import parse_rows,canonical_rows
+        parsed = parse_rows(fixed_rows,tuple(inputs))
+        if fixed_rows!=canonical_rows(parsed,tuple(inputs)):
+            raise ValueError(_CHANGED)
+    check = _solve(proposal, inputs, digest, fixed_rows=fixed_rows)
     if row['placements'] != _rows(inputs, check):
         raise ValueError(_CHANGED)
     return base, check
@@ -79,7 +92,30 @@ def withdraw(snapshot, *, expected_snapshot, opening_id):
     if opening_id not in check.opening_ids:
         raise ValueError('WIRE_PULL_INDEPENDENT_COVER_OPENING_IDS_CHANGED')
     rows = [deepcopy(row) for row in _decode(snapshot)[KEY][RECORD]['placements'] if row[0] != opening_id]
-    return _pack(base, rows) if rows else base
+    fixed_rows = [deepcopy(row) for row in _decode(snapshot)[KEY][RECORD].get(_FIXED,())
+                  if row[0]!=opening_id]
+    result = _pack(base, rows, fixed_rows) if rows else base
+    if rows:
+        validate(result)
+    return result
+
+
+
+def confirm_fixed_pairs(snapshot, *, expected_snapshot, identity, opening_id,
+                        corner_centers_uv, first_rotation_deg):
+    """Confirm one explicit ordinary perimeter; never admit formal manufacture."""
+    _require_current(snapshot,expected_snapshot)
+    if identity!=('box_body','left'):
+        raise ValueError('WIRE_PULL_INDEPENDENT_COVER_FIXED_FACE_REQUIRED')
+    base,check=validate(snapshot)
+    from .wire_pull_independent_cover_fixed_pairs import parse_rows,canonical_rows
+    row = deepcopy(_decode(snapshot)[KEY][RECORD])
+    current = row.get(_FIXED,())
+    inputs = parse_rows(current,check.opening_ids) if current else {}
+    inputs.update(parse_rows(((opening_id,corner_centers_uv,first_rotation_deg),),check.opening_ids))
+    result = _pack(base,row['placements'],canonical_rows(inputs,check.opening_ids))
+    validate(result)
+    return result
 
 
 def workspace_view(snapshot):

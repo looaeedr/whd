@@ -1288,6 +1288,14 @@ def confirm_wire_pull_left_independent_covers_check_source(
     return confirm(snapshot, expected_snapshot=expected_snapshot, identity=identity, placements=placements)
 
 
+def confirm_wire_pull_left_independent_cover_fixed_pairs_check_source(snapshot, *,
+        expected_snapshot, identity, opening_id, corner_centers_uv, first_rotation_deg):
+    """Confirm explicit corner centres on one independent cover, CHECK only."""
+    from .cabinet_types.wire_pull_independent_cover_project import confirm_fixed_pairs
+    return confirm_fixed_pairs(snapshot,expected_snapshot=expected_snapshot,identity=identity,
+        opening_id=opening_id,corner_centers_uv=corner_centers_uv,first_rotation_deg=first_rotation_deg)
+
+
 def project_wire_pull_left_independent_covers_check(snapshot):
     """Replay independently seated CHECK geometry."""
     from .cabinet_types.wire_pull_independent_cover_project import project_view
