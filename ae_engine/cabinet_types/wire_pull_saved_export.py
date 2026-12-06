@@ -110,8 +110,13 @@ def inspect(project_path, *, expected_snapshot=None):
     if tuple(key for key, _ in renders) != expected_keys:
         raise ValueError('WIRE_PULL_SAVED_PHYSICAL_IDENTITY_CHANGED')
     blocker = None if scoped_rows is not None else _saved_rows_blocker(proposal, renders, physical, fixed, snapshot=snapshot)
-    composed_output = blocker is None and snapshot['wire_pull_standard']['version'] == 14
+    composed_output = blocker is None and _uses_composed_scoped_output(snapshot, scoped_rows)
     return WirePullSavedExportSource(digest, expected_keys, blocker, composed_output)
+
+
+def _uses_composed_scoped_output(snapshot, scoped_rows):
+    """Only the two independently qualified split-cover owners can compose."""
+    return scoped_rows is not None and snapshot['wire_pull_standard']['version'] in (11, 14)
 
 
 def _saved_rows_blocker(proposal, renders, physical, fixed, *, snapshot=None):
@@ -736,7 +741,10 @@ class _SavedProjectRows:
         object.__setattr__(self,'rows',rows)
         object.__setattr__(self,'signature',_row_signature(rows))
         object.__setattr__(self,'operator_guard',operator_guard)
-        geometry = physical if scoped_rows is not None and snapshot['wire_pull_standard']['version'] == 14 else None
+        geometry = None
+        if _uses_composed_scoped_output(snapshot, scoped_rows):
+            from .wire_pull_project import _resolved_geometry
+            geometry = _resolved_geometry(physical)
         object.__setattr__(self, 'composed_geometry', geometry)
         self.assert_current()
 

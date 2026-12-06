@@ -1,4 +1,4 @@
-"""Native Main opens and saves the persisted folded strip proof, without granting DXF."""
+"""Native Main verifies persisted shared-strip qualification and one-file export."""
 import json
 import os
 import sys
@@ -63,6 +63,8 @@ def test_main_opens_strip_two_covers_and_shared_screws_without_allowing_dxf(tmp_
         assert read_project(new)['snapshot']==after
         open_(new)
         assert host.project_controller.committed_snapshot()==after
+        monkeypatch.setattr(filedialog, 'asksaveasfilename',
+                            lambda **kw: pytest.fail('CHECK reached composed DXF chooser'))
         d.output_export_button.invoke();root.update()
         assert 'WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY' in errors[-1]
         assert confirmed.read_bytes()==before_bytes
@@ -179,23 +181,62 @@ def test_main_operator_creates_cancels_saves_and_withdraws_folded_strip(tmp_path
         assert read_project(path)['snapshot']==candidate and not errors
         open_project(path)
 
-        # Exercise the ordinary Main export button on the actual reopened v11.
+        # The ordinary Main button publishes all seven qualified source pieces together.
+        from collections import Counter
         import ezdxf
-        export_dir=tmp_path/'main-dxf'; export_dir.mkdir()
-        monkeypatch.setattr(filedialog,'askdirectory',lambda **kw:str(export_dir))
-        monkeypatch.setattr(messagebox,'showinfo',lambda *args,**kw:None)
+        from ae_engine.composed_panel_dxf import _actual_signature, _scene_bounds, _source_signature, _translated
+
+        chooser_calls = []
+        formal = tmp_path/'shared-strip.dxf'
+        monkeypatch.setattr(filedialog, 'asksaveasfilename',
+                            lambda **kw: chooser_calls.append('file') or str(formal))
+        monkeypatch.setattr(filedialog, 'askdirectory',
+                            lambda **kw: chooser_calls.append('directory') or '')
+        monkeypatch.setattr(messagebox, 'showinfo', lambda *a, **kw: None)
         app.output_export_button.invoke(); root.update()
-        assert not errors,errors
-        receipt=api.inspect_wire_pull_saved_export(path,expected_snapshot=candidate)
-        assert receipt.manufacturing_blocker is None
-        assert {f.stem for f in export_dir.glob('*.dxf')}==set(receipt.part_keys)
-        for f in export_dir.glob('*.dxf'):
-            drawing=ezdxf.readfile(f)
-            assert drawing.units==4 and not drawing.audit().errors
-        drawing=ezdxf.readfile(export_dir/(proof.strip.part_key+'.dxf'))
-        bores=[e for e in drawing.modelspace().query('CIRCLE')
-               if e.dxf.layer=='CUTTING' and e.dxf.radius==2.65]
-        assert len(bores)==2
+        assert not errors, errors
+        assert chooser_calls == ['file']
+        assert list(tmp_path.glob('*.dxf')) == [formal]
+        receipt = api.inspect_wire_pull_saved_export(path, expected_snapshot=candidate)
+        assert receipt.manufacturing_blocker is None and receipt.composed_output
+        drawing = ezdxf.readfile(formal)
+        assert drawing.units == 4 and not drawing.audit().errors
+        parts = {part.part_key: part for part in app._phase6_committed_source_result.geometry.parts}
+        assert tuple(parts) == receipt.part_keys and len(parts) == 7
+        labels = [entity for entity in drawing.modelspace().query('MTEXT') if entity.dxf.layer == 'CHECK']
+        assert Counter(e.text for e in labels) == Counter({**dict.fromkeys(parts, 1), '拉線箱': 1})
+        expected = Counter()
+        strip_bores = []
+        for name, part in parts.items():
+            label = next(e for e in labels if e.text == name)
+            assert label.dxf.insert.y == -20
+            scene = part.render_data.scene
+            x0, y0, _, _ = _scene_bounds(scene)
+            pieces = [_translated(p, label.dxf.insert.x - x0, -y0)
+                      for p in scene.primitives if p.layer != 'CHECK']
+            expected.update(_source_signature(p) for p in pieces)
+            if name == proof.strip.part_key:
+                from ae_engine.sheetmetal_drawing import CirclePrimitive
+                strip_bores = [_source_signature(p) for p in pieces if isinstance(p, CirclePrimitive)
+                               and p.layer == 'CUTTING' and p.radius == 2.65]
+        actual = Counter(_actual_signature(e) for e in drawing.modelspace() if e.dxf.layer != 'CHECK')
+        assert actual == expected
+        assert len(strip_bores) == 2 and all(actual[p] == 1 for p in strip_bores)
+
+        published = formal.read_bytes(), formal.stat().st_mtime_ns
+        saved = path.read_bytes()
+
+        def changed_after_picker(**kw):
+            path.write_bytes(saved + bytes((10,)))
+            return str(formal)
+
+        monkeypatch.setattr(filedialog, 'asksaveasfilename', changed_after_picker)
+        try:
+            app.output_export_button.invoke(); root.update()
+            assert 'WIRE_PULL_SAVED_SOURCE_CHANGED' in errors.pop()
+            assert (formal.read_bytes(), formal.stat().st_mtime_ns) == published
+        finally:
+            path.write_bytes(saved)
         controls=app._wire_pull_source_controls
         controls.strip_remove_button.invoke()
         root.update()
