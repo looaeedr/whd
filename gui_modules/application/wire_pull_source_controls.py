@@ -297,14 +297,20 @@ class WirePullSourceControls:
         self.left_seal_offset = tk.StringVar(self.frame)
         self.left_seal_flip = tk.BooleanVar(self.frame)
         mode=ttk.Frame(self._left_seal_frame);mode.pack(fill='x')
-        ttk.Checkbutton(mode,text='依實際開口留邊排孔',variable=self.left_seal_auto).pack(side='left')
+        self._seal_auto_widget=ttk.Checkbutton(mode,text='依實際開口留邊排孔',variable=self.left_seal_auto)
+        self._seal_auto_widget.pack(side='left')
+        self.rear_seal_rail=tk.StringVar(self.frame)
+        self._seal_rear_rail=ttk.Combobox(mode,textvariable=self.rear_seal_rail,width=7,
+                                         values=('水平','垂直'),state='readonly')
         ttk.Label(mode,text='沿邊距角端（mm）').pack(side='left')
         ttk.Entry(mode,textvariable=self.left_seal_offset,width=7).pack(side='left')
         ttk.Checkbutton(mode,text='換對角',variable=self.left_seal_flip).pack(side='left')
         self._seal_position_label=ttk.Label(self._left_seal_frame,text='識別,U,V（毫米），以分號分隔；以左側實體面為基準')
         self._seal_position_label.pack(anchor='w')
-        ttk.Entry(self._left_seal_frame,textvariable=self.left_seal_positions).pack(fill='x')
+        self._seal_position_entry=ttk.Entry(self._left_seal_frame,textvariable=self.left_seal_positions)
+        self._seal_position_entry.pack(fill='x')
         row=ttk.Frame(self._left_seal_frame);row.pack(fill='x')
+        self._seal_action_row=row
         self.left_seal_preview_button=ttk.Button(row,text='預覽封印',command=self.preview_left_seal)
         self.left_seal_confirm_button=ttk.Button(row,text='確認封印',command=self.confirm_left_seal)
         self.left_seal_cancel_button=ttk.Button(row,text='取消封印變更',command=self.cancel_fold_check)
@@ -732,8 +738,20 @@ class WirePullSourceControls:
         standard=snapshot.get('wire_pull_standard', {})
         is_left_seal=standard.get('version')==12
         is_right_seal=standard.get('version')==13
-        self._seal_side='right' if standard.get('version') in (5,13) else 'left'
-        seal_side_label='右' if self._seal_side=='right' else '左'
+        is_rear_seal=standard.get('version')==15
+        self._seal_side=('rear' if standard.get('version') in (3,15) else
+                         'right' if standard.get('version') in (5,13) else 'left')
+        seal_side_label=self._seal_title()
+        if self._seal_side=='rear':
+            self._seal_auto_widget.pack_forget()
+            self._seal_position_label.pack_forget()
+            self._seal_position_entry.pack_forget()
+            self._seal_rear_rail.pack(side='left')
+        else:
+            self._seal_rear_rail.pack_forget()
+            self._seal_auto_widget.pack(side='left')
+            self._seal_position_label.pack(anchor='w',before=self._seal_action_row)
+            self._seal_position_entry.pack(fill='x',before=self._seal_action_row)
         self._left_seal_frame.configure(text=seal_side_label+'蓋封印孔')
         self._seal_enabled_widget.configure(text='啟用'+seal_side_label+'蓋封印孔')
         self._seal_position_label.configure(text='識別,U,V（毫米），以分號分隔；以'+seal_side_label+'側實體面為基準')
@@ -761,13 +779,17 @@ class WirePullSourceControls:
             thickness = self.proposal.spec.rear_flat_cover_thickness_mm
             left_thickness = self.proposal.spec.left_flat_cover_thickness_mm
             right_thickness = self.proposal.spec.right_flat_cover_thickness_mm
-            setting=standard.get(self._seal_side+'_flat_cover_seal_check', {}) if (is_left_seal or is_right_seal) else {}
+            setting=standard.get(self._seal_side+'_flat_cover_seal_check', {}) if (is_left_seal or is_right_seal or is_rear_seal) else {}
             self.left_seal_enabled.set(setting.get('enabled',False))
             self.left_seal_positions.set('; '.join(f'{group},{u},{v}' for group,u,v in setting.get('positions',())))
             placement=setting.get('default_placement')
             self.left_seal_auto.set(placement is not None)
             self.left_seal_offset.set('' if placement is None else str(placement['rail_offset_mm']))
             self.left_seal_flip.set(self.proposal.options.opposite_diagonal if placement is None else placement['opposite_diagonal'])
+            self.rear_seal_rail.set({'horizontal':'水平','vertical':'垂直'}.get(setting.get('rail_direction'),''))
+            if is_rear_seal:
+                self.left_seal_offset.set(str(setting['rail_offset_mm']))
+                self.left_seal_flip.set(setting['opposite_diagonal'])
             self.front_seal_enabled.set(self.proposal.options.seal)
             self.cover_enabled.set(thickness is not None)
             self.cover_thickness.set('' if thickness is None else str(thickness))
@@ -831,10 +853,10 @@ class WirePullSourceControls:
         self.head_corner_amount.set(str(corner_amount))
         self._refresh_head_corner_controls()
         self._left_seal_pending=None
-        self.left_seal_remove_button.state(('!disabled',) if (is_left_seal or is_right_seal) else ('disabled',))
+        self.left_seal_remove_button.state(('!disabled',) if (is_left_seal or is_right_seal or is_rear_seal) else ('disabled',))
         for widget in (self.left_pair_preview_button,self.left_pair_remove_button):
             widget.state(('!disabled',))
-        if standard.get('version') in (4,5,9,12,13):
+        if standard.get('version') in (3,4,5,9,12,13,15):
             if not self._left_seal_frame.winfo_manager():
                 self._left_seal_frame.pack(fill='x')
         else:
@@ -890,7 +912,7 @@ class WirePullSourceControls:
                            self.cover_thickness_entry, self.left_cover_thickness_entry, self.right_cover_thickness_entry):
                 widget.state(('disabled',))
             self.status.set('已讀回封頭截角 CHECK；可調整尺寸或還原原截角。')
-        elif is_left_seal or is_right_seal:
+        elif is_left_seal or is_right_seal or is_rear_seal:
             for widget in (*self._raw_widgets,self.preview_button,self.confirm_button,
                            self.cover_button,self.left_cover_button,self.right_cover_button,
                            self.cover_thickness_entry,self.left_cover_thickness_entry,self.right_cover_thickness_entry,
@@ -917,7 +939,22 @@ class WirePullSourceControls:
                 widget.state(('!disabled',))
             self.status.set('已還原確認的專案來源。')
 
+    def _seal_title(self):
+        return {'left':'左','right':'右','rear':'後'}[self._seal_side]
+
     def _left_seal_inputs(self):
+        if self._seal_side=='rear':
+            if not self.left_seal_enabled.get():
+                return False,'rear',None
+            direction={'水平':'horizontal','垂直':'vertical'}.get(self.rear_seal_rail.get())
+            if direction is None:
+                raise ValueError('請選後蓋封印孔的水平或垂直留邊。')
+            try:
+                raw_offset=self.left_seal_offset.get().strip()
+                offset=float(raw_offset) if raw_offset else None
+            except ValueError:
+                raise ValueError('封印孔距角端請輸入毫米數。') from None
+            return True,'rear',(direction,offset,self.left_seal_flip.get())
         if self.left_seal_auto.get():
             raw_offset=self.left_seal_offset.get().strip()
             try:
@@ -938,7 +975,18 @@ class WirePullSourceControls:
     def _left_seal_candidate(self,source,inputs,remove):
         # The original seal controls are shared; send only the selected side
         # identity and operator values to the corresponding public Engine port.
-        right=source.get('wire_pull_standard',{}).get('version') in (5,13)
+        version=source.get('wire_pull_standard',{}).get('version')
+        if version in (3,15):
+            if remove:
+                return api.withdraw_wire_pull_rear_flat_cover_seal_pairs(source,expected_snapshot=source)
+            if not inputs[0]:
+                return api.configure_wire_pull_rear_flat_cover_seal_pairs(
+                    source,expected_snapshot=source,identity=_REAR_FACE,enabled=False)
+            direction,offset,opposite=inputs[2]
+            return api.configure_wire_pull_rear_flat_cover_seal_pairs(
+                source,expected_snapshot=source,identity=_REAR_FACE,rail_direction=direction,
+                rail_offset_mm=offset,opposite_diagonal=opposite)
+        right=version in (5,13)
         identity=_RIGHT_FACE if right else _LEFT_FACE
         if remove:
             withdraw=(api.withdraw_wire_pull_right_cover_seal_pairs_check if right else
@@ -963,8 +1011,8 @@ class WirePullSourceControls:
             if self._dirty or self.controller.has_draft or self._preview is not None:
                 raise ValueError('請先確認或取消目前變更。')
             source=self.controller.committed_snapshot()
-            if source.get('wire_pull_standard',{}).get('version') not in (4,5,9,12,13):
-                raise ValueError('請先確認符合條件的單側平蓋。')
+            if source.get('wire_pull_standard',{}).get('version') not in (3,4,5,9,12,13,15):
+                raise ValueError('請先確認一片符合條件的平蓋。')
             epoch=self.controller.project_load_epoch
             target=self.controller.project_path
             digest=sha256(Path(target).read_bytes()).hexdigest() if target else None
@@ -974,7 +1022,7 @@ class WirePullSourceControls:
             self._left_seal_pending=(source,candidate,inputs,remove,epoch,target,digest)
             self._preview=(proposal,candidate,result)
             self._display(proposal,result)
-            self.status.set(('右' if self._seal_side=='right' else '左')+'蓋封印預覽，尚未確認。')
+            self.status.set(self._seal_title()+'蓋封印預覽，尚未確認。')
             return True
         except (OSError,ValueError,TypeError,OverflowError,KeyError) as exc:
             self.status.set(str(exc))
@@ -1010,8 +1058,9 @@ class WirePullSourceControls:
             self.designer._phase6_committed_source_result=result
             self.restore(again)
             self._display(proposal,result,confirmed=True)
-            label='右' if source['wire_pull_standard']['version'] in (5,13) else '左'
-            self.status.set('已撤除'+label+'蓋封印設定。' if remove else '已確認'+label+'蓋封印設定；請存檔。')
+            label=self._seal_title()
+            removed=remove or (inputs is not None and inputs[1]=='rear' and not inputs[0])
+            self.status.set('已撤除'+label+'蓋封印設定；請存檔。' if removed else '已確認'+label+'蓋封印設定；請存檔。')
             return True
         except (OSError,ValueError,TypeError,OverflowError,KeyError) as exc:
             self.status.set(str(exc))
@@ -1314,8 +1363,8 @@ class WirePullSourceControls:
 
     def _candidate(self):
         self._require_current_source()
-        if self._left_seal_pending is not None or self._source_snapshot.get('wire_pull_standard',{}).get('version') in (12,13):
-            raise ValueError('請先確認、取消或撤除側蓋封印設定，再編輯箱體。')
+        if self._left_seal_pending is not None or self._source_snapshot.get('wire_pull_standard',{}).get('version') in (12,13,15):
+            raise ValueError('請先確認、取消或撤除蓋板封印設定，再編輯箱體。')
         seal = self.front_seal_enabled.get()
         if seal != self._committed_proposal.options.seal and (
             self._cover_transaction()

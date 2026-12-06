@@ -171,7 +171,8 @@ def build_wire_pull_project_snapshot(spec, proposal):
     return _source_snapshot(spec, proposal)
 
 
-def _restore_project(snapshot, *, include_rear_fixed_holes=True, return_fixed_holes=False):
+def _restore_project(snapshot, *, include_rear_fixed_holes=True, return_fixed_holes=False,
+                     allow_rear_seal_check=False):
     _strict_record(snapshot, ('model', KEY))
     if snapshot['model'] != FAMILY:
         raise ValueError('WIRE_PULL_PROJECT_FAMILY_INVALID')
@@ -187,6 +188,15 @@ def _restore_project(snapshot, *, include_rear_fixed_holes=True, return_fixed_ho
         raise ValueError(BLOCKER)
     if isinstance(raw, dict) and raw.get('version') == 11:
         raise ValueError('WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY')
+    if isinstance(raw, dict) and raw.get('version') == 15:
+        from .wire_pull_rear_seal_project import validate
+        if not allow_rear_seal_check:
+            raise ValueError('WIRE_PULL_REAR_SEAL_PROJECT_EDIT_REQUIRED')
+        _, (proposal, original_renders, original_physical, fixed), check, enabled = validate(snapshot)
+        physical=check.geometry if enabled else original_physical
+        renders=tuple((part.part_key, part.render_data) for part in check.geometry.parts) if enabled else original_renders
+        result=(proposal, renders, physical)
+        return (*result, fixed) if return_fixed_holes else result
     if isinstance(raw, dict) and raw.get('version') in (12,13):
         from .wire_pull_left_seal_project import validate
         _,proposal,physical,_=validate(snapshot)
@@ -314,7 +324,7 @@ def _restore_project(snapshot, *, include_rear_fixed_holes=True, return_fixed_ho
 
 
 def restore_wire_pull_project_snapshot(snapshot):
-    proposal, renders, _ = _restore_project(snapshot)
+    proposal, renders, _ = _restore_project(snapshot, allow_rear_seal_check=True)
     return proposal, renders
 
 
@@ -323,7 +333,7 @@ def project_wire_pull_opening_controls(snapshot):
     from ..project_feature_codec import _decode
     from .wire_pull_holes import (rear_opening_bounds, right_opening_bounds,
                                   left_opening_bounds, head_opening_bounds, tail_opening_bounds)
-    proposal, _, _ = _restore_project(_decode(snapshot))
+    proposal, _, _ = _restore_project(_decode(snapshot), allow_rear_seal_check=True)
     bare = _bare_proposal(proposal)
     return proposal, tuple(read(bare) for read in (rear_opening_bounds, right_opening_bounds,
                                                    left_opening_bounds, head_opening_bounds, tail_opening_bounds))
@@ -671,6 +681,10 @@ def normalize_wire_pull_project_snapshot(snapshot):
         from .wire_pull_independent_cover_project import validate
         validate(snapshot)
         return deepcopy(snapshot)
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 15:
+        from .wire_pull_rear_seal_project import validate
+        validate(snapshot)
+        return deepcopy(snapshot)
     if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') in (12,13):
         from .wire_pull_left_seal_project import validate
         validate(snapshot)
@@ -808,6 +822,14 @@ def resolve_committed_manufacturing(request, snapshot):
             or (request.canonical_part_keys and request.canonical_part_keys != PART_KEYS)):
         raise ValueError("WIRE_PULL_COMMON_REQUEST_SOURCE_CONFLICT")
     source = _decode(snapshot)
+    if source[KEY]['version'] == 15:
+        from .wire_pull_saved_export import _saved_rows_blocker
+        proposal, renders, physical, fixed = _restore_project(
+            source, return_fixed_holes=True, allow_rear_seal_check=True)
+        blocker = _saved_rows_blocker(proposal, renders, physical, fixed, snapshot=source)
+        return ManufacturingResolveResult(_resolved_geometry(physical),
+            ManufacturingDiagnosticsResult(warnings=(blocker,) if blocker else ()),
+            ManufacturingMutationResult(), ManufacturingEffects(), ManufacturingCacheReceipt())
     proposal, renders, physical = _restore_project(source)
     installed = physical is not None
     if not installed:

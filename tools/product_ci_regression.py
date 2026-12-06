@@ -580,6 +580,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_left_cover_auto_seal_main.py": 10,
     "tests/test_issue3508_right_cover_seal_pairs.py": 12,
     "tests/test_issue3508_right_cover_seal_main.py": 10,
+    "tests/test_issue3508_rear_cover_seal_project.py": 17,
+    "tests/test_issue3508_rear_cover_seal_main.py": 6,
     "tests/test_issue3508_left_fixed_pair_main.py": 13,
     "tests/test_issue3508_left_fixed_pair_formal_main.py": 11,
     "tests/test_issue3508_fw_opening_defaults.py": 11,

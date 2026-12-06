@@ -76,7 +76,7 @@ def _read_project_file(path, expected=None):
 def _read(path, expected=None, *, _loaded=None):
     """Ordinary saved source readback, including independent left-pair clients."""
     digest, snapshot = _read_project_file(path, expected) if _loaded is None else _loaded
-    proposal, renders, physical, fixed = _restore_project(snapshot, return_fixed_holes=True)
+    proposal, renders, physical, fixed = _restore_project(snapshot, return_fixed_holes=True, allow_rear_seal_check=True)
     return digest, proposal, renders, snapshot, physical, fixed
 
 
@@ -97,7 +97,7 @@ def inspect(project_path, *, expected_snapshot=None):
     if expected_snapshot is not None:
         # V3 replay already validates the persisted rear-hole identity against
         # current geometry; rebuilding from the bare proposal loses it.
-        current_source = (snapshot if snapshot['wire_pull_standard']['version'] in (3,7,9,11,12,13)
+        current_source = (snapshot if snapshot['wire_pull_standard']['version'] in (3,7,9,11,12,13,15)
                           else _source_snapshot(proposal.spec, proposal))
         if expected_snapshot != current_source:
             raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
@@ -503,6 +503,39 @@ def _validate_enabled_side_seal_rows(snapshot, physical, renders):
         body_thickness=proposal.spec.thickness)
 
 
+def _validate_enabled_rear_seal_rows(snapshot, proposal, physical, renders, fixed):
+    """The confirmed rear v3 still owns all original fixed-pair qualification."""
+    from .wire_pull_rear_seal_project import validate
+    from .wire_pull_project import _bare_proposal
+    from .wire_pull_holes import _face
+
+    base, (original, original_renders, original_physical, original_fixed), seal, enabled = validate(snapshot)
+    original_rows = _validate_saved_rows(original, original_renders, original_physical, original_fixed, snapshot=base)
+    if not enabled:
+        if (physical != original_physical or renders != original_renders
+                or proposal != original or fixed != original_fixed):
+            raise ValueError('WIRE_PULL_SAVED_PHYSICAL_IDENTITY_CHANGED')
+        return original_rows
+    def bounds(geometry):
+        return triangle_bounds(tuple(t for part in geometry.parts for t in part.formed_world_triangles))
+    if (proposal != original or fixed != original_fixed
+            or physical != seal.geometry
+            or physical.joints != original_physical.joints
+            or bounds(physical) != bounds(original_physical)
+            or tuple(m.feature.diameter for m in seal.members) != (13., 16., 13., 16.)):
+        raise ValueError('WIRE_PULL_SAVED_PHYSICAL_IDENTITY_CHANGED')
+
+    cover = original_physical.part('rear_flat_cover')
+    x0, y0, x1, y1 = _face(cover, 'outer').flat_bounds
+    spec = original.spec
+    bare = resolve(_bare_proposal(original).spec,
+                   rear_flat_cover=(x1-x0, y1-y0, spec.rear_flat_cover_thickness_mm))
+    joint = next(j for j in original_physical.joints if j.joint_id == original_fixed.joint_id)
+    return _validate_attached_cover_rows(physical, renders, bare,
+        cover_joint=joint, cover_thickness=spec.rear_flat_cover_thickness_mm,
+        body_thickness=spec.thickness)
+
+
 def _validate_saved_rows(proposal, renders, physical, fixed, *, snapshot=None):
     """Use the established saved-source checks; do not admit detached previews."""
     if _has_left_split_opening_source(proposal):
@@ -511,6 +544,8 @@ def _validate_saved_rows(proposal, renders, physical, fixed, *, snapshot=None):
     # Circular cover pairs remain CHECK-only; do not misclassify their cut
     # as an unverified overlay contact gap.
     standard = snapshot.get('wire_pull_standard') if isinstance(snapshot, dict) else None
+    if isinstance(standard, dict) and standard.get('version') == 15:
+        return _validate_enabled_rear_seal_rows(snapshot, proposal, physical, renders, fixed)
     if isinstance(standard, dict) and standard.get('version') in (12,13):
         from .wire_pull_left_seal_project import saved_manufacturing_base
         base, enabled = saved_manufacturing_base(snapshot)
