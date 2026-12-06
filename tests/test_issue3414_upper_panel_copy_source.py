@@ -312,7 +312,8 @@ def test_upper_donor_rejects_unbound_and_other_scopes(donor, tmp_path):
     holed['workspace'].setdefault('part_features',{})[KEY]=[feature]
     holed_path=tmp_path/'holed.p6fold';saved(holed_path,holed)
     holed_before=fingerprint(holed_path)
-    with pytest.raises(ValueError,match='RECEIVING_UPPER_PANEL_SAVED_FEATURE_SCOPE_UNSUPPORTED'):
+    # The hole is legal, but the existing marks were confirmed on blank stock.
+    with pytest.raises(ValueError,match='^ROOT_MARKING_SOURCE_STALE$'):
         api.list_saved_endcap_marking_copy_candidates(bind(holed_path))
     assert fingerprint(holed_path)==holed_before
     from tests.test_issue2517_receiving_nfb_csv_candidate_public_api import _source as nfb_source
