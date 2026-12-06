@@ -996,6 +996,15 @@ def propose_wire_pull_rear_flat_cover_fixed_holes_check(snapshot, identity):
     return propose_rear_flat_cover_fixed_holes_check(snapshot, identity)
 
 
+def propose_wire_pull_rear_flat_cover_seal_check(snapshot, *, expected_snapshot, identity,
+        rail_direction, rail_offset_mm, opposite_diagonal):
+    """Detached single confirmed rear cover seal proof; no persistence or export authority."""
+    from .cabinet_types.wire_pull_rear_seal_check import preview
+    return preview(snapshot, expected_snapshot=expected_snapshot, identity=identity,
+                   rail_direction=rail_direction, rail_offset_mm=rail_offset_mm,
+                   opposite_diagonal=opposite_diagonal)
+
+
 def confirm_wire_pull_rear_flat_cover_fixed_holes(snapshot, *, identity, selected_group_ids):
     """Persist only the confirmed stable IDs; geometry re-resolves on project Open."""
     from .cabinet_types.wire_pull_project import confirm_rear_flat_cover_fixed_holes
@@ -4127,6 +4136,20 @@ def preview_wire_pull_left_cover_default_seal_pairs(
     from .cabinet_types.wire_pull_left_seal_check import preview_default
     return preview_default(snapshot, expected_snapshot=expected_snapshot, identity=identity,
                            rail_offset_mm=rail_offset_mm, opposite_diagonal=opposite_diagonal)
+
+
+def configure_wire_pull_rear_flat_cover_seal_pairs(snapshot, *, expected_snapshot, identity,
+        rail_direction=None, rail_offset_mm=None, opposite_diagonal=False, enabled=True):
+    """Validate and store settings for the optional single rear-cover seal."""
+    from .cabinet_types.wire_pull_rear_seal_project import configure
+    return configure(snapshot, expected_snapshot=expected_snapshot, identity=identity,
+                     rail_direction=rail_direction, rail_offset_mm=rail_offset_mm,
+                     opposite_diagonal=opposite_diagonal, enabled=enabled)
+
+
+def withdraw_wire_pull_rear_flat_cover_seal_pairs(snapshot, *, expected_snapshot):
+    from .cabinet_types.wire_pull_rear_seal_project import withdraw
+    return withdraw(snapshot, expected_snapshot=expected_snapshot)
 
 
 def configure_wire_pull_left_cover_seal_pairs_check(snapshot, *, expected_snapshot, identity,

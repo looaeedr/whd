@@ -1,0 +1,211 @@
+"""Saved single-rear seal source and the existing formal writer boundary."""
+
+from copy import deepcopy
+from hashlib import sha256
+from pathlib import Path
+
+import pytest
+from ae_engine import ManufacturingResolveRequest, manufacturing_api as api
+from ae_engine.assembly_geometry_primitives import triangle_bounds
+from phase6_project_file import PROJECT_SCHEMA, read_project, write_project
+from tests.test_issue3508_rear_fixed_pairs_project_persistence import (
+    FIXTURE, IDENTITY, V3_FIXTURE, _controller,
+)
+
+
+def test_confirmed_rear_seal_check_preserves_exact_selected_diagonal():
+    from ae_engine.cabinet_types.wire_pull_project import _restore_project
+
+    path = Path(__file__).parent / 'fixtures' / 'issue3508_wire_pull_rear_fixed_pairs_v3.p6fold'
+    original = path.read_bytes()
+    assert sha256(original).hexdigest() == 'b276bd4803635e5a676fe221d2ea97aa4a98521668960abbbe8d4551723228c9'
+    snapshot = read_project(path)['snapshot']
+    _, _, before, fixed = _restore_project(snapshot, return_fixed_holes=True)
+    check = api.propose_wire_pull_rear_flat_cover_seal_check
+    args = dict(expected_snapshot=snapshot, identity=('box_body', 'rear'),
+                rail_direction='horizontal', rail_offset_mm=16)
+    result = check(snapshot, opposite_diagonal=True, **args)
+    assert result.warnings == ('WIRE_PULL_REAR_SEAL_CHECK_ONLY',)
+    assert result.fixed_member_ids == tuple((m.group_id, m.part_key, m.face_id) for m in fixed.members)
+    assert len(result.fixed_member_ids) == 8
+    assert len(result.members) == 4
+    assert [m.world[:2] for m in result.members] == [(-219., -130.)]*2 + [(114.5, 104.5)]*2
+    assert [m.feature.diameter for m in result.members] == [13.,16.,13.,16.]
+    assert result.geometry.joints == before.joints
+    assert triangle_bounds(tuple(t for p in result.geometry.parts for t in p.formed_world_triangles)) == (
+        triangle_bounds(tuple(t for p in before.parts for t in p.formed_world_triangles))
+    )
+    for key in ('box_body', 'rear_flat_cover'):
+        old = before.part(key).render_data
+        new = result.geometry.part(key).render_data
+        assert len(new.material.interiors) == len(old.material.interiors)+2
+        assert all(primitive in new.scene.primitives for primitive in old.scene.primitives)
+    with pytest.raises(ValueError, match='WIRE_PULL_REAR_SEAL_MATERIAL_OR_MARKING_CONFLICT'):
+        check(snapshot, opposite_diagonal=False, **args)
+    with pytest.raises(ValueError, match='WIRE_PULL_REAR_SEAL_SOURCE_CHANGED'):
+        check(snapshot, opposite_diagonal=True, **dict(args, expected_snapshot={}))
+    with pytest.raises(ValueError, match='WIRE_PULL_REAR_SEAL_FACE_REQUIRED'):
+        check(snapshot, opposite_diagonal=True, **dict(args, identity=('box_body','left')))
+    with pytest.raises(ValueError, match='WIRE_PULL_REAR_SEAL_RAIL_OFFSET_INVALID'):
+        check(snapshot, opposite_diagonal=True, **dict(args, rail_offset_mm=0))
+    with pytest.raises(ValueError, match='WIRE_PULL_REAR_SEAL_DIRECTION_OR_DIAGONAL_INVALID'):
+        check(snapshot, opposite_diagonal=None, **args)
+    v2 = read_project(FIXTURE)['snapshot']
+    with pytest.raises(ValueError, match='WIRE_PULL_REAR_SEAL_SINGLE_CONFIRMED_REAR_REQUIRED'):
+        check(v2, opposite_diagonal=True, **dict(args, expected_snapshot=v2))
+    vertical = check(snapshot, opposite_diagonal=False,
+                     **dict(args, rail_direction='vertical', rail_offset_mm=100))
+    assert [m.world[:2] for m in vertical.members] == [(-235., 4.5)]*2 + [(130.5, -30.)]*2
+    assert path.read_bytes() == original
+    assert api.inspect_wire_pull_saved_export(path).manufacturing_blocker is None
+
+
+def test_rear_seal_check_rejects_forged_saved_joint_and_contact_overlap(tmp_path, monkeypatch):
+    import ezdxf
+    from ezdxf.lldxf.tagwriter import TagCollector
+    from ae_engine.cabinet_types import wire_pull_rear_seal_check as seal
+
+    saved = tmp_path / 'confirmed.p6fold'
+    original = V3_FIXTURE.read_bytes()
+    saved.write_bytes(original)
+    snapshot = read_project(saved)['snapshot']
+    check = api.propose_wire_pull_rear_flat_cover_seal_check
+    request = dict(expected_snapshot=snapshot, identity=IDENTITY,
+                   rail_direction='horizontal', rail_offset_mm=16, opposite_diagonal=True)
+
+    forged = deepcopy(snapshot)
+    forged['wire_pull_standard']['rear_fixed_holes']['joint_id'] = 'left_flat_cover:left'
+    with pytest.raises(ValueError, match='WIRE_PULL_REAR_FIXED_HOLES_SOURCE_INVALID'):
+        check(forged, **dict(request, expected_snapshot=forged))
+
+    def write(destination):
+        paths = api.save_wire_pull_saved_project_dxf(
+            saved, destination, expected_source_sha256=sha256(original).hexdigest())
+        return {key: Path(p) for key, p in paths.items()}
+
+    def entity_signatures(paths):
+        result = {}
+        for key, p in paths.items():
+            document = ezdxf.readfile(p)
+            assert document.units == 4 and not document.audit().errors
+            result[key] = sorted(
+                repr([(tag.code, tag.value) for tag in TagCollector.dxftags(entity)
+                      if tag.code not in (5, 330)])
+                for entity in document.modelspace()
+            )
+        return result
+
+    old = write(tmp_path / 'before')
+    old_signatures = entity_signatures(old)
+    old_state = {key:(sha256(p.read_bytes()).hexdigest(), p.stat().st_mtime_ns) for key,p in old.items()}
+    # Inject only placement outputs: each center is legal on the true saved
+    # material, but one millimetre apart. This exercises the actual common
+    # footprints and final manifold guard, not a claim that the real rails
+    # can put both options in the same place.
+    with monkeypatch.context() as m:
+        m.setattr(seal, '_rail_points', lambda *args: ((-219.,-130.),(-218.,-130.)))
+        with pytest.raises(ValueError, match='WIRE_PULL_REAR_SEAL_GROUPS_OVERLAP'):
+            check(snapshot, **request)
+    result = check(snapshot, **request)
+    assert len(result.members) == 4 and saved.read_bytes() == original
+    assert entity_signatures(write(tmp_path / 'after')) == old_signatures
+    assert old_state == {key:(sha256(p.read_bytes()).hexdigest(), p.stat().st_mtime_ns) for key,p in old.items()}
+
+
+def test_confirmed_rear_optional_seal_persists_exports_and_withdraws(tmp_path):
+    original_bytes = V3_FIXTURE.read_bytes()
+    controller = _controller()
+    original, _, original_renders = controller.load_wire_pull_preview(V3_FIXTURE)
+    configure = api.configure_wire_pull_rear_flat_cover_seal_pairs
+    recipe = dict(expected_snapshot=original, identity=IDENTITY, rail_direction='horizontal',
+                  rail_offset_mm=16, opposite_diagonal=True)
+    candidate = configure(original, **recipe)
+    raw = candidate['wire_pull_standard']
+    assert raw['version'] == 15
+    assert raw['rear_fixed_holes'] == original['wire_pull_standard']['rear_fixed_holes']
+    assert raw['identity']['holes'] == original['wire_pull_standard']['identity']['holes']
+    assert len(raw['identity']['holes']) == 24
+    assert controller.committed_snapshot() == original
+    with pytest.raises(ValueError, match='WIRE_PULL_REAR_SEAL_SOURCE_CHANGED'):
+        configure(original, **dict(recipe, expected_snapshot={}))
+    with pytest.raises(ValueError):
+        configure(original, **dict(recipe, opposite_diagonal=False))
+
+    path = write_project(tmp_path / 'rear-sealed.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': candidate})
+    restored, _, renders = _controller().load_wire_pull_preview(path)
+    assert restored == candidate
+    base = dict(original_renders)
+    sealed = dict(renders)
+    for key in ('box_body', 'rear_flat_cover'):
+        assert sealed[key].material.area < base[key].material.area
+        assert sealed[key].fold_guides == base[key].fold_guides
+    for key in ('head', 'tail', 'lid'):
+        assert sealed[key] == base[key]
+    result = api.resolve_manufacturing_request(ManufacturingResolveRequest(input_snapshot=restored))
+    assert not result.diagnostics.warnings
+    assert sealed == {part.part_key: part.render_data for part in result.geometry.parts}
+    with pytest.raises(ValueError, match='WIRE_PULL_REAR_SEAL_PROJECT_EDIT_REQUIRED'):
+        api.edit_wire_pull_rear_flat_cover_source(restored, enabled=False)
+    verified = api.inspect_wire_pull_saved_export(path, expected_snapshot=candidate)
+    assert verified.manufacturing_blocker is None
+    truth = api.inspect_wire_pull_saved_export(V3_FIXTURE)
+    baseline = api.save_wire_pull_saved_project_dxf(V3_FIXTURE, tmp_path/'baseline',
+        expected_source_sha256=truth.source_sha256)
+    output = tmp_path/'sealed'
+    paths = api.save_wire_pull_saved_project_dxf(path, output,
+        expected_source_sha256=verified.source_sha256)
+    _assert_only_rear_seals_added(paths, baseline)
+    old = {k:(sha256(Path(p).read_bytes()).hexdigest(),Path(p).stat().st_mtime_ns) for k,p in paths.items()}
+    saved_bytes = path.read_bytes()
+    path.write_bytes(saved_bytes+b'\n')
+    with pytest.raises(ValueError, match='WIRE_PULL_SAVED_SOURCE_CHANGED'):
+        api.save_wire_pull_saved_project_dxf(path, output, overwrite=True,
+            expected_source_sha256=verified.source_sha256)
+    path.write_bytes(saved_bytes)
+    assert old == {k:(sha256(Path(p).read_bytes()).hexdigest(),Path(p).stat().st_mtime_ns) for k,p in paths.items()}
+    disabled = configure(restored, expected_snapshot=restored, identity=IDENTITY, enabled=False)
+    assert disabled['wire_pull_standard']['rear_flat_cover_seal_check']['enabled'] is False
+    assert disabled['wire_pull_standard']['rear_flat_cover_seal_check']['rail_offset_mm'] == 16
+    off = write_project(tmp_path/'disabled.p6fold', {'schema':PROJECT_SCHEMA,'snapshot':disabled})
+    snapshot, _, disabled_render = _controller().load_wire_pull_preview(off)
+    assert snapshot == disabled and dict(disabled_render) == dict(original_renders)
+    assert api.inspect_wire_pull_saved_export(off, expected_snapshot=disabled).manufacturing_blocker is None
+
+    altered = deepcopy(candidate)
+    altered['wire_pull_standard']['rear_flat_cover_seal_check']['rail_offset_mm'] = 17
+    good_bytes = path.read_bytes()
+    with pytest.raises(ValueError, match='WIRE_PULL_REAR_SEAL_SOURCE_CHANGED'):
+        write_project(path, {'schema': PROJECT_SCHEMA, 'snapshot': altered})
+    assert path.read_bytes() == good_bytes
+    reverted = api.withdraw_wire_pull_rear_flat_cover_seal_pairs(restored, expected_snapshot=restored)
+    assert reverted == original
+    after = write_project(tmp_path / 'rear-unsealed.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': reverted})
+    assert _controller().load_wire_pull_preview(after)[0] == original
+    assert api.inspect_wire_pull_saved_export(after, expected_snapshot=original).manufacturing_blocker is None
+    assert V3_FIXTURE.read_bytes() == original_bytes
+
+
+
+def _assert_only_rear_seals_added(paths, baseline):
+    from collections import Counter
+    import ezdxf
+    from ezdxf.lldxf.tagwriter import TagCollector
+
+    assert tuple(paths) == tuple(baseline)
+    for key, path in paths.items():
+        old, new = (ezdxf.readfile(p) for p in (baseline[key],path))
+        assert old.units == new.units == 4
+        assert not old.audit().errors and not new.audit().errors
+
+        def signatures(doc):
+            return Counter((e.dxftype(), e.dxf.layer,
+                tuple((t.code, repr(t.value)) for t in TagCollector.dxftags(e) if t.code not in (5,330)))
+                for e in doc.modelspace())
+
+        before, after = signatures(old), signatures(new)
+        assert not before-after, key
+        added = after-before
+        radius = {'box_body':6.5, 'rear_flat_cover':8.}.get(key)
+        assert sum(added.values()) == (2 if radius is not None else 0), (key,added)
+        assert all(shape == 'CIRCLE' and layer == 'CUTTING' and (40,repr(radius)) in tags
+                   for shape,layer,tags in added), (key,added)

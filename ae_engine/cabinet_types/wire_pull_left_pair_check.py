@@ -87,10 +87,16 @@ def _side_pair_context(physical, side):
 
 
 def _validate_pair_on_side(parts,faces,contact,features,side):
-    prefix = 'WIRE_PULL_'+side.upper()+'_PAIR_'
-    host_face,cover_face=faces
-    worlds=tuple(_world(face,f.offset.x,f.offset.y) for face,f in zip((host_face,cover_face),features))
-    if any(abs(a-b)>TOL for a,b in zip(worlds[0][1:],worlds[1][1:])):
+    return _validate_overlay_pair(parts, faces, contact, features, (1, 2),
+                                  'WIRE_PULL_'+side.upper()+'_PAIR_')
+
+
+def _validate_overlay_pair(parts, faces, contact, features, plane_axes, prefix):
+    def project(point):
+        return tuple(point[i] for i in plane_axes)
+
+    worlds = tuple(_world(face, f.offset.x, f.offset.y) for face, f in zip(faces, features))
+    if any(abs(a-b)>TOL for a,b in zip(project(worlds[0]), project(worlds[1]))):
         raise ValueError(prefix+'NOT_COAXIAL')
     footprints=[]
     for part,face,feature in zip(parts,faces,features):
@@ -103,7 +109,7 @@ def _validate_pair_on_side(parts,faces,contact,features,side):
                 or not part.render_data.material.contains_properly(footprint)
                 or any(footprint.intersects(ink) for ink in _protected_ink(part.render_data))):
             raise ValueError(prefix+'MATERIAL_OR_MARKING_CONFLICT')
-        projected=Polygon([(_world(face,u,v)[1],_world(face,u,v)[2]) for u,v in footprint.exterior.coords])
+        projected=Polygon([project(_world(face,u,v)) for u,v in footprint.exterior.coords])
         if not contact.contains_properly(projected):
             raise ValueError(prefix+'CONTACT_INSUFFICIENT')
         footprints.append(footprint)
