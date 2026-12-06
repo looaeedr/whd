@@ -151,6 +151,22 @@ def require_current_saved_upper_panel_occupant(snapshot, current_workspace, *, e
     if (resolve_saved_upper_panel_marking_owner(snapshot, UPPER_PANEL_KEY) != expected_owner
             or resolve_saved_upper_panel_marking_owner(current, UPPER_PANEL_KEY) != expected_owner):
         raise ValueError('ROOT_MARKING_OWNER_STALE')
+    # A committed hole edit can keep the occupant while changing its stock.
+    # Main may already own that edit before the Designer's idle live-sync.
+    from .receiving_layout import normalize_receiving_layout
+    from .receiving_shared_settings import setting_value
+
+    def stock_inputs(data):
+        group = normalize_receiving_layout(data['receiving_layout'])['sets'][0]
+        holes = tuple(setting_value(group, 0, 'inner_door_features').get(UPPER_PANEL_KEY, ()))
+        bay = group['bays'][0]
+        return holes, (setting_value(group, 0, 'inner_door_version_id'),
+                       *(bay.get(key) for key in ('width', 'height', 'depth', 'door_state',
+                                                   'nfb_config', 'nfb_config_submitted')))
+
+    opened, live = stock_inputs(snapshot), stock_inputs(current)
+    if (opened[0] or live[0]) and opened != live:
+        raise ValueError('ROOT_MARKING_SOURCE_STALE')
 
 
 def selected_saved_upper_panel_marking_keys(snapshot, flags):
