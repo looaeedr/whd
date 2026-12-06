@@ -54,6 +54,10 @@ def test_fixed_pairs_save_reopen_withdraw_and_writer(tmp_path, original):
     assert check.opening_ids == ('slice-a','slice-b') and check.clearance_mm == 1
     assert check.geometry.joints == api.project_wire_pull_left_independent_covers_check(old).geometry.joints
     assert len(check.fixed_pairs) == 8
+    assert HOST in api.wire_pull_selectable_face_ids(check.geometry)
+    assert api.pick_wire_pull_selectable_face(check.geometry, (-1000.,0.,-30.), (1.,0.,0.)) == HOST
+    assert api.wire_pull_selectable_face_render_part(check.geometry, HOST) == 'box_body'
+    assert api.wire_pull_body_outer_face_triangle_indices(check.geometry, HOST)
     old_check=api.project_wire_pull_left_independent_covers_check(old)
     assert all(a>b>0 for a,b in zip(old_check.contact_areas_mm2,check.contact_areas_mm2))
     for key in check.opening_ids:

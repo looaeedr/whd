@@ -310,3 +310,78 @@ def test_independent_cover_project_roundtrip_and_withdraw_one(tmp_path):
     with pytest.raises(ValueError, match='WIRE_PULL_LEFT_INDEPENDENT_COVERS_CHECK_ONLY'):
         api.save_wire_pull_saved_project_dxf(path, output, expected_source_sha256=sha256(raw).hexdigest())
     assert path.read_bytes() == raw and not output.exists()
+
+
+def test_independent_cover_selection_requires_replayed_scene_and_real_host(tmp_path):
+    import os
+    from pathlib import Path
+    from hashlib import sha256
+    from ae_engine.cabinet_types.wire_pull_face_selection import _triangle_hit
+    from test_issue3509_independent_cover_fixed_pairs import NARROW
+
+    supplied = os.environ.get('WHD3509_SAVED_SPLIT')
+    if supplied:
+        base_path = Path(supplied)
+        raw = base_path.read_bytes()
+        assert sha256(raw).hexdigest() == 'd37330400cdc101d98d1aa1f94a61df5655a608459f8012e03307caf0c66def3'
+        base = read_project(base_path)['snapshot']
+    else:
+        spec, proposal, _, _ = _source()
+        base = api.build_wire_pull_project_snapshot(spec, api.set_wire_pull_left_split_openings(
+            proposal, openings=OPENINGS))
+    host = ('box_body', 'left')
+    ray, direction = (-1000., 0., -30.), (1., 0., 0.)
+    bare = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=base)).geometry
+    both = api.confirm_wire_pull_left_independent_covers_check_source(
+        base, expected_snapshot=base, identity=host, placements=NARROW)
+    one = api.withdraw_wire_pull_left_independent_cover_check_source(
+        both, expected_snapshot=both, opening_id='slice-a')
+    other = api.withdraw_wire_pull_left_independent_cover_check_source(
+        both, expected_snapshot=both, opening_id='slice-b')
+    for index, snapshot in enumerate((both, one, other)):
+        path = tmp_path / f'installed-{index}.p6fold'
+        write_project(path, {'schema': PROJECT_SCHEMA, 'snapshot': snapshot})
+        original = path.read_bytes()
+        check = api.project_wire_pull_left_independent_covers_check(read_project(path)['snapshot'])
+        geometry = check.geometry
+        _, workspace, _ = api.project_wire_pull_left_independent_covers_workspace(snapshot)
+        assert geometry == workspace.geometry
+        assert geometry.part('box_body') == bare.part('box_body')
+        assert api.wire_pull_selectable_face_ids(geometry) == api.wire_pull_selectable_face_ids(bare)
+        assert api.wire_pull_selectable_face_render_part(geometry, host) == 'box_body'
+        assert api.wire_pull_body_outer_face_triangle_indices(geometry, host) == api.wire_pull_body_outer_face_triangle_indices(bare, host)
+        def nearest(origin):
+            return min((distance, part.part_key) for part in geometry.parts
+                       for tri in part.formed_world_triangles
+                       if (distance := _triangle_hit(origin, direction, tri)) is not None)
+        assert nearest(ray) == (681.5, 'box_body')
+        assert api.pick_wire_pull_selectable_face(geometry, ray, direction) == host
+        for key in check.opening_ids:
+            cover_key = 'left_independent_cover:' + key
+            face, = geometry.part(cover_key).mounting_faces
+            _, _, u1, v1 = face.flat_bounds
+            center = tuple(o + u*u1/2 + v*v1/2 for o,u,v in zip(face.world_origin,face.u_direction,face.v_direction))
+            blocked = (-1000., *center[1:])
+            assert nearest(blocked)[1] == cover_key
+            assert api.pick_wire_pull_selectable_face(geometry, blocked, direction) is None
+            print('occlusion', key, nearest(blocked), 'pick None')
+        cover = geometry.parts[-1]
+        cover_joint = geometry.joints[-1]
+        wrong_mount = replace(cover.mounting_faces[0], outward_normal=(1,0,0))
+        wrong_key = cover.part_key + '-unconfirmed'
+        extra = replace(cover, part_key=wrong_key)
+        for altered in (
+            replace(geometry, diagnostics=()),
+            replace(geometry, joints=(*geometry.joints[:-1], replace(cover_joint,target_region='right'))),
+            replace(geometry, joints=(*geometry.joints, cover_joint)),
+            replace(geometry, parts=(*geometry.parts, extra)),
+            replace(geometry, parts=(*geometry.parts[:-1], replace(cover,mounting_faces=(wrong_mount,)))),
+            replace(geometry, parts=(*geometry.parts[:-1], replace(cover,formed_world_triangles=()))),
+        ):
+            assert api.wire_pull_selectable_face_ids(altered) == ()
+            assert api.wire_pull_body_outer_face_triangle_indices(altered,host) == ()
+            assert api.pick_wire_pull_selectable_face(altered,ray,direction) is None
+        print('installed', check.opening_ids, 'nearest', nearest(ray), 'faces', len(api.wire_pull_selectable_face_ids(geometry)), 'highlight', len(api.wire_pull_body_outer_face_triangle_indices(geometry,host)))
+        assert path.read_bytes() == original
+    if supplied:
+        assert base_path.read_bytes() == raw

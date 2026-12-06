@@ -94,7 +94,9 @@ def _canonical_faces(geometry):
             and _rear_overlay_face(geometry) is None
             and _left_overlay_face(geometry) is None
             and _right_overlay_face(geometry) is None):
-        return ()
+        from .wire_pull_independent_cover_project import is_independent_cover_selection_scene
+        if not is_independent_cover_selection_scene(geometry):
+            return ()
     faces = []
     for part_key, face_id in _SELECTABLE_IDENTITIES:
         part = geometry.part(part_key)
