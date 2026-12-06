@@ -205,10 +205,16 @@ def test_primary_main_independent_cover_fixed_pairs(tmp_path, monkeypatch):
         assert designer._phase6_committed_source_result.geometry == check.geometry
         assert len(check.fixed_pairs) == 8
         choosers = []
-        monkeypatch.setattr(filedialog, 'askdirectory', lambda **kw: choosers.append(kw) or str(output))
+        formal_pairs = tmp_path / 'formal-pairs'
+        monkeypatch.setattr(filedialog, 'askdirectory', lambda **kw: choosers.append(kw) or str(formal_pairs))
         designer.output_export_button.invoke()
         root.update()
-        assert not choosers and 'WIRE_PULL_LEFT_INDEPENDENT_COVERS_CHECK_ONLY' in str(messages[-1])
+        assert choosers and formal_pairs.is_dir(), messages
+        from ae_engine.manufacturing_export import safe_dxf_part_stem
+        from test_issue3509_independent_cover_fixed_pairs import _verify_dxf_rows
+        _verify_dxf_rows({p.part_key: formal_pairs/(safe_dxf_part_stem(p.part_key)+'.dxf')
+                          for p in check.geometry.parts}, check)
+        assert len(_dxf_files(formal_pairs)) == 6
         assert _dxf_files(output) == old_dxf
         controls.independent_cover_remove_id.set('slice-a')
         controls.independent_cover_remove_button.invoke()

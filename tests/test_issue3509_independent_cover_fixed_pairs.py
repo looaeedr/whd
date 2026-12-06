@@ -83,8 +83,18 @@ def test_fixed_pairs_save_reopen_withdraw_and_writer(tmp_path, original):
     api.save_wire_pull_saved_project_dxf(legacy_path,output,expected_source_sha256=sha256(legacy_path.read_bytes()).hexdigest())
     witness={p.name:(sha256(p.read_bytes()).hexdigest(),p.stat().st_mtime_ns) for p in output.iterdir()}
     assert len(witness)==4
-    with pytest.raises(ValueError,match='WIRE_PULL_LEFT_INDEPENDENT_COVERS_CHECK_ONLY'):
-        api.save_wire_pull_saved_project_dxf(path, output, expected_source_sha256=sha256(raw).hexdigest())
+    for name, incomplete in (('old', old), ('one', one)):
+        incomplete_path = tmp_path/(name+'.p6fold')
+        write_project(incomplete_path, {'schema':PROJECT_SCHEMA,'snapshot':incomplete})
+        with pytest.raises(ValueError,match='WIRE_PULL_LEFT_INDEPENDENT_COVERS_CHECK_ONLY'):
+            api.save_wire_pull_saved_project_dxf(incomplete_path, output, overwrite=True,
+                expected_source_sha256=sha256(incomplete_path.read_bytes()).hexdigest())
+    receipt = api.inspect_wire_pull_saved_export(path, expected_snapshot=reopened)
+    assert receipt.manufacturing_blocker is None
+    assert receipt.part_keys == tuple(parts)
+    result = api.save_wire_pull_saved_project_dxf(path, tmp_path/'independent',
+        expected_source_sha256=receipt.source_sha256)
+    _verify_dxf_rows(result, check)
     assert {p.name:(sha256(p.read_bytes()).hexdigest(),p.stat().st_mtime_ns) for p in output.iterdir()}==witness
     assert path.read_bytes()==raw
     remaining=api.withdraw_wire_pull_left_independent_cover_check_source(reopened, expected_snapshot=reopened, opening_id='slice-a')
@@ -97,6 +107,10 @@ def test_fixed_pairs_save_reopen_withdraw_and_writer(tmp_path, original):
     assert len(rparts['box_body'].render_data.material.interiors)==len(old_parts['box_body'].render_data.material.interiors)+4
     assert api.withdraw_wire_pull_left_independent_cover_check_source(remaining,expected_snapshot=remaining,opening_id='slice-b')==base
     assert len(api.project_wire_pull_left_split_openings(base))==2
+    with pytest.raises(ValueError,match='WIRE_PULL_LEFT_INDEPENDENT_COVERS_CHECK_ONLY'):
+        api.save_wire_pull_saved_project_dxf(remaining_path,output,overwrite=True,
+            expected_source_sha256=sha256(remaining_path.read_bytes()).hexdigest())
+    assert {p.name:(sha256(p.read_bytes()).hexdigest(),p.stat().st_mtime_ns) for p in output.iterdir()}==witness
 
 
 def test_fixed_pair_rejects_narrow_wrong_opening_stale_and_conflicts(tmp_path, original):
@@ -132,3 +146,20 @@ def test_strict_center_span_tiers(span,divisions):
     assert len(points)==2*divisions+2
     assert len(set(points))==len(points)
     assert points[:divisions+1]==tuple((pytest.approx(10+span*i/divisions),20) for i in range(divisions+1))
+
+
+def _verify_dxf_rows(rows, check):
+    import ezdxf
+    from pathlib import Path
+    from ae_engine.manufacturing_export import safe_dxf_part_stem
+    from ae_engine.dxf_acceptance import verify_saved_part_render_data_dxf
+    parts = {p.part_key:p for p in check.geometry.parts}
+    assert set(rows) == set(parts) and len(rows)==6
+    for key, path in rows.items():
+        assert Path(path).name == safe_dxf_part_stem(key)+'.dxf'
+        doc = ezdxf.readfile(path)
+        assert doc.units == 4 and not doc.audit().errors
+        result = verify_saved_part_render_data_dxf(parts[key].render_data, path,
+                                                  verify_all_marking_circles=True)
+        assert result.ok, result.issues
+        print(key, Path(path).name, 'DXF reopen PASS', flush=True)

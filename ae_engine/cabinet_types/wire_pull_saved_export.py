@@ -88,6 +88,9 @@ def _read_for_saved_export(path, expected=None):
         from .wire_pull_shared_opening_strip_project import _saved_export_rows
         proposal, renders, physical, rows = _saved_export_rows(snapshot)
         return digest, proposal, renders, snapshot, physical, None, rows
+    if isinstance(standard, dict) and standard.get('version') == 14:
+        proposal, renders, physical, rows = _saved_independent_cover_rows(snapshot)
+        return digest, proposal, renders, snapshot, physical, None, rows
     return (*_read(path, expected, _loaded=loaded), None)
 
 
@@ -97,7 +100,7 @@ def inspect(project_path, *, expected_snapshot=None):
     if expected_snapshot is not None:
         # V3 replay already validates the persisted rear-hole identity against
         # current geometry; rebuilding from the bare proposal loses it.
-        current_source = (snapshot if snapshot['wire_pull_standard']['version'] in (3,7,9,11,12,13,15)
+        current_source = (snapshot if snapshot['wire_pull_standard']['version'] in (3,7,9,11,12,13,14,15)
                           else _source_snapshot(proposal.spec, proposal))
         if expected_snapshot != current_source:
             raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
@@ -313,11 +316,84 @@ def _validate_attached_cover_rows(physical, renders, bare, *, cover_joint, cover
         _validate_process_shapes(render, key)
         thickness = thicknesses.get(key, body_thickness)
         volume = _volume(triangles(part))
-        expected = _volume(original.world_triangles) - (original.render_data.material.area-material.area)*thickness
+        expected = _volume(triangles(original)) - (original.render_data.material.area-material.area)*thickness
         if volume <= 0 or not isclose(volume, expected, rel_tol=1e-10, abs_tol=TOL):
             raise ValueError('WIRE_PULL_SAVED_THICK_MATERIAL_MISMATCH: '+key)
         verify_manual_marking_output(render)
     return tuple((key, key+'.dxf', render) for key, render in renders)
+
+
+
+def _saved_independent_cover_rows(snapshot):
+    """Qualify only a saved, fully paired two-seat left assembly.
+
+    The v14 owner authenticates and re-solves the source, including the
+    individual aperture contacts, clearance, paired through cuts and ink
+    conflicts. The workspace uses the same replay qualification,
+    but only the saved file inspector/writer can admit an export.
+    """
+    from . import wire_pull_independent_cover_project as owner
+
+    base, check = owner.validate(snapshot)
+    return _independent_cover_rows_from_replay(snapshot, base, check)
+
+
+def _independent_cover_rows_from_replay(snapshot, base, check):
+    """Shared qualification of the owner's validated replay, not a saved receipt."""
+    from ..assembly_joint import AssemblyJoint, AssemblyJointRelation, AssemblyJointSource
+    from ..manufacturing_export import safe_dxf_part_stem
+    from . import wire_pull_independent_cover_project as owner
+    from .wire_pull_independent_cover_fixed_pairs import parse_rows
+
+    record = snapshot['wire_pull_standard'][owner.RECORD]
+    ids = check.opening_ids
+    if len(ids) != 2 or owner._FIXED not in record:
+        raise ValueError(owner.BLOCKER)
+    fixed = parse_rows(record[owner._FIXED], ids)
+    if set(fixed) != set(ids):
+        raise ValueError(owner.BLOCKER)
+    if (check.clearance_mm is None or check.clearance_mm <= TOL
+            or len(check.contact_areas_mm2) != 2
+            or any(area <= TOL for area in check.contact_areas_mm2)):
+        raise ValueError(owner.BLOCKER)
+    pairs = check.fixed_pairs
+    if (len({pair.group_id for pair in pairs}) != len(pairs)
+            or {pair.opening_id for pair in pairs} != set(ids)
+            or any(sum(pair.opening_id == key for pair in pairs) < 4 for key in ids)):
+        raise ValueError(owner.BLOCKER)
+    proposal = owner._proposal(base)
+    baseline = confirm_topology(proposal.spec, proposal, manual=proposal.manual)
+    _validate_physical(proposal, tuple((p.part_key, p.render_data) for p in baseline.parts))
+    inputs = owner._parse_placements(record['placements'], partial=True)
+    bare = owner._solve(proposal, inputs, check.source_sha256).geometry
+    physical = check.geometry
+    cover_keys = tuple('left_independent_cover:' + key for key in ids)
+    joints = tuple(AssemblyJoint(key+':left', key, 'box_body', 'inner', 'left',
+                   AssemblyJointRelation.OVERLAY, source=AssemblyJointSource.USER_ADDED, direction='-X')
+                   for key in cover_keys)
+    keys = (*PART_KEYS, *cover_keys)
+    if (tuple(p.part_key for p in physical.parts) != keys
+            or physical.joints != (*baseline.joints, *joints)):
+        raise ValueError('WIRE_PULL_SAVED_PHYSICAL_IDENTITY_CHANGED')
+    renders = tuple((p.part_key, p.render_data) for p in physical.parts)
+    for part in physical.parts:
+        original = bare.part(part.part_key)
+        before = original.render_data.scene.primitives
+        after = part.render_data.scene.primitives
+        if (any(primitive not in after for primitive in before)
+                or tuple(p for p in before if p.layer != 'CUTTING') !=
+                   tuple(p for p in after if p.layer != 'CUTTING')
+                or (part.part_key in ('head','tail','lid') and part != original)):
+            raise ValueError('WIRE_PULL_SAVED_RENDER_SOURCE_CHANGED: '+part.part_key)
+    _validate_attached_cover_rows(physical, renders, bare, cover_joint=joints[0],
+        cover_thickness=inputs[ids[0]][1], body_thickness=proposal.spec.thickness,
+        additional_covers=((joints[1], inputs[ids[1]][1]),))
+    stems = tuple(safe_dxf_part_stem(key) for key in keys)
+    if (len({stem.casefold() for stem in stems}) != len(keys)
+            or any(stem.endswith(('.', ' ')) or any(ord(c) < 32 for c in stem) for stem in stems)):
+        raise ValueError('WIRE_PULL_SAVED_DXF_NAME_CONFLICT')
+    rows = tuple((key, stem+'.dxf', render) for (key, render), stem in zip(renders, stems))
+    return proposal, renders, physical, rows
 
 
 def _left_pair_is_formal_slot(snapshot):

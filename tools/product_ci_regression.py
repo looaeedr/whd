@@ -572,6 +572,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_independent_cover_fixed_pairs.py": 4,
     "tests/test_issue3509_wire_pull_split_main.py": 6,
     "tests/test_issue3509_wire_pull_fixed_pairs_main.py": 13,
+    "tests/test_issue3509_wire_pull_saved_diagnostics_main.py": 16,
+    "tests/test_issue3509_independent_cover_saved_export.py": 17,
     "tests/test_issue3509_wire_pull_split_view.py": 14,
     "tests/test_issue3509_left_shared_opening_folded_strip_check.py": 7,
     "tests/test_issue3509_left_shared_opening_strip_project.py": 4,
