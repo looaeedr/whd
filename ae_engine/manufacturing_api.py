@@ -3318,7 +3318,8 @@ def export_current_csv_quantity_manufacturing(
 def export_current_receiving_multibay_dxf(
     saved_snapshot, *, physical_bay_geometry_provider,
     flags, output_dir, overwrite=False, pre_commit_guard=None, require_bay_identity=False,
-    selected_left_side_frame_marking_witness=None, owner_guard_sink=None,
+    selected_left_side_frame_marking_witness=None,
+    selected_side_frame_marking_witness=None, owner_guard_sink=None,
 ):
     """Every physical Set/Bay uses the same staged source witness as grouped DXF.
 
@@ -3332,8 +3333,15 @@ def export_current_receiving_multibay_dxf(
     )
     if require_bay_identity:
         options["require_bay_identity"] = True
+    if selected_left_side_frame_marking_witness is not None and selected_side_frame_marking_witness is not None:
+        raise ValueError("SIDE_FRAME_MARKING_EXPORT_SCOPE_UNSUPPORTED")
     if selected_left_side_frame_marking_witness is not None:
+        from .receiving_upper_inner_side_frame_owner import KEYS
+        if getattr(getattr(selected_left_side_frame_marking_witness, "owner", None), "part_key", None) != KEYS["left"]:
+            raise ValueError("SIDE_FRAME_MARKING_EXPORT_SCOPE_UNSUPPORTED")
         options["selected_left_side_frame_marking_witness"] = selected_left_side_frame_marking_witness
+    if selected_side_frame_marking_witness is not None:
+        options["selected_side_frame_marking_witness"] = selected_side_frame_marking_witness
     if owner_guard_sink is not None:
         options["owner_guard_sink"] = owner_guard_sink
     return execute(saved_snapshot, physical_bay_geometry_provider=physical_bay_geometry_provider,
@@ -3344,6 +3352,13 @@ def export_current_receiving_multibay_dxf(
 def plan_selected_left_side_frame_marking_export(snapshot, flags, *, group_mode=None):
     from .receiving_upper_inner_side_frame_marking import (
         plan_selected_left_side_frame_marking_export as plan,
+    )
+    return plan(snapshot, flags, group_mode=group_mode)
+
+
+def plan_selected_side_frame_marking_export(snapshot, flags, *, group_mode=None):
+    from .receiving_upper_inner_side_frame_marking import (
+        plan_selected_side_frame_marking_export as plan,
     )
     return plan(snapshot, flags, group_mode=group_mode)
 
@@ -4145,15 +4160,25 @@ from .receiving_upper_inner_side_frame_owner import (
 
 from .receiving_upper_inner_side_frame_marking import (
     is_upper_side_frame_marking_key, has_saved_upper_side_frame_marking_owner,
+    upper_side_frame_marking_side_label,
     require_current_saved_upper_side_frame_occupant, selected_saved_upper_side_frame_marking_keys,
     require_saved_receiving_upper_side_frame_source,
     select_saved_selected_left_side_frame_marking_owner,
+    select_saved_selected_side_frame_marking_owner,
     require_current_selected_left_side_frame_marking_owner,
+    require_current_selected_side_frame_marking_owner,
     open_selected_left_side_frame_marking_draft,
+    open_selected_side_frame_marking_draft,
     prepare_selected_left_side_frame_marking_commit,
+    prepare_selected_side_frame_marking_commit,
     apply_selected_left_side_frame_marking_commit,
+    apply_selected_side_frame_marking_commit,
     apply_selected_left_side_frame_marking_export,
+    apply_selected_side_frame_marking_export,
+    plan_selected_side_frame_marking_export,
+    verify_selected_side_frame_marking_output,
     SelectedLeftSideFrameMarkingExportWitness,
+    SelectedSideFrameMarkingExportWitness,
 )
 
 

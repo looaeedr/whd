@@ -353,3 +353,209 @@ def test_selected_left_side_frame_owner_survives_main_save_open_and_dxf(
         assert not tuple(protected_dir.glob(".whd-export-*"))
     finally:
         root.destroy()
+
+
+def test_selected_right_side_frame_has_owner_bound_main_marking_route(actual_sources, tmp_path, monkeypatch):
+    from gui import Phase6PrimaryApplication
+    from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
+
+    errors = _dialogs(monkeypatch)
+    single = deepcopy(actual_sources[0][0])
+    two_bay_layout, _removed = api.resize_receiving_operator_topology_with_removed_ids(
+        single["receiving_layout"], set_index=0, bay_count=2,
+    )
+    seed = write_project(
+        tmp_path / "two-bay-seed.p6fold",
+        {"schema": PROJECT_SCHEMA, "snapshot": {**single, "receiving_layout": two_bay_layout}},
+    )
+    root = tk.Tk()
+    root.geometry("1300x800+0+0")
+    try:
+        host = Phase6PrimaryApplication(root)
+        host.load_phase6_project(seed, open_designer=True)
+        root.update()
+        saved, snapshot = _save_as(host, monkeypatch, tmp_path, "two-bay-main-saved")
+        host.load_phase6_project(saved, open_designer=True)
+        root.update()
+        assert not errors, errors
+
+        owners = tuple(
+            open_receiving_upper_side_frame_owner_receipt(
+                snapshot, KEYS["right"], set_index=0, bay_index=index,
+            )
+            for index in (0, 1)
+        )
+        assert owners[0].part_key == owners[1].part_key == KEYS["right"]
+        assert owners[0].bay_id != owners[1].bay_id
+        assert owners[0].owner_id != owners[1].owner_id
+
+        _select_main_bay(host, root, 1)
+        selected = current_workspace_marking_source(host.fold_designer_app, host=host)
+        from ae_engine.receiving_layout import RECEIVING_RUNTIME_SELECTION_KEY
+        selection = selected[RECEIVING_RUNTIME_SELECTION_KEY]
+        assert (selection["set_id"], selection["bay_id"]) == (
+            owners[1].set_id, owners[1].bay_id,
+        )
+        assert api.select_saved_selected_side_frame_marking_owner(
+            selected, part_key=KEYS["right"],
+        ) == owners[1]
+        assert api.select_saved_selected_left_side_frame_marking_owner(
+            selected, part_key=KEYS["right"],
+        ) is None
+        with pytest.raises(ValueError, match="ROOT_MARKING_OWNER_STALE"):
+            api.open_selected_side_frame_marking_draft(selected, owners[0])
+        with pytest.raises(ValueError, match="SIDE_FRAME_MARKING_SCOPE_UNSUPPORTED"):
+            api.open_selected_left_side_frame_marking_draft(selected, owners[1])
+        removed_owner = deepcopy(selected)
+        removed_owner["receiving_layout"]["sets"][0]["bays"][1][OCCUPANCY["right"]] = None
+        with pytest.raises(ValueError, match="RECEIVING_SIDE_FRAME_OWNER_REQUIRED"):
+            api.select_saved_selected_side_frame_marking_owner(
+                removed_owner, part_key=KEYS["right"],
+            )
+
+        # Save a full true Main baseline and keep exact old files for cancel/stale checks.
+        baseline_dir = tmp_path / "baseline-dxfs"
+        baseline = _main_export(host, root, monkeypatch, baseline_dir)
+        assert len(baseline) == 14
+        protected_dir = tmp_path / "protected-dxfs"
+        protected_dir.mkdir()
+        for path in baseline.values():
+            target = protected_dir / path.name
+            target.write_bytes(path.read_bytes())
+            os.utime(target, ns=(path.stat().st_atime_ns, path.stat().st_mtime_ns))
+        protected = _bytes(protected_dir)
+        original_project_bytes = saved.read_bytes()
+        original_workspace = deepcopy(host.fold_designer_app.designer_workspace.snapshot())
+
+        # The invalid owner/side/version routes also leave existing files untouched.
+        with pytest.raises(ValueError, match="ROOT_MARKING_OWNER_STALE"):
+            api.open_selected_side_frame_marking_draft(selected, owners[0])
+        with pytest.raises(ValueError, match="SIDE_FRAME_MARKING_SCOPE_UNSUPPORTED"):
+            api.open_selected_left_side_frame_marking_draft(selected, owners[1])
+        with pytest.raises(ValueError, match="RECEIVING_SIDE_FRAME_OWNER_REQUIRED"):
+            api.select_saved_selected_side_frame_marking_owner(
+                removed_owner, part_key=KEYS["right"],
+            )
+        stale_order = deepcopy(selected)
+        _reverse_saved_bays(stale_order["receiving_layout"])
+        with pytest.raises(ValueError, match="RECEIVING_SIDE_FRAME_SELECTION_STALE"):
+            api.select_saved_selected_side_frame_marking_owner(
+                stale_order, part_key=KEYS["right"],
+            )
+        assert _bytes(protected_dir) == protected
+
+        host.open_part_hole_editor(KEYS["right"])
+        root.update()
+        assert not errors, errors
+        hole_editor = host.last_unified_hole_editor
+        button = getattr(hole_editor, "_saved_c_marking_open_button", None)
+        if not hasattr(hole_editor, "_manual_marking_place"):
+            assert button is not None, (
+                "Main omitted the owner-bound manual-marking entry for the explicitly selected "
+                f"right frame; owner={owners[1]!r}, editor={type(hole_editor).__name__}, errors={errors!r}"
+            )
+            _button(hole_editor, "打標").invoke()
+            root.update()
+            hole_editor = host.last_unified_hole_editor
+        editor = hole_editor
+        place = editor._manual_marking_place
+        closure = dict(zip(
+            place.__code__.co_freevars,
+            (cell.cell_contents for cell in place.__closure__),
+        ))
+        _state = closure["s"]
+        assert _state.manual_marking_draft.owner_id == owners[1].owner_id
+
+        # Cancel keeps both the saved project and every prior DXF byte/mtime intact.
+        _button(editor, "取消全部").invoke()
+        root.update()
+        assert not editor.winfo_exists() and not errors, errors
+        assert saved.read_bytes() == original_project_bytes
+        assert host.fold_designer_app.designer_workspace.snapshot() == original_workspace
+        assert _bytes(protected_dir) == protected
+
+        editor, state = _open_marking(host, root, KEYS["right"], errors)
+        assert state.manual_marking_draft.owner_id == owners[1].owner_id
+        mark = _draw_line(host, root, editor, state)
+        _actual_editor_confirm(editor)
+        root.update()
+        assert not errors and not editor.winfo_exists(), errors
+        marked_path, _ = _save_as(host, monkeypatch, tmp_path, "marked-right-bay-2")
+        marked_project_bytes = marked_path.read_bytes()
+        host.load_phase6_project(marked_path, open_designer=True)
+        root.update()
+        assert not errors, errors
+        marked_snapshot = read_project(marked_path)["snapshot"]
+        marked_owner = open_receiving_upper_side_frame_owner_receipt(
+            marked_snapshot, KEYS["right"], set_index=0, bay_index=1,
+        )
+        assert marked_owner == owners[1]
+        stored = api.read_workspace_marking_owner_record(marked_snapshot, marked_owner.owner_id)
+        assert stored is not None and stored["features"] == (mark,)
+
+        from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
+        live_marking_source = current_workspace_marking_source(host.fold_designer_app, host=host)
+        planned_witness = api.plan_selected_side_frame_marking_export(
+            live_marking_source, {"door": True},
+        )
+        assert planned_witness is not None and planned_witness.owner == marked_owner
+        after = _main_export(host, root, monkeypatch, protected_dir)
+        assert not errors, errors
+        assert set(after) == set(baseline)
+        target_bay_name = marked_owner.bay_id.replace(":", "_")
+        target_name = next(
+            name for name in after
+            if f"__{target_bay_name}__inner_door_upper_right_frame.dxf" in name
+        )
+        for name in sorted(baseline):
+            old_doc, new_doc = ezdxf.readfile(baseline[name]), ezdxf.readfile(after[name])
+            assert old_doc.header["$INSUNITS"] == new_doc.header["$INSUNITS"] == 4
+            assert not old_doc.audit().errors and not new_doc.audit().errors
+            if name != target_name:
+                assert _entity_signature(baseline[name]) == _entity_signature(after[name]), name
+            else:
+                assert _raw(baseline[name], {"CUTTING", "BEND", "BLIND_HOLE"}) == _raw(
+                    after[name], {"CUTTING", "BEND", "BLIND_HOLE"},
+                )
+                old_marking = _raw(baseline[name], {"MARKING"})
+                new_marking = _raw(after[name], {"MARKING"})
+                additions = list(new_marking)
+                for row in old_marking:
+                    additions.remove(row)
+                assert len(additions) == 1 and additions[0][0] == "LWPOLYLINE"
+        marked_manifest = _bytes(protected_dir)
+        assert marked_manifest != protected
+        assert marked_path.read_bytes() == marked_project_bytes
+
+        # A real Main source drift during atomic publish rolls every old DXF back.
+        changed_source = deepcopy(marked_snapshot)
+        changed_source["t"] += 0.5
+        changed_source["settings"]["t"] = changed_source["t"]
+        with pytest.raises(ValueError, match="ROOT_MARKING_SOURCE_STALE"):
+            api.plan_selected_side_frame_marking_export(changed_source, {"door": True})
+        moved = []
+        original_replace = os.replace
+
+        def late_replace(src, dst, *args, **kwargs):
+            result = original_replace(src, dst, *args, **kwargs)
+            if (Path(dst).parent == protected_dir
+                    and Path(src).parent.name.startswith(".whd-export-stage-")):
+                moved.append(Path(dst).name)
+                if len(moved) == len(after):
+                    host.fold_designer_app._phase6_input_snapshot = deepcopy(changed_source)
+                    root.update()
+            return result
+
+        with monkeypatch.context() as patch:
+            patch.setattr(os, "replace", late_replace)
+            _main_export(host, root, monkeypatch, protected_dir)
+        assert len(moved) == len(after)
+        assert errors and any(
+            token in str(row) for row in errors
+            for token in ("STALE", "OWNER", "SOURCE", "CHANGED", "變更")
+        ), errors
+        assert _bytes(protected_dir) == marked_manifest
+        assert marked_path.read_bytes() == marked_project_bytes
+        assert not tuple(protected_dir.glob(".whd-export-*"))
+    finally:
+        root.destroy()

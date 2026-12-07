@@ -33,19 +33,19 @@ def open_workspace_sheet_editor(host, key, *, verified_only=False):
     saved_c_owner = manufacturing_api.resolve_saved_c_marking_owner(snapshot, key)
     side_owner = manufacturing_api.resolve_saved_upper_side_frame_occupant(snapshot, key)
     if side_owner is None:
-        selected_owner = manufacturing_api.select_saved_selected_left_side_frame_marking_owner(
+        selected_owner = manufacturing_api.select_saved_selected_side_frame_marking_owner(
             snapshot, part_key=key,
         )
         if selected_owner is not None:
             from tkinter import messagebox
             if not messagebox.askyesno(
                 '選擇實體板件',
-                '只對目前組合體選取的上層內門左側框打標？\n'
+                f'只對目前組合體選取的上層內門{manufacturing_api.upper_side_frame_marking_side_label(key)}側框打標？\n'
                 f'Set ID：{selected_owner.set_id}\nBay ID：{selected_owner.bay_id}',
                 parent=host,
             ):
                 return None
-            return _open_selected_left_side_frame_marking_editor(
+            return _open_selected_side_frame_marking_editor(
                 host, key, selected_owner,
             )
     marking_entry = None
@@ -377,7 +377,7 @@ def _open_saved_derived_marking_editor(host, key, *, before_present, expected_ow
     )
 
 
-def _open_selected_left_side_frame_marking_editor(host, key, expected_owner):
+def _open_selected_side_frame_marking_editor(host, key, expected_owner):
     from ae_engine import manufacturing_api as api
     app = host.fold_designer_app
     workspace = app.designer_workspace
@@ -386,27 +386,27 @@ def _open_selected_left_side_frame_marking_editor(host, key, expected_owner):
     def read_current():
         _require_current_project(host, app, workspace, epoch)
         snapshot = current_workspace_marking_source(app, host=host)
-        api.require_current_selected_left_side_frame_marking_owner(
+        api.require_current_selected_side_frame_marking_owner(
             snapshot, host.workspace_controller.workspace_snapshot(), expected_owner,
             require_selected=True,
         )
-        receipt, _draft = api.open_selected_left_side_frame_marking_draft(
+        receipt, _draft = api.open_selected_side_frame_marking_draft(
             snapshot, expected_owner,
         )
         return snapshot, receipt
 
     snapshot, receipt = read_current()
-    receipt, draft = api.open_selected_left_side_frame_marking_draft(
+    receipt, draft = api.open_selected_side_frame_marking_draft(
         snapshot, expected_owner,
     )
 
     def confirm(pending):
         current, fresh = read_current()
         accepted = api.validate_physical_sheet_marking_draft(receipt, pending)
-        update = api.prepare_selected_left_side_frame_marking_commit(
+        update = api.prepare_selected_side_frame_marking_commit(
             current, draft, fresh, accepted, expected_owner,
         )
-        if workspace.commit_saved_selected_left_side_frame_marking(
+        if workspace.commit_saved_selected_side_frame_marking(
             update, read_current=read_current, expected_owner=expected_owner,
         ):
             app._phase6_publish_live_state(force=True)
@@ -416,7 +416,7 @@ def _open_selected_left_side_frame_marking_editor(host, key, expected_owner):
 
     return _present_physical_sheet_editor(
         host, key,
-        f'上層內門左側框 — {expected_owner.set_id} / {expected_owner.bay_id}',
+        f'上層內門{api.upper_side_frame_marking_side_label(key)}側框 — {expected_owner.set_id} / {expected_owner.bay_id}',
         receipt.context, draft.saved_marks, receipt, confirm,
         solid_marking_only=('circle' not in receipt.allowed_tools),
     )
