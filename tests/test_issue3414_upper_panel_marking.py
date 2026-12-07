@@ -23,12 +23,16 @@ def test_upper_shared_modal(actual_sources):
     assert not api.open_workspace_owner_marking_draft(s, opened).saved_marks
 
 
-def _check(path, marks, cutting=1):
+def _check(path, marks, cutting=1, blind_hole=0, datum=0):
     doc = ezdxf.readfile(path)
     assert doc.header['$INSUNITS'] == 4 and not doc.audit().errors
     expected = {'CUTTING': cutting, 'BEND': 4}
     if marks:
         expected['MARKING'] = marks
+    if blind_hole:
+        expected['BLIND_HOLE'] = blind_hole
+    if datum:
+        expected['DATUM'] = datum
     assert Counter(e.dxf.layer for e in doc.modelspace()) == expected
 
 
@@ -137,7 +141,63 @@ def test_upper_native_holed_panel_mark_cancel_save_open_and_dxf(actual_sources,t
                           foreign_geometry=actual_sources[0][2])
 
 
-def _native_upper_marking(source,tmp_path,monkeypatch,*,cutting,foreign_geometry=None):
+def test_upper_native_pipe_blind_hole_mark_cancel_save_open_and_dxf(actual_sources,tmp_path,monkeypatch):
+    source, _, geometry = actual_sources[0]
+    pipe = next(
+        definition for definition in api.operator_load_pipe_catalog(api.operator_hole_catalog_root_path())
+        if definition.shape == 'circle' and definition.process == 'BLIND_HOLE'
+        and definition.diameter == 20.0
+    )
+    saved_source = api.project_receiving_bay_legacy_aliases(source, set_index=0, bay_index=0)
+    context = api.resolve_inner_door_hole_editor_context(saved_source, KEY)
+    owner = api.open_selected_ordinary_marking_modal_source(source, geometry, KEY)
+    mark_point = owner.context.render_data.material.representative_point()
+    feature = None
+    for fx in (0.15, 0.25, 0.75, 0.85):
+        for fy in (0.15, 0.25, 0.75, 0.85):
+            point = Vec2(context.panel.width * fx, context.panel.height * fy)
+            candidate = api.operator_hole_feature_from_definition(
+                pipe, point, context.panel.width, context.panel.height)
+            if (api.operator_hole_feature_is_within_surface(
+                    context.feature_surface, candidate, context.panel.width, context.panel.height)
+                    and (point - Vec2(mark_point.x, mark_point.y)).length() > 100.0):
+                feature = candidate
+                break
+        if feature is not None:
+            break
+    assert feature is not None
+    assert feature.layer == 'BLIND_HOLE' and feature.add_centerline
+    assert feature.source_type == '管孔' and dict(feature.source_params)['code'] == pipe.source_code
+    holed = deepcopy(source)
+    holed['receiving_layout'] = api.edit_receiving_shared_setting(
+        holed['receiving_layout'], set_index=0, bay_index=0,
+        kind='inner_door_features', value={KEY: [feature]})
+    holed.setdefault('part_features', {})[KEY] = [feature]
+    holed['workspace'].setdefault('part_features', {})[KEY] = [feature]
+
+    _native_upper_marking(holed, tmp_path, monkeypatch, cutting=1, blind_hole=1, datum=1,
+                          foreign_geometry=geometry)
+
+    marked = read_project(tmp_path / 'marked.p6fold')['snapshot']
+    saved_map, _ = api.project_receiving_shared_setting_group(
+        api.normalize_receiving_layout(marked['receiving_layout'])['sets'][0],
+        0, 'inner_door_features')
+    saved_features = saved_map[KEY]
+    assert tuple(saved_features) == (feature,)
+    before = next(p for p in (tmp_path / 'plain').glob('*.dxf') if 'inner_door_upper_panel' in p.name)
+    after = tmp_path / 'upper.dxf'
+    native = next(p for p in (tmp_path / 'button').glob('*.dxf') if 'inner_door_upper_panel' in p.name)
+    layers = {'CUTTING', 'BEND', 'BLIND_HOLE', 'DATUM'}
+    assert _raw(before, layers) == _raw(after, layers) == _raw(native, layers)
+    for path in (before, after, native):
+        doc = ezdxf.readfile(path)
+        assert doc.header['$INSUNITS'] == 4 and not doc.audit().errors
+        assert Counter(e.dxf.layer for e in doc.modelspace())['BLIND_HOLE'] == 1
+        assert Counter(e.dxf.layer for e in doc.modelspace())['MARKING'] == int(path != before)
+    print('official pipe *D10 BLIND_HOLE=1 + DATUM centerline preserved; ordinary CUTTING/BEND unchanged; Main cancel/confirm/Save/Open and DXF reopen passed')
+
+
+def _native_upper_marking(source,tmp_path,monkeypatch,*,cutting,blind_hole=0,datum=0,foreign_geometry=None):
     from gui import Phase6PrimaryApplication
     from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
     errors=_dialogs(monkeypatch)
@@ -182,7 +242,7 @@ def _native_upper_marking(source,tmp_path,monkeypatch,*,cutting,foreign_geometry
             return marks
         load(path);s,g=current()
         before=api.save_selected_resolved_manufacturing_dxf(s,g,{'door':True},tmp_path/'plain')
-        _check(before[KEY],0,cutting)
+        _check(before[KEY],0,cutting,blind_hole,datum)
         print('ordinary DXF before marking',cutting,'CUTTING, 4 BEND',flush=True)
         initial=host.fold_designer_app.designer_workspace.snapshot();original_bytes=path.read_bytes()
         w,state=marking();draw(w,state);_button(w,'取消全部').invoke();root.update()
@@ -198,7 +258,7 @@ def _native_upper_marking(source,tmp_path,monkeypatch,*,cutting,foreign_geometry
         _button(w,'取消全部').invoke();root.update();assert not errors,errors
         single=tmp_path/'upper.dxf'
         api.save_confirmed_workspace_owner_marking_dxf(KEY,single,read_current=current)
-        _check(single,1,cutting);assert _raw(single,{'CUTTING','BEND','BLIND_HOLE'})==_raw(before[KEY],{'CUTTING','BEND','BLIND_HOLE'})
+        _check(single,1,cutting,blind_hole,datum);assert _raw(single,{'CUTTING','BEND','BLIND_HOLE','DATUM'})==_raw(before[KEY],{'CUTTING','BEND','BLIND_HOLE','DATUM'})
         if foreign_geometry is not None:
             old_single = _bytes(tmp_path)
             live, geom = current()
@@ -222,7 +282,7 @@ def _native_upper_marking(source,tmp_path,monkeypatch,*,cutting,foreign_geometry
         _phase6_composition(host.fold_designer_app).export_selected_dxf_from_3d();assert not errors,errors
         dxfs=tuple(folder.glob('*.dxf'));print('native button files',[p.name for p in dxfs],flush=True)
         panel_file=next(p for p in dxfs if 'inner_door_upper_panel' in p.name)
-        _check(panel_file,1,cutting);assert _raw(panel_file,{'CUTTING','BEND','MARKING'})==_raw(single,{'CUTTING','BEND','MARKING'})
+        _check(panel_file,1,cutting,blind_hole,datum);assert _raw(panel_file,{'CUTTING','BEND','MARKING','BLIND_HOLE','DATUM'})==_raw(single,{'CUTTING','BEND','MARKING','BLIND_HOLE','DATUM'})
         old=_bytes(folder)
         # Primary has no legacy 2D checkbox widgets. Use its same accepted
         # presence and Main commit callbacks before any idle processing.
@@ -343,6 +403,15 @@ def test_upper_holed_source_rejects_conflicting_or_unowned_features(actual_sourc
             bad['workspace']['part_features'][KEY] = [claimed]
         with pytest.raises(ValueError, match='RECEIVING_UPPER_PANEL_SAVED_FEATURE_SCOPE_UNSUPPORTED'):
             api.open_selected_ordinary_marking_modal_source(bad, geometry, KEY)
+    centerline_cut = replace(feature, add_centerline=True)
+    bad = deepcopy(source)
+    bad['receiving_layout'] = api.edit_receiving_shared_setting(
+        bad['receiving_layout'], set_index=0, bay_index=0, kind='inner_door_features',
+        value={KEY: [centerline_cut]})
+    bad['part_features'][KEY] = [centerline_cut]
+    bad['workspace']['part_features'][KEY] = [centerline_cut]
+    with pytest.raises(ValueError, match='RECEIVING_UPPER_PANEL_SAVED_FEATURE_SCOPE_UNSUPPORTED'):
+        api.open_selected_ordinary_marking_modal_source(bad, geometry, KEY)
     print('conflicting root/workspace, face alias, missing Bay owner, NFB feature claims rejected')
 
 
