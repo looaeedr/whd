@@ -16,6 +16,19 @@ from phase6_project_file import PROJECT_SCHEMA, read_project, write_project
 from tests.test_issue3508_wire_pull_front_face_selection import _click_face
 
 
+def _save_assembly_evidence(designer, path):
+    import numpy as np
+    from PIL import Image, ImageGrab
+
+    if os.name == "nt":
+        # Save pixels from the actual Tk canvas, not the user's desktop.
+        canvas = designer.final_scene_view.renderer.canvas
+        canvas.draw()
+        Image.fromarray(np.asarray(canvas.buffer_rgba())).save(path)
+    else:
+        ImageGrab.grab(xdisplay=os.environ.get("DISPLAY")).save(path)
+
+
 def _fingerprints(folder):
     return {p.name: (sha256(p.read_bytes()).hexdigest(), p.stat().st_mtime_ns)
             for p in folder.iterdir() if p.is_file()}
@@ -60,7 +73,6 @@ def _click_cover_outer_skin(root, controls, side):
 
 
 @pytest.mark.requires_tk_display
-@pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="requires Tk display")
 def test_main_assembly_head_tail_cover_preview_cancel_and_stale_source(tmp_path, monkeypatch):
     import gui
 
@@ -180,12 +192,9 @@ def test_main_assembly_head_tail_cover_preview_cancel_and_stale_source(tmp_path,
             assert ("tail_flat_cover" if side == "head" else "head_flat_cover") not in artists
             assert designer._phase6_3d_display_mode == "assembly"
             if side == "head" and not screenshot_saved:
-                from PIL import ImageGrab
                 evidence = Path(os.environ.get("WHD_ASSEMBLY_EVIDENCE", str(tmp_path)))
                 evidence.mkdir(parents=True, exist_ok=True)
-                ImageGrab.grab(xdisplay=os.environ["DISPLAY"]).save(
-                    evidence / "main-head-flat-cover-check.png",
-                )
+                _save_assembly_evidence(designer, evidence / "main-head-flat-cover-check.png")
                 screenshot_saved = True
             assert not controls.assembly_cover_confirm_button.instate(("disabled",))
             assert controls.controller.committed_snapshot() == snapshot
@@ -290,7 +299,6 @@ def test_main_assembly_head_tail_cover_preview_cancel_and_stale_source(tmp_path,
 
 
 @pytest.mark.requires_tk_display
-@pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="requires Tk display")
 def test_main_confirm_save_open_withdraw_head_tail_flat_cover_check(tmp_path, monkeypatch):
     import gui
     from gui_modules.application.wire_pull_window import open_wire_pull_window
@@ -465,10 +473,7 @@ def test_main_confirm_save_open_withdraw_head_tail_flat_cover_check(tmp_path, mo
             root.update()
 
             if not screenshot_saved:
-                from PIL import ImageGrab
-                ImageGrab.grab(xdisplay=os.environ['DISPLAY']).save(
-                    evidence / 'main-head-tail-cover-v16-open.png',
-                )
+                _save_assembly_evidence(designer, evidence / 'main-head-tail-cover-v16-open.png')
                 screenshot_saved = True
 
             # Use the real Main formal DXF window/button. A valid v16 saved
