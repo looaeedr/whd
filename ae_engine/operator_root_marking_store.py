@@ -300,6 +300,7 @@ def apply_initial_workspace_owner_marking_commit(workspace, snapshot, update, cu
 
 def selected_workspace_owner_marking_keys(
     snapshot, flags, *, selected_left_side_frame_marking_owner=None,
+    selected_side_frame_marking_owner=None,
 ):
     """Only active current-owner records for the original selected intents."""
     from .manufacturing_export_selection import (
@@ -348,9 +349,13 @@ def selected_workspace_owner_marking_keys(
     from .receiving_upper_inner_top_frame_owner import selected_saved_upper_top_frame_marking_keys
     ordinary += selected_saved_upper_top_frame_marking_keys(snapshot, flags)
     from .receiving_upper_inner_side_frame_marking import selected_saved_upper_side_frame_marking_keys
+    if (selected_left_side_frame_marking_owner is not None
+            and selected_side_frame_marking_owner is not None):
+        raise ValueError("SIDE_FRAME_MARKING_SCOPE_UNSUPPORTED")
     ordinary += selected_saved_upper_side_frame_marking_keys(
         snapshot, flags,
         selected_left_side_frame_marking_owner=selected_left_side_frame_marking_owner,
+        selected_side_frame_marking_owner=selected_side_frame_marking_owner,
     )
     if not flags.get("box_body"):
         return ordinary
@@ -362,25 +367,37 @@ def selected_workspace_owner_marking_keys(
 
 def require_existing_normal_owner_marking_route(
     snapshot, flags, *, ordinary, selected_left_side_frame_marking_witness=None,
+    selected_side_frame_marking_witness=None,
 ):
+    if (selected_left_side_frame_marking_witness is not None
+            and selected_side_frame_marking_witness is not None):
+        raise ValueError("SIDE_FRAME_MARKING_EXPORT_SCOPE_UNSUPPORTED")
+    witness = (
+        selected_side_frame_marking_witness
+        if selected_side_frame_marking_witness is not None
+        else selected_left_side_frame_marking_witness
+    )
     explicit_owner = None
-    if selected_left_side_frame_marking_witness is not None:
+    if witness is not None:
         from .receiving_upper_inner_side_frame_marking import (
-            SelectedLeftSideFrameMarkingExportWitness,
-            plan_selected_left_side_frame_marking_export,
+            SelectedSideFrameMarkingExportWitness,
+            plan_selected_side_frame_marking_export,
         )
         if not isinstance(
-            selected_left_side_frame_marking_witness,
-            SelectedLeftSideFrameMarkingExportWitness,
+            witness, SelectedSideFrameMarkingExportWitness,
         ):
             raise ValueError("SIDE_FRAME_MARKING_EXPORT_WITNESS_REQUIRED")
-        current = plan_selected_left_side_frame_marking_export(snapshot, flags)
-        if current != selected_left_side_frame_marking_witness:
+        if selected_left_side_frame_marking_witness is not None:
+            from .receiving_upper_inner_side_frame_owner import KEYS
+            if witness.owner.part_key != KEYS["left"]:
+                raise ValueError("SIDE_FRAME_MARKING_EXPORT_SCOPE_UNSUPPORTED")
+        current = plan_selected_side_frame_marking_export(snapshot, flags)
+        if current != witness:
             raise ValueError("SIDE_FRAME_MARKING_EXPORT_WITNESS_STALE")
         explicit_owner = current.owner
     keys = selected_workspace_owner_marking_keys(
         snapshot, flags,
-        selected_left_side_frame_marking_owner=explicit_owner,
+        selected_side_frame_marking_owner=explicit_owner,
     )
     if keys and ordinary is not True:
         raise ValueError("ROOT_MARKING_EXISTING_NORMAL_ROUTE_REQUIRED: " + ", ".join(keys))

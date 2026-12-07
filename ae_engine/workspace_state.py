@@ -442,16 +442,24 @@ class SharedWorkspaceState:
         return self._commit_saved_derived_marking(update, read_current=read_current, resolve_owner=resolve_saved_upper_side_frame_occupant)
 
     def commit_saved_selected_left_side_frame_marking(self, update, *, read_current, expected_owner):
+        from .receiving_upper_inner_side_frame_owner import KEYS
+        if getattr(expected_owner, "part_key", None) != KEYS["left"]:
+            raise ValueError("SIDE_FRAME_MARKING_SCOPE_UNSUPPORTED")
+        return self.commit_saved_selected_side_frame_marking(
+            update, read_current=read_current, expected_owner=expected_owner,
+        )
+
+    def commit_saved_selected_side_frame_marking(self, update, *, read_current, expected_owner):
         from .operator_root_marking_store import _root_store
         from .receiving_upper_inner_side_frame_marking import (
-            apply_selected_left_side_frame_marking_commit,
+            apply_selected_side_frame_marking_commit,
         )
         if not callable(read_current):
             raise ValueError("ROOT_MARKING_CURRENT_SOURCE_REQUIRED")
         snapshot, receipt = read_current()
         if _root_store(snapshot) != self._root_marking_store:
             raise ValueError("ROOT_MARKING_WORKSPACE_STALE")
-        accepted = apply_selected_left_side_frame_marking_commit(
+        accepted = apply_selected_side_frame_marking_commit(
             snapshot, update, receipt, expected_owner,
         )
         changed = accepted != self._root_marking_store

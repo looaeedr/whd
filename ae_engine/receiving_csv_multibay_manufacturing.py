@@ -200,7 +200,8 @@ def export_current_receiving_multibay_dxf(
     flags, output_dir, overwrite=False,
     group_mode=None, pre_commit_guard=None, nfb_pair_requests=None,
     include_saved_nfb_pairs=False, emit_debug=False, require_bay_identity=False,
-    selected_left_side_frame_marking_witness=None, owner_guard_sink=None,
+    selected_left_side_frame_marking_witness=None,
+    selected_side_frame_marking_witness=None, owner_guard_sink=None,
 ):
     """Write once for each CURRENT physical Set/Bay, with no source borrowing.
 
@@ -241,17 +242,29 @@ def export_current_receiving_multibay_dxf(
         raise ValueError("RECEIVING_MULTIBAY_CURRENT_FAMILY_REQUIRED")
     if saved_snapshot.get("active_mode","set_bay")!="set_bay":
         raise ValueError("RECEIVING_MULTIBAY_NOT_QUANTITY_MODE")
-    from .receiving_upper_inner_side_frame_marking import (
-        plan_selected_left_side_frame_marking_export,
+    if (selected_left_side_frame_marking_witness is not None
+            and selected_side_frame_marking_witness is not None):
+        raise ValueError("SIDE_FRAME_MARKING_EXPORT_SCOPE_UNSUPPORTED")
+    supplied_side_frame_witness = (
+        selected_side_frame_marking_witness
+        if selected_side_frame_marking_witness is not None
+        else selected_left_side_frame_marking_witness
     )
-    current_side_frame_witness = plan_selected_left_side_frame_marking_export(
+    if selected_left_side_frame_marking_witness is not None:
+        from .receiving_upper_inner_side_frame_owner import KEYS
+        if getattr(getattr(supplied_side_frame_witness, "owner", None), "part_key", None) != KEYS["left"]:
+            raise ValueError("SIDE_FRAME_MARKING_EXPORT_SCOPE_UNSUPPORTED")
+    from .receiving_upper_inner_side_frame_marking import (
+        plan_selected_side_frame_marking_export,
+    )
+    current_side_frame_witness = plan_selected_side_frame_marking_export(
         saved_snapshot, flags, group_mode=group_mode,
     )
     if current_side_frame_witness is not None:
         if (not require_bay_identity
-                or current_side_frame_witness != selected_left_side_frame_marking_witness):
+                or current_side_frame_witness != supplied_side_frame_witness):
             raise ValueError("SIDE_FRAME_MARKING_EXPORT_WITNESS_STALE")
-    elif selected_left_side_frame_marking_witness is not None:
+    elif supplied_side_frame_witness is not None:
         raise ValueError("SIDE_FRAME_MARKING_EXPORT_WITNESS_STALE")
     from .operator_scoped_base_plate_marks import (
         plan_scoped_base_plate_normal_output, apply_scoped_base_plate_output,
@@ -550,9 +563,9 @@ def export_current_receiving_multibay_dxf(
                 scoped_seen.add((si, bi))
             if selected_side_frame_row:
                 from .receiving_upper_inner_side_frame_marking import (
-                    apply_selected_left_side_frame_marking_export,
+                    apply_selected_side_frame_marking_export,
                 )
-                render = apply_selected_left_side_frame_marking_export(
+                render = apply_selected_side_frame_marking_export(
                     saved_snapshot, render, current_side_frame_witness,
                     set_index=si, bay_index=bi,
                 )
@@ -667,9 +680,9 @@ def export_current_receiving_multibay_dxf(
             path=Path(staging)/filename
             if filename in selected_side_frame_marking_filenames:
                 from .receiving_upper_inner_side_frame_marking import (
-                    verify_selected_left_side_frame_marking_output,
+                    verify_selected_side_frame_marking_output,
                 )
-                verify_selected_left_side_frame_marking_output(
+                verify_selected_side_frame_marking_output(
                     saved_snapshot, render, current_side_frame_witness,
                 )
                 # The source-bound receipt and exact scene comparison above
@@ -718,7 +731,7 @@ def export_current_receiving_multibay_dxf(
             def assert_side_frame_owner_current():
                 if pre_commit_guard is not None:
                     pre_commit_guard()
-                current = plan_selected_left_side_frame_marking_export(
+                current = plan_selected_side_frame_marking_export(
                     saved_snapshot, flags, group_mode=group_mode,
                 )
                 if current != current_side_frame_witness:
