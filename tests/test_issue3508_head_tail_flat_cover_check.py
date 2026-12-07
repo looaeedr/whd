@@ -435,9 +435,13 @@ def test_head_tail_flat_cover_project_confirm_save_open_and_withdraw(tmp_path, s
     assert cover_receipt.part_keys == ("box_body", "head", "tail", "lid", f"{side}_flat_cover")
     assert cover_receipt.manufacturing_blocker == "WIRE_PULL_HEAD_TAIL_FLAT_COVER_CHECK_ONLY"
     assert len(cover_receipt.part_keys) == 5
+    # An installed CHECK source adds its own warning without removing the
+    # original opening's independent Joint warning. Both must stay visible.
+    original_warnings = (f"WIRE_PULL_{side.upper()}_COVER_JOINT_UNVERIFIED",) if opening else ()
+    assert base_result.diagnostics.warnings == original_warnings
     assert api.resolve_manufacturing_request(
         api.ManufacturingResolveRequest(input_snapshot=opened),
-    ).diagnostics.warnings == ("WIRE_PULL_HEAD_TAIL_FLAT_COVER_CHECK_ONLY",)
+    ).diagnostics.warnings == (*original_warnings, project_owner.CHECK_ONLY)
     assert api.inspect_wire_pull_saved_export(
         saved_path, expected_snapshot=opened,
     ) == cover_receipt
