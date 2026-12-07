@@ -53,7 +53,7 @@ class StripScrewPair:
 class SharedLeftOpeningStripCheck:
     identity: tuple[str, str]
     opening_uv: tuple[float, float, float, float]
-    seam_u: float
+    seam_u: float | None
     fw_mm: float
     covers: tuple[PhysicalPart, PhysicalPart]
     strip: PhysicalPart
@@ -61,11 +61,12 @@ class SharedLeftOpeningStripCheck:
     screw_pairs: tuple[StripScrewPair, ...] = ()
     warning_code: str = 'WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY'
     end_contacts: tuple[ResolvedLegalContact, ...] = ()
+    seam_v: float | None = None
 
 
-def _folded_strip(face, u_center, v0, v1, fw, t, *, features=()):
+def _folded_strip(face, center, span_min, span_max, fw, t, *, along_u=False, features=()):
     key = 'left_shared_opening_u_strip'
-    length = _number(v1 - v0, 'strip_span')
+    length = _number(span_max - span_min, 'strip_span')
     rows = [
         dict(len=_LEG_MATERIAL_MM, angle=-90., phase6_key='left_leg'),
         dict(len=2*fw, angle=-90., core='W', phase6_key='seat'),
@@ -86,18 +87,28 @@ def _folded_strip(face, u_center, v0, v1, fw, t, *, features=()):
     faces = tuple(norms[bisect_right(boundaries,sum(uv[0] for uv in tri.flat)/3.)-1]
                   for tri in mapped)
     local = thicken_orthogonal_inside_surface(tuple(tri.local for tri in mapped),faces,t)
-    origin = _world(face,u_center,(v0+v1)/2)
-    u,v,n = face.u_direction,face.v_direction,face.outward_normal
+    n = face.outward_normal
+    midpoint = (span_min+span_max)/2
+    if along_u:
+        origin = _world(face,midpoint,center)
+        u,v = face.v_direction,tuple(-component for component in face.u_direction)
+        seat_origin = _world(face,span_max,center-x[1].length/2)
+        across_axis, span_axis = 1, 2
+    else:
+        origin = _world(face,center,midpoint)
+        u,v = face.u_direction,face.v_direction
+        seat_origin = _world(face,center-x[1].length/2,span_min)
+        across_axis, span_axis = 2, 1
     mesh = tuple(tuple(tuple(origin[i] + p[0]*u[i] + p[1]*v[i] - (p[2]+t)*n[i]
                               for i in range(3)) for p in tri) for tri in local)
     _require_closed(mesh)
     bounds = triangle_bounds(mesh)
-    if (abs(bounds[2][1]-bounds[2][0]-2*fw)>TOL
-            or abs(bounds[1][1]-bounds[1][0]-length)>TOL
+    if (abs(bounds[across_axis][1]-bounds[across_axis][0]-2*fw)>TOL
+            or abs(bounds[span_axis][1]-bounds[span_axis][0]-length)>TOL
             or abs(bounds[0][0]-origin[0])>TOL):
         raise ValueError('WIRE_PULL_SHARED_OPENING_STRIP_PLACEMENT_CHANGED')
     mount = MountFace(key,'seat',(boundaries[1],0.,boundaries[2],length),
-                      _world(face,u_center-x[1].length/2,v0),u,v,n)
+                      seat_origin,u,v,n)
     return PhysicalPart(key,render,x,y,mesh,(mount,))
 
 
@@ -110,23 +121,32 @@ def _cover(host, key, spec, footprint, t, *, features=()):
                                       render_transform=lambda key,render: with_physical_sheet_features(key,render,features))
 
 
-def _terminal_boundary_region(part, region_id, y, normal_y, window):
+def _terminal_boundary_region(part, region_id, coord, normal_sign, window, *, axis=1):
     """Extract only actual, outward-facing material on the nominated wall."""
+    if axis == 1:
+        project = lambda p: (p[0],p[2])
+        lift = lambda p: (p[0],coord,p[1])
+    else:
+        project = lambda p: (p[0],p[1])
+        lift = lambda p: (p[0],p[1],coord)
     patches = []
     for points in part.world_triangles:
-        if any(abs(point[1] - y) > TOL for point in points):
+        if any(abs(point[axis] - coord) > TOL for point in points):
             continue
-        a, b, c = points
-        signed_y = (b[2]-a[2])*(c[0]-a[0]) - (b[0]-a[0])*(c[2]-a[2])
-        if signed_y * normal_y <= TOL:
+        a,b,c = points
+        if axis == 1:
+            signed = (b[2]-a[2])*(c[0]-a[0]) - (b[0]-a[0])*(c[2]-a[2])
+        else:
+            signed = (b[0]-a[0])*(c[1]-a[1]) - (b[1]-a[1])*(c[0]-a[0])
+        if signed*normal_sign <= TOL:
             continue
-        patches.append(Polygon(tuple((x,z) for x,_,z in points)))
+        patches.append(Polygon(tuple(map(project,points))))
     shape = unary_union(patches).intersection(window)
     if (shape.geom_type != 'Polygon' or not shape.is_valid or shape.interiors
             or shape.area <= TOL):
         raise ValueError('WIRE_PULL_SHARED_STRIP_TERMINAL_SUPPORT_UNRESOLVED')
-    normal = (0.,float(normal_y),0.)
-    polygon = tuple((x,y,z) for x,z in tuple(shape.exterior.coords)[:-1])
+    normal = tuple(float(normal_sign) if i==axis else 0. for i in range(3))
+    polygon = tuple(lift(p) for p in tuple(shape.exterior.coords)[:-1])
     return ResolvedPhysicalMatingRegion(
         part.part_key, region_id, 'WIRE_PULL_SHARED_STRIP_TERMINAL',
         'TERMINAL_BOUNDARY_WALL', (polygon[0],normal), normal, polygon,
@@ -152,18 +172,26 @@ def _require_strip_outside_body_boundary(body, strip):
             raise ValueError('WIRE_PULL_SHARED_STRIP_APERTURE_CLEARANCE_UNPROVEN')
 
 
-def _strip_end_contacts(body, strip, host, opening):
-    """Verify the direct ends; cover seat contact does not prove body support."""
-    if host.v_direction != (0.,1.,0.) or host.part_key != body.part_key:
+def _strip_end_contacts(body, strip, host, opening, *, along_u=False):
+    """Verify two real physical ends independently of the cover seat."""
+    if (host.v_direction != (0.,1.,0.) or host.part_key != body.part_key
+            or (along_u and host.u_direction != (0.,0.,-1.))):
         raise ValueError('WIRE_PULL_SHARED_STRIP_TERMINAL_SOURCE_CHANGED')
     u0,v0,u1,v1 = opening
     bounds = triangle_bounds(strip.world_triangles)
-    window = box(bounds[0][0],bounds[2][0],bounds[0][1],bounds[2][1])
+    axis = 2 if along_u else 1
+    transverse = 1 if along_u else 2
+    window = box(bounds[0][0],bounds[transverse][0],bounds[0][1],bounds[transverse][1])
+    if along_u:
+        endpoints = (('u_min',_world(host,u0,(v0+v1)/2)[2],-1),
+                     ('u_max',_world(host,u1,(v0+v1)/2)[2],1))
+    else:
+        endpoints = (('v_min',_world(host,(u0+u1)/2,v0)[1],1),
+                     ('v_max',_world(host,(u0+u1)/2,v1)[1],-1))
     contacts = []
-    for name,v,body_normal in (('v_min',v0,1),('v_max',v1,-1)):
-        y = _world(host,(u0+u1)/2,v)[1]
-        wall = _terminal_boundary_region(body, 'left_opening:'+name, y, body_normal, window)
-        terminal = _terminal_boundary_region(strip, 'terminal:'+name, y, -body_normal, window)
+    for name,coord,body_normal in endpoints:
+        wall = _terminal_boundary_region(body, 'left_opening:'+name, coord, body_normal, window, axis=axis)
+        terminal = _terminal_boundary_region(strip, 'terminal:'+name, coord, -body_normal, window, axis=axis)
         contact = resolve_legal_coplanar_contact(wall,terminal)
         if contact.status != 'LEGAL_CONTACT' or contact.contact is None:
             raise ValueError('WIRE_PULL_SHARED_STRIP_TERMINAL_SUPPORT_UNRESOLVED')
@@ -171,11 +199,14 @@ def _strip_end_contacts(body, strip, host, opening):
     return tuple(contacts)
 
 
-def resolve_left_shared_opening_strip_check(snapshot, *, identity, seam_u, strip_thickness_mm,
-                                            cover_thickness_mm, screws=()):
+def resolve_left_shared_opening_strip_check(snapshot, *, identity, strip_thickness_mm,
+                                             cover_thickness_mm, seam_u=None, seam_v=None, screws=()):
     """Fit a two-fold support to the actual left aperture and two derived cover skins."""
     if identity != _HOST or snapshot.get(KEY, {}).get('version') != 1:
         raise ValueError('WIRE_PULL_SHARED_OPENING_STRIP_SOURCE_REQUIRED')
+    if (seam_u is None) == (seam_v is None):
+        raise ValueError("WIRE_PULL_SHARED_OPENING_STRIP_SEAM_AXIS_REQUIRED")
+    along_u = seam_v is not None
     proposal, _, _ = _restore_project(snapshot)
     cut = left_opening_bounds(proposal)
     if cut is None or left_split_openings(proposal):
@@ -190,18 +221,27 @@ def resolve_left_shared_opening_strip_check(snapshot, *, identity, seam_u, strip
     fw = _number(spec.left_return_material_mm,'left_return_material')
     strip_t = _number(strip_thickness_mm,'strip_thickness')
     cover_t = _number(cover_thickness_mm,'cover_thickness')
-    seam = _number(seam_u,'left_shared_seam')
+    seam = _number(seam_v if along_u else seam_u,'left_shared_seam')
     u0,v0,u1,v1 = cut
-    if seam-fw < u0+TOL or seam+fw > u1-TOL or fw <= GAP_MM/2+TOL:
+    limit_min,limit_max = (v0,v1) if along_u else (u0,u1)
+    span_min,span_max = (u0,u1) if along_u else (v0,v1)
+    if seam-fw < limit_min+TOL or seam+fw > limit_max-TOL or fw <= GAP_MM/2+TOL:
         raise ValueError('WIRE_PULL_SHARED_OPENING_STRIP_TOO_NARROW')
-    strip = _folded_strip(host,seam,v0,v1,fw,strip_t)
+    strip = _folded_strip(host,seam,span_min,span_max,fw,strip_t,along_u=along_u)
     o0,p0,o1,p1 = outer.source_outer_bounds_uv_mm
     host_u0,host_v0,*_ = host.flat_bounds
-    offset = seam-host_u0
-    cover_boxes = (
-        (o0+GAP_MM,p0+GAP_MM,offset-GAP_MM/2,p1-GAP_MM),
-        (offset+GAP_MM/2,p0+GAP_MM,o1-GAP_MM,p1-GAP_MM),
-    )
+    if along_u:
+        offset = seam-host_v0
+        cover_boxes = (
+            (o0+GAP_MM,p0+GAP_MM,o1-GAP_MM,offset-GAP_MM/2),
+            (o0+GAP_MM,offset+GAP_MM/2,o1-GAP_MM,p1-GAP_MM),
+        )
+    else:
+        offset = seam-host_u0
+        cover_boxes = (
+            (o0+GAP_MM,p0+GAP_MM,offset-GAP_MM/2,p1-GAP_MM),
+            (offset+GAP_MM/2,p0+GAP_MM,o1-GAP_MM,p1-GAP_MM),
+        )
     cover_keys = ('left_shared_opening_cover_a','left_shared_opening_cover_b')
     covers = tuple(_cover(host,key,spec,footprint,cover_t)
                    for key,footprint in zip(cover_keys,cover_boxes))
@@ -224,13 +264,13 @@ def resolve_left_shared_opening_strip_check(snapshot, *, identity, seam_u, strip
             raise ValueError('WIRE_PULL_SHARED_OPENING_STRIP_OBSTRUCTED')
         contact=seat.intersection(inner)
         area=contact.area
-        if area<=TOL or abs(area-(fw-GAP_MM/2)*(v1-v0))>TOL:
+        if area<=TOL or abs(area-(fw-GAP_MM/2)*(span_max-span_min))>TOL:
             raise ValueError('WIRE_PULL_SHARED_OPENING_STRIP_SEAT_MISMATCH')
         areas.append(area)
         contacts.append(contact)
     features,pairs=_screw_features(host,strip,covers,contacts,screws)
     if pairs:
-        cut_strip=_folded_strip(host,seam,v0,v1,fw,strip_t,features=features[0])
+        cut_strip=_folded_strip(host,seam,span_min,span_max,fw,strip_t,along_u=along_u,features=features[0])
         cut_covers=tuple(_cover(host,key,spec,footprint,cover_t,features=features[i+1])
                          for i,(key,footprint) in enumerate(zip(cover_keys,cover_boxes)))
         _require_through_cuts(strip,cut_strip,strip_t,features[0])
@@ -246,10 +286,10 @@ def resolve_left_shared_opening_strip_check(snapshot, *, identity, seam_u, strip
             areas[i]=retained_contact
         strip,covers=cut_strip,cut_covers
     body = physical.part('box_body')
-    end_contacts = _strip_end_contacts(body,strip,host,cut)
+    end_contacts = _strip_end_contacts(body,strip,host,cut,along_u=along_u)
     _require_strip_outside_body_boundary(body,strip)
-    return SharedLeftOpeningStripCheck(identity,cut,seam,fw,covers,strip,tuple(areas),pairs,
-                                       end_contacts=end_contacts)
+    return SharedLeftOpeningStripCheck(identity,cut,None if along_u else seam,fw,covers,strip,tuple(areas),pairs,
+                                        end_contacts=end_contacts,seam_v=seam if along_u else None)
 
 
 def _screw_features(host, strip, covers, contacts, screws):

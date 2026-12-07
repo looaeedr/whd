@@ -18,7 +18,10 @@ def _base(snapshot):
     raw = deepcopy(snapshot[KEY])
     if not isinstance(raw, dict) or raw.get('version') != VERSION:
         raise ValueError('WIRE_PULL_SHARED_STRIP_PROJECT_SOURCE_REQUIRED')
-    row = _strict_record(raw.pop(_RECORD, None), _FIELDS)
+    row = raw.pop(_RECORD, None)
+    fields = tuple('seam_v' if field=='seam_u' else field for field in _FIELDS) \
+        if isinstance(row,dict) and 'seam_v' in row else _FIELDS
+    row = _strict_record(row, fields)
     raw['version'] = 1
     base = {'model': snapshot['model'], KEY: raw}
     canonical = normalize_wire_pull_project_snapshot(base)
@@ -36,8 +39,8 @@ def _require_two_covers(screws):
     return tuple(screws)
 
 
-def confirm(snapshot, *, expected_snapshot, identity, seam_u, strip_thickness_mm,
-            cover_thickness_mm, screws):
+def confirm(snapshot, *, expected_snapshot, identity, strip_thickness_mm,
+            cover_thickness_mm, screws, seam_u=None, seam_v=None):
     if snapshot != expected_snapshot:
         raise ValueError('WIRE_PULL_SHARED_STRIP_PROJECT_SOURCE_CHANGED')
     if identity != _HOST:
@@ -49,11 +52,11 @@ def confirm(snapshot, *, expected_snapshot, identity, seam_u, strip_thickness_mm
         if base != snapshot or base[KEY]['version'] != 1:
             raise ValueError('WIRE_PULL_SHARED_STRIP_PROJECT_SOURCE_REQUIRED')
     screws = _require_two_covers(screws)
-    view = resolve_left_shared_opening_strip_check(base, identity=identity, seam_u=seam_u,
+    view = resolve_left_shared_opening_strip_check(base, identity=identity, seam_u=seam_u, seam_v=seam_v,
         strip_thickness_mm=strip_thickness_mm, cover_thickness_mm=cover_thickness_mm, screws=screws)
     source = deepcopy(base)
     source[KEY].update(version=VERSION, **{_RECORD: {
-        'base_sha256': _digest(base), 'seam_u': seam_u,
+        'base_sha256': _digest(base), **({'seam_u': seam_u} if seam_v is None else {'seam_v': seam_v}),
         'strip_thickness_mm': strip_thickness_mm, 'cover_thickness_mm': cover_thickness_mm,
         'screws': [asdict(screw) for screw in screws],
     }})
@@ -64,7 +67,7 @@ def _replay(base, row):
     if not isinstance(row['screws'], list):
         raise ValueError('WIRE_PULL_SHARED_STRIP_TWO_COVER_SCREWS_REQUIRED')
     screws = tuple(StripScrewPlacement(**_strict_record(screw, _SCREW_FIELDS)) for screw in row['screws'])
-    return resolve_left_shared_opening_strip_check(base, identity=_HOST, seam_u=row['seam_u'],
+    return resolve_left_shared_opening_strip_check(base, identity=_HOST, seam_u=row.get('seam_u'), seam_v=row.get('seam_v'),
         strip_thickness_mm=row['strip_thickness_mm'], cover_thickness_mm=row['cover_thickness_mm'],
         screws=_require_two_covers(screws))
 
@@ -103,6 +106,34 @@ def _assembled_source(snapshot):
     return row, check, proposal, original, assembly, bounds
 
 
+def _verify_saved_v_terminals(check, original):
+    from .wire_pull_holes import _world
+    from .wire_pull_topology import TOL
+
+    body = original.part(_HOST[0])
+    host = next((face for face in body.mounting_faces if face.face_id==_HOST[1]),None)
+    error = 'WIRE_PULL_SHARED_STRIP_TERMINAL_SOURCE_CHANGED'
+    if host is None or check.identity!=_HOST or len(check.end_contacts)!=2:
+        raise ValueError(error)
+    low,_,high,_ = check.opening_uv
+    for contact,name,coordinate,sign in zip(check.end_contacts,('u_min','u_max'),(low,high),(1.,-1.)):
+        n = tuple(sign*component for component in host.u_direction)
+        expected = _world(host,coordinate,check.seam_v)
+        body_face,strip_face = contact.locator_region,contact.attached_region
+        if (contact.locator_part_id!=body.part_key or contact.attached_part_id!=check.strip.part_key
+                or body_face.part_id!=body.part_key or strip_face.part_id!=check.strip.part_key
+                or body_face.region_id!='left_opening:'+name or strip_face.region_id!='terminal:'+name
+                or body_face.outward_normal!=n or strip_face.outward_normal!=tuple(-v for v in n)
+                or contact.locator_outward_normal!=n or contact.attached_outward_normal!=tuple(-v for v in n)
+                or body_face.provenance.get('mount_face')!='box_body/left'
+                or strip_face.provenance.get('mount_face')!='box_body/left'
+                or not contact.evidence.get('overlap_area',0)>TOL
+                or any(abs(sum((q-p)*v for p,q,v in zip(expected,point,n)))>TOL
+                       for point in (body_face.supporting_plane[0],strip_face.supporting_plane[0],
+                                     contact.contact_plane[0],*contact.overlap_world))):
+            raise ValueError(error)
+
+
 def _saved_export_rows(snapshot):
     """Only the existing canonical, saved assembly can qualify in this path."""
     from itertools import combinations
@@ -115,6 +146,9 @@ def _saved_export_rows(snapshot):
             or r['cover_slot_rotation_deg'] not in (0,90)
             for r in row['screws'])):
         raise ValueError('WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY')
+
+    if 'seam_v' in row:
+        _verify_saved_v_terminals(check,original)
 
     original_parts = {p.part_key for p in original.parts}
     extras = (*check.covers,check.strip)
@@ -146,10 +180,9 @@ def workspace_view(snapshot):
         ManufacturingMutationResult, ManufacturingEffects, ManufacturingCacheReceipt)
     from .wire_pull_project import _resolved_geometry
 
-    _, check, proposal, _, assembly, bounds = _assembled_source(snapshot)
+    _, _, proposal, _, assembly, bounds = _assembled_source(snapshot)
+    warning = 'WIRE_PULL_SHARED_STRIP_SAVED_EXPORT_REQUIRES_VALIDATION'
     result = ManufacturingResolveResult(_resolved_geometry(assembly),
-        ManufacturingDiagnosticsResult(warnings=(
-            'WIRE_PULL_SHARED_STRIP_SAVED_EXPORT_REQUIRES_VALIDATION',
-        )),
+        ManufacturingDiagnosticsResult(warnings=(warning,)),
         ManufacturingMutationResult(), ManufacturingEffects(), ManufacturingCacheReceipt())
     return proposal,result,bounds

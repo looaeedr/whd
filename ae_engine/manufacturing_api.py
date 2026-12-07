@@ -1228,15 +1228,16 @@ def project_wire_pull_opening_controls(snapshot):
 
 
 def confirm_wire_pull_left_shared_opening_strip_check(
-        snapshot, *, expected_snapshot, identity, seam_u, strip_thickness_mm, cover_thickness_mm, screws):
+        snapshot, *, expected_snapshot, identity, strip_thickness_mm, cover_thickness_mm, screws,
+        seam_u=None, seam_v=None):
     """Confirm a detached strip layout without granting manufacturing admission."""
     from .cabinet_types.wire_pull_shared_opening_strip_project import confirm
-    return confirm(snapshot, expected_snapshot=expected_snapshot, identity=identity, seam_u=seam_u,
+    return confirm(snapshot, expected_snapshot=expected_snapshot, identity=identity, seam_u=seam_u, seam_v=seam_v,
                    strip_thickness_mm=strip_thickness_mm, cover_thickness_mm=cover_thickness_mm, screws=screws)
 
 
 def confirm_wire_pull_operator_left_shared_opening_strip_check(
-        snapshot, *, expected_snapshot, identity, seam_u, strip_thickness_mm, screw_rows):
+        snapshot, *, expected_snapshot, identity, strip_thickness_mm, screw_rows, seam_u=None, seam_v=None):
     """Build the explicit operator CHECK using the confirmed box TH for flat covers."""
     from .cabinet_types.wire_pull_shared_opening_strip_check import StripScrewPlacement
     if snapshot != expected_snapshot:
@@ -1244,7 +1245,7 @@ def confirm_wire_pull_operator_left_shared_opening_strip_check(
     proposal, _ = project_wire_pull_opening_controls(snapshot)
     return confirm_wire_pull_left_shared_opening_strip_check(
         snapshot, expected_snapshot=expected_snapshot, identity=identity,
-        seam_u=seam_u, strip_thickness_mm=strip_thickness_mm,
+        seam_u=seam_u, seam_v=seam_v, strip_thickness_mm=strip_thickness_mm,
         cover_thickness_mm=proposal.spec.thickness,
         screws=tuple(StripScrewPlacement(**row) for row in screw_rows),
     )
