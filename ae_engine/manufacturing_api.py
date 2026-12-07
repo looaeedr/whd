@@ -422,6 +422,7 @@ from .manufacturing_selected_export import (
     plan_selected_resolved_export_route,
     plan_unconfigured_receiving_base_export_retry,
     resolve_saved_vault_marked_head_export,
+    resolve_saved_vault_marked_endcap_export,
 )
 from .manufacturing_export_selection import (
     normalize_operator_selected_export_flags,
