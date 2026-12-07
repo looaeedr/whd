@@ -101,7 +101,7 @@ def inspect(project_path, *, expected_snapshot=None):
     if expected_snapshot is not None:
         # V3 replay already validates the persisted rear-hole identity against
         # current geometry; rebuilding from the bare proposal loses it.
-        current_source = (snapshot if snapshot['wire_pull_standard']['version'] in (3,7,9,11,12,13,14,15,16)
+        current_source = (snapshot if snapshot['wire_pull_standard']['version'] in (3,7,9,11,12,13,14,15,16,17)
                           else _source_snapshot(proposal.spec, proposal))
         if expected_snapshot != current_source:
             raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
@@ -627,6 +627,10 @@ def _validate_saved_rows(proposal, renders, physical, fixed, *, snapshot=None):
     # Circular cover pairs remain CHECK-only; do not misclassify their cut
     # as an unverified overlay contact gap.
     standard = snapshot.get('wire_pull_standard') if isinstance(snapshot, dict) else None
+    # V17 adds only source-bound, operator-confirmed fixed-band CHECK inputs
+    # around the already validated v16 overlay. It never grants output.
+    if isinstance(standard, dict) and standard.get('version') == 17:
+        raise ValueError('WIRE_PULL_HEAD_TAIL_FASTENER_BAND_CHECK_ONLY')
     # _read has already authenticated and replayed v16 through its Project owner.
     # Preserve its physical rows for diagnosis, but never classify this CHECK as
     # an unrelated rear-cover joint failure or grant formal export permission.

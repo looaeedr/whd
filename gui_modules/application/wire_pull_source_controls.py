@@ -352,6 +352,7 @@ class WirePullSourceControls:
         self._preview = None
         self._head_tail_check_pending = None
         self._head_tail_fastener_band_pending = None
+        self._head_tail_fastener_band_committed_check = None
         self._head_tail_fastener_band_markers = []
         self._head_tail_fastener_band_draw_connection = None
         self._fixed_pair_check = None
@@ -383,20 +384,21 @@ class WirePullSourceControls:
         self.head_tail_fastener_band_polygon = tk.StringVar(master=panel.host)
         self.head_tail_fastener_band_centerline = tk.StringVar(master=panel.host)
         self._head_tail_fastener_band_frame = ttk.LabelFrame(
-            self._assembly_cover_actions, text='封頭／封尾固定帶 CHECK（僅預覽）',
+            self._assembly_cover_actions, text='封頭／封尾固定帶 CHECK（來源保存後重算）',
         )
         ttk.Label(
             self._head_tail_fastener_band_frame,
             text='座標使用所選真實 MountFace 的 U,V；由操作者明示，沒有預設位置。'
-                 '只顯示 Engine CHECK，不新增孔、不保存。',
+                 '確認只保存來源輸入；Save/Open 重新計算，不新增加工孔。',
             wraplength=340,
         ).pack(anchor='w')
         band_id_row = ttk.Frame(self._head_tail_fastener_band_frame)
         band_id_row.pack(fill='x')
         ttk.Label(band_id_row, text='固定帶 ID').pack(side='left')
-        ttk.Entry(
+        self.head_tail_fastener_band_id_entry = ttk.Entry(
             band_id_row, textvariable=self.head_tail_fastener_band_id, width=24,
-        ).pack(side='left', fill='x', expand=True)
+        )
+        self.head_tail_fastener_band_id_entry.pack(side='left', fill='x', expand=True)
         ttk.Label(
             self._head_tail_fastener_band_frame,
             text='固定帶多邊形 U,V;U,V;…',
@@ -422,6 +424,11 @@ class WirePullSourceControls:
             command=self.preview_head_tail_fastener_band_check,
         )
         self.head_tail_fastener_band_preview_button.pack(side='left')
+        self.head_tail_fastener_band_confirm_button = ttk.Button(
+            fastener_actions, text='確認並保存 CHECK 輸入',
+            command=self.confirm_head_tail_fastener_band_check,
+        )
+        self.head_tail_fastener_band_confirm_button.pack(side='left')
         self.head_tail_fastener_band_cancel_button = ttk.Button(
             fastener_actions, text='取消 CHECK',
             command=self.cancel_head_tail_fastener_band_check,
@@ -540,7 +547,7 @@ class WirePullSourceControls:
         committed = getattr(self, '_committed_proposal', None)
         standard = (self.controller.committed_snapshot() or {}).get('wire_pull_standard', {})
         return bool(self.cover_enabled.get() or self.left_cover_enabled.get() or self.right_cover_enabled.get() or
-                    standard.get('version') == 16 or
+                    standard.get('version') in (16, 17) or
                     (committed is not None and committed.spec.rear_flat_cover_thickness_mm is not None) or
                     (committed is not None and committed.spec.left_flat_cover_thickness_mm is not None) or
                     (committed is not None and committed.spec.right_flat_cover_thickness_mm is not None) or
@@ -859,6 +866,7 @@ class WirePullSourceControls:
             self._head_tail_check_pending = None
             self._sync_assembly_cover_actions()
         self._head_tail_fastener_band_pending = None
+        self._head_tail_fastener_band_committed_check = None
         self._remove_head_tail_fastener_band_markers()
         for canvas in (self._head_tail_fastener_host_canvas,
                        self._head_tail_fastener_cover_canvas):
@@ -873,7 +881,8 @@ class WirePullSourceControls:
         is_strip_check = snapshot.get('wire_pull_standard', {}).get('version') == 11
         is_independent_check = snapshot.get('wire_pull_standard', {}).get('version') == 14
         standard=snapshot.get('wire_pull_standard', {})
-        is_head_tail_check = standard.get('version') == 16
+        is_head_tail_check = standard.get('version') in (16, 17)
+        is_head_tail_fastener_check = standard.get('version') == 17
         is_left_seal=standard.get('version')==12
         is_right_seal=standard.get('version')==13
         is_rear_seal=standard.get('version')==15
@@ -905,6 +914,9 @@ class WirePullSourceControls:
         elif is_head_tail_check:
             self.proposal, self._source_opening_bounds = api.project_wire_pull_opening_controls(snapshot)
             _, self._head_tail_committed_check = api.project_wire_pull_head_tail_flat_cover_source(snapshot)
+            if is_head_tail_fastener_check:
+                (_proposal, _cover_check,
+                 self._head_tail_fastener_band_committed_check) = api.project_wire_pull_head_tail_fastener_band_check(snapshot)
         else:
             self.proposal, self._source_opening_bounds = api.project_wire_pull_opening_controls(snapshot)
         self._source_snapshot = deepcopy(snapshot)
@@ -943,6 +955,13 @@ class WirePullSourceControls:
             self.left_opening_enabled.set(left_bounds is not None)
             self.head_opening_enabled.set(head_bounds is not None)
             self.tail_opening_enabled.set(tail_bounds is not None)
+            if is_head_tail_fastener_check:
+                band_record = standard['head_tail_fastener_band_check']
+                self.head_tail_fastener_band_id.set(band_record['band_id'])
+                self.head_tail_fastener_band_polygon.set('; '.join(
+                    f'{u},{v}' for u, v in band_record['band_polygon_uv']))
+                self.head_tail_fastener_band_centerline.set('; '.join(
+                    f'{u},{v}' for u, v in band_record['centerline_uv']))
             for var, value in zip(self.rear_opening_fields.values(), bounds or ('',)*4):
                 var.set(str(value))
             for var, value in zip(self.right_opening_fields.values(), right_bounds or ('',)*4):
@@ -1054,7 +1073,10 @@ class WirePullSourceControls:
                 widget.state(('disabled',))
             self.status.set('折邊蓋 CHECK：僅供檢視，未授權正式 DXF 出圖。')
         elif is_head_tail_check:
-            warning = '封頭／封尾外貼平板蓋 CHECK：來源可重播，僅供檢視，未授權正式 DXF 出圖。'
+            warning = ('封頭／封尾固定帶 CHECK 已保存，Save/Open 由 Engine 重算；'
+                       '僅供檢視，未新增加工孔或授權正式 DXF 出圖。'
+                       if is_head_tail_fastener_check else
+                       '封頭／封尾外貼平板蓋 CHECK：來源可重播，僅供檢視，未授權正式 DXF 出圖。')
             self._check_banner.configure(text=warning)
             self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
             for widget in (*self._raw_widgets, self.preview_button, self.confirm_button, self.cancel_button,
@@ -1062,6 +1084,15 @@ class WirePullSourceControls:
                            self.cover_thickness_entry, self.left_cover_thickness_entry, self.right_cover_thickness_entry):
                 widget.state(('disabled',))
             self.status.set(warning)
+            if is_head_tail_fastener_check:
+                check = self._head_tail_fastener_band_committed_check
+                self._render_head_tail_fastener_band_check_scene(
+                    self._head_tail_fastener_host_canvas, check.host_scene,
+                )
+                self._render_head_tail_fastener_band_check_scene(
+                    self._head_tail_fastener_cover_canvas, check.cover_scene,
+                )
+                self._update_head_tail_fastener_band_markers()
         elif is_corner_check:
             self._check_banner.configure(text='封頭截角 CHECK：未授權正式 DXF 出圖。')
             self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
@@ -1977,7 +2008,7 @@ class WirePullSourceControls:
         spec = proposal.spec
         self.designer._phase6_committed_source_result = result
         committed = self.controller.committed_snapshot() or {}
-        if committed.get('wire_pull_standard', {}).get('version') == 16:
+        if committed.get('wire_pull_standard', {}).get('version') in (16, 17):
             _, check = api.project_wire_pull_head_tail_flat_cover_source(committed)
             dimensions = (*check.preview_envelope_dimensions, spec.thickness)
         else:
@@ -2261,7 +2292,7 @@ class WirePullSourceControls:
         if value is not None and value not in self._identities:
             return
         version = (self.controller.committed_snapshot() or {}).get('wire_pull_standard', {}).get('version')
-        if version in (14, 16):
+        if version in (14, 16, 17):
             # An installed independent CHECK is a read-only host for selection;
             # selecting a face must not start a new opening transaction.
             activate_rear = activate_right = activate_left = activate_head = activate_tail = False
@@ -2406,7 +2437,7 @@ class WirePullSourceControls:
             version = standard.get('version')
             saved_identity = standard.get('head_tail_flat_cover', {}).get('identity')
             identity = self._mesh_selected_face
-            withdraw = version == 16
+            withdraw = version in (16, 17)
             matching_installed = (not withdraw or saved_identity == list(identity))
             side_label = '封頭' if identity == _HEAD_FACE else '封尾'
             preview.configure(text=(f'預覽撤除{side_label}蓋' if withdraw
@@ -2459,14 +2490,32 @@ class WirePullSourceControls:
             and panel.visible_vars[side + '_flat_cover'].get()
         )
         allowed = (
+            identity is not None
+            and
             self._assembly_face_mode.get() == 'cover'
             and self.designer._phase6_3d_display_mode == 'assembly'
-            and standard.get('version') == 16
+            and standard.get('version') in (16, 17)
             and installed_identity == list(identity)
             and visible
         )
         if allowed:
             frame.pack(fill='x', after=self.assembly_cover_cancel_button.master)
+            readonly = standard.get('version') == 17
+            state = ('disabled',) if readonly else ('!disabled',)
+            for widget in (self.head_tail_fastener_band_id_entry,
+                           self.head_tail_fastener_band_polygon_entry,
+                           self.head_tail_fastener_band_centerline_entry,
+                           self.head_tail_fastener_band_preview_button,
+                           self.head_tail_fastener_band_confirm_button):
+                widget.state(state)
+            self.head_tail_fastener_band_confirm_button.state(
+                ('disabled',) if readonly or self._head_tail_fastener_band_pending is None
+                else ('!disabled',)
+            )
+            self.head_tail_fastener_band_preview_button.state(
+                ('disabled',) if readonly or self._head_tail_fastener_band_pending is not None
+                else ('!disabled',)
+            )
         else:
             frame.pack_forget()
             if self._head_tail_fastener_band_pending is not None:
@@ -2521,20 +2570,33 @@ class WirePullSourceControls:
         for marker in self._head_tail_fastener_band_markers:
             try:
                 marker.remove()
-            except (ValueError, AttributeError):
-                pass
+            except (ValueError, AttributeError, NotImplementedError):
+                # A Main Open may have replaced the assembly axes, leaving a
+                # projected marker detached from its original Axes. Hide that
+                # stale artist safely; a later replay will create fresh ones.
+                try:
+                    marker.set_visible(False)
+                except AttributeError:
+                    pass
         self._head_tail_fastener_band_markers.clear()
 
     def _update_head_tail_fastener_band_markers(self, _event=None):
         from mpl_toolkits.mplot3d import proj3d
         import matplotlib.patheffects as path_effects
         pending = self._head_tail_fastener_band_pending
-        if (pending is None or self._mesh_selected_face != pending['identity']
+        committed = self._head_tail_fastener_band_committed_check
+        identity = pending['identity'] if pending is not None else (
+            None if committed is None else committed.identity
+        )
+        check = pending['check'] if pending is not None else (
+            committed
+        )
+        if (check is None or self._mesh_selected_face != identity
                 or self.designer._phase6_3d_display_mode != 'assembly'):
             self._remove_head_tail_fastener_band_markers()
             return
         panel = self.designer._phase6_assembly_panel_owner
-        side = pending['identity'][0]
+        side = identity[0]
         if (not panel.visible_vars.get(side) or not panel.visible_vars[side].get()
                 or not panel.visible_vars.get(side + '_flat_cover')
                 or not panel.visible_vars[side + '_flat_cover'].get()):
@@ -2542,7 +2604,7 @@ class WirePullSourceControls:
             return
         inverse_axes = self.axis.transAxes.inverted()
         projected = []
-        for point in pending['check'].cover_centers_world:
+        for point in check.cover_centers_world:
             px, py, _pz = proj3d.proj_transform(*point, self.axis.get_proj())
             display_x, display_y = self.axis.transData.transform((px, py))
             axes_x, axes_y = inverse_axes.transform((display_x, display_y))
@@ -2626,6 +2688,7 @@ class WirePullSourceControls:
                     or not self._head_tail_check_source_is_current(pending)):
                 raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
             self._head_tail_fastener_band_pending = pending
+            self._sync_head_tail_fastener_band_controls()
             self._render_head_tail_fastener_band_check_scene(
                 self._head_tail_fastener_host_canvas, check.host_scene,
             )
@@ -2643,6 +2706,57 @@ class WirePullSourceControls:
             self.status.set(str(exc))
             return False
 
+    def confirm_head_tail_fastener_band_check(self):
+        """Commit only the explicit CHECK source inputs after source recheck."""
+        pending = self._head_tail_fastener_band_pending
+        if pending is None:
+            self.status.set('請先預覽固定帶 CHECK，再確認來源輸入。')
+            return False
+        try:
+            if (self._assembly_face_mode.get() != 'cover'
+                    or self._mesh_selected_face != pending['identity']
+                    or not self._head_tail_check_source_is_current(pending)):
+                raise ValueError('WIRE_PULL_HEAD_TAIL_FASTENER_BAND_SOURCE_CHANGED')
+            check = pending['check']
+            candidate = api.confirm_wire_pull_head_tail_fastener_band_check_source(
+                pending['snapshot'], expected_snapshot=pending['snapshot'],
+                identity=pending['identity'], band_id=check.band_id,
+                band_polygon_uv=check.band_polygon_uv,
+                centerline_uv=check.centerline_uv,
+                overlay_joint=check.joint.to_dict(),
+            )
+            proposal, _cover_check, replayed = api.project_wire_pull_head_tail_fastener_band_check(
+                candidate,
+            )
+            if (replace(replayed, source_sha256=check.source_sha256) != check
+                    or replayed.warning_code != 'WIRE_PULL_HEAD_TAIL_FASTENER_BAND_CHECK_ONLY'):
+                raise ValueError('WIRE_PULL_HEAD_TAIL_FASTENER_BAND_REPLAY_CHANGED')
+            result = api.resolve_manufacturing_request(
+                api.ManufacturingResolveRequest(input_snapshot=candidate),
+            )
+            if result.geometry != pending['committed_result'].geometry:
+                raise ValueError('WIRE_PULL_HEAD_TAIL_FASTENER_BAND_SOURCE_CHANGED')
+
+            self.controller.confirm_designer(candidate)
+            self._head_tail_fastener_band_pending = None
+            self.designer._phase6_input_snapshot.clear()
+            self.designer._phase6_input_snapshot.update(deepcopy(candidate))
+            self.designer._phase6_committed_source_result = result
+            self._source_snapshot = deepcopy(candidate)
+            self._source_epoch = self.controller.project_load_epoch
+            self._draft_removed = tuple(proposal.removed)
+            self.restore(candidate)
+            self._mesh_selected_face = pending['identity']
+            self._display(proposal, result, confirmed=True, keep_selected_face=True)
+            self._sync_head_tail_fastener_band_controls()
+            self.status.set('已確認固定帶 CHECK 輸入；請另存專案。Save/Open 會由 Engine 重算，未新增加工孔或授權正式 DXF。')
+            return True
+        except (OSError, ValueError, TypeError, OverflowError, KeyError, RuntimeError) as exc:
+            if self._head_tail_fastener_band_pending is not None:
+                self.cancel_head_tail_fastener_band_check(announce=False)
+            self.status.set(str(exc))
+            return False
+
     def cancel_head_tail_fastener_band_check(self, *, announce=True):
         self._head_tail_fastener_band_pending = None
         self._remove_head_tail_fastener_band_markers()
@@ -2650,6 +2764,7 @@ class WirePullSourceControls:
                        self._head_tail_fastener_cover_canvas):
             canvas.delete('all')
         self.axis.figure.canvas.draw_idle()
+        self._sync_head_tail_fastener_band_controls()
         if announce:
             self.status.set('已取消固定帶 CHECK 預覽；專案與正式 DXF 未變。')
         return True
@@ -2726,7 +2841,7 @@ class WirePullSourceControls:
                 raise ValueError('WIRE_PULL_HEAD_TAIL_FLAT_COVER_FACE_REQUIRED')
             path, digest, snapshot, epoch = self._head_tail_check_source_state()
             standard = snapshot.get('wire_pull_standard', {})
-            if standard.get('version') == 16:
+            if standard.get('version') in (16, 17):
                 saved_identity = standard.get('head_tail_flat_cover', {}).get('identity')
                 if saved_identity != list(identity):
                     raise ValueError('WIRE_PULL_HEAD_TAIL_FLAT_COVER_FACE_REQUIRED')

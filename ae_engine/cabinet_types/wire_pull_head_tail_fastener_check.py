@@ -213,18 +213,43 @@ def preview(project_path, *, expected_source_sha256, identity, band_id,
     head/tail MountFace's own UV frame. ``overlay_joint`` must exactly match
     the saved v16 OVERLAY Joint. The source file is read-only.
     """
+    path = Path(project_path).absolute()
+    digest, proposal, _, snapshot, physical, fixed = _read(path, expected_source_sha256)
+    return _preview_resolved(
+        path, digest, proposal, snapshot, physical, fixed,
+        identity=identity, band_id=band_id, band_polygon_uv=band_polygon_uv,
+        centerline_uv=centerline_uv, overlay_joint=overlay_joint,
+    )
+
+
+def preview_snapshot(snapshot, *, identity, band_id, band_polygon_uv,
+                     centerline_uv, overlay_joint):
+    """Recompute a saved fixed-band CHECK from a source-only v16 snapshot."""
+    from .wire_pull_head_tail_flat_cover_project import _digest, validate as validate_cover
+
+    if snapshot.get("wire_pull_standard", {}).get("version") != 16:
+        raise ValueError(_PREFIX + "SAVED_V16_COVER_REQUIRED")
+    _base, proposal, cover_check = validate_cover(snapshot)
+    return _preview_resolved(
+        None, _digest(snapshot), proposal, snapshot, cover_check.geometry, None,
+        identity=identity, band_id=band_id, band_polygon_uv=band_polygon_uv,
+        centerline_uv=centerline_uv, overlay_joint=overlay_joint,
+    )
+
+
+def _preview_resolved(path, digest, proposal, snapshot, physical, fixed, *,
+                      identity, band_id, band_polygon_uv, centerline_uv,
+                      overlay_joint):
     if (not isinstance(identity, tuple) or len(identity) != 2
             or any(type(value) is not str for value in identity)
             or identity not in _IDENTITIES):
         raise ValueError(_PREFIX + "FACE_REQUIRED")
-    if (not isinstance(expected_source_sha256, str) or len(expected_source_sha256) != 64
-            or any(c not in "0123456789abcdef" for c in expected_source_sha256)):
+    if (not isinstance(digest, str) or len(digest) != 64
+            or any(c not in "0123456789abcdef" for c in digest)):
         raise ValueError("WIRE_PULL_SAVED_SOURCE_FINGERPRINT_REQUIRED")
     band, line, band_points, line_points = _explicit_band(
         band_id, band_polygon_uv, centerline_uv,
     )
-    path = Path(project_path).absolute()
-    digest, proposal, _, snapshot, physical, fixed = _read(path, expected_source_sha256)
     if (snapshot.get("wire_pull_standard", {}).get("version") != 16 or fixed is not None
             or physical is None):
         raise ValueError(_PREFIX + "SAVED_V16_COVER_REQUIRED")
@@ -346,7 +371,7 @@ def preview(project_path, *, expected_source_sha256, identity, band_id,
     host_scene, cover_scene = _check_scenes(
         band, line, centers, slots, cover_offset,
     )
-    if sha256(path.read_bytes()).hexdigest() != digest:
+    if path is not None and sha256(path.read_bytes()).hexdigest() != digest:
         raise ValueError("WIRE_PULL_SAVED_SOURCE_CHANGED")
     return HeadTailFastenerBandCheck(
         digest, identity, supplied_joint, band_id, band_points, line_points,
