@@ -1193,6 +1193,19 @@ def edit_wire_pull_left_flat_cover_source(snapshot, *, enabled, cover_thickness_
                                        cover_thickness_mm=cover_thickness_mm)
 
 
+def edit_wire_pull_head_tail_flat_cover_source(snapshot, *, expected_snapshot, identity, enabled):
+    """Confirm or withdraw one source-bound head/tail flat overlay CHECK."""
+    from .cabinet_types.wire_pull_head_tail_flat_cover_project import edit
+    return edit(snapshot, expected_snapshot=expected_snapshot, identity=identity, enabled=enabled)
+
+
+def project_wire_pull_head_tail_flat_cover_source(snapshot):
+    """Replay an installed source-only head/tail flat-cover CHECK for display."""
+    from .cabinet_types.wire_pull_head_tail_flat_cover_project import validate
+    _base, proposal, check = validate(snapshot)
+    return proposal, check
+
+
 def project_wire_pull_default_opening_bounds(snapshot, *, identity):
     """Return existing UV or a source-validated default candidate for P1."""
     from .cabinet_types.wire_pull_project import project_default_opening_bounds
@@ -1279,6 +1292,14 @@ def resolve_wire_pull_left_independent_flat_covers_check(project_path, *,
     from .cabinet_types.wire_pull_independent_cover_check import preview
     return preview(project_path, expected_source_sha256=expected_source_sha256,
                    identity=identity, placements=placements)
+
+
+def preview_wire_pull_head_tail_flat_cover_check(project_path, *,
+        expected_source_sha256, identity):
+    """Resolve one detached, source-bound head/tail flat-cover CHECK only."""
+    from .cabinet_types.wire_pull_head_tail_flat_cover_check import preview
+    return preview(project_path, expected_source_sha256=expected_source_sha256,
+                   identity=identity)
 
 
 def confirm_wire_pull_left_independent_covers_check_source(
