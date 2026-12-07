@@ -571,7 +571,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_assembly_cover_interaction.py": 11,
     # #3508: end-cap detached overlay Engine and Main CHECK preview.
     "tests/test_issue3508_head_tail_flat_cover_check.py": 12,
-    "tests/test_issue3508_head_tail_flat_cover_check_main.py": 2,
+    "tests/test_issue3508_head_tail_flat_cover_check_main.py": 16,
     # #3508: persisted head/tail fixed-band CHECK Engine replay.
     "tests/test_issue3508_head_tail_fastener_band_project.py": 15,
     "tests/test_issue3509_wire_pull_split_openings.py": 5,
