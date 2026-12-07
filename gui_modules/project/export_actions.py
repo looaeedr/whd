@@ -314,7 +314,9 @@ def _current_authoritative_export_guard(
     return verify
 
 
-def _require_selected_upper_panel_main_owner(host, snapshot, flags):
+def _require_selected_upper_panel_main_owner(
+    host, snapshot, flags, *, selected_left_side_frame_marking_witness=None,
+):
     # Existing selection semantics and owner resolution stay in Engine.
     for key in manufacturing_api.selected_saved_upper_panel_marking_keys(snapshot, flags):
         manufacturing_api.require_current_saved_upper_panel_occupant(
@@ -326,7 +328,20 @@ def _require_selected_upper_panel_main_owner(host, snapshot, flags):
             snapshot, host.workspace_controller.workspace_snapshot(),
             expected_owner=manufacturing_api.resolve_saved_upper_top_frame_marking_owner(snapshot, key),
         )
-    for key in manufacturing_api.selected_saved_upper_side_frame_marking_keys(snapshot, flags):
+    explicit_owner = (
+        selected_left_side_frame_marking_witness.owner
+        if selected_left_side_frame_marking_witness is not None else None
+    )
+    for key in manufacturing_api.selected_saved_upper_side_frame_marking_keys(
+        snapshot, flags,
+        selected_left_side_frame_marking_owner=explicit_owner,
+    ):
+        if explicit_owner is not None and key == explicit_owner.part_key:
+            manufacturing_api.require_current_selected_left_side_frame_marking_owner(
+                snapshot, host.workspace_controller.workspace_snapshot(),
+                explicit_owner,
+            )
+            continue
         manufacturing_api.require_current_saved_upper_side_frame_occupant(
             snapshot, host.workspace_controller.workspace_snapshot(), part_key=key,
             expected_owner=manufacturing_api.resolve_saved_upper_side_frame_occupant(snapshot, key),
@@ -357,12 +372,19 @@ def _export_selected_resolved_parts(self, folder, flags, *, owner_guard_sink=Non
     if workspace is not None:
         from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
         marking_source = current_workspace_marking_source(designer, host=self, include_custom_workspace=True) or mode_source
-    _require_selected_upper_panel_main_owner(self, marking_source, flags)
     group_mode = manufacturing_api.normalize_saved_c_selected_export_mode(marking_source, flags, group_mode)
+    selected_left_side_frame_marking_witness = manufacturing_api.plan_selected_left_side_frame_marking_export(
+        marking_source, flags, group_mode=group_mode,
+    )
+    _require_selected_upper_panel_main_owner(
+        self, marking_source, flags,
+        selected_left_side_frame_marking_witness=selected_left_side_frame_marking_witness,
+    )
     manufacturing_api.plan_scoped_base_plate_normal_output(mode_source, flags, group_mode)
     if workspace is not None and active_mode == "quantity":
         owner_keys = manufacturing_api.require_existing_normal_owner_marking_route(
             marking_source, flags, ordinary=True,
+            selected_left_side_frame_marking_witness=selected_left_side_frame_marking_witness,
         )
 
         def read_current_quantity_owner():
@@ -414,11 +436,23 @@ def _export_selected_resolved_parts(self, folder, flags, *, owner_guard_sink=Non
 
     # Engine plans physical topology and independent-source preview eligibility.
     receiving_live = dict(getattr(designer, "_phase6_input_snapshot", {}) or {})
+    # The Main project file may retain serialized ProfileFeature dictionaries
+    # in its convenience snapshot while the shared Workspace owns the
+    # canonical decoded root-marking ledger. When the narrow selected-Bay witness is
+    # active, the Engine must revalidate and write against that same canonical
+    # snapshot instead of dropping or misreading the persisted owner record.
+    receiving_export_source = (
+        marking_source if selected_left_side_frame_marking_witness is not None
+        else receiving_live
+    )
     source_plan = manufacturing_api.plan_receiving_multibay_export_source(
-        receiving_live, flags, group_mode,
+        receiving_export_source, flags, group_mode,
     )
     if source_plan.use_multibay:
-        manufacturing_api.require_existing_normal_owner_marking_route(marking_source, flags, ordinary=False)
+        if selected_left_side_frame_marking_witness is None:
+            manufacturing_api.require_existing_normal_owner_marking_route(
+                marking_source, flags, ordinary=False,
+            )
         import fold_designer_bridge as receiving_bridge
         composition = receiving_bridge._phase6_composition(designer)
 
@@ -450,10 +484,15 @@ def _export_selected_resolved_parts(self, folder, flags, *, owner_guard_sink=Non
             )
         else:
             outputs = manufacturing_api.export_current_receiving_multibay_dxf(
-                receiving_live,
+                receiving_export_source,
                 physical_bay_geometry_provider=actual_bay_geometry,
                 require_bay_identity=True, flags=flags, output_dir=folder, overwrite=True,
                 pre_commit_guard=source_guard,
+                selected_left_side_frame_marking_witness=selected_left_side_frame_marking_witness,
+                owner_guard_sink=(
+                    owner_guard_sink
+                    if selected_left_side_frame_marking_witness is not None else None
+                ),
             )
         return ([os.path.basename(path) for path in outputs.values()], [])
 
@@ -1316,8 +1355,17 @@ def export_selected_dxf(self):
         from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
         try:
             marking_source = current_workspace_marking_source(designer, host=self)
-            _require_selected_upper_panel_main_owner(self, marking_source, flags)
-            if manufacturing_api.require_existing_normal_owner_marking_route(marking_source, flags, ordinary=True):
+            selected_left_side_frame_marking_witness = manufacturing_api.plan_selected_left_side_frame_marking_export(
+                marking_source, flags, group_mode=group_mode,
+            )
+            _require_selected_upper_panel_main_owner(
+                self, marking_source, flags,
+                selected_left_side_frame_marking_witness=selected_left_side_frame_marking_witness,
+            )
+            if manufacturing_api.require_existing_normal_owner_marking_route(
+                marking_source, flags, ordinary=True,
+                selected_left_side_frame_marking_witness=selected_left_side_frame_marking_witness,
+            ):
                 owner_session_guard = final_publish_guard
         except ValueError as exc:
             messagebox.showerror("DXF", str(exc))

@@ -3,10 +3,17 @@
 Identity, frame geometry and manufacture remain with the existing owners.
 """
 from collections.abc import Mapping
+from dataclasses import dataclass
 
 from .receiving_upper_inner_side_frame_owner import (
     KEYS, OCCUPANCY, resolve_saved_upper_side_frame_occupant,
-    open_receiving_upper_side_frame_owner_receipt, resolve_saved_upper_side_frame_stock,
+    ReceivingUpperSideFrameOwnerReceipt,
+    open_receiving_upper_side_frame_owner_receipt,
+    open_saved_upper_side_frame_owner_receipt_by_identity,
+    find_saved_upper_side_frame_owner_receipt,
+    locate_saved_upper_side_frame_owner,
+    resolve_saved_upper_side_frame_stock,
+    selected_receiving_side_frame_scope,
 )
 
 
@@ -31,7 +38,7 @@ def saved_upper_side_frame_marking_occupants(snapshot):
 
 
 def has_saved_upper_side_frame_marking_owner(snapshot):
-    return any(resolve_saved_upper_side_frame_occupant(snapshot, key) is not None for key in KEYS.values())
+    return bool(_saved_side_occupants(snapshot))
 
 
 def require_current_saved_upper_side_frame_occupant(snapshot, current_workspace, *, part_key, expected_owner):
@@ -51,7 +58,9 @@ def require_current_saved_upper_side_frame_occupant(snapshot, current_workspace,
         raise ValueError('ROOT_MARKING_SOURCE_STALE')
 
 
-def selected_saved_upper_side_frame_marking_keys(snapshot, flags):
+def selected_saved_upper_side_frame_marking_keys(
+    snapshot, flags, *, selected_left_side_frame_marking_owner=None,
+):
     """Only active, selected occupants. Detached ink never moves to a new frame."""
     from .manufacturing_export_selection import receiving_export_part_selected
     from .operator_root_marking_store import _saved_root_marking_owner_ids
@@ -60,11 +69,26 @@ def selected_saved_upper_side_frame_marking_keys(snapshot, flags):
         return ()
     selected = []
     occupants = _saved_side_occupants(snapshot)
+    explicit_owner = selected_left_side_frame_marking_owner
+    if explicit_owner is not None:
+        if not isinstance(explicit_owner, ReceivingUpperSideFrameOwnerReceipt):
+            raise ValueError('SIDE_FRAME_MARKING_SCOPE_UNSUPPORTED')
+        current = _open_selected_left_receipt(
+            snapshot, explicit_owner,
+        )
+        if (explicit_owner.part_key != KEYS['left']
+                or explicit_owner.owner_id not in recorded):
+            raise ValueError('SIDE_FRAME_MARKING_SCOPE_UNSUPPORTED')
     for key in KEYS.values():
         if not receiving_export_part_selected(key, flags):
             continue
         active = tuple(owner for part, owner in occupants if part == key and owner in recorded)
         if not active:
+            continue
+        if explicit_owner is not None and key == KEYS['left']:
+            if active != (current.owner_id,):
+                raise ValueError('SIDE_FRAME_MARKING_SCOPE_UNSUPPORTED')
+            selected.append(key)
             continue
         if active != (resolve_saved_upper_side_frame_occupant(snapshot, key),):
             raise ValueError('SIDE_FRAME_MARKING_SCOPE_UNSUPPORTED')
@@ -72,10 +96,15 @@ def selected_saved_upper_side_frame_marking_keys(snapshot, flags):
     return tuple(selected)
 
 
-def require_saved_receiving_upper_side_frame_source(snapshot, geometry, part_key, *, expected_owner):
+def require_saved_receiving_upper_side_frame_source(
+    snapshot, geometry, part_key, *, expected_owner, set_index=0, bay_index=0,
+):
     """Replay the verified saved stock and compare the full selected FinalScene."""
     from . import manufacturing_api as api
-    canonical = resolve_saved_upper_side_frame_stock(snapshot, part_key, expected_owner=expected_owner)
+    canonical = api.resolve_saved_upper_side_frame_stock_for_bay(
+        snapshot, part_key, expected_owner=expected_owner,
+        set_index=set_index, bay_index=bay_index,
+    )
     selected = api.open_selected_physical_marking_preview(geometry, part_key)
     actual = selected._render
     if (actual.scene != canonical.scene or not actual.material.equals(canonical.material)
@@ -88,3 +117,296 @@ def require_saved_receiving_upper_side_frame_source(snapshot, geometry, part_key
     api.require_verified_operator_baseline_sources(snapshot['model'])
     api._require_single_part_dxf_source(actual)
     return selected
+
+
+@dataclass(frozen=True)
+class SelectedLeftSideFrameMarkingExportWitness:
+    owner: object
+    source_sha256: str
+    features: tuple
+
+
+def _require_selected_left_side_frame_scope(snapshot, owner, *, require_selected=False):
+    from .cabinet_types.receiving import is_receiving_snapshot
+    from .receiving_layout import normalize_receiving_layout
+    if (not isinstance(owner, ReceivingUpperSideFrameOwnerReceipt)
+            or owner.part_key != KEYS['left']
+            or not isinstance(snapshot, Mapping)
+            or not is_receiving_snapshot(snapshot)
+            or snapshot.get('active_mode', 'set_bay') != 'set_bay'
+            or 'receiving_quantity_box' in snapshot):
+        raise ValueError('SIDE_FRAME_MARKING_SCOPE_UNSUPPORTED')
+    layout = normalize_receiving_layout(snapshot.get('receiving_layout'))
+    if len(layout['sets']) != 1:
+        raise ValueError('SIDE_FRAME_MARKING_SCOPE_UNSUPPORTED')
+    current = open_saved_upper_side_frame_owner_receipt_by_identity(snapshot, owner)
+    if require_selected:
+        selected = selected_receiving_side_frame_scope(snapshot)
+        if selected is None or selected[2:] != (owner.set_id, owner.bay_id):
+            raise ValueError('ROOT_MARKING_OWNER_STALE')
+    return current
+
+
+def _open_selected_left_receipt(snapshot, owner, *, require_selected=False):
+    from . import manufacturing_api as api
+    from .operator_selected_marking_receipt import (
+        SelectedPhysicalMarkingReceipt, _source_sha256,
+        selected_normal_marking_inventory,
+    )
+    from .operator_persisted_marking_candidate import _verify_original
+    current_owner = _require_selected_left_side_frame_scope(
+        snapshot, owner, require_selected=require_selected,
+    )
+    set_index, bay_index = locate_saved_upper_side_frame_owner(snapshot, current_owner)
+    canonical = api.resolve_saved_upper_side_frame_stock_for_bay(
+        snapshot, KEYS['left'], expected_owner=current_owner,
+        set_index=set_index, bay_index=bay_index,
+    )
+    selected = api.open_selected_physical_marking_preview(
+        selected_normal_marking_inventory(KEYS['left'], canonical), KEYS['left'],
+    )
+    if selected._render != canonical:
+        raise ValueError('SIDE_FRAME_SAVED_SOURCE_MISMATCH')
+    api.require_verified_operator_baseline_sources(snapshot['model'])
+    api._require_single_part_dxf_source(selected._render)
+    _verify_original(selected._render)
+    return SelectedPhysicalMarkingReceipt(
+        KEYS['left'], current_owner.owner_id, selected, 'verified_normal',
+        _source_sha256(snapshot, selected, include_original_ink=True),
+        marking_only=True,
+    )
+
+
+def select_saved_selected_left_side_frame_marking_owner(snapshot, *, part_key=None):
+    """Resolve the selected left-frame occupant from Main's stable Set/Bay IDs."""
+    # GUI callers pass their existing selected part key through the public
+    # manufacturing API. Treat every other key/type as an unsupported route;
+    # never let a right frame or unrelated editor inherit the left-frame flow.
+    if part_key is not None and (type(part_key) is not str or part_key != KEYS['left']):
+        return None
+    from .receiving_layout import normalize_receiving_layout
+    layout = normalize_receiving_layout(snapshot.get('receiving_layout'))
+    scope = selected_receiving_side_frame_scope(snapshot)
+    if scope is None or len(layout['sets']) != 1:
+        return None
+    set_index, bay_index, _set_id, _bay_id = scope
+    owner = open_receiving_upper_side_frame_owner_receipt(
+        snapshot, KEYS['left'], set_index=set_index, bay_index=bay_index,
+    )
+    _open_selected_left_receipt(snapshot, owner, require_selected=True)
+    return owner
+
+
+def require_current_selected_left_side_frame_marking_owner(
+    snapshot, current_workspace, expected_owner, *, require_selected=False,
+):
+    from collections.abc import Mapping
+    if (not isinstance(current_workspace, Mapping)
+            or not isinstance(current_workspace.get('receiving_layout'), Mapping)):
+        raise ValueError('ROOT_MARKING_OWNER_STALE')
+    current = {
+        **snapshot,
+        'receiving_layout': current_workspace['receiving_layout'],
+        'active_mode': current_workspace.get('active_mode', snapshot.get('active_mode')),
+    }
+    saved_receipt = _open_selected_left_receipt(
+        snapshot, expected_owner, require_selected=require_selected,
+    )
+    live_receipt = _open_selected_left_receipt(
+        current, expected_owner, require_selected=require_selected,
+    )
+    if saved_receipt.source_sha256 != live_receipt.source_sha256:
+        raise ValueError('ROOT_MARKING_SOURCE_STALE')
+
+
+def open_selected_left_side_frame_marking_draft(snapshot, owner):
+    from .operator_root_marking_store import (
+        WorkspaceOwnerMarkingDraft, _root_store,
+    )
+    receipt = _open_selected_left_receipt(snapshot, owner, require_selected=True)
+    record = _root_store(snapshot)['records'].get(owner.owner_id)
+    if record is not None and record['source_sha256'] != receipt.source_sha256:
+        raise ValueError('ROOT_MARKING_SOURCE_STALE')
+    marks = () if record is None else tuple(receipt.validate(record['features']))
+    return receipt, WorkspaceOwnerMarkingDraft(
+        KEYS['left'], owner.owner_id, receipt.source_sha256, marks, record,
+    )
+
+
+def prepare_selected_left_side_frame_marking_commit(snapshot, opened, receipt, marks, owner):
+    from .operator_root_marking_store import (
+        WorkspaceOwnerMarkingDraft, WorkspaceOwnerMarkingUpdate,
+        _root_store,
+    )
+    if not isinstance(opened, WorkspaceOwnerMarkingDraft):
+        raise ValueError('ROOT_MARKING_DRAFT_REQUIRED')
+    _require_selected_left_side_frame_scope(snapshot, owner, require_selected=True)
+    if (opened.part_key != KEYS['left'] or opened.owner_id != owner.owner_id
+            or receipt.part_key != KEYS['left'] or receipt.owner_id != owner.owner_id
+            or receipt.output_capability != 'verified_normal' or not receipt.marking_only):
+        raise ValueError('ROOT_MARKING_OWNER_STALE')
+    fresh, current = open_selected_left_side_frame_marking_draft(snapshot, owner)
+    if fresh.source_sha256 != opened.source_sha256 or receipt.source_sha256 != opened.source_sha256:
+        raise ValueError('ROOT_MARKING_SOURCE_STALE')
+    if current._saved_record != opened._saved_record:
+        raise ValueError('ROOT_MARKING_DRAFT_STALE')
+    accepted = tuple(fresh.validate(marks))
+    previous = _root_store(snapshot)
+    return WorkspaceOwnerMarkingUpdate(
+        KEYS['left'], owner.owner_id, fresh.source_sha256,
+        previous, accepted, fresh.source_sha256,
+    )
+
+
+def apply_selected_left_side_frame_marking_commit(snapshot, update, receipt, owner):
+    from .operator_root_marking_store import (
+        WorkspaceOwnerMarkingUpdate, _root_store,
+        normalize_workspace_root_marking_store,
+    )
+    if not isinstance(update, WorkspaceOwnerMarkingUpdate):
+        raise ValueError('ROOT_MARKING_UPDATE_REQUIRED')
+    _require_selected_left_side_frame_scope(snapshot, owner, require_selected=True)
+    if (update.part_key != KEYS['left'] or update.owner_id != owner.owner_id
+            or receipt.part_key != KEYS['left'] or receipt.owner_id != owner.owner_id
+            or receipt.output_capability != 'verified_normal' or not receipt.marking_only):
+        raise ValueError('ROOT_MARKING_OWNER_STALE')
+    _fresh, draft = open_selected_left_side_frame_marking_draft(snapshot, owner)
+    if (draft.source_sha256 != update.source_sha256
+            or receipt.source_sha256 != update._target_source_sha256):
+        raise ValueError('ROOT_MARKING_SOURCE_STALE')
+    previous = _root_store(snapshot)
+    if previous != update._previous:
+        raise ValueError('ROOT_MARKING_WORKSPACE_STALE')
+    accepted = tuple(receipt.validate(update._accepted_marks))
+    if accepted:
+        previous['records'][owner.owner_id] = {
+            'source_sha256': update._target_source_sha256,
+            'features': accepted,
+        }
+    else:
+        previous['records'].pop(owner.owner_id, None)
+    return normalize_workspace_root_marking_store(previous)
+
+
+def plan_selected_left_side_frame_marking_export(snapshot, flags, *, group_mode=None):
+    from .manufacturing_export_selection import (
+        normalize_operator_selected_export_flags, receiving_export_part_selected,
+    )
+    from .operator_root_marking_store import _root_store
+    from .receiving_layout import normalize_receiving_layout
+    records = _root_store(snapshot)['records']
+    side_records = {owner: record for owner, record in records.items()
+                    if owner.startswith('inner-side-frame-owner:')}
+    if not side_records or not receiving_export_part_selected(KEYS['left'], flags):
+        return None
+    normalized_flags = normalize_operator_selected_export_flags(flags)
+    if (group_mode is not None or len(records) != len(side_records)
+            or not normalized_flags.get('door')
+            or any(enabled for key, enabled in normalized_flags.items() if key != 'door')):
+        raise ValueError('SIDE_FRAME_MARKING_EXPORT_SCOPE_UNSUPPORTED')
+    layout = normalize_receiving_layout(snapshot.get('receiving_layout'))
+    if len(layout['sets']) != 1:
+        raise ValueError('SIDE_FRAME_MARKING_EXPORT_SCOPE_UNSUPPORTED')
+    active_by_owner = {}
+    for part_key, active_owner in _saved_side_occupants(snapshot):
+        active_by_owner.setdefault(active_owner, []).append(part_key)
+    resolved_rows = []
+    for owner_id in side_records:
+        parts = active_by_owner.get(owner_id, ())
+        if len(parts) != 1:
+            raise ValueError('RECEIVING_SIDE_FRAME_OWNER_STALE')
+        resolved_rows.append((
+            owner_id,
+            find_saved_upper_side_frame_owner_receipt(snapshot, parts[0], owner_id),
+        ))
+    resolved = tuple(resolved_rows)
+    left = tuple(row for row in resolved if row[1].part_key == KEYS['left'])
+    right = tuple(row for row in resolved if row[1].part_key == KEYS['right'])
+    if len(left) > 1 or len(right) > 1:
+        raise ValueError('SIDE_FRAME_MARKING_EXPORT_SCOPE_UNSUPPORTED')
+    if not left:
+        return None
+    if len(layout['sets'][0]['bays']) > 1 and right:
+        raise ValueError('SIDE_FRAME_MARKING_EXPORT_SCOPE_UNSUPPORTED')
+    owner_id, owner = left[0]
+    record = side_records[owner_id]
+    receipt = _open_selected_left_receipt(snapshot, owner)
+    if record['source_sha256'] != receipt.source_sha256:
+        raise ValueError('ROOT_MARKING_SOURCE_STALE')
+    features = tuple(receipt.validate(record['features']))
+    if not features:
+        raise ValueError('ROOT_MARKING_CONFIRMED_MARKS_REQUIRED')
+    return SelectedLeftSideFrameMarkingExportWitness(
+        owner, receipt.source_sha256, features,
+    )
+
+
+def apply_selected_left_side_frame_marking_export(snapshot, render, witness, *, set_index, bay_index):
+    from . import manufacturing_api as api
+    from .operator_root_marking_store import _root_store
+    from .operator_selected_marking_receipt import (
+        _source_sha256, selected_normal_marking_inventory,
+    )
+    from .physical_sheet_features import with_physical_sheet_features
+    if not isinstance(witness, SelectedLeftSideFrameMarkingExportWitness):
+        raise ValueError('SIDE_FRAME_MARKING_EXPORT_WITNESS_REQUIRED')
+    from .receiving_layout import normalize_receiving_layout
+    layout = normalize_receiving_layout(snapshot.get('receiving_layout'))
+    if (type(set_index) is not int or type(bay_index) is not int
+            or not 0 <= set_index < len(layout['sets'])
+            or not 0 <= bay_index < len(layout['sets'][set_index]['bays'])):
+        raise ValueError('SIDE_FRAME_MARKING_EXPORT_SCOPE_UNSUPPORTED')
+    output_bay = layout['sets'][set_index]['bays'][bay_index]
+    if (layout['sets'][set_index]['stable_id'], output_bay['stable_id']) != (
+        witness.owner.set_id, witness.owner.bay_id,
+    ):
+        return render
+    owner = _require_selected_left_side_frame_scope(snapshot, witness.owner)
+    receipt = _open_selected_left_receipt(snapshot, owner)
+    geometry = selected_normal_marking_inventory(KEYS['left'], render)
+    selected = api.open_selected_physical_marking_preview(geometry, KEYS['left'])
+    actual = selected._render
+    canonical = receipt.context.render_data
+    if (actual.scene != canonical.scene
+            or not actual.material.equals(canonical.material)
+            or actual.fold_guides != canonical.fold_guides
+            or actual.unfolded_topology != canonical.unfolded_topology):
+        raise ValueError('SIDE_FRAME_SAVED_SOURCE_MISMATCH')
+    record = _root_store(snapshot)['records'].get(owner.owner_id)
+    if (record is None or record['source_sha256'] != witness.source_sha256
+            or tuple(record['features']) != witness.features
+            or _source_sha256(snapshot, selected, include_original_ink=True)
+            != witness.source_sha256):
+        raise ValueError('ROOT_MARKING_SOURCE_STALE')
+    marked = with_physical_sheet_features(
+        KEYS['left'], render, witness.features,
+        selected_left_side_frame_marking_witness=witness,
+        verified_marking_receipt=receipt,
+    )
+    return marked
+
+
+def verify_selected_left_side_frame_marking_output(snapshot, render, witness):
+    """Recheck the exact owner-bound source and ink before the scene writer."""
+    from .operator_root_marking_store import _root_store
+    from .physical_sheet_features import with_physical_sheet_features
+    if not isinstance(witness, SelectedLeftSideFrameMarkingExportWitness):
+        raise ValueError('SIDE_FRAME_MARKING_EXPORT_WITNESS_REQUIRED')
+    owner = _require_selected_left_side_frame_scope(snapshot, witness.owner)
+    receipt = _open_selected_left_receipt(snapshot, owner)
+    record = _root_store(snapshot)['records'].get(owner.owner_id)
+    if (record is None or record['source_sha256'] != witness.source_sha256
+            or tuple(record['features']) != witness.features
+            or receipt.source_sha256 != witness.source_sha256):
+        raise ValueError('ROOT_MARKING_SOURCE_STALE')
+    expected = with_physical_sheet_features(
+        KEYS['left'], receipt.context.render_data, witness.features,
+        selected_left_side_frame_marking_witness=witness,
+        verified_marking_receipt=receipt,
+    )
+    if (render.scene != expected.scene
+            or not render.material.equals(expected.material)
+            or tuple((render.metadata or {}).get('manual_marking_v1_features', ()))
+            != witness.features):
+        raise ValueError('SIDE_FRAME_MARKING_OUTPUT_SOURCE_MISMATCH')
+    return render

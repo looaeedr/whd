@@ -745,7 +745,7 @@ def receiving_bay_preview_request(self, namespace, set_index, bay_index, *, prev
         existing_box_body_profile=app.state.profiles_vault.get("箱身", ()),
         existing_box_body_faces=workspace.part_face_features_snapshot().get("box_body", {}),
     )
-    proxy_workspace = Phase6DesignerWorkspace.from_snapshot({
+    projected_snapshot = {
         **snapshot, "existing_parts": workspace.available_parts,
         # The projected Bay is not allowed to erase existing standalone
         # custom physical sheets from the real workspace catalogue.
@@ -755,7 +755,19 @@ def receiving_bay_preview_request(self, namespace, set_index, bay_index, *, prev
         "part_profiles": workspace.part_profiles_snapshot(),
         "part_features": {**workspace.part_features_snapshot(), **snapshot.get("part_features", {})},
         "part_face_features": {**workspace.part_face_features_snapshot(), "box_body": seed.box_body_joint_faces},
-    })
+    }
+    # Main's convenience snapshot can hold JSON-decoded feature dictionaries,
+    # while the shared Workspace keeps the canonical typed owner ledger. A
+    # projected Bay must carry that same ledger into its proxy Workspace so a
+    # saved owner-bound MARKING does not turn a valid physical preview into an
+    # invalid-store error. This transports existing authority; it grants no
+    # edit or export capability to the projected scene.
+    canonical_marking_store = workspace.shared_snapshot().get(
+        manufacturing_api.ROOT_MARKING_STORE_KEY,
+    )
+    if canonical_marking_store is not None:
+        projected_snapshot[manufacturing_api.ROOT_MARKING_STORE_KEY] = canonical_marking_store
+    proxy_workspace = Phase6DesignerWorkspace.from_snapshot(projected_snapshot)
     proxy_workspace.set_box_body_structure_state(seed.box_body_structure_state)
     for key, profiles in seed.endcap_profiles.items():
         proxy_workspace.stash_profiles(key, profiles)
