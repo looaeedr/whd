@@ -693,7 +693,10 @@ class WirePullWindow:
                 outputs = save(True)
             self.status.set(f'正式 DXF 出圖完成：{len(outputs)} 片；{directory}')
         except (OSError, ValueError, TypeError, OverflowError, tk.TclError) as exc:
-            self.status.set(str(exc))
+            detail = str(exc)
+            if detail == 'WIRE_PULL_HEAD_TAIL_FLAT_COVER_CHECK_ONLY':
+                detail = '封頭／封尾外貼蓋目前僅供檢視與來源重播，未授權正式 DXF 出圖。'
+            self.status.set(detail)
 
     def open(self):
         path = filedialog.askopenfilename(parent=self.window, filetypes=[('Phase6 折彎專案', '*.p6fold')])

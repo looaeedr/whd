@@ -350,6 +350,7 @@ class WirePullSourceControls:
         self._press = None
         self._loading = False
         self._preview = None
+        self._head_tail_check_pending = None
         self._fixed_pair_check = None
         self._pending_part_fold_edit = None
         self._dirty_fields = set()
@@ -455,7 +456,9 @@ class WirePullSourceControls:
 
     def _cover_transaction(self):
         committed = getattr(self, '_committed_proposal', None)
+        standard = (self.controller.committed_snapshot() or {}).get('wire_pull_standard', {})
         return bool(self.cover_enabled.get() or self.left_cover_enabled.get() or self.right_cover_enabled.get() or
+                    standard.get('version') == 16 or
                     (committed is not None and committed.spec.rear_flat_cover_thickness_mm is not None) or
                     (committed is not None and committed.spec.left_flat_cover_thickness_mm is not None) or
                     (committed is not None and committed.spec.right_flat_cover_thickness_mm is not None) or
@@ -766,12 +769,18 @@ class WirePullSourceControls:
             )
 
     def restore(self, snapshot):
+        # A project replacement invalidates every detached view receipt.  The
+        # caller will render the newly loaded committed source after restore.
+        if self._head_tail_check_pending is not None:
+            self._head_tail_check_pending = None
+            self._sync_assembly_cover_actions()
         is_fold_check = snapshot.get('wire_pull_standard', {}).get('version') == 8
         is_left_pair = snapshot.get('wire_pull_standard', {}).get('version') == 9
         is_corner_check = snapshot.get('wire_pull_standard', {}).get('version') == 10
         is_strip_check = snapshot.get('wire_pull_standard', {}).get('version') == 11
         is_independent_check = snapshot.get('wire_pull_standard', {}).get('version') == 14
         standard=snapshot.get('wire_pull_standard', {})
+        is_head_tail_check = standard.get('version') == 16
         is_left_seal=standard.get('version')==12
         is_right_seal=standard.get('version')==13
         is_rear_seal=standard.get('version')==15
@@ -800,6 +809,9 @@ class WirePullSourceControls:
             self.proposal, independent_result, self._source_opening_bounds = api.project_wire_pull_left_independent_covers_workspace(snapshot)
         elif is_fold_check:
             self.proposal, _, self._source_opening_bounds = api.project_wire_pull_folded_cover_check_view(snapshot)
+        elif is_head_tail_check:
+            self.proposal, self._source_opening_bounds = api.project_wire_pull_opening_controls(snapshot)
+            _, self._head_tail_committed_check = api.project_wire_pull_head_tail_flat_cover_source(snapshot)
         else:
             self.proposal, self._source_opening_bounds = api.project_wire_pull_opening_controls(snapshot)
         self._source_snapshot = deepcopy(snapshot)
@@ -902,13 +914,15 @@ class WirePullSourceControls:
         self._face_selection_opening_draft = None
         self._dirty_fields.clear()
         self._dirty = False
-        selected = (
-            _RIGHT_FACE if right_bounds is not None
-            else _REAR_FACE if bounds is not None
-            else _HEAD_FACE if head_bounds is not None
-            else _TAIL_FACE if tail_bounds is not None
-            else None
-        )
+        saved_head_tail_identity = standard.get('head_tail_flat_cover', {}).get('identity')
+        selected = (tuple(saved_head_tail_identity)
+                    if is_head_tail_check and isinstance(saved_head_tail_identity, list)
+                    and tuple(saved_head_tail_identity) in self._identities
+                    else _RIGHT_FACE if right_bounds is not None
+                    else _REAR_FACE if bounds is not None
+                    else _HEAD_FACE if head_bounds is not None
+                    else _TAIL_FACE if tail_bounds is not None
+                    else None)
         self._mesh_selected_face = selected
         self._confirmed_face = None if (thickness is not None or left_thickness is not None or right_thickness is not None) else selected
         self._select(self._mesh_selected_face)
@@ -946,6 +960,15 @@ class WirePullSourceControls:
                            self.cover_thickness_entry, self.left_cover_thickness_entry, self.right_cover_thickness_entry):
                 widget.state(('disabled',))
             self.status.set('折邊蓋 CHECK：僅供檢視，未授權正式 DXF 出圖。')
+        elif is_head_tail_check:
+            warning = '封頭／封尾外貼平板蓋 CHECK：來源可重播，僅供檢視，未授權正式 DXF 出圖。'
+            self._check_banner.configure(text=warning)
+            self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
+            for widget in (*self._raw_widgets, self.preview_button, self.confirm_button, self.cancel_button,
+                           self.cover_button, self.left_cover_button, self.right_cover_button,
+                           self.cover_thickness_entry, self.left_cover_thickness_entry, self.right_cover_thickness_entry):
+                widget.state(('disabled',))
+            self.status.set(warning)
         elif is_corner_check:
             self._check_banner.configure(text='封頭截角 CHECK：未授權正式 DXF 出圖。')
             self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
@@ -1860,7 +1883,13 @@ class WirePullSourceControls:
         self.proposal = proposal
         spec = proposal.spec
         self.designer._phase6_committed_source_result = result
-        self.designer._phase6_committed_source_dimensions = (spec.width, spec.height, spec.depth, spec.thickness)
+        committed = self.controller.committed_snapshot() or {}
+        if committed.get('wire_pull_standard', {}).get('version') == 16:
+            _, check = api.project_wire_pull_head_tail_flat_cover_source(committed)
+            dimensions = (*check.preview_envelope_dimensions, spec.thickness)
+        else:
+            dimensions = (spec.width, spec.height, spec.depth, spec.thickness)
+        self.designer._phase6_committed_source_dimensions = dimensions
         installed = (spec.rear_flat_cover_thickness_mm is not None
                      or spec.left_flat_cover_thickness_mm is not None
                      or spec.right_flat_cover_thickness_mm is not None)
@@ -1904,6 +1933,9 @@ class WirePullSourceControls:
 
     def preview(self):
         try:
+            if (self._assembly_face_mode.get() == 'cover'
+                    and self._mesh_selected_face in (_HEAD_FACE, _TAIL_FACE)):
+                raise ValueError('請使用組合體 3D「預覽所選面蓋板」執行封頭／封尾 CHECK。')
             if self._independent_pending is not None or (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') == 14:
                 raise ValueError('請先取消獨立蓋板預覽或撤除蓋板。')
             if self._strip_pending is not None:
@@ -1949,6 +1981,12 @@ class WirePullSourceControls:
     def confirm(self):
         if self._independent_pending is not None:
             return self.confirm_independent_covers()
+        if (self._head_tail_check_pending is not None
+                or ((self.controller.committed_snapshot() or {}).get('wire_pull_standard', {}).get('version') == 16
+                    and self._assembly_face_mode.get() == 'cover')
+                or (self._assembly_face_mode.get() == 'cover'
+                    and self._mesh_selected_face in (_HEAD_FACE, _TAIL_FACE))):
+            return self._confirm_head_tail_flat_cover_project()
         if self._strip_pending is not None:
             self.status.set('請使用固定條的確認按鈕。')
             return False
@@ -2079,6 +2117,8 @@ class WirePullSourceControls:
         )
 
     def cancel(self):
+        if self._head_tail_check_pending is not None:
+            return self.cancel_head_tail_flat_cover_check()
         if self._independent_pending is not None:
             return self.cancel_independent_covers()
         if (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') == 14:
@@ -2119,10 +2159,13 @@ class WirePullSourceControls:
 
     def _select(self, value, *, activate_rear=False, activate_right=False,
                 activate_left=False, activate_head=False, activate_tail=False):
+        pending = self._head_tail_check_pending
+        if pending is not None and value != pending['identity']:
+            self.cancel_head_tail_flat_cover_check(announce=False)
         if value is not None and value not in self._identities:
             return
         version = (self.controller.committed_snapshot() or {}).get('wire_pull_standard', {}).get('version')
-        if version == 14:
+        if version in (14, 16):
             # An installed independent CHECK is a read-only host for selection;
             # selecting a face must not start a new opening transaction.
             activate_rear = activate_right = activate_left = activate_head = activate_tail = False
@@ -2194,15 +2237,19 @@ class WirePullSourceControls:
                     artist.set_facecolor(base_color)
             else:
                 artist.set_facecolor('#e8ad42' if key == selected_part else base_color)
+        self._sync_assembly_cover_actions()
         self.axis.figure.canvas.draw_idle()
 
     def _from_list(self, _event):
         index = self._mesh_face_selector.current()
         value = self._identities[index - 1] if 0 < index <= len(self._identities) else None
-        self._select(
-            value, activate_rear=True, activate_right=True, activate_left=True,
-            activate_head=True, activate_tail=True,
-        )
+        if self._assembly_face_mode.get() == 'cover':
+            self._select(value)
+        else:
+            self._select(
+                value, activate_rear=True, activate_right=True, activate_left=True,
+                activate_head=True, activate_tail=True,
+            )
 
     def _discard_blank_face_opening(self, face):
         if face == _REAR_FACE:
@@ -2243,8 +2290,239 @@ class WirePullSourceControls:
 
     def _assembly_face_mode_changed(self):
         self._select(None)
+        self._sync_assembly_cover_actions()
         self.status.set('請在組合體 3D 選取蓋板面。' if self._assembly_face_mode.get() == 'cover'
                         else '請在組合體 3D 選取開口面。')
+
+    def _sync_assembly_cover_actions(self):
+        preview = getattr(self, 'assembly_cover_preview_button', None)
+        confirm = getattr(self, 'assembly_cover_confirm_button', None)
+        cancel = getattr(self, 'assembly_cover_cancel_button', None)
+        if preview is None or confirm is None or cancel is None:
+            return
+        side_selection = (
+            self._assembly_face_mode.get() == 'cover'
+            and self._mesh_selected_face in (_HEAD_FACE, _TAIL_FACE)
+        )
+        pending = self._head_tail_check_pending is not None
+        if side_selection:
+            standard = (self.controller.committed_snapshot() or {}).get('wire_pull_standard', {})
+            version = standard.get('version')
+            saved_identity = standard.get('head_tail_flat_cover', {}).get('identity')
+            identity = self._mesh_selected_face
+            withdraw = version == 16
+            matching_installed = (not withdraw or saved_identity == list(identity))
+            side_label = '封頭' if identity == _HEAD_FACE else '封尾'
+            preview.configure(text=(f'預覽撤除{side_label}蓋' if withdraw
+                                    else f'預覽{side_label}外貼蓋 CHECK'))
+            pending_operation = None if not pending else self._head_tail_check_pending.get('operation')
+            confirm.configure(text='確認撤除蓋板' if pending_operation == 'withdraw'
+                              else '確認蓋板 CHECK')
+            preview.state(('!disabled',) if matching_installed and not pending else ('disabled',))
+            confirm.state(('!disabled',) if pending else ('disabled',))
+            cancel.state(('!disabled',) if pending else ('disabled',))
+            return
+        preview.configure(text='預覽所選面蓋板')
+        confirm.configure(text='確認蓋板')
+        preview.state(('!disabled',))
+        confirm.state(('!disabled',))
+        cancel.state(('!disabled',))
+
+    def _head_tail_check_source_state(self):
+        """Bind this view-only CHECK to the exact saved Main source revision."""
+        from hashlib import sha256
+        from pathlib import Path
+        from phase6_project_file import read_project
+
+        self._require_current_source()
+        if (self._dirty or self._dirty_fields or self._preview is not None
+                or self._pending_part_fold_edit is not None or self.controller.has_draft):
+            raise ValueError('WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_STALE')
+        raw_path = self.controller.project_path
+        if not raw_path:
+            raise ValueError('WIRE_PULL_HEAD_TAIL_FLAT_COVER_SAVED_PROJECT_REQUIRED')
+        path = Path(raw_path).absolute()
+        snapshot = deepcopy(self.controller.committed_snapshot())
+        raw = path.read_bytes()
+        digest = sha256(raw).hexdigest()
+        if read_project(path)['snapshot'] != snapshot or path.read_bytes() != raw:
+            raise ValueError('WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_CHANGED')
+        return path, digest, snapshot, self.controller.project_load_epoch
+
+    def _head_tail_check_source_is_current(self, pending):
+        from hashlib import sha256
+        from pathlib import Path
+        from phase6_project_file import read_project
+
+        try:
+            self._require_current_source()
+            path = Path(self.controller.project_path or '').absolute()
+            raw = path.read_bytes()
+            return (
+                not self.controller.has_draft
+                and not self._dirty
+                and not self._dirty_fields
+                and self._preview is None
+                and self.controller.project_load_epoch == pending['epoch']
+                and self.controller.project_path is not None
+                and path == pending['path']
+                and self.controller.committed_snapshot() == pending['snapshot']
+                and self._source_snapshot == pending['snapshot']
+                and self.designer._phase6_committed_source_result is pending['committed_result']
+                and sha256(raw).hexdigest() == pending['source_sha256']
+                and read_project(path)['snapshot'] == pending['snapshot']
+                and path.read_bytes() == raw
+            )
+        except (OSError, ValueError, TypeError, KeyError):
+            return False
+
+    def _render_head_tail_flat_cover_candidate(self, result, dimensions, *, scope):
+        from phase6_final_scene_view import build_wire_pull_committed_view_request
+
+        panel = self.designer._phase6_assembly_panel_owner
+        visible_part_keys = panel.resolve_visibility(result.geometry.parts)[0]
+        request = build_wire_pull_committed_view_request(
+            result, dimensions, visible_part_keys, finished_dimensions_scope=scope,
+        )
+        # The Engine supplies the candidate's same physical rows and CHECK
+        # render. This is a view-only request; committed source remains intact.
+        self.designer.final_scene_view.render_view_only_request(request)
+
+    def _preview_head_tail_flat_cover_check(self, identity):
+        try:
+            if self._head_tail_check_pending is not None:
+                if not self._head_tail_check_source_is_current(self._head_tail_check_pending):
+                    self.cancel_head_tail_flat_cover_check(announce=False)
+                    raise ValueError('WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_CHANGED')
+                self.status.set('請先確認或取消目前封頭／封尾蓋預覽。')
+                return False
+            if identity not in (_HEAD_FACE, _TAIL_FACE):
+                raise ValueError('WIRE_PULL_HEAD_TAIL_FLAT_COVER_FACE_REQUIRED')
+            path, digest, snapshot, epoch = self._head_tail_check_source_state()
+            standard = snapshot.get('wire_pull_standard', {})
+            if standard.get('version') == 16:
+                saved_identity = standard.get('head_tail_flat_cover', {}).get('identity')
+                if saved_identity != list(identity):
+                    raise ValueError('WIRE_PULL_HEAD_TAIL_FLAT_COVER_FACE_REQUIRED')
+                enabled = False
+                operation = 'withdraw'
+            elif standard.get('version') == 1:
+                enabled = True
+                operation = 'install'
+            else:
+                raise ValueError('WIRE_PULL_HEAD_TAIL_FLAT_COVER_BASE_REQUIRED')
+            committed_result = self.designer._phase6_committed_source_result
+            candidate = api.edit_wire_pull_head_tail_flat_cover_source(
+                snapshot, expected_snapshot=snapshot, identity=identity, enabled=enabled,
+            )
+            if enabled:
+                proposal, check = api.project_wire_pull_head_tail_flat_cover_source(candidate)
+                dimensions = (*check.preview_envelope_dimensions, proposal.spec.thickness)
+                scope = '預覽包外（未確認）'
+            else:
+                proposal, _renders = api.restore_wire_pull_project_snapshot(candidate)
+                check = None
+                dimensions = (proposal.spec.width, proposal.spec.height,
+                              proposal.spec.depth, proposal.spec.thickness)
+                scope = '預覽撤除（未確認）'
+            result = api.resolve_manufacturing_request(
+                api.ManufacturingResolveRequest(input_snapshot=candidate),
+            )
+            pending = {
+                'path': path,
+                'source_sha256': digest,
+                'snapshot': snapshot,
+                'epoch': epoch,
+                'identity': identity,
+                'operation': operation,
+                'enabled': enabled,
+                'candidate': candidate,
+                'proposal': proposal,
+                'result': result,
+                'dimensions': dimensions,
+                'scope': scope,
+                'check': check,
+                'committed_result': committed_result,
+            }
+            if (self._mesh_selected_face != identity
+                    or not self._head_tail_check_source_is_current(pending)):
+                raise ValueError('WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_CHANGED')
+            self._head_tail_check_pending = pending
+            self._sync_assembly_cover_actions()
+            self._render_head_tail_flat_cover_candidate(result, dimensions, scope=scope)
+            self._select(identity)
+            if operation == 'install':
+                self.status.set(check.warning_code + '；預覽尚未確認或存檔，未授權正式出圖。')
+            else:
+                self.status.set('封頭／封尾外貼蓋撤除預覽；尚未確認，來源未變。')
+            return True
+        except (OSError, ValueError, TypeError, OverflowError, KeyError, RuntimeError) as exc:
+            if self._head_tail_check_pending is not None:
+                self.cancel_head_tail_flat_cover_check(announce=False)
+            self.status.set(str(exc))
+            return False
+
+    def cancel_head_tail_flat_cover_check(self, *, announce=True):
+        if self._head_tail_check_pending is None:
+            return False
+        self._head_tail_check_pending = None
+        self._sync_assembly_cover_actions()
+        import fold_designer_bridge as bridge
+        bridge._phase6_render_committed_view(self.designer)
+        if announce:
+            self.status.set('已取消封頭／封尾外貼蓋變更預覽；專案來源未變。')
+        return True
+
+    def _confirm_head_tail_flat_cover_project(self):
+        pending = self._head_tail_check_pending
+        if pending is None:
+            self.status.set('請先在組合體 3D 預覽封頭／封尾蓋變更。')
+            return False
+        try:
+            if (self._assembly_face_mode.get() != 'cover'
+                    or self._mesh_selected_face != pending['identity']
+                    or not self._head_tail_check_source_is_current(pending)):
+                raise ValueError('WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_CHANGED')
+            candidate = api.edit_wire_pull_head_tail_flat_cover_source(
+                pending['snapshot'], expected_snapshot=pending['snapshot'],
+                identity=pending['identity'], enabled=pending['enabled'],
+            )
+            if candidate != pending['candidate']:
+                raise ValueError('WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_CHANGED')
+            if pending['enabled']:
+                proposal, check = api.project_wire_pull_head_tail_flat_cover_source(candidate)
+                if check != pending['check']:
+                    raise ValueError('WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_CHANGED')
+            else:
+                proposal, _renders = api.restore_wire_pull_project_snapshot(candidate)
+            result = api.resolve_manufacturing_request(
+                api.ManufacturingResolveRequest(input_snapshot=candidate),
+            )
+            if result.geometry != pending['result'].geometry:
+                raise ValueError('WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_CHANGED')
+
+            self.controller.confirm_designer(candidate)
+            self._head_tail_check_pending = None
+            self.designer._phase6_input_snapshot.clear()
+            self.designer._phase6_input_snapshot.update(deepcopy(candidate))
+            self.designer._phase6_committed_source_result = result
+            self._source_snapshot = deepcopy(candidate)
+            self._source_epoch = self.controller.project_load_epoch
+            self._draft_removed = tuple(proposal.removed)
+            self.restore(candidate)
+            self._mesh_selected_face = pending['identity']
+            self._display(proposal, result, confirmed=True, keep_selected_face=True)
+            self._sync_assembly_cover_actions()
+            if pending['enabled']:
+                self.status.set('已確認封頭／封尾平板蓋 CHECK；請另存專案。未授權正式 DXF 出圖。')
+            else:
+                self.status.set('已確認撤除封頭／封尾平板蓋；原箱身來源已重播。')
+            return True
+        except (OSError, ValueError, TypeError, OverflowError, KeyError, RuntimeError) as exc:
+            if self._head_tail_check_pending is not None:
+                self.cancel_head_tail_flat_cover_check(announce=False)
+            self.status.set(str(exc))
+            return False
 
     def _preview_assembly_cover(self):
         if self._assembly_face_mode.get() != 'cover':
@@ -2254,6 +2532,8 @@ class WirePullSourceControls:
             self.status.set('請先回到組合體 3D。')
             return False
         face = self._mesh_selected_face
+        if face in (_HEAD_FACE, _TAIL_FACE):
+            return self._preview_head_tail_flat_cover_check(face)
         if face == _LEFT_FACE and self._independent_frame.winfo_manager():
             return self.preview_independent_covers()
         controls = {_LEFT_FACE: self.left_cover_enabled, _RIGHT_FACE: self.right_cover_enabled,

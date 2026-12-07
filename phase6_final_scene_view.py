@@ -65,7 +65,9 @@ from phase6_final_scene_renderer import (
 )
 
 
-def build_wire_pull_committed_view_request(source, dimensions, visible_part_keys):
+def build_wire_pull_committed_view_request(
+    source, dimensions, visible_part_keys, *, finished_dimensions_scope=None,
+):
     """Project a resolved WirePull source into its assembly display request."""
     width, height, depth, thickness = dimensions
     render_data = _project_assembly_scene_render_data(
@@ -76,6 +78,7 @@ def build_wire_pull_committed_view_request(source, dimensions, visible_part_keys
     return FinalSceneViewRequest(
         render_data, (), (), "assembly",
         finished_dimensions=(width, height, depth), thickness=thickness,
+        finished_dimensions_scope=finished_dimensions_scope,
     )
 
 

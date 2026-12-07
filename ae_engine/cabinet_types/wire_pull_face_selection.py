@@ -78,12 +78,83 @@ def _right_overlay_face(geometry):
     return faces[0] if len(joints)==len(faces)==1 and cover.formed_world_triangles else None
 
 
+def _head_tail_overlay_face(geometry, side):
+    """Return the logical host face for a canonical replayed endcap CHECK cover."""
+    from ..assembly_joint import AssemblyJointRelation, AssemblyJointSource
+    if side not in ("head", "tail"):
+        return None
+    cover_key = side + "_flat_cover"
+    keys = {part.part_key for part in geometry.parts}
+    if keys != {"box_body", "head", "tail", "lid", cover_key}:
+        return None
+    direction = "+Y" if side == "head" else "-Y"
+    normal = (0, 1, 0) if side == "head" else (0, -1, 0)
+    joints = tuple(joint for joint in geometry.joints_for(cover_key) if (
+        joint.joint_id, joint.subject_part, joint.target_part, joint.subject_region,
+        joint.target_region, joint.relation, joint.source, joint.direction,
+    ) == (
+        cover_key + ":" + side, cover_key, side, "inner", "outer",
+        AssemblyJointRelation.OVERLAY, AssemblyJointSource.USER_ADDED, direction,
+    ))
+    cover = geometry.part(cover_key)
+    host = geometry.part(side)
+    faces = tuple(face for face in host.mounting_faces if (
+        face.part_key, face.face_id, face.outward_normal,
+    ) == (side, "outer", normal))
+    metadata = getattr(getattr(cover, "render_data", None), "metadata", {})
+    if (len(joints) != 1 or len(faces) != 1 or not cover.formed_world_triangles
+            or not isinstance(metadata, Mapping)
+            or metadata.get("stable_id") != cover_key
+            or metadata.get("standard_cabinet_family") != "拉線箱"
+            or metadata.get("check_only") is not True
+            or metadata.get("source_part") != side
+            or metadata.get("source_face") != "outer"):
+        return None
+    try:
+        from ..assembly_geometry import diagnose_world_mesh_triangle_edge_incidence
+        if not diagnose_world_mesh_triangle_edge_incidence(
+                cover.formed_world_triangles).edges_manifold_closed:
+            return None
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return faces[0]
+
+
+def _head_tail_overlay_outer_triangle(geometry, side, triangle):
+    """Recognize an actual outward skin triangle of a replayed CHECK overlay."""
+    if _head_tail_overlay_face(geometry, side) is None:
+        return False
+    part = geometry.part(side + "_flat_cover")
+    sign = 1.0 if side == "head" else -1.0
+    try:
+        points = tuple(_vector3(point, "triangle") for point in triangle)
+        mesh_points = tuple(_vector3(point, "triangle")
+                            for row in part.formed_world_triangles for point in row)
+    except (TypeError, ValueError):
+        return False
+    if len(points) != 3 or not mesh_points:
+        return False
+    a, b, c = points
+    winding = _dot(_cross(_subtract(b, a), _subtract(c, a)), (0.0, sign, 0.0))
+    if winding <= _RAY_EPSILON:
+        return False
+    outer_plane = max(sign * point[1] for point in mesh_points)
+    return all(abs(sign * point[1] - outer_plane) <= _FACE_TOLERANCE_MM
+               for point in points)
+
+
 def _canonical_faces(geometry):
     if not isinstance(geometry, ResolvedManufacturingGeometry):
         raise TypeError("WIRE_PULL_FACE_SELECTION_REQUIRES_RESOLVED_GEOMETRY")
     parts = tuple(geometry.parts or ())
     base={"box_body","head","tail","lid"}
     keys={part.part_key for part in parts}
+    head_cover = _head_tail_overlay_face(geometry, "head")
+    tail_cover = _head_tail_overlay_face(geometry, "tail")
+    if keys == base | {"head_flat_cover"} and head_cover is None:
+        return ()
+    if keys == base | {"tail_flat_cover"} and tail_cover is None:
+        return ()
     if keys == base | {"left_flat_cover","rear_flat_cover"} and (
             _left_overlay_face(geometry) is None or _rear_overlay_face(geometry) is None):
         return ()
@@ -93,7 +164,9 @@ def _canonical_faces(geometry):
     if (keys != base
             and _rear_overlay_face(geometry) is None
             and _left_overlay_face(geometry) is None
-            and _right_overlay_face(geometry) is None):
+            and _right_overlay_face(geometry) is None
+            and head_cover is None
+            and tail_cover is None):
         from .wire_pull_independent_cover_project import is_independent_cover_selection_scene
         if not is_independent_cover_selection_scene(geometry):
             return ()
@@ -125,6 +198,10 @@ def selectable_face_render_part(geometry, identity):
         return "left_flat_cover"
     if identity == ("box_body","right") and _right_overlay_face(geometry) is not None:
         return "right_flat_cover"
+    if identity == ("head", "outer") and _head_tail_overlay_face(geometry, "head") is not None:
+        return "head_flat_cover"
+    if identity == ("tail", "outer") and _head_tail_overlay_face(geometry, "tail") is not None:
+        return "tail_flat_cover"
     return identity[0]
 
 
@@ -190,7 +267,7 @@ def _validated_scene_triangles(geometry):
                 return None
             if len(points) != 3:
                 return None
-            triangles.append(points)
+            triangles.append((part.part_key, points))
     return tuple(triangles) if triangles else None
 
 
@@ -405,13 +482,17 @@ def pick_selectable_face(geometry, ray_origin, ray_direction):
     if triangles is None:
         return None
     distances = tuple(
-        hit for triangle in triangles
+        (hit, part_key, triangle) for part_key, triangle in triangles
         if (hit := _triangle_hit(origin, direction, triangle)) is not None
     )
     if not distances:
         return None
-    nearest = min(distances)
+    nearest, part_key, triangle = min(distances, key=lambda item: item[0])
     point = tuple(origin[index] + nearest * direction[index] for index in range(3))
+    if part_key == "head_flat_cover" and _head_tail_overlay_outer_triangle(geometry, "head", triangle):
+        return ("head", "outer")
+    if part_key == "tail_flat_cover" and _head_tail_overlay_outer_triangle(geometry, "tail", triangle):
+        return ("tail", "outer")
     overlay = _rear_overlay_face(geometry)
     if overlay is not None:
         faces += ((("box_body", "rear"), overlay),)
@@ -421,6 +502,12 @@ def pick_selectable_face(geometry, ray_origin, ray_direction):
     overlay = _right_overlay_face(geometry)
     if overlay is not None:
         faces += ((("box_body", "right"), overlay),)
+    overlay = _head_tail_overlay_face(geometry, "head")
+    if overlay is not None:
+        faces += ((("head", "outer"), overlay),)
+    overlay = _head_tail_overlay_face(geometry, "tail")
+    if overlay is not None:
+        faces += ((("tail", "outer"), overlay),)
     matches = tuple(dict.fromkeys(identity for identity, face in faces
                                   if _face_contains_point(face, point)))
     return matches[0] if len(matches) == 1 else None

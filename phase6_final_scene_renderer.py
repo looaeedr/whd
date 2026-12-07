@@ -85,6 +85,7 @@ class Phase6FinalSceneRenderer(Phase6FinalSceneRenderHelpersMixin):
         self.zoom_scale = 1.0
         self.view_initialized = False
         self.base_renderer_render = None
+        self._one_shot_view_request = None
         self.scroll_cid = None
         self.last_interference_diagnostic = None
         self.last_all_parts_collision_audit = None
@@ -615,6 +616,11 @@ class Phase6FinalSceneRenderer(Phase6FinalSceneRenderHelpersMixin):
                 ax.set_box_aspect(spans)
             if request.finished_dimensions and callable(getattr(ax, "text2D", None)):
                 text = " × ".join(self._number_text(v) for v in request.finished_dimensions)
+                dimension_scope = getattr(request, "finished_dimensions_scope", None)
+                dimension_heading = "組合體 3D："
+                if dimension_scope:
+                    dimension_heading += str(dimension_scope) + " "
+                dimension_heading += f"W × H × D = {text} mm"
                 warnings = tuple(getattr(render_data, "warnings", ()) or ()) + tuple(owner_warnings)
                 warning_text = "\n警告：" + "；".join(str(getattr(w, "message", w)) for w in warnings) if warnings else ""
                 diagnostic = self.last_interference_diagnostic
@@ -652,7 +658,7 @@ class Phase6FinalSceneRenderer(Phase6FinalSceneRenderHelpersMixin):
                             )
                 ax.text2D(
                     0.015, 0.985,
-                    f"組合體 3D：W × H × D = {text} mm{warning_text}{collision_text}"
+                    f"{dimension_heading}{warning_text}{collision_text}"
                     + (("\n" + "\n".join(box_body_piece_dimension_lines)) if box_body_piece_dimension_lines else "")
                     + (("\n" + "\n".join(physical_dimension_lines)) if physical_dimension_lines else "")
                     + (f"\n{request.unfolded_blank_text}" if request.unfolded_blank_text else ""),
@@ -800,6 +806,21 @@ class Phase6FinalSceneRenderer(Phase6FinalSceneRenderHelpersMixin):
         self.last_cutting_material = material
         return triangles
 
+    def render_view_only_request(self, request):
+        """Render one detached display request through the installed Main lifecycle.
+
+        The one-shot request is consumed by the existing 3D wrapper, which
+        clears the previous axes and preserves the current camera before
+        delegating to this renderer. It never becomes project state.
+        """
+        if self.base_renderer_render is None:
+            return self.render(request)
+        self._one_shot_view_request = request
+        try:
+            return self.renderer.render()
+        finally:
+            self._one_shot_view_request = None
+
     def configure_3d_only_figure(self):
         _configure_3d_only_figure(self.renderer)
 
@@ -856,7 +877,10 @@ class Phase6FinalSceneRenderer(Phase6FinalSceneRenderHelpersMixin):
             apply_mpl_dark_theme(getattr(ax, "figure", None), (ax, ax2d))
             self.configure_3d_only_figure()
             try:
-                request = request_provider()
+                request = self._one_shot_view_request
+                self._one_shot_view_request = None
+                if request is None:
+                    request = request_provider()
                 if generation != self._view_render_generation:
                     return None  # Superseded while querying FinalScene.
                 self.render(request)

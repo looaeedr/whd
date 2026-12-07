@@ -221,6 +221,12 @@ def load_phase6_project(self, path, *, open_designer=True):
 
 def _source_view_result(host, snapshot):
     from ae_engine import manufacturing_api as api
+    if snapshot.get('wire_pull_standard', {}).get('version') == 16:
+        proposal, check = api.project_wire_pull_head_tail_flat_cover_source(snapshot)
+        result = api.resolve_manufacturing_request(
+            api.ManufacturingResolveRequest(input_snapshot=snapshot),
+        )
+        return result, (*check.preview_envelope_dimensions, proposal.spec.thickness)
     if snapshot.get('wire_pull_standard', {}).get('version') == 8:
         proposal, result, _ = api.project_wire_pull_folded_cover_check_view(snapshot)
     elif snapshot.get('wire_pull_standard', {}).get('version') == 10:
