@@ -112,3 +112,67 @@ def test_standard_saved_strip_writer_rolls_back_real_outputs_after_late_source_d
     assert published
     assert before=={p.name:(p.read_bytes(),p.stat().st_mtime_ns) for p in out.iterdir()}
     assert read_project(project)['snapshot']==updated
+
+
+def test_saved_top_bottom_strip_reopens_and_qualifies_through_existing_writer(tmp_path, monkeypatch):
+    source = make(25., 3.)
+    original = write_project(tmp_path/'base.p6fold', {'schema':PROJECT_SCHEMA,'snapshot':source})
+    before = original.read_bytes()
+    raw_rows = [dict(group_id=key,cover_index=i,host_u=130.,host_v=v,cover_slot_width_mm=9.,
+                     cover_slot_length_mm=13.,cover_slot_rotation_deg=i*90,strip_diameter_mm=5.3)
+                for i,(key,v) in enumerate((('bottom',185.),('top',205.)))]
+    saved, check = api.confirm_wire_pull_operator_left_shared_opening_strip_check(source,
+        expected_snapshot=source,identity=('box_body','left'),seam_v=195.,strip_thickness_mm=3.,screw_rows=raw_rows)
+    path = write_project(tmp_path/'top-bottom.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':saved})
+    raw = path.read_bytes()
+    reopened = read_project(path)['snapshot']
+    assert reopened == saved and api.withdraw_wire_pull_left_shared_opening_strip_check(reopened) == source
+    new = api.project_wire_pull_left_shared_opening_strip_check_view(reopened)
+    assert new.seam_v == 195. and new.seam_u is None
+    assert tuple(p.world_triangles for p in (new.strip,*new.covers)) == tuple(
+        p.world_triangles for p in (check.strip,*check.covers))
+    assert new.end_contacts == check.end_contacts and new.screw_pairs == check.screw_pairs
+    from ae_engine.cabinet_types import wire_pull_shared_opening_strip_project as owner
+    import ezdxf
+
+    _, workspace, _ = api.project_wire_pull_left_shared_opening_strip_workspace(reopened)
+    assert workspace.diagnostics.warnings == ('WIRE_PULL_SHARED_STRIP_SAVED_EXPORT_REQUIRES_VALIDATION',)
+    receipt = api.inspect_wire_pull_saved_export(path, expected_snapshot=reopened)
+    assert receipt.composed_output and receipt.manufacturing_blocker is None and len(receipt.part_keys)==7
+    output=tmp_path/'single-v.dxf'
+    api.save_wire_pull_saved_project_composed_dxf(path,output,expected_source_sha256=receipt.source_sha256)
+    assert list(tmp_path.glob('*.dxf')) == [output]
+    doc=ezdxf.readfile(output)
+    assert doc.units==4 and not doc.audit().errors
+    labels=[e.text for e in doc.modelspace().query('MTEXT') if e.dxf.layer=='CHECK']
+    assert sorted(labels)==sorted((*receipt.part_keys,'拉線箱'))
+    old=(output.read_bytes(),output.stat().st_mtime_ns)
+    invalid_rows=[{**r,'strip_diameter_mm':5.1} for r in raw_rows]
+    unchecked,_=api.confirm_wire_pull_operator_left_shared_opening_strip_check(
+        source,expected_snapshot=source,identity=('box_body','left'),seam_v=195.,
+        strip_thickness_mm=3.,screw_rows=invalid_rows)
+    refused=write_project(tmp_path/'nonstandard.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':unchecked})
+    with pytest.raises(ValueError,match='WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY'):
+        api.inspect_wire_pull_saved_export(refused)
+    with pytest.raises(ValueError,match='WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY'):
+        api.save_wire_pull_saved_project_composed_dxf(refused,output,overwrite=True,
+            expected_source_sha256=sha256(refused.read_bytes()).hexdigest())
+    assert (output.read_bytes(),output.stat().st_mtime_ns)==old
+
+    replay=owner._replay
+    def wrong_terminal(base,row):
+        result=replay(base,row)
+        first,second=result.end_contacts
+        bad=replace(first,locator_region=replace(first.locator_region,region_id='left_opening:v_min'))
+        return replace(result,end_contacts=(bad,second))
+    with monkeypatch.context() as m:
+        m.setattr(owner,'_replay',wrong_terminal)
+        with pytest.raises(ValueError,match='WIRE_PULL_SHARED_STRIP_TERMINAL_SOURCE_CHANGED'):
+            api.save_wire_pull_saved_project_composed_dxf(path,output,overwrite=True,
+                expected_source_sha256=receipt.source_sha256)
+    assert (output.read_bytes(),output.stat().st_mtime_ns)==old
+    bad = deepcopy(reopened)
+    bad['wire_pull_standard']['left_shared_opening_strip_check']['seam_u']=130.
+    with pytest.raises(ValueError):
+        write_project(path,{'schema':PROJECT_SCHEMA,'snapshot':bad})
+    assert path.read_bytes()==raw and original.read_bytes()==before

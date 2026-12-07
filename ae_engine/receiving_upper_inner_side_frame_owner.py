@@ -133,6 +133,91 @@ def open_receiving_upper_side_frame_owner_receipt(snapshot, part_key, *, set_ind
     return result
 
 
+def selected_receiving_side_frame_scope(snapshot):
+    """Resolve the actual Main Set/Bay selection by stable IDs.
+
+    The transient indices are checked against the selected IDs so a stale
+    selection cannot silently move to the occupant now at the old index.
+    The IDs are the identity; indices are only the current layout address.
+    """
+    from .cabinet_types.receiving import is_receiving_snapshot
+    from .receiving_layout import RECEIVING_RUNTIME_SELECTION_KEY, normalize_receiving_layout
+
+    if (not isinstance(snapshot, Mapping) or not is_receiving_snapshot(snapshot)
+            or snapshot.get("active_mode", "set_bay") != "set_bay"
+            or "receiving_quantity_box" in snapshot):
+        raise ValueError("RECEIVING_SIDE_FRAME_SELECTION_SCOPE_UNSUPPORTED")
+    selection = snapshot.get(RECEIVING_RUNTIME_SELECTION_KEY)
+    if not isinstance(selection, Mapping) or set(selection) != {
+        "set_index", "bay_index", "set_id", "bay_id",
+    }:
+        return None
+    set_index, bay_index = selection["set_index"], selection["bay_index"]
+    set_id, bay_id = selection["set_id"], selection["bay_id"]
+    if (type(set_index) is not int or type(bay_index) is not int
+            or type(set_id) is not str or not set_id
+            or type(bay_id) is not str or not bay_id):
+        raise ValueError("RECEIVING_SIDE_FRAME_SELECTION_STALE")
+    layout = normalize_receiving_layout(snapshot.get("receiving_layout"))
+    if not 0 <= set_index < len(layout["sets"]):
+        raise ValueError("RECEIVING_SIDE_FRAME_SELECTION_STALE")
+    group = layout["sets"][set_index]
+    if (group["stable_id"] != set_id or not 0 <= bay_index < len(group["bays"])
+            or group["bays"][bay_index]["stable_id"] != bay_id):
+        raise ValueError("RECEIVING_SIDE_FRAME_SELECTION_STALE")
+    if (sum(1 for row in layout["sets"] if row["stable_id"] == set_id) != 1
+            or sum(1 for row in group["bays"] if row["stable_id"] == bay_id) != 1):
+        raise ValueError("RECEIVING_SIDE_FRAME_SELECTION_STALE")
+    return set_index, bay_index, set_id, bay_id
+
+
+def locate_saved_upper_side_frame_owner(snapshot, expected):
+    """Return the current address of one persisted owner by stable IDs."""
+    from .receiving_layout import normalize_receiving_layout
+
+    if not isinstance(expected, ReceivingUpperSideFrameOwnerReceipt):
+        raise ValueError("RECEIVING_SIDE_FRAME_OWNER_RECEIPT_REQUIRED")
+    layout = normalize_receiving_layout(snapshot.get("receiving_layout"))
+    matches = [
+        (set_index, bay_index)
+        for set_index, group in enumerate(layout["sets"])
+        if group["stable_id"] == expected.set_id
+        for bay_index, bay in enumerate(group["bays"])
+        if bay["stable_id"] == expected.bay_id
+    ]
+    if len(matches) != 1:
+        raise ValueError("RECEIVING_SIDE_FRAME_OWNER_STALE")
+    return matches[0]
+
+
+def open_saved_upper_side_frame_owner_receipt_by_identity(snapshot, expected):
+    """Re-find one persisted physical occupant without relying on its old index."""
+    set_index, bay_index = locate_saved_upper_side_frame_owner(snapshot, expected)
+    return open_receiving_upper_side_frame_owner_receipt(
+        snapshot, expected.part_key, set_index=set_index,
+        bay_index=bay_index, expected=expected,
+    )
+
+
+def find_saved_upper_side_frame_owner_receipt(snapshot, part_key, owner_id):
+    """Find one current owner ID; duplicate, missing, or moved identity fails closed."""
+    from .receiving_layout import normalize_receiving_layout
+
+    layout = normalize_receiving_layout(snapshot.get("receiving_layout"))
+    matches = []
+    for set_index, group in enumerate(layout["sets"]):
+        for bay_index, bay in enumerate(group["bays"]):
+            side = _side_for_key(part_key)
+            occupant = bay.get(OCCUPANCY[side]) if side is not None else None
+            if occupant is not None and occupant.get("owner_id") == owner_id:
+                matches.append((set_index, bay_index))
+    if len(matches) != 1:
+        raise ValueError("RECEIVING_SIDE_FRAME_OWNER_STALE")
+    return open_receiving_upper_side_frame_owner_receipt(
+        snapshot, part_key, set_index=matches[0][0], bay_index=matches[0][1],
+    )
+
+
 def resolve_saved_upper_side_frame_occupant(snapshot, part_key):
     """Return the one-Bay owner or None; never infer from the topology key."""
     from .cabinet_types.receiving import is_receiving_snapshot
@@ -156,21 +241,36 @@ def resolve_saved_upper_side_frame_occupant(snapshot, part_key):
 
 def resolve_saved_upper_side_frame_stock(snapshot, part_key, *, expected_owner):
     """Rebuild canonical saved Family stock; no marking/copy/output admission."""
+    if not isinstance(expected_owner, ReceivingUpperSideFrameOwnerReceipt):
+        raise ValueError("RECEIVING_SIDE_FRAME_OWNER_RECEIPT_REQUIRED")
+    if resolve_saved_upper_side_frame_occupant(snapshot, part_key) != expected_owner.owner_id:
+        raise ValueError("RECEIVING_SIDE_FRAME_OWNER_SCOPE_UNSUPPORTED")
+    return resolve_saved_upper_side_frame_stock_for_bay(
+        snapshot, part_key, expected_owner=expected_owner,
+        set_index=0, bay_index=0,
+    )
+
+
+def resolve_saved_upper_side_frame_stock_for_bay(
+    snapshot, part_key, *, expected_owner, set_index, bay_index,
+):
+    """Rebuild one explicit Bay's canonical frame stock; grant no editor/export right."""
     from . import manufacturing_api as api
 
     if not isinstance(expected_owner, ReceivingUpperSideFrameOwnerReceipt):
         raise ValueError("RECEIVING_SIDE_FRAME_OWNER_RECEIPT_REQUIRED")
     open_receiving_upper_side_frame_owner_receipt(
-        snapshot, part_key, set_index=0, bay_index=0, expected=expected_owner,
+        snapshot, part_key, set_index=set_index, bay_index=bay_index,
+        expected=expected_owner,
     )
-    if resolve_saved_upper_side_frame_occupant(snapshot, part_key) != expected_owner.owner_id:
-        raise ValueError("RECEIVING_SIDE_FRAME_OWNER_SCOPE_UNSUPPORTED")
     settings, workspace = snapshot.get("settings"), snapshot.get("workspace")
     if (not isinstance(settings, Mapping) or not isinstance(workspace, Mapping)
             or "t" not in snapshot or "t" not in settings
             or snapshot["t"] != settings["t"]):
         raise ValueError("RECEIVING_SIDE_FRAME_SAVED_SOURCE_REQUIRED")
-    source = api.project_receiving_bay_legacy_aliases(snapshot, set_index=0, bay_index=0)
+    source = api.project_receiving_bay_legacy_aliases(
+        snapshot, set_index=set_index, bay_index=bay_index,
+    )
     if any(row.get("nfb_config") or row.get("nfb_config_submitted") for row in (snapshot, source)):
         raise ValueError("RECEIVING_SIDE_FRAME_SAVED_FEATURE_SCOPE_UNSUPPORTED")
     for container in (snapshot, workspace, source, source.get("workspace", {})):

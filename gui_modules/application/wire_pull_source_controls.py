@@ -81,8 +81,13 @@ class WirePullSourceControls:
         self._strip_frame = ttk.LabelFrame(self.frame, text='左側共用開口｜折邊固定條')
         self._strip_input_row = ttk.Frame(self._strip_frame)
         self._strip_input_row.pack(anchor='w')
+        self.strip_axis = tk.StringVar(self.frame, value='左右')
+        ttk.Label(self._strip_input_row, text='分割方向').pack(side='left')
+        self._strip_axis_picker = ttk.Combobox(
+            self._strip_input_row, textvariable=self.strip_axis, values=('左右','上下'), state='readonly', width=5)
+        self._strip_axis_picker.pack(side='left')
         self.strip_fields = {}
-        for key, label in (('seam', '分割 U'), ('thickness', '固定條厚度 mm')):
+        for key, label in (('seam', '分割座標 mm'), ('thickness', '固定條厚度 mm')):
             ttk.Label(self._strip_input_row, text=label).pack(side='left')
             var = self.strip_fields[key] = tk.StringVar(self.frame)
             ttk.Entry(self._strip_input_row, textvariable=var, width=7).pack(side='left')
@@ -596,6 +601,7 @@ class WirePullSourceControls:
             self._strip_frame.pack_forget()
         self.strip_preview_button.state(('!disabled',) if available else ('disabled',))
         self.strip_remove_button.state(('!disabled',) if version == 11 else ('disabled',))
+        self._strip_axis_picker.configure(state='readonly' if available else 'disabled')
         for frame in (self._strip_input_row, self._strip_screw_frame):
             for widget in frame.winfo_children():
                 for entry in ([widget] if isinstance(widget, ttk.Entry) else widget.winfo_children()):
@@ -603,8 +609,11 @@ class WirePullSourceControls:
                         entry.state(('!disabled',) if available else ('disabled',))
 
     def _strip_inputs(self):
+        direction = self.strip_axis.get()
+        if direction not in ('左右','上下'):
+            raise ValueError('請先選擇分割方向。')
         return (
-            float(self.strip_fields['seam'].get()), float(self.strip_fields['thickness'].get()),
+            direction, float(self.strip_fields['seam'].get()), float(self.strip_fields['thickness'].get()),
             tuple(tuple((int if field == 'angle' else float)(fields[field].get())
                         for field in ('u', 'v', 'slot_width', 'slot_length', 'angle', 'diameter'))
                   for fields in self.strip_screw_fields),
@@ -616,14 +625,15 @@ class WirePullSourceControls:
             proposal, _ = api.restore_wire_pull_project_snapshot(candidate)
             result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=candidate))
         else:
-            seam, thickness, rows = inputs
+            direction, seam, thickness, rows = inputs
             keys = ('host_u', 'host_v', 'cover_slot_width_mm', 'cover_slot_length_mm',
                     'cover_slot_rotation_deg', 'strip_diameter_mm')
             screws = tuple(dict(group_id=f'operator-{i+1}', cover_index=i, **dict(zip(keys, values)))
                            for i, values in enumerate(rows))
             candidate, _ = api.confirm_wire_pull_operator_left_shared_opening_strip_check(
                 source, expected_snapshot=self._source_snapshot, identity=identity,
-                seam_u=seam, strip_thickness_mm=thickness, screw_rows=screws,
+                **({'seam_v': seam} if direction=='上下' else {'seam_u': seam}),
+                strip_thickness_mm=thickness, screw_rows=screws,
             )
             proposal, result, _ = api.project_wire_pull_left_shared_opening_strip_workspace(candidate)
         return candidate, proposal, result
@@ -674,8 +684,10 @@ class WirePullSourceControls:
             self.designer._phase6_committed_source_result = result
             self.restore(again)
             self._display(proposal, result, confirmed=True)
-            self.status.set('已撤除固定條及分割蓋板。' if inputs is None
-                            else '固定條組件已確認；正式 DXF 需先存檔並通過 Engine 驗證。')
+            if inputs is None:
+                self.status.set('已撤除固定條及分割蓋板。')
+            else:
+                self.status.set('固定條組件已確認；正式 DXF 需先存檔並通過 Engine 驗證。')
             return True
         except (ValueError, TypeError, KeyError, OverflowError) as exc:
             self.status.set(str(exc))
@@ -917,6 +929,8 @@ class WirePullSourceControls:
         self._refresh_fixed_group_list(self.proposal, snapshot=snapshot)
         self._lock_raw_controls()
         if is_strip_check:
+            record = standard['left_shared_opening_strip_check']
+            self.strip_axis.set('上下' if 'seam_v' in record else '左右')
             warning = '固定條組件已儲存；正式 DXF 需通過 Engine 來源驗證。'
             self._check_banner.configure(text=warning)
             self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')

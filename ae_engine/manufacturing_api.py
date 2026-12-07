@@ -1241,15 +1241,16 @@ def project_wire_pull_opening_controls(snapshot):
 
 
 def confirm_wire_pull_left_shared_opening_strip_check(
-        snapshot, *, expected_snapshot, identity, seam_u, strip_thickness_mm, cover_thickness_mm, screws):
+        snapshot, *, expected_snapshot, identity, strip_thickness_mm, cover_thickness_mm, screws,
+        seam_u=None, seam_v=None):
     """Confirm a detached strip layout without granting manufacturing admission."""
     from .cabinet_types.wire_pull_shared_opening_strip_project import confirm
-    return confirm(snapshot, expected_snapshot=expected_snapshot, identity=identity, seam_u=seam_u,
+    return confirm(snapshot, expected_snapshot=expected_snapshot, identity=identity, seam_u=seam_u, seam_v=seam_v,
                    strip_thickness_mm=strip_thickness_mm, cover_thickness_mm=cover_thickness_mm, screws=screws)
 
 
 def confirm_wire_pull_operator_left_shared_opening_strip_check(
-        snapshot, *, expected_snapshot, identity, seam_u, strip_thickness_mm, screw_rows):
+        snapshot, *, expected_snapshot, identity, strip_thickness_mm, screw_rows, seam_u=None, seam_v=None):
     """Build the explicit operator CHECK using the confirmed box TH for flat covers."""
     from .cabinet_types.wire_pull_shared_opening_strip_check import StripScrewPlacement
     if snapshot != expected_snapshot:
@@ -1257,7 +1258,7 @@ def confirm_wire_pull_operator_left_shared_opening_strip_check(
     proposal, _ = project_wire_pull_opening_controls(snapshot)
     return confirm_wire_pull_left_shared_opening_strip_check(
         snapshot, expected_snapshot=expected_snapshot, identity=identity,
-        seam_u=seam_u, strip_thickness_mm=strip_thickness_mm,
+        seam_u=seam_u, seam_v=seam_v, strip_thickness_mm=strip_thickness_mm,
         cover_thickness_mm=proposal.spec.thickness,
         screws=tuple(StripScrewPlacement(**row) for row in screw_rows),
     )
@@ -3317,6 +3318,7 @@ def export_current_csv_quantity_manufacturing(
 def export_current_receiving_multibay_dxf(
     saved_snapshot, *, physical_bay_geometry_provider,
     flags, output_dir, overwrite=False, pre_commit_guard=None, require_bay_identity=False,
+    selected_left_side_frame_marking_witness=None, owner_guard_sink=None,
 ):
     """Every physical Set/Bay uses the same staged source witness as grouped DXF.
 
@@ -3330,9 +3332,20 @@ def export_current_receiving_multibay_dxf(
     )
     if require_bay_identity:
         options["require_bay_identity"] = True
+    if selected_left_side_frame_marking_witness is not None:
+        options["selected_left_side_frame_marking_witness"] = selected_left_side_frame_marking_witness
+    if owner_guard_sink is not None:
+        options["owner_guard_sink"] = owner_guard_sink
     return execute(saved_snapshot, physical_bay_geometry_provider=physical_bay_geometry_provider,
                    flags=flags, output_dir=output_dir, overwrite=overwrite,
                    **options)
+
+
+def plan_selected_left_side_frame_marking_export(snapshot, flags, *, group_mode=None):
+    from .receiving_upper_inner_side_frame_marking import (
+        plan_selected_left_side_frame_marking_export as plan,
+    )
+    return plan(snapshot, flags, group_mode=group_mode)
 
 
 def plan_receiving_grouped_dxf(layout, mode, *, file_stamp=None):
@@ -4127,12 +4140,20 @@ from .receiving_upper_inner_side_frame_owner import (
     open_receiving_upper_side_frame_owner_receipt,
     resolve_saved_upper_side_frame_occupant,
     resolve_saved_upper_side_frame_stock,
+    resolve_saved_upper_side_frame_stock_for_bay,
 )
 
 from .receiving_upper_inner_side_frame_marking import (
     is_upper_side_frame_marking_key, has_saved_upper_side_frame_marking_owner,
     require_current_saved_upper_side_frame_occupant, selected_saved_upper_side_frame_marking_keys,
     require_saved_receiving_upper_side_frame_source,
+    select_saved_selected_left_side_frame_marking_owner,
+    require_current_selected_left_side_frame_marking_owner,
+    open_selected_left_side_frame_marking_draft,
+    prepare_selected_left_side_frame_marking_commit,
+    apply_selected_left_side_frame_marking_commit,
+    apply_selected_left_side_frame_marking_export,
+    SelectedLeftSideFrameMarkingExportWitness,
 )
 
 

@@ -138,3 +138,34 @@ def test_strip_crosses_empty_aperture_corridor_but_not_cut_wall(fw,body_t):
                 tuple((x,y+dy,z) for x,y,z in tri) for tri in view.strip.world_triangles))
             with pytest.raises(ValueError,match='APERTURE_CLEARANCE_UNPROVEN'):
                 owner._require_strip_outside_body_boundary(body,moved)
+
+def test_top_bottom_strip_uses_actual_u_walls_and_keeps_holes_coaxial(tmp_path):
+    from ae_engine.cabinet_types.wire_pull_shared_opening_strip_check import StripScrewPlacement
+
+    path = write_project(tmp_path / 'base.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': make(25., 3.)})
+    raw = path.read_bytes()
+    src = read_project(path)['snapshot']
+    args = dict(identity=('box_body','left'), seam_v=195., strip_thickness_mm=3., cover_thickness_mm=3.)
+    screws = (StripScrewPlacement('bottom',0,130.,185.,9.,13.,0,5.3),
+              StripScrewPlacement('top',1,130.,205.,9.,13.,90,5.3))
+    result = solve(src, **args, screws=screws)
+    assert result.seam_u is None and result.seam_v == 195.
+    assert [c.locator_region.region_id for c in result.end_contacts] == ['left_opening:u_min','left_opening:u_max']
+    assert [c.evidence['overlap_area'] for c in result.end_contacts] == pytest.approx((150.,150.))
+    lo, vertical, depth = triangle_bounds(result.strip.world_triangles)
+    assert vertical[1]-vertical[0] == pytest.approx(50.)
+    assert depth[1]-depth[0] == pytest.approx(100.)
+    assert diagnose_world_mesh_triangle_edge_incidence(result.strip.world_triangles).edges_manifold_closed
+    assert len(result.strip.render_data.material.interiors) == 2
+    v_bounds = [triangle_bounds(c.world_triangles)[1] for c in result.covers]
+    assert v_bounds[1][0]-v_bounds[0][1] == pytest.approx(1.)
+    for pair, cover in zip(result.screw_pairs, result.covers):
+        assert pair.strip_world[1:] == pytest.approx(pair.cover_world[1:])
+        assert len(cover.render_data.material.interiors) == 1
+    assert len(result.screw_pairs) == 2 and path.read_bytes() == raw
+    with pytest.raises(ValueError, match='SEAM_AXIS_REQUIRED'):
+        solve(src, **args, seam_u=130.)
+    with pytest.raises(ValueError, match='TOO_NARROW'):
+        solve(src, **{**args,'seam_v':130.})
+    with pytest.raises(ValueError, match='MATERIAL_OR_OVERLAP'):
+        solve(src, **args,screws=(StripScrewPlacement('off',0,130.,225.,9.,13.,0,5.3),))
