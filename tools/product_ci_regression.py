@@ -542,6 +542,7 @@ _ISSUE2517_ACCEPTANCE_PATHS = (
 _ISSUE2517_EXPLICIT_FOLLOWUP_OWNERS = {
     "tests/test_issue2517_multi_door_indicator_plan.py": 16,
     "tests/test_issue2517_primary_endcap_marking_relief_source.py": 3,
+    "tests/test_issue2517_saved_vault_tail_no_designer.py": 3,
     "tests/test_issue2517_primary_quantity_project_reopen.py": 4,
     "tests/test_issue2517_primary_saved_corner_source.py": 6,
     "tests/test_issue2517_vault_receiving_endcap_corner_native.py": 6,
