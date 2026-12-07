@@ -384,15 +384,23 @@ def plan_selected_side_frame_marking_export(snapshot, flags, *, group_mode=None)
     right = tuple(row for row in resolved if row[1].part_key == KEYS['right'])
     if len(left) > 1 or len(right) > 1:
         raise ValueError('SIDE_FRAME_MARKING_EXPORT_SCOPE_UNSUPPORTED')
+    single_bay = len(layout['sets'][0]['bays']) == 1
     selected_rows = tuple(
         row for row in resolved
         if receiving_export_part_selected(row[1].part_key, flags)
     )
-    if not selected_rows:
+    if single_bay:
+        # Preserve the original single-Bay writer contract: the legacy left
+        # witness can coexist with the normal owner-bound route for the right
+        # side. Right-only single-Bay records also use that existing route.
+        if not left:
+            return None
+        selected_rows = left
+    elif not selected_rows:
         return None
-    if len(selected_rows) != 1:
-        raise ValueError('SIDE_FRAME_MARKING_EXPORT_SCOPE_UNSUPPORTED')
-    if len(side_records) != 1:
+    elif len(selected_rows) != 1 or len(side_records) != 1:
+        # The new explicit Set/Bay witness remains one owner only. Never
+        # collapse multiple marked sides or Bays into a guessed destination.
         raise ValueError('SIDE_FRAME_MARKING_EXPORT_SCOPE_UNSUPPORTED')
     owner_id, owner = selected_rows[0]
     record = side_records[owner_id]
