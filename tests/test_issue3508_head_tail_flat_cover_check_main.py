@@ -933,3 +933,95 @@ def test_main_confirm_save_open_replays_head_tail_fastener_band_check(
         assert not errors
     finally:
         root.destroy()
+
+
+@pytest.mark.requires_tk_display
+@pytest.mark.parametrize('side', ('head', 'tail'))
+def test_main_head_tail_fastener_preview_reclick_same_source_does_not_recompute(
+        tmp_path, monkeypatch, side):
+    """The real Preview button rechecks a pending v16 source without rerendering."""
+    import gui
+    from tests.test_issue3508_head_tail_fastener_band_check import _saved_v16_cover
+
+    installed, source_path, _source_digest, _joint = _saved_v16_cover(
+        tmp_path, side, opening=True,
+    )
+    original_bytes = source_path.read_bytes()
+    original_mtime = source_path.stat().st_mtime_ns
+    errors = []
+    root = tk.Tk()
+    root.geometry('1600x1050+0+0')
+    root.report_callback_exception = lambda *_args: errors.append(_args[-1])
+    monkeypatch.setattr(messagebox, 'showerror', lambda *a, **k: errors.append(a))
+    monkeypatch.setattr(messagebox, 'showinfo', lambda *a, **k: None)
+    monkeypatch.setattr(messagebox, 'showwarning', lambda *a, **k: None)
+    monkeypatch.setattr(messagebox, 'askyesno', lambda *a, **k: True)
+    monkeypatch.setattr(messagebox, 'askokcancel', lambda *a, **k: True)
+    monkeypatch.setattr(filedialog, 'askopenfilename', lambda **_kw: str(source_path))
+    try:
+        host = gui.Phase6PrimaryApplication(root)
+        root.update()
+        designer = host.fold_designer_app
+        designer.project_file_menu.invoke(0)
+        root.update()
+        controls = designer._wire_pull_source_controls
+        controls.assembly_cover_mode_button.invoke()
+        root.update()
+        panel = designer._phase6_assembly_panel_owner
+        for key, variable in panel.visible_vars.items():
+            wanted = key in (side, f'{side}_flat_cover')
+            if bool(variable.get()) != wanted and key in panel.checkbuttons:
+                panel.checkbuttons[key].invoke()
+                root.update()
+        controls.axis.view_init(
+            elev=82 if side == 'head' else -82, azim=0, vertical_axis='y',
+        )
+        controls.axis.figure.canvas.draw()
+        _click_cover_outer_skin(root, controls, side)
+        assert controls._mesh_selected_face == (side, 'outer')
+        controls.head_tail_fastener_band_id.set(f'operator-{side}-band-A')
+        controls.head_tail_fastener_band_polygon.set('90,115;365,115;365,145;90,145')
+        controls.head_tail_fastener_band_centerline.set('100,130;355,130')
+
+        calls = []
+        original_preview = api.preview_wire_pull_head_tail_fastener_band_check
+        def count_preview(*args, **kwargs):
+            calls.append((args, kwargs))
+            return original_preview(*args, **kwargs)
+        monkeypatch.setattr(api, 'preview_wire_pull_head_tail_fastener_band_check', count_preview)
+
+        # These are real ttk button invocations. A disabled button would skip
+        # the existing source-SHA check in the preview command entirely.
+        controls.head_tail_fastener_band_preview_button.invoke()
+        root.update()
+        pending = controls._head_tail_fastener_band_pending
+        assert pending is not None
+        assert len(calls) == 1
+        assert controls.head_tail_fastener_band_preview_button.instate(('!disabled',))
+        assert host.project_controller.committed_snapshot() == installed
+        assert source_path.read_bytes() == original_bytes
+        assert source_path.stat().st_mtime_ns == original_mtime
+
+        controls.head_tail_fastener_band_preview_button.invoke()
+        root.update()
+        assert len(calls) == 1
+        assert controls._head_tail_fastener_band_pending is pending
+        assert controls.status.get() == '請先取消目前固定帶 CHECK，再重新預覽。'
+        assert controls._head_tail_fastener_host_canvas.find_all()
+        assert controls._head_tail_fastener_cover_canvas.find_all()
+        assert len(controls._head_tail_fastener_band_markers) == 2
+        assert host.project_controller.committed_snapshot() == installed
+        assert source_path.read_bytes() == original_bytes
+        assert source_path.stat().st_mtime_ns == original_mtime
+
+        controls.head_tail_fastener_band_cancel_button.invoke()
+        root.update()
+        assert controls._head_tail_fastener_band_pending is None
+        assert controls._head_tail_fastener_host_canvas.find_all() == ()
+        assert controls._head_tail_fastener_cover_canvas.find_all() == ()
+        assert controls._head_tail_fastener_band_markers == []
+        assert source_path.read_bytes() == original_bytes
+        assert source_path.stat().st_mtime_ns == original_mtime
+        assert not errors
+    finally:
+        root.destroy()

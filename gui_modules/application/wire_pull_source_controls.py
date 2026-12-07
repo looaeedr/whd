@@ -2512,9 +2512,11 @@ class WirePullSourceControls:
                 ('disabled',) if readonly or self._head_tail_fastener_band_pending is None
                 else ('!disabled',)
             )
+            # Keep Preview live for v16 while a CHECK is pending: the button
+            # handler must re-read the saved source and either preserve the
+            # current view or clear it on drift. v17 stays read-only.
             self.head_tail_fastener_band_preview_button.state(
-                ('disabled',) if readonly or self._head_tail_fastener_band_pending is not None
-                else ('!disabled',)
+                ('disabled',) if readonly else ('!disabled',)
             )
         else:
             frame.pack_forget()
