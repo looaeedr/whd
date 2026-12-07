@@ -25,16 +25,57 @@ def resolved_physical_feature_ink(surface, width, height, features):
             *(_round_mark_primitive(f) for f in features if is_manual_round_mark(f)))
 
 
-def with_physical_sheet_features(key, render, features):
+def with_physical_sheet_features(
+    key, render, features, *, selected_left_side_frame_marking_witness=None,
+    verified_marking_receipt=None,
+):
     if not features:
         return render
     surface, width, height, _ = physical_sheet_feature_context(key, render)
     normalized = tuple(legacy_hole_to_feature(dict(f)) if isinstance(f, Mapping) else f
                        for f in features)
     from .operator_manual_marking import is_manual_mark, validate_physical_manual_markings
-    validate_physical_manual_markings(
-        key, render, normalized, surface=surface, width=width, height=height,
-    )
+    if selected_left_side_frame_marking_witness is None:
+        if verified_marking_receipt is not None:
+            raise ValueError("PHYSICAL_SHEET_MARKING_SOURCE_RECEIPT_MISMATCH")
+        validate_physical_manual_markings(
+            key, render, normalized, surface=surface, width=width, height=height,
+        )
+    else:
+        # Only an Engine-created witness for the persisted LEFT side-frame owner can use this
+        # narrow path. Keep the original public V1 gate unchanged for every
+        # other physical sheet and saved-manual-marking caller.
+        from .operator_selected_marking_receipt import SelectedPhysicalMarkingReceipt
+        from .operator_physical_sheet_marking import validate_physical_sheet_marking_draft
+        from .receiving_upper_inner_side_frame_marking import (
+            SelectedLeftSideFrameMarkingExportWitness,
+        )
+        from .receiving_upper_inner_side_frame_owner import (
+            KEYS, ReceivingUpperSideFrameOwnerReceipt,
+        )
+        witness = selected_left_side_frame_marking_witness
+        owner = getattr(witness, "owner", None)
+        context = getattr(verified_marking_receipt, "context", None)
+        if (not isinstance(witness, SelectedLeftSideFrameMarkingExportWitness)
+                or not isinstance(owner, ReceivingUpperSideFrameOwnerReceipt)
+                or type(owner.set_id) is not str or not owner.set_id
+                or type(owner.bay_id) is not str or not owner.bay_id
+                or owner.part_key != KEYS["left"] or key != KEYS["left"]
+                or not isinstance(verified_marking_receipt, SelectedPhysicalMarkingReceipt)
+                or verified_marking_receipt.part_key != key
+                or verified_marking_receipt.owner_id != owner.owner_id
+                or verified_marking_receipt.output_capability != "verified_normal"
+                or not verified_marking_receipt.marking_only
+                or verified_marking_receipt.source_sha256 != witness.source_sha256
+                or tuple(normalized) != witness.features
+                or context is None or context.part_key != key
+                or context.render_data.scene != render.scene
+                or not context.render_data.material.equals(render.material)):
+            raise ValueError("PHYSICAL_SHEET_MARKING_SOURCE_RECEIPT_MISMATCH")
+        if tuple(validate_physical_sheet_marking_draft(
+            verified_marking_receipt, normalized,
+        )) != normalized:
+            raise ValueError("PHYSICAL_SHEET_MARKING_SOURCE_RECEIPT_MISMATCH")
     scene = DrawingScene()
     scene.extend(render.scene.primitives)
     scene.extend(resolved_physical_feature_ink(surface, width, height, normalized))
