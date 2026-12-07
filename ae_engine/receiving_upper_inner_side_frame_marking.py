@@ -184,6 +184,11 @@ def select_saved_selected_left_side_frame_marking_owner(snapshot, *, part_key=No
     # never let a right frame or unrelated editor inherit the left-frame flow.
     if part_key is not None and (type(part_key) is not str or part_key != KEYS['left']):
         return None
+    from .cabinet_types.receiving import is_receiving_snapshot
+    if (not isinstance(snapshot, Mapping) or not is_receiving_snapshot(snapshot)
+            or snapshot.get('active_mode', 'set_bay') != 'set_bay'
+            or 'receiving_quantity_box' in snapshot):
+        return None
     from .receiving_layout import normalize_receiving_layout
     layout = normalize_receiving_layout(snapshot.get('receiving_layout'))
     scope = selected_receiving_side_frame_scope(snapshot)

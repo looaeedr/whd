@@ -111,6 +111,28 @@ def _reverse_saved_bays(layout):
         )
 
 
+def test_selected_left_side_frame_selector_skips_quantity_but_keeps_stale_set_bay_guard():
+    from ae_engine.receiving_layout import RECEIVING_RUNTIME_SELECTION_KEY
+    from phase6_receiving_modes import fresh_receiving_mode
+
+    dimensions = {"w": 800, "h": 1600, "d": 350, "t": 2}
+    quantity = fresh_receiving_mode("quantity", dimensions)
+    assert api.select_saved_selected_left_side_frame_marking_owner(
+        quantity, part_key=KEYS["left"],
+    ) is None
+
+    set_bay = fresh_receiving_mode("set_bay", dimensions)
+    first_set = set_bay["receiving_layout"]["sets"][0]
+    set_bay[RECEIVING_RUNTIME_SELECTION_KEY] = {
+        "set_index": 0, "bay_index": 0,
+        "set_id": first_set["stable_id"], "bay_id": "removed-bay",
+    }
+    with pytest.raises(ValueError, match="RECEIVING_SIDE_FRAME_SELECTION_STALE"):
+        api.select_saved_selected_left_side_frame_marking_owner(
+            set_bay, part_key=KEYS["left"],
+        )
+
+
 @pytest.mark.parametrize("bay_index", (0, 1), ids=("explicit-bay-1", "explicit-bay-2"))
 def test_selected_left_side_frame_owner_survives_main_save_open_and_dxf(
     actual_sources, tmp_path, monkeypatch, bay_index,
