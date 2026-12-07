@@ -1012,7 +1012,7 @@ def _selected_dxf_live_operator_sources(self):
     }
 
 
-def _live_vault_saved_head_controls(self):
+def _live_vault_saved_endcap_controls(self):
     """Carry authored fields without reconstructing a part or its geometry."""
     return {
         **deepcopy(getattr(self, "assembly_joint_state", None) or {}),
@@ -1246,25 +1246,26 @@ def export_selected_dxf(self):
     except ValueError as exc:
         messagebox.showerror("底板無法輸出", str(exc))
         return
-    saved_head = None
+    saved_endcap = None
     if not callable(getattr(designer, "_phase6_resolve_manufacturing_geometry", None)):
         if isinstance(scoped_mark_source, Mapping):
             try:
                 controller = getattr(self, "project_controller", None)
                 project_path = getattr(controller, "project_path", None)
-                saved_head = manufacturing_api.resolve_saved_vault_marked_head_export(
+                saved_endcap = manufacturing_api.resolve_saved_vault_marked_endcap_export(
                     project_path, scoped_mark_source, flags, operator_source,
-                    live_head_controls=_live_vault_saved_head_controls(self),
+                    live_endcap_controls=_live_vault_saved_endcap_controls(self),
                 )
             except (OSError, ValueError, TypeError, KeyError) as exc:
                 messagebox.showerror("DXF", str(exc))
                 return
-    if saved_head is not None:
+    if saved_endcap is not None:
         epoch = controller.project_load_epoch
         path = os.path.abspath(os.fspath(project_path))
-        digest, saved_snapshot, saved_geometry = saved_head
+        digest, saved_snapshot, saved_geometry = saved_endcap
+        saved_part_key = saved_geometry.parts[0].part_key
 
-        def read_current_vault_saved_head():
+        def read_current_vault_saved_endcap():
             active_path = controller.project_path
             if (getattr(self, "project_controller", None) is not controller
                     or getattr(self, "fold_designer_app", None) is not designer
@@ -1273,10 +1274,10 @@ def export_selected_dxf(self):
                     or not active_path or os.path.abspath(os.fspath(active_path)) != path
                     or controller.committed_snapshot() != saved_snapshot
                     or _selected_dxf_live_operator_sources(self) != operator_source):
-                raise ValueError("VAULT_SAVED_HEAD_EXPORT_SOURCE_CHANGED")
-            _, snapshot, geometry = manufacturing_api.resolve_saved_vault_marked_head_export(
+                raise ValueError(f"VAULT_SAVED_{saved_part_key.upper()}_EXPORT_SOURCE_CHANGED")
+            _, snapshot, geometry = manufacturing_api.resolve_saved_vault_marked_endcap_export(
                 path, saved_snapshot, flags, operator_source,
-                live_head_controls=_live_vault_saved_head_controls(self), expected_sha256=digest,
+                live_endcap_controls=_live_vault_saved_endcap_controls(self), expected_sha256=digest,
             )
             return snapshot, geometry
     if isinstance(source_snapshot, Mapping):
@@ -1311,7 +1312,7 @@ def export_selected_dxf(self):
 
     owner_transport = []
     component_transport = []
-    owner_session_guard = read_current_vault_saved_head if saved_head is not None else None
+    owner_session_guard = read_current_vault_saved_endcap if saved_endcap is not None else None
     if designer is not None and getattr(designer, "designer_workspace", None) is not None:
         from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
         try:
@@ -1339,12 +1340,12 @@ def export_selected_dxf(self):
     # leaves the operator-selected destination untouched.
     skipped_unconfigured_base = False
     with tempfile.TemporaryDirectory(prefix=".whd-export-stage-", dir=folder) as stage_folder:
-        if saved_head is not None:
+        if saved_endcap is not None:
             try:
-                read_current_vault_saved_head()
+                read_current_vault_saved_endcap()
                 outputs = manufacturing_api.save_selected_resolved_manufacturing_dxf(
                     saved_snapshot, saved_geometry, flags, stage_folder,
-                    read_current_owner_source=read_current_vault_saved_head,
+                    read_current_owner_source=read_current_vault_saved_endcap,
                     owner_guard_sink=remember_owner_transport,
                 )
                 exported, errors = [os.path.basename(file) for file in outputs.values()], []
@@ -1427,7 +1428,7 @@ def export_selected_dxf(self):
         designer = getattr(self, "fold_designer_app", None)
         live = getattr(designer, "_phase6_input_snapshot", None) or {}
         mode_field = getattr(self, "receiving_dxf_group_mode_var", None)
-        new_named_mode = saved_head is not None or (
+        new_named_mode = saved_endcap is not None or (
             mode_field is not None and
             isinstance(live, Mapping) and
             manufacturing_api.resolve_live_cabinet_family(live) in {"受電箱", "金庫型"}
