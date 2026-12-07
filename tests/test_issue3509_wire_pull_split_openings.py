@@ -385,3 +385,236 @@ def test_independent_cover_selection_requires_replayed_scene_and_real_host(tmp_p
         assert path.read_bytes() == original
     if supplied:
         assert base_path.read_bytes() == raw
+
+
+THREE_OPENINGS = (*OPENINGS, ('slice-c', (45, 340, 75, 390)))
+THREE_COVERS = (
+    ('slice-a', (37, 258, 79.5, 332), 1),
+    ('slice-b', (80.5, 258, 114, 332), 4),
+    ('slice-c', (37, 334, 79.5, 398), 3),
+)
+
+
+@pytest.fixture
+def three_saved(tmp_path):
+    """Use the operator's saved source verbatim when replaying the handoff."""
+    import os
+    from hashlib import sha256
+    from pathlib import Path
+
+    path = tmp_path / 'three-openings.p6fold'
+    supplied = os.environ.get('WHD3509_THREE_SAVED')
+    if supplied:
+        raw = Path(supplied).read_bytes()
+        assert sha256(raw).hexdigest() == 'e897857b0fec1c820d8010e732f3d58b89afc828a6cc092cb0b2cfb7a3d03f3c'
+        path.write_bytes(raw)
+    else:
+        spec, proposal, _, _ = _source()
+        saved = api.build_wire_pull_project_snapshot(spec, api.set_wire_pull_left_split_openings(
+            proposal, openings=THREE_OPENINGS))
+        write_project(path, {'schema': PROJECT_SCHEMA, 'snapshot': saved})
+    assert api.project_wire_pull_left_split_openings(read_project(path)['snapshot']) == THREE_OPENINGS
+    return path
+
+
+def _resolve_three(path, placements=THREE_COVERS, *, identity=('box_body','left'), digest=None):
+    from hashlib import sha256
+    return api.resolve_wire_pull_left_independent_flat_covers_check(
+        path, expected_source_sha256=sha256(path.read_bytes()).hexdigest() if digest is None else digest,
+        identity=identity, placements=placements)
+
+
+def test_three_independent_detached_cover_geometry_and_legacy_boundary(three_saved, tmp_path):
+    from hashlib import sha256
+    from itertools import combinations
+    from math import sqrt
+    from shapely.geometry import Polygon, box
+    from shapely.ops import unary_union
+    from ae_engine.assembly_joint import AssemblyJoint, AssemblyJointRelation, AssemblyJointSource
+
+    raw = three_saved.read_bytes()
+    stamp = three_saved.stat().st_mtime_ns
+    digest = sha256(raw).hexdigest()
+    source = read_project(three_saved)['snapshot']
+    baseline = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=source)).geometry
+    check = _resolve_three(three_saved)
+    assert check.source_sha256 == digest
+    assert check.opening_ids == tuple(key for key, _ in THREE_OPENINGS)
+    assert check.warning_code == 'WIRE_PULL_LEFT_INDEPENDENT_COVERS_CHECK_ONLY'
+    assert check.fixed_pairs == ()
+    assert check.clearance_mm == pytest.approx(1)
+    assert check.contact_areas_mm2 == pytest.approx((1645,1479,1220))
+    keys = tuple('left_independent_cover:'+key for key, _, _ in THREE_COVERS)
+    assert check.geometry.parts[:-3] == baseline.parts
+    assert tuple(p.part_key for p in check.geometry.parts[-3:]) == keys
+    assert check.geometry.joints == (*baseline.joints, *(
+        AssemblyJoint(key+':left', key, 'box_body', 'inner', 'left',
+                      AssemblyJointRelation.OVERLAY, source=AssemblyJointSource.USER_ADDED, direction='-X')
+        for key in keys))
+    host, = (f for f in baseline.part('box_body').mounting_faces if f.face_id == 'left')
+    plane = host.world_origin[0]
+    def skin(part):
+        return unary_union([Polygon([(p[1], p[2]) for p in tri]) for tri in part.formed_world_triangles
+                            if all(abs(p[0]-plane) < 1e-7 for p in tri)])
+    def projected(bounds):
+        u0, v0 = host.flat_bounds[:2]
+        def world(u,v):
+            return tuple(o+(u-u0)*a+(v-v0)*b for o,a,b in zip(host.world_origin,host.u_direction,host.v_direction))[1:]
+        return Polygon([world(u,v) for u,v in box(*bounds).exterior.coords])
+    apertures = {key:projected(bounds) for key,bounds in THREE_OPENINGS}
+    body_skin = skin(baseline.part('box_body'))
+    skins, spans = {}, {}
+    for (key, footprint, t), volume, contact in zip(THREE_COVERS, (3145,9916,8160), (1645,1479,1220)):
+        part = check.geometry.part('left_independent_cover:'+key)
+        mesh = part.formed_world_triangles
+        assert diagnose_world_mesh_triangle_edge_incidence(mesh).edges_manifold_closed
+        lo, hi = min(p[0] for tri in mesh for p in tri), max(p[0] for tri in mesh for p in tri)
+        assert (lo, hi) == pytest.approx((plane-t,plane))
+        assert abs(_mesh_volume(mesh)) == pytest.approx(volume)
+        s = skin(part)
+        assert s.symmetric_difference(projected(footprint)).area < 1e-7
+        assert s.contains_properly(apertures[key])
+        assert all(not s.intersects(aperture) for other,aperture in apertures.items() if other != key)
+        assert s.intersection(body_skin).area == pytest.approx(contact)
+        assert s.difference(body_skin).symmetric_difference(apertures[key]).area < 1e-7
+        skins[key], spans[key] = s, (lo,hi)
+        print('seat',key,'T',t,'volume',volume,'contact',contact,'X',lo,hi)
+    for (a,b), gap in zip(combinations(check.opening_ids,2),(1,2,sqrt(5))):
+        assert skins[a].distance(skins[b]) == pytest.approx(gap)
+        assert skins[a].intersection(skins[b]).area == 0
+        print('pair',a,b,'gap',gap,'volume 0')
+    # Drop the detached result (cancel); re-read and reverse caller order.
+    del check
+    assert _resolve_three(three_saved,tuple(reversed(THREE_COVERS))).opening_ids == tuple(apertures)
+    assert read_project(three_saved)['snapshot'] == source
+    assert (three_saved.read_bytes(),three_saved.stat().st_mtime_ns) == (raw,stamp)
+    with pytest.raises(ValueError,match='TWO_PLACEMENTS_REQUIRED'):
+        api.confirm_wire_pull_left_independent_covers_check_source(source, expected_snapshot=source,
+            identity=('box_body','left'), placements=THREE_COVERS)
+    with pytest.raises(ValueError,match='OPENING_IDS_CHANGED'):
+        api.confirm_wire_pull_left_independent_covers_check_source(source, expected_snapshot=source,
+            identity=('box_body','left'), placements=THREE_COVERS[:2])
+    assert api.inspect_wire_pull_saved_export(three_saved).manufacturing_blocker == 'WIRE_PULL_LEFT_SPLIT_OPENINGS_CHECK_ONLY'
+    with pytest.raises(ValueError,match='WIRE_PULL_LEFT_SPLIT_OPENINGS_CHECK_ONLY'):
+        api.save_wire_pull_saved_project_dxf(three_saved,tmp_path/'blocked',expected_source_sha256=digest)
+    assert not (tmp_path/'blocked').exists()
+    assert (three_saved.read_bytes(),three_saved.stat().st_mtime_ns) == (raw,stamp)
+
+
+@pytest.mark.parametrize('label,edits,error',[
+    ('AB-touch',{'slice-b':(79.5,258,114,332)},'PAIR_CLEARANCE_UNVERIFIED'),
+    ('AB-overlap',{'slice-b':(77.5,258,114,332)},'PAIR_PENETRATION: 148 mm³'),
+    ('AC-touch',{'slice-c':(37,332,79.5,398)},'PAIR_CLEARANCE_UNVERIFIED'),
+    ('AC-overlap',{'slice-c':(37,330,79.5,398)},'PAIR_PENETRATION: 85 mm³'),
+    # Extend B upwards, C rightwards, while A/C retain their 2 mm gap.
+    ('BC-touch',{'slice-b':(80.5,258,114,334),'slice-c':(37,334,90,398)},'PAIR_CLEARANCE_UNVERIFIED'),
+    ('BC-overlap',{'slice-b':(80.5,258,114,335),'slice-c':(37,334,90,398)},'PAIR_PENETRATION: 28.5 mm³'),
+    ('A-covers-B',{'slice-a':(37,258,90,332)},'OTHER_OPENING_INTERSECTION'),
+    ('A-covers-C',{'slice-a':(37,258,79.5,350)},'OTHER_OPENING_INTERSECTION'),
+    ('B-covers-A',{'slice-b':(70,258,114,332)},'OTHER_OPENING_INTERSECTION'),
+    ('B-covers-A-and-C',{'slice-b':(70,258,114,350)},'OTHER_OPENING_INTERSECTION'),
+    ('C-covers-A',{'slice-c':(37,310,79.5,398)},'OTHER_OPENING_INTERSECTION'),
+    ('C-covers-A-and-B',{'slice-c':(37,310,90,398)},'OTHER_OPENING_INTERSECTION'),
+    ('C-misses-own',{'slice-c':(46,334,79.5,398)},'OPENING_MISMATCH'),
+    ('C-outside-host',{'slice-c':(24,334,79.5,398)},'FOOTPRINT_INVALID'),
+])
+def test_three_independent_detached_rejects_each_pair_or_aperture(three_saved,label,edits,error):
+    raw, stamp = three_saved.read_bytes(),three_saved.stat().st_mtime_ns
+    placements = tuple((key,edits.get(key,bounds),t) for key,bounds,t in THREE_COVERS)
+    with pytest.raises(ValueError,match='WIRE_PULL_INDEPENDENT_COVER_'+error) as exc:
+        _resolve_three(three_saved,placements)
+    print(label,str(exc.value))
+    assert (three_saved.read_bytes(),three_saved.stat().st_mtime_ns) == (raw,stamp)
+
+
+def test_three_independent_detached_identity_and_digest_guards(three_saved, tmp_path):
+    from hashlib import sha256
+    import json
+    from ae_engine.cabinet_types.wire_pull_folded_cover_project import _digest
+    from ae_engine.cabinet_types.wire_pull_independent_cover_project import KEY, RECORD
+
+    raw, stamp = three_saved.read_bytes(),three_saved.stat().st_mtime_ns
+    digest = sha256(raw).hexdigest()
+    a,b,c = THREE_COVERS
+    for placements, error in (
+        ((('slice-c',*a[1:]),b,('slice-a',*c[1:])), 'OPENING_MISMATCH'),
+        ((a,b,('missing',*c[1:])), 'OPENING_IDS_CHANGED'),
+        ((a,b,('slice-a',*c[1:])), 'PLACEMENT_INVALID'),
+        ((a,b), 'OPENING_IDS_CHANGED'),
+        ((a,b,('slice-c',c[1],0)), 'PLACEMENT_INVALID'),
+    ):
+        with pytest.raises(ValueError,match='WIRE_PULL_INDEPENDENT_COVER_'+error):
+            _resolve_three(three_saved,placements)
+    with pytest.raises(ValueError,match='FACE_REQUIRED'):
+        _resolve_three(three_saved,identity=('box_body','right'))
+    with pytest.raises(ValueError,match='WIRE_PULL_SAVED_SOURCE_CHANGED'):
+        _resolve_three(three_saved,digest='0'*64)
+    # Rehashed, otherwise valid-looking v14 triple must remain rejected by the old owner.
+    base = read_project(three_saved)['snapshot']
+    payload = json.loads(raw)
+    record = {'base_sha256':_digest(base),'placements':[[key,list(bounds),t] for key,bounds,t in THREE_COVERS]}
+    payload['snapshot'][KEY]['version'] = 14
+    payload['snapshot'][KEY][RECORD] = {**record,'record_sha256':_digest(record)}
+    bad = tmp_path/'forged-v14.p6fold'
+    bad.write_text(json.dumps(payload,ensure_ascii=False),encoding='utf-8')
+    with pytest.raises(ValueError,match='TWO_PLACEMENTS_REQUIRED'):
+        read_project(bad)
+    assert (three_saved.read_bytes(),three_saved.stat().st_mtime_ns) == (raw,stamp)
+    drift = tmp_path/'drift.p6fold'
+    drift.write_bytes(raw+b'\n')
+    with pytest.raises(ValueError,match='WIRE_PULL_SAVED_SOURCE_CHANGED'):
+        _resolve_three(drift,digest=digest)
+    assert drift.read_bytes() == raw+b'\n'
+
+
+def test_three_independent_detached_checks_diagonal_apertures_and_missing_material(tmp_path):
+    # In the original L layout B->C and C->B necessarily also cross A.
+    # Move only A in a separate explicit test source, so neither diagonal
+    # aperture conflict can be hidden behind the other opening's rejection.
+    spec, proposal, _, _ = _source()
+    shifted = (('slice-a',(45,150,75,200)),*THREE_OPENINGS[1:])
+    saved = api.build_wire_pull_project_snapshot(spec, api.set_wire_pull_left_split_openings(proposal, openings=shifted))
+    path = tmp_path/'diagonal.p6fold'
+    write_project(path,{'schema':PROJECT_SCHEMA,'snapshot':saved})
+    good = (('slice-a',(37,138,79.5,212),1),*THREE_COVERS[1:])
+    assert _resolve_three(path,good).opening_ids == ('slice-a','slice-b','slice-c')
+    for key, bounds in (('slice-b',(70,258,114,350)),('slice-c',(37,310,90,398))):
+        trial = tuple((k,bounds if k==key else uv,t) for k,uv,t in good)
+        with pytest.raises(ValueError,match='OTHER_OPENING_INTERSECTION') as exc:
+            _resolve_three(path,trial)
+        print('isolated diagonal',key,str(exc.value))
+    # Explicit extra hand hole in C's contact band, not part of its aperture.
+    manual = dict(proposal.manual)
+    hole = CircleFeature(2, FeatureAnchor.ABSOLUTE_FINISHED_FACE, Vec2(40,365))
+    manual['box_body'] = (*manual.get('box_body',()), hole)
+    with_hole = api.propose_wire_pull_holes(spec, proposal.options, manual=tuple(manual.items()))
+    with_hole = api.set_wire_pull_left_split_openings(with_hole, openings=THREE_OPENINGS)
+    missing = tmp_path/'missing-contact.p6fold'
+    write_project(missing,{'schema':PROJECT_SCHEMA,'snapshot':api.build_wire_pull_project_snapshot(spec,with_hole)})
+    raw = missing.read_bytes()
+    with pytest.raises(ValueError,match='SEAT_CONTACT_UNVERIFIED') as exc:
+        _resolve_three(missing)
+    print('extra physical hand hole in seat',str(exc.value))
+    assert missing.read_bytes()==raw
+
+
+def test_three_independent_detached_rechecks_disk_after_solving(three_saved, monkeypatch):
+    from hashlib import sha256
+    from pathlib import Path
+    raw = three_saved.read_bytes()
+    real_read = Path.read_bytes
+    reads = []
+    def drift_after_first_read(path):
+        data = real_read(path)
+        if path == three_saved:
+            reads.append(data)
+            if len(reads) == 1:
+                path.write_bytes(raw+b'\n')
+        return data
+    with monkeypatch.context() as patch:
+        patch.setattr(Path,'read_bytes',drift_after_first_read)
+        with pytest.raises(ValueError,match='WIRE_PULL_SAVED_SOURCE_CHANGED'):
+            _resolve_three(three_saved,digest=sha256(raw).hexdigest())
+    assert reads == [raw,raw+b'\n']
+    assert three_saved.read_bytes() == raw+b'\n'
+    print('source drift between initial read and final fingerprint rejected')
