@@ -449,11 +449,14 @@ class WirePullSourceControls:
         self._head_tail_fastener_cover_canvas.pack(fill='x', expand=True)
         self._head_tail_fastener_band_frame.pack_forget()
         self._independent_pending = None
+        self._independent_detached_pending = None
+        self._independent_detached_timer = None
         self.independent_cover_placements = tk.StringVar(master=panel.host)
         self.independent_cover_remove_id = tk.StringVar(master=panel.host)
         self._independent_frame = ttk.LabelFrame(self._assembly_cover_actions, text='左側獨立雙蓋 CHECK')
-        ttk.Label(self._independent_frame, text='開口 ID,U0,V0,U1,V1,板厚；兩列以分號分隔',
-                  wraplength=300).pack(anchor='w')
+        self._independent_input_label = ttk.Label(self._independent_frame,
+            text='開口 ID,U0,V0,U1,V1,板厚；各列以分號分隔', wraplength=300)
+        self._independent_input_label.pack(anchor='w')
         self.independent_cover_entry = ttk.Entry(self._independent_frame,
                                                   textvariable=self.independent_cover_placements)
         self.independent_cover_entry.pack(fill='x')
@@ -500,6 +503,17 @@ class WirePullSourceControls:
         self.independent_fixed_preview_button = ttk.Button(fixed_action, text='預覽配對孔',
             command=lambda: self.preview_independent_covers(fixed_pairs=True))
         self.independent_fixed_preview_button.pack(side='left')
+        self._independent_detached_view = ttk.LabelFrame(self._independent_frame,
+            text='三片 Engine 2D CHECK（非加工圖）')
+        self._independent_detached_part = tk.StringVar(master=panel.host)
+        self._independent_detached_picker = ttk.Combobox(self._independent_detached_view,
+            textvariable=self._independent_detached_part, state='readonly')
+        self._independent_detached_picker.pack(fill='x')
+        self._independent_detached_picker.bind('<<ComboboxSelected>>',
+            lambda _event: self._draw_independent_detached_part())
+        self._independent_detached_canvas = tk.Canvas(self._independent_detached_view,
+            width=310, height=125, background='#162534', highlightthickness=0)
+        self._independent_detached_canvas.pack(fill='x')
         self._assembly_status_label = ttk.Label(
             self._assembly_cover_actions, textvariable=self.status, wraplength=340,
         )
@@ -533,6 +547,8 @@ class WirePullSourceControls:
                             for var in (self.cover_enabled, self.cover_thickness,
                                         self.left_cover_enabled,self.left_cover_thickness,
                                         self.right_cover_enabled,self.right_cover_thickness))
+        self._traces.append((self.independent_cover_placements,
+            self.independent_cover_placements.trace_add('write', self._independent_detached_input_changed)))
         self._raw_widgets.extend((self.manual_holes_button, self.remove_fixed_groups_button,
                                   self.restore_fixed_groups_button))
 
@@ -790,6 +806,7 @@ class WirePullSourceControls:
             return False
 
     def close(self):
+        self._clear_independent_detached()
         self._select(None)
         if getattr(self.designer, "_phase6_parameters_unlocked", False):
             self.designer.parameter_settings_close_button.invoke()
@@ -853,6 +870,7 @@ class WirePullSourceControls:
             )
 
     def restore(self, snapshot):
+        self._clear_independent_detached()
         # A project replacement invalidates every detached view receipt.  The
         # caller will render the newly loaded committed source after restore.
         if self._head_tail_check_pending is not None:
@@ -1688,7 +1706,10 @@ class WirePullSourceControls:
     def _refresh_independent_controls(self, snapshot):
         standard = snapshot.get('wire_pull_standard', {})
         version = standard.get('version')
-        can_add = version == 1 and len(api.project_wire_pull_left_split_openings(snapshot)) == 2
+        count = len(api.project_wire_pull_left_split_openings(snapshot)) if version == 1 else 0
+        can_add = count in (2, 3)
+        self._independent_frame.configure(text='左側獨立三蓋 CHECK（僅預覽）' if count == 3 else '左側獨立雙蓋 CHECK')
+        self.independent_cover_preview_button.configure(text='預覽三蓋 CHECK' if count == 3 else '預覽雙蓋')
         can_remove = version == 14
         if can_add or can_remove:
             if not self._independent_frame.winfo_manager():
@@ -1726,8 +1747,8 @@ class WirePullSourceControls:
             return self.independent_cover_remove_id.get()
         rows = tuple(tuple(field.strip() for field in row.split(','))
                      for row in self.independent_cover_placements.get().replace('；', ';').split(';'))
-        if len(rows) != 2 or any(len(row) != 6 for row in rows):
-            raise ValueError('請輸入兩列：開口 ID,U0,V0,U1,V1,板厚。')
+        if len(rows) not in (2, 3) or any(len(row) != 6 for row in rows):
+            raise ValueError('請輸入兩或三列：開口 ID,U0,V0,U1,V1,板厚。')
         return tuple((row[0], tuple(float(x) for x in row[1:5]), float(row[5])) for row in rows)
 
     @staticmethod
@@ -1752,6 +1773,11 @@ class WirePullSourceControls:
 
     def preview_independent_covers(self, *, remove=False, fixed_pairs=False):
         try:
+            if self._independent_detached_pending is not None:
+                if not self._independent_detached_is_current():
+                    self._cancel_independent_detached(announce=False)
+                    raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
+                raise ValueError('請先取消三片 CHECK，再重新預覽。')
             self._require_current_source()
             if (self._dirty or self.controller.has_draft or self._preview is not None
                     or self.designer._phase6_3d_display_mode != 'assembly'):
@@ -1763,6 +1789,13 @@ class WirePullSourceControls:
             if fixed_pairs and (remove or source['wire_pull_standard']['version'] != 14):
                 raise ValueError('請先確認獨立蓋板，再預覽所選蓋的普通配對孔。')
             inputs = self._independent_inputs(remove, fixed_pairs)
+            if not remove and not fixed_pairs:
+                count = (len(api.project_wire_pull_left_split_openings(source))
+                         if source['wire_pull_standard']['version'] == 1 else 0)
+                if count == 3 or len(inputs) == 3:
+                    if count != 3 or len(inputs) != 3:
+                        raise ValueError('三片 CHECK 必須對應已儲存的三個開口 ID。')
+                    return self._preview_independent_detached(inputs, face)
             candidate, proposal, result = self._solve_independent_preview(source, inputs, remove, face, fixed_pairs)
             self._preview = (proposal, candidate, result)
             self._display(proposal, result, keep_selected_opening=True, keep_selected_face=fixed_pairs)
@@ -1778,6 +1811,9 @@ class WirePullSourceControls:
             return False
 
     def confirm_independent_covers(self):
+        if self._independent_detached_pending is not None:
+            self.status.set('三片獨立蓋板 CHECK 不可確認或正式出圖。')
+            return False
         try:
             self._require_current_source()
             if self._independent_pending is None or self._dirty or self.controller.has_draft:
@@ -1811,6 +1847,8 @@ class WirePullSourceControls:
             return False
 
     def cancel_independent_covers(self):
+        if self._independent_detached_pending is not None:
+            return self._cancel_independent_detached()
         if self._independent_pending is None:
             return False
         try:
@@ -1824,6 +1862,124 @@ class WirePullSourceControls:
         except (ValueError, TypeError, KeyError) as exc:
             self.status.set(str(exc))
             return False
+
+    def _preview_independent_detached(self, inputs, face):
+        """Present the saved-source Engine receipt without staging a v14 source."""
+        try:
+            path, digest, source, epoch = self._head_tail_check_source_state()
+            committed = self.designer._phase6_committed_source_result
+            check = api.resolve_wire_pull_left_independent_flat_covers_check(
+                path, expected_source_sha256=digest, identity=face, placements=inputs)
+            if (check.source_sha256 != digest
+                    or check.warning_code != 'WIRE_PULL_LEFT_INDEPENDENT_COVERS_CHECK_ONLY'):
+                raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
+            # This tuple contains only the original committed source/result;
+            # it reserves the existing unsaved-preview gate, never a candidate
+            # snapshot or manufacturing authority for the detached covers.
+            staged = (self.proposal, source, committed)
+            pending = dict(path=path, source_sha256=digest, snapshot=source,
+                           epoch=epoch, identity=face, committed_result=committed,
+                           check=check, inputs=self.independent_cover_placements.get(), staged=staged,
+                           confirm_was_disabled=self.confirm_button.instate(('disabled',)))
+            if not self._head_tail_check_source_is_current(pending) or self._mesh_selected_face != face:
+                raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
+            self._independent_detached_pending = pending
+            self._preview = staged
+            # A display-only wrapper; all actual geometry is the Engine receipt.
+            result = replace(committed, geometry=check.geometry,
+                             diagnostics=replace(committed.diagnostics, warnings=(check.warning_code,)))
+            self._render_head_tail_flat_cover_candidate(
+                result, self.designer._phase6_committed_source_dimensions, scope='三片 CHECK（原箱體尺寸）')
+            if self.designer.final_scene_view.cutting_mesh_error:
+                raise ValueError(self.designer.final_scene_view.cutting_mesh_error)
+            original_keys = {part.part_key for part in committed.geometry.parts}
+            keys = tuple(part.part_key for part in check.geometry.parts if part.part_key not in original_keys)
+            self._independent_detached_picker.configure(values=keys)
+            self._independent_detached_part.set(keys[0])
+            self._independent_detached_view.pack(fill='x')
+            self._draw_independent_detached_part()
+            self.confirm_button.state(('disabled',))
+            self.independent_cover_confirm_button.state(('disabled',))
+            self.independent_cover_cancel_button.state(('!disabled',))
+            self._sync_assembly_cover_actions()
+            self.status.set(check.warning_code + '；三片僅供檢視，不可確認、存入三蓋或正式出圖。')
+            self._independent_detached_timer = self._independent_frame.after(250, self._watch_independent_detached)
+            return True
+        except (OSError, ValueError, TypeError, KeyError, OverflowError, RuntimeError, IndexError) as exc:
+            self._cancel_independent_detached(announce=False)
+            self.status.set(str(exc))
+            return False
+
+    def _draw_independent_detached_part(self):
+        from gui_modules.drawing import render_drawing_scene
+        from gui_modules.rendering.transforms import phase6_2d_material_viewport
+
+        pending = self._independent_detached_pending
+        if pending is None:
+            return
+        canvas = self._independent_detached_canvas
+        render = pending['check'].geometry.part(self._independent_detached_part.get()).render_data
+        canvas.delete('all')
+        canvas.update_idletasks()
+        transform, *_ = phase6_2d_material_viewport(
+            render.material.bounds, max(1, canvas.winfo_width()), max(1, canvas.winfo_height()),
+            top_gutter=27, right_gutter=12, bottom_gutter=12, left_gutter=12)
+        render_drawing_scene(canvas, render.scene, transform)
+        canvas.create_text(8, 5, anchor='nw', fill='#f5f5f7', text='CHECK｜mm｜非加工圖')
+
+    def _independent_detached_is_current(self):
+        pending = self._independent_detached_pending
+        return (pending is not None
+                and self._mesh_selected_face == pending['identity']
+                and self._assembly_face_mode.get() == 'cover'
+                and self.designer._phase6_3d_display_mode == 'assembly'
+                and self.independent_cover_placements.get() == pending['inputs']
+                and self._head_tail_check_source_is_current(pending, staged=pending['staged']))
+
+    def _watch_independent_detached(self):
+        self._independent_detached_timer = None
+        if self._independent_detached_pending is None:
+            return
+        if not self._independent_detached_is_current():
+            self._cancel_independent_detached(announce=False)
+            self.status.set('WIRE_PULL_SAVED_SOURCE_CHANGED；三片 CHECK 已失效。')
+        else:
+            self._independent_detached_timer = self._independent_frame.after(250, self._watch_independent_detached)
+
+    def _independent_detached_input_changed(self, *_args):
+        if self._independent_detached_pending is not None:
+            self._cancel_independent_detached(announce=False)
+            self.status.set('蓋板輸入已變更；請重新預覽三片 CHECK。')
+
+    def _clear_independent_detached(self):
+        pending = self._independent_detached_pending
+        self._independent_detached_pending = None
+        if self._independent_detached_timer is not None:
+            self._independent_frame.after_cancel(self._independent_detached_timer)
+            self._independent_detached_timer = None
+        if pending is not None:
+            if self._preview is pending['staged']:
+                self._preview = None
+            self.confirm_button.state(('disabled',) if pending['confirm_was_disabled'] else ('!disabled',))
+            self.independent_cover_cancel_button.state(('disabled',))
+            self.independent_cover_confirm_button.state(('disabled',))
+        self._independent_detached_canvas.delete('all')
+        self._independent_detached_view.pack_forget()
+        self._independent_detached_picker.configure(values=())
+        self._independent_detached_part.set('')
+        return pending is not None
+
+    def _cancel_independent_detached(self, *, announce=True):
+        if not self._clear_independent_detached():
+            return False
+        self.independent_cover_cancel_button.state(('disabled',))
+        self.independent_cover_confirm_button.state(('disabled',))
+        self._sync_assembly_cover_actions()
+        import fold_designer_bridge as bridge
+        bridge._phase6_render_committed_view(self.designer)
+        if announce:
+            self.status.set('已取消三片 CHECK；原專案及正式 DXF 未變。')
+        return True
 
     def _sync_dimension_fields(self, spec):
         self._loading = True
@@ -1856,6 +2012,8 @@ class WirePullSourceControls:
         return result
 
     def stage_part_fold_inputs(self, axis, controls):
+        if self._independent_detached_pending is not None:
+            self._cancel_independent_detached(announce=False)
         if self._independent_pending is not None or (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') == 14:
             self.status.set('需先撤除獨立蓋板，再編輯原板件。')
             return
@@ -2025,6 +2183,9 @@ class WirePullSourceControls:
                 bridge._phase6_show_assembly(self.designer)
 
     def preview(self):
+        if self._independent_detached_pending is not None:
+            self.status.set('請先取消三片 CHECK。')
+            return False
         try:
             if (self._assembly_face_mode.get() == 'cover'
                     and self._mesh_selected_face in (_HEAD_FACE, _TAIL_FACE)):
@@ -2072,6 +2233,8 @@ class WirePullSourceControls:
         return self.preview()
 
     def confirm(self):
+        if self._independent_detached_pending is not None:
+            return self.confirm_independent_covers()
         if self._independent_pending is not None:
             return self.confirm_independent_covers()
         if (self._head_tail_check_pending is not None
@@ -2210,6 +2373,8 @@ class WirePullSourceControls:
         )
 
     def cancel(self):
+        if self._independent_detached_pending is not None:
+            return self._cancel_independent_detached()
         if self._head_tail_check_pending is not None:
             return self.cancel_head_tail_flat_cover_check()
         if self._independent_pending is not None:
@@ -2237,6 +2402,10 @@ class WirePullSourceControls:
             self._bind_active_part_profiles(key, result)
 
     def sync_selection(self):
+        # A committed redraw (visibility/navigation or another source action)
+        # must not leave a detached 2D receipt beside the old 3D candidate.
+        if self._independent_detached_pending is not None and self._clear_independent_detached():
+            self.status.set('組合體已重新顯示；三片 CHECK 已失效。')
         result = self.designer._phase6_committed_source_result
         geometry = getattr(result, 'geometry', None)
         self._geometry = geometry
@@ -2252,6 +2421,8 @@ class WirePullSourceControls:
 
     def _select(self, value, *, activate_rear=False, activate_right=False,
                 activate_left=False, activate_head=False, activate_tail=False):
+        if self._independent_detached_pending is not None and value != _LEFT_FACE:
+            self._cancel_independent_detached(announce=False)
         pending = self._head_tail_check_pending
         if pending is not None and value != pending['identity']:
             self.cancel_head_tail_flat_cover_check(announce=False)
@@ -2395,6 +2566,11 @@ class WirePullSourceControls:
         confirm = getattr(self, 'assembly_cover_confirm_button', None)
         cancel = getattr(self, 'assembly_cover_cancel_button', None)
         if preview is None or confirm is None or cancel is None:
+            return
+        if self._independent_detached_pending is not None:
+            preview.state(('disabled',))
+            confirm.state(('disabled',))
+            cancel.state(('!disabled',))
             return
         side_selection = (
             self._assembly_face_mode.get() == 'cover'
@@ -2675,7 +2851,7 @@ class WirePullSourceControls:
             raise ValueError('WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_CHANGED')
         return path, digest, snapshot, self.controller.project_load_epoch
 
-    def _head_tail_check_source_is_current(self, pending):
+    def _head_tail_check_source_is_current(self, pending, *, staged=None):
         from hashlib import sha256
         from pathlib import Path
         from phase6_project_file import read_project
@@ -2688,7 +2864,7 @@ class WirePullSourceControls:
                 not self.controller.has_draft
                 and not self._dirty
                 and not self._dirty_fields
-                and self._preview is None
+                and self._preview is staged
                 and self.controller.project_load_epoch == pending['epoch']
                 and self.controller.project_path is not None
                 and path == pending['path']

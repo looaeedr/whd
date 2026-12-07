@@ -1,10 +1,12 @@
-"""Check two independent flat overlays on the saved left split openings."""
+"""Check independent flat overlays on the saved left split openings."""
 from dataclasses import dataclass, replace
 from hashlib import sha256
+from itertools import combinations
 from math import isclose, isfinite
 from pathlib import Path
 
 from shapely.geometry import Polygon, box
+from shapely.ops import unary_union
 
 from ..assembly_geometry_primitives import triangle_bounds
 from ..assembly_joint import AssemblyJoint, AssemblyJointRelation, AssemblyJointSource, ResolvedAssemblyGraph
@@ -58,9 +60,11 @@ def _checked_seat(host, body, spec, part_key, footprint, thickness, own_opening,
     return cover,cover_skin,(lo,hi),contact.area
 
 
-def _parse_placements(placements, *, partial=False):
-    if not isinstance(placements, (tuple, list)) or len(placements) not in ((1, 2) if partial else (2,)):
-        raise ValueError(_PREFIX+'TWO_PLACEMENTS_REQUIRED')
+def _parse_placements(placements, *, partial=False, detached=False):
+    # v14 confirm/replay retains its original two-seat (or withdrawal) contract.
+    counts = (2, 3) if detached else ((1, 2) if partial else (2,))
+    if not isinstance(placements, (tuple, list)) or len(placements) not in counts:
+        raise ValueError(_PREFIX+('TWO_OR_THREE_PLACEMENTS_REQUIRED' if detached else 'TWO_PLACEMENTS_REQUIRED'))
     inputs = {}
     for row in placements:
         if not isinstance(row,(tuple,list)) or len(row)!=3:
@@ -82,22 +86,26 @@ def preview(project_path, *, expected_source_sha256, identity, placements):
     if (not isinstance(expected_source_sha256,str) or len(expected_source_sha256)!=64
             or any(c not in '0123456789abcdef' for c in expected_source_sha256)):
         raise ValueError('WIRE_PULL_SAVED_SOURCE_FINGERPRINT_REQUIRED')
-    inputs = _parse_placements(placements)
+    inputs = _parse_placements(placements, detached=True)
     path = Path(project_path).absolute()
     digest, proposal, _, snapshot, _, fixed = _read(path,expected_source_sha256)
     if snapshot[KEY]['version']!=1 or fixed is not None:
         raise ValueError(_PREFIX+'SPLIT_SOURCE_REQUIRED')
-    result = _solve(proposal, inputs, digest)
+    result = _solve(proposal, inputs, digest, detached=True)
     if sha256(path.read_bytes()).hexdigest() != digest:
         raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
     return result
 
 
-def _solve(proposal, inputs, digest, *, fixed_rows=()):
+def _solve(proposal, inputs, digest, *, fixed_rows=(), detached=False):
     """Solve physical contact from canonical source for both preview and replay."""
     opening_rows = left_split_openings(proposal)
     ids = tuple(key for key, _ in opening_rows)
-    if len(ids) != 2 or not inputs or not set(inputs).issubset(ids):
+    if detached:
+        valid = len(ids) in (2, 3) and set(inputs) == set(ids) and not fixed_rows
+    else:
+        valid = len(ids) == 2 and bool(inputs) and set(inputs).issubset(ids)
+    if not valid:
         raise ValueError(_PREFIX+'OPENING_IDS_CHANGED')
     physical = confirm_topology(proposal.spec, proposal, manual=proposal.manual)
     body = physical.part('box_body')
@@ -110,18 +118,18 @@ def _solve(proposal, inputs, digest, *, fixed_rows=()):
     active = tuple((i, key) for i, key in enumerate(ids) if key in inputs)
     keys = tuple('left_independent_cover:'+key for _, key in active)
     checked = tuple(_checked_seat(host, body, proposal.spec, part_key, *inputs[key],
-                                  apertures[i], apertures[1-i])
+                                  apertures[i], unary_union(tuple(a for j, a in enumerate(apertures) if j != i)))
                     for part_key, (i, key) in zip(keys, active))
     clearance = None
-    if len(checked) == 2:
-        (_, skin_a, span_a, _), (_, skin_b, span_b, _) = checked
+    for (_, skin_a, span_a, _), (_, skin_b, span_b, _) in combinations(checked, 2):
         area = skin_a.intersection(skin_b).area
         normal_depth = min(span_a[1], span_b[1])-max(span_a[0], span_b[0])
         if area > TOL and normal_depth > TOL:
             raise ValueError(_PREFIX+f'PAIR_PENETRATION: {area*normal_depth:g} mm³')
-        clearance = skin_a.distance(skin_b)
-        if clearance <= TOL:
+        gap = skin_a.distance(skin_b)
+        if gap <= TOL:
             raise ValueError(_PREFIX+'PAIR_CLEARANCE_UNVERIFIED')
+        clearance = gap if clearance is None else min(clearance, gap)
     joints = tuple(AssemblyJoint(key+':left', key, 'box_body', 'inner', 'left',
                    AssemblyJointRelation.OVERLAY, source=AssemblyJointSource.USER_ADDED, direction='-X')
                    for key in keys)

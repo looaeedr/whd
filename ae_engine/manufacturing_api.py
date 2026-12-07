@@ -1290,7 +1290,7 @@ def project_wire_pull_left_split_openings(snapshot):
 
 def resolve_wire_pull_left_independent_flat_covers_check(project_path, *,
         expected_source_sha256, identity, placements):
-    """Preview two independently seated flat covers on named saved openings."""
+    """Detached CHECK of two or three flat covers on named saved left openings."""
     from .cabinet_types.wire_pull_independent_cover_check import preview
     return preview(project_path, expected_source_sha256=expected_source_sha256,
                    identity=identity, placements=placements)
