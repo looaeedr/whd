@@ -351,6 +351,9 @@ class WirePullSourceControls:
         self._loading = False
         self._preview = None
         self._head_tail_check_pending = None
+        self._head_tail_fastener_band_pending = None
+        self._head_tail_fastener_band_markers = []
+        self._head_tail_fastener_band_draw_connection = None
         self._fixed_pair_check = None
         self._pending_part_fold_edit = None
         self._dirty_fields = set()
@@ -376,6 +379,75 @@ class WirePullSourceControls:
         self.assembly_cover_cancel_button = ttk.Button(action_row, text='取消預覽', command=self.cancel)
         for button in (self.assembly_cover_preview_button, self.assembly_cover_confirm_button, self.assembly_cover_cancel_button):
             button.pack(side='left')
+        self.head_tail_fastener_band_id = tk.StringVar(master=panel.host)
+        self.head_tail_fastener_band_polygon = tk.StringVar(master=panel.host)
+        self.head_tail_fastener_band_centerline = tk.StringVar(master=panel.host)
+        self._head_tail_fastener_band_frame = ttk.LabelFrame(
+            self._assembly_cover_actions, text='封頭／封尾固定帶 CHECK（僅預覽）',
+        )
+        ttk.Label(
+            self._head_tail_fastener_band_frame,
+            text='座標使用所選真實 MountFace 的 U,V；由操作者明示，沒有預設位置。'
+                 '只顯示 Engine CHECK，不新增孔、不保存。',
+            wraplength=340,
+        ).pack(anchor='w')
+        band_id_row = ttk.Frame(self._head_tail_fastener_band_frame)
+        band_id_row.pack(fill='x')
+        ttk.Label(band_id_row, text='固定帶 ID').pack(side='left')
+        ttk.Entry(
+            band_id_row, textvariable=self.head_tail_fastener_band_id, width=24,
+        ).pack(side='left', fill='x', expand=True)
+        ttk.Label(
+            self._head_tail_fastener_band_frame,
+            text='固定帶多邊形 U,V;U,V;…',
+        ).pack(anchor='w')
+        self.head_tail_fastener_band_polygon_entry = ttk.Entry(
+            self._head_tail_fastener_band_frame,
+            textvariable=self.head_tail_fastener_band_polygon,
+        )
+        self.head_tail_fastener_band_polygon_entry.pack(fill='x')
+        ttk.Label(
+            self._head_tail_fastener_band_frame,
+            text='中心線兩端 U,V;U,V',
+        ).pack(anchor='w')
+        self.head_tail_fastener_band_centerline_entry = ttk.Entry(
+            self._head_tail_fastener_band_frame,
+            textvariable=self.head_tail_fastener_band_centerline,
+        )
+        self.head_tail_fastener_band_centerline_entry.pack(fill='x')
+        fastener_actions = ttk.Frame(self._head_tail_fastener_band_frame)
+        fastener_actions.pack(fill='x')
+        self.head_tail_fastener_band_preview_button = ttk.Button(
+            fastener_actions, text='預覽固定帶 CHECK',
+            command=self.preview_head_tail_fastener_band_check,
+        )
+        self.head_tail_fastener_band_preview_button.pack(side='left')
+        self.head_tail_fastener_band_cancel_button = ttk.Button(
+            fastener_actions, text='取消 CHECK',
+            command=self.cancel_head_tail_fastener_band_check,
+        )
+        self.head_tail_fastener_band_cancel_button.pack(side='left')
+        self._head_tail_fastener_band_view = ttk.LabelFrame(
+            self._head_tail_fastener_band_frame, text='Engine 2D CHECK（mm）',
+        )
+        self._head_tail_fastener_band_view.pack(fill='x', pady=(3, 0))
+        self._head_tail_fastener_host_canvas = tk.Canvas(
+            self._head_tail_fastener_band_view, width=320, height=105,
+            background='#162534', highlightthickness=0,
+        )
+        ttk.Label(
+            self._head_tail_fastener_band_view, text='箱身／封頭或封尾實體面',
+        ).pack(anchor='w')
+        self._head_tail_fastener_host_canvas.pack(fill='x', expand=True)
+        self._head_tail_fastener_cover_canvas = tk.Canvas(
+            self._head_tail_fastener_band_view, width=320, height=105,
+            background='#162534', highlightthickness=0,
+        )
+        ttk.Label(
+            self._head_tail_fastener_band_view, text='外貼蓋板',
+        ).pack(anchor='w')
+        self._head_tail_fastener_cover_canvas.pack(fill='x', expand=True)
+        self._head_tail_fastener_band_frame.pack_forget()
         self._independent_pending = None
         self.independent_cover_placements = tk.StringVar(master=panel.host)
         self.independent_cover_remove_id = tk.StringVar(master=panel.host)
@@ -428,9 +500,13 @@ class WirePullSourceControls:
         self.independent_fixed_preview_button = ttk.Button(fixed_action, text='預覽配對孔',
             command=lambda: self.preview_independent_covers(fixed_pairs=True))
         self.independent_fixed_preview_button.pack(side='left')
-        ttk.Label(self._assembly_cover_actions, textvariable=self.status, wraplength=280).pack(fill='x')
+        self._assembly_status_label = ttk.Label(
+            self._assembly_cover_actions, textvariable=self.status, wraplength=340,
+        )
+        self._assembly_status_label.pack(fill='x')
         self._connections = [canvas.mpl_connect('button_press_event', self._on_press),
-                             canvas.mpl_connect('button_release_event', self._on_release)]
+                             canvas.mpl_connect('button_release_event', self._on_release),
+                             canvas.mpl_connect('draw_event', self._update_head_tail_fastener_band_markers)]
         self._traces = [
             (var, var.trace_add('write', lambda *_args, field=name: self._changed(field)))
             for name, var in self.fields.items()
@@ -446,6 +522,12 @@ class WirePullSourceControls:
             )
             for var in (enabled, *fields.values())
         )
+        self._head_tail_fastener_band_traces = [
+            (var, var.trace_add('write', self._head_tail_fastener_band_input_changed))
+            for var in (self.head_tail_fastener_band_id,
+                        self.head_tail_fastener_band_polygon,
+                        self.head_tail_fastener_band_centerline)
+        ]
 
         self._traces.extend((var, var.trace_add('write', lambda *_: self._cover_changed()))
                             for var in (self.cover_enabled, self.cover_thickness,
@@ -713,6 +795,8 @@ class WirePullSourceControls:
             self.designer.parameter_settings_close_button.invoke()
         for var, trace in self._traces:
             var.trace_remove('write', trace)
+        for var, trace in self._head_tail_fastener_band_traces:
+            var.trace_remove('write', trace)
         for cid in self._connections:
             self.axis.figure.canvas.mpl_disconnect(cid)
         for var, value in zip(self.fields.values(), self._parked_dimensions):
@@ -774,6 +858,15 @@ class WirePullSourceControls:
         if self._head_tail_check_pending is not None:
             self._head_tail_check_pending = None
             self._sync_assembly_cover_actions()
+        self._head_tail_fastener_band_pending = None
+        self._remove_head_tail_fastener_band_markers()
+        for canvas in (self._head_tail_fastener_host_canvas,
+                       self._head_tail_fastener_cover_canvas):
+            canvas.delete('all')
+        for variable in (self.head_tail_fastener_band_id,
+                         self.head_tail_fastener_band_polygon,
+                         self.head_tail_fastener_band_centerline):
+            variable.set('')
         is_fold_check = snapshot.get('wire_pull_standard', {}).get('version') == 8
         is_left_pair = snapshot.get('wire_pull_standard', {}).get('version') == 9
         is_corner_check = snapshot.get('wire_pull_standard', {}).get('version') == 10
@@ -2162,6 +2255,9 @@ class WirePullSourceControls:
         pending = self._head_tail_check_pending
         if pending is not None and value != pending['identity']:
             self.cancel_head_tail_flat_cover_check(announce=False)
+        band_pending = self._head_tail_fastener_band_pending
+        if band_pending is not None and value != band_pending['identity']:
+            self.cancel_head_tail_fastener_band_check(announce=False)
         if value is not None and value not in self._identities:
             return
         version = (self.controller.committed_snapshot() or {}).get('wire_pull_standard', {}).get('version')
@@ -2321,12 +2417,242 @@ class WirePullSourceControls:
             preview.state(('!disabled',) if matching_installed and not pending else ('disabled',))
             confirm.state(('!disabled',) if pending else ('disabled',))
             cancel.state(('!disabled',) if pending else ('disabled',))
+            self._sync_head_tail_fastener_band_controls()
             return
+        self._head_tail_fastener_band_frame.pack_forget()
+        if self._head_tail_fastener_band_pending is not None:
+            self.cancel_head_tail_fastener_band_check(announce=False)
         preview.configure(text='預覽所選面蓋板')
         confirm.configure(text='確認蓋板')
         preview.state(('!disabled',))
         confirm.state(('!disabled',))
         cancel.state(('!disabled',))
+
+    @staticmethod
+    def _parse_explicit_uv_points(value, *, minimum):
+        """Parse operator-authored U,V pairs; all geometry remains Engine-owned."""
+        rows = tuple(part.strip() for part in value.split(';') if part.strip())
+        if len(rows) < minimum:
+            raise ValueError('WIRE_PULL_HEAD_TAIL_FASTENER_BAND_INPUT_REQUIRED')
+        points = []
+        for row in rows:
+            coordinates = tuple(part.strip() for part in row.split(','))
+            if len(coordinates) != 2:
+                raise ValueError('WIRE_PULL_HEAD_TAIL_FASTENER_BAND_INPUT_INVALID')
+            points.append(tuple(float(part) for part in coordinates))
+        return tuple(points)
+
+    def _sync_head_tail_fastener_band_controls(self):
+        frame = getattr(self, '_head_tail_fastener_band_frame', None)
+        if frame is None:
+            return
+        snapshot = self.controller.committed_snapshot() or {}
+        standard = snapshot.get('wire_pull_standard', {})
+        identity = self._mesh_selected_face
+        side = identity[0] if identity in (_HEAD_FACE, _TAIL_FACE) else None
+        installed_identity = standard.get('head_tail_flat_cover', {}).get('identity')
+        panel = self.designer._phase6_assembly_panel_owner
+        visible = bool(
+            side and panel.visible_vars.get(side) is not None
+            and panel.visible_vars[side].get()
+            and panel.visible_vars.get(side + '_flat_cover') is not None
+            and panel.visible_vars[side + '_flat_cover'].get()
+        )
+        allowed = (
+            self._assembly_face_mode.get() == 'cover'
+            and self.designer._phase6_3d_display_mode == 'assembly'
+            and standard.get('version') == 16
+            and installed_identity == list(identity)
+            and visible
+        )
+        if allowed:
+            frame.pack(fill='x', after=self.assembly_cover_cancel_button.master)
+        else:
+            frame.pack_forget()
+            if self._head_tail_fastener_band_pending is not None:
+                self.cancel_head_tail_fastener_band_check(announce=False)
+
+    def _head_tail_fastener_band_input_changed(self, *_args):
+        if self._head_tail_fastener_band_pending is not None:
+            self.cancel_head_tail_fastener_band_check(announce=False)
+            self.status.set('固定帶 CHECK 輸入已變更；請重新預覽。')
+
+    @staticmethod
+    def _head_tail_fastener_scene_bounds(scene):
+        points = []
+        for primitive in scene.primitives:
+            if hasattr(primitive, 'points'):
+                points.extend((point.x, point.y) for point in primitive.points)
+            elif hasattr(primitive, 'p1') and hasattr(primitive, 'p2'):
+                points.extend(((primitive.p1.x, primitive.p1.y),
+                               (primitive.p2.x, primitive.p2.y)))
+            elif hasattr(primitive, 'center') and hasattr(primitive, 'radius'):
+                x, y, radius = primitive.center.x, primitive.center.y, primitive.radius
+                points.extend(((x-radius, y-radius), (x+radius, y+radius)))
+        if not points:
+            raise ValueError('WIRE_PULL_HEAD_TAIL_FASTENER_BAND_CHECK_SCENE_EMPTY')
+        xmin = min(point[0] for point in points)
+        xmax = max(point[0] for point in points)
+        ymin = min(point[1] for point in points)
+        ymax = max(point[1] for point in points)
+        if xmax <= xmin or ymax <= ymin:
+            raise ValueError('WIRE_PULL_HEAD_TAIL_FASTENER_BAND_CHECK_SCENE_BOUNDS_INVALID')
+        return xmin, ymin, xmax, ymax
+
+    def _render_head_tail_fastener_band_check_scene(self, canvas, scene):
+        from gui_modules.drawing import render_drawing_scene
+        from gui_modules.rendering.transforms import phase6_2d_material_viewport
+
+        if (not scene.primitives
+                or any(primitive.layer != 'CHECK' for primitive in scene.primitives)):
+            raise ValueError('WIRE_PULL_HEAD_TAIL_FASTENER_BAND_CHECK_SCENE_INVALID')
+        bounds = self._head_tail_fastener_scene_bounds(scene)
+        canvas.delete('all')
+        canvas.update_idletasks()
+        transform, *_ = phase6_2d_material_viewport(
+            bounds, max(1, canvas.winfo_width()), max(1, canvas.winfo_height()),
+            top_gutter=20, right_gutter=12, bottom_gutter=20, left_gutter=12,
+        )
+        render_drawing_scene(canvas, scene, transform)
+        canvas.create_text(8, 6, anchor='nw', fill='#f5f5f7',
+                           text='CHECK 僅供位置檢視｜非加工孔')
+
+    def _remove_head_tail_fastener_band_markers(self):
+        for marker in self._head_tail_fastener_band_markers:
+            try:
+                marker.remove()
+            except (ValueError, AttributeError):
+                pass
+        self._head_tail_fastener_band_markers.clear()
+
+    def _update_head_tail_fastener_band_markers(self, _event=None):
+        from mpl_toolkits.mplot3d import proj3d
+        import matplotlib.patheffects as path_effects
+        pending = self._head_tail_fastener_band_pending
+        if (pending is None or self._mesh_selected_face != pending['identity']
+                or self.designer._phase6_3d_display_mode != 'assembly'):
+            self._remove_head_tail_fastener_band_markers()
+            return
+        panel = self.designer._phase6_assembly_panel_owner
+        side = pending['identity'][0]
+        if (not panel.visible_vars.get(side) or not panel.visible_vars[side].get()
+                or not panel.visible_vars.get(side + '_flat_cover')
+                or not panel.visible_vars[side + '_flat_cover'].get()):
+            self._remove_head_tail_fastener_band_markers()
+            return
+        inverse_axes = self.axis.transAxes.inverted()
+        projected = []
+        for point in pending['check'].cover_centers_world:
+            px, py, _pz = proj3d.proj_transform(*point, self.axis.get_proj())
+            display_x, display_y = self.axis.transData.transform((px, py))
+            axes_x, axes_y = inverse_axes.transform((display_x, display_y))
+            if not (-0.02 <= axes_x <= 1.02 and -0.02 <= axes_y <= 1.02):
+                projected.append(None)
+            else:
+                projected.append((axes_x, axes_y))
+        if len(self._head_tail_fastener_band_markers) != sum(
+                position is not None for position in projected):
+            self._remove_head_tail_fastener_band_markers()
+            for position in projected:
+                if position is None:
+                    continue
+                marker = self.axis.text2D(
+                    *position, '×', transform=self.axis.transAxes,
+                    color='#ffd60a', fontsize=11, fontweight='bold',
+                    ha='center', va='center', zorder=10000, clip_on=False,
+                    path_effects=[path_effects.withStroke(linewidth=2.5, foreground='#111820')],
+                )
+                self._head_tail_fastener_band_markers.append(marker)
+            return
+        for marker, position in zip(
+                self._head_tail_fastener_band_markers,
+                (position for position in projected if position is not None)):
+            marker.set_position(position)
+
+    def preview_head_tail_fastener_band_check(self):
+        try:
+            if (self._assembly_face_mode.get() != 'cover'
+                    or self.designer._phase6_3d_display_mode != 'assembly'):
+                raise ValueError('WIRE_PULL_HEAD_TAIL_FASTENER_BAND_ASSEMBLY_COVER_MODE_REQUIRED')
+            identity = self._mesh_selected_face
+            if identity not in (_HEAD_FACE, _TAIL_FACE):
+                raise ValueError('WIRE_PULL_HEAD_TAIL_FASTENER_BAND_FACE_REQUIRED')
+            old = self._head_tail_fastener_band_pending
+            if old is not None:
+                if not self._head_tail_check_source_is_current(old):
+                    self.cancel_head_tail_fastener_band_check(announce=False)
+                    raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
+                self.status.set('請先取消目前固定帶 CHECK，再重新預覽。')
+                return False
+            path, digest, snapshot, epoch = self._head_tail_check_source_state()
+            standard = snapshot.get('wire_pull_standard', {})
+            if (standard.get('version') != 16
+                    or standard.get('head_tail_flat_cover', {}).get('identity') != list(identity)):
+                raise ValueError('WIRE_PULL_HEAD_TAIL_FASTENER_BAND_SAVED_COVER_REQUIRED')
+            if self._source_snapshot != snapshot:
+                raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
+            cover_check = getattr(self, '_head_tail_committed_check', None)
+            joints = () if cover_check is None else cover_check.geometry.joints
+            if not joints:
+                raise ValueError('WIRE_PULL_HEAD_TAIL_FASTENER_BAND_OVERLAY_REQUIRED')
+            overlay_joint = joints[-1]
+            band_id = self.head_tail_fastener_band_id.get().strip()
+            band_polygon_uv = self._parse_explicit_uv_points(
+                self.head_tail_fastener_band_polygon.get(), minimum=3,
+            )
+            centerline_uv = self._parse_explicit_uv_points(
+                self.head_tail_fastener_band_centerline.get(), minimum=2,
+            )
+            if len(centerline_uv) != 2 or not band_id:
+                raise ValueError('WIRE_PULL_HEAD_TAIL_FASTENER_BAND_INPUT_REQUIRED')
+            committed_result = self.designer._phase6_committed_source_result
+            check = api.preview_wire_pull_head_tail_fastener_band_check(
+                path, expected_source_sha256=digest, identity=identity,
+                band_id=band_id, band_polygon_uv=band_polygon_uv,
+                centerline_uv=centerline_uv,
+                overlay_joint=overlay_joint.to_dict()
+                if hasattr(overlay_joint, 'to_dict') else overlay_joint,
+            )
+            if (check.source_sha256 != digest or check.identity != identity
+                    or check.warning_code != 'WIRE_PULL_HEAD_TAIL_FASTENER_BAND_CHECK_ONLY'):
+                raise ValueError('WIRE_PULL_HEAD_TAIL_FASTENER_BAND_CHECK_SOURCE_CHANGED')
+            pending = {
+                'path': path, 'source_sha256': digest,
+                'snapshot': snapshot, 'epoch': epoch,
+                'identity': identity, 'committed_result': committed_result,
+                'check': check,
+            }
+            if (self._mesh_selected_face != identity
+                    or not self._head_tail_check_source_is_current(pending)):
+                raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
+            self._head_tail_fastener_band_pending = pending
+            self._render_head_tail_fastener_band_check_scene(
+                self._head_tail_fastener_host_canvas, check.host_scene,
+            )
+            self._render_head_tail_fastener_band_check_scene(
+                self._head_tail_fastener_cover_canvas, check.cover_scene,
+            )
+            self._update_head_tail_fastener_band_markers()
+            self.axis.figure.canvas.draw_idle()
+            self.status.set(
+                check.warning_code + '；兩張 2D 與 × 標記僅供 CHECK，未新增孔或修改專案。'
+            )
+            return True
+        except (OSError, ValueError, TypeError, OverflowError, KeyError, RuntimeError) as exc:
+            self.cancel_head_tail_fastener_band_check(announce=False)
+            self.status.set(str(exc))
+            return False
+
+    def cancel_head_tail_fastener_band_check(self, *, announce=True):
+        self._head_tail_fastener_band_pending = None
+        self._remove_head_tail_fastener_band_markers()
+        for canvas in (self._head_tail_fastener_host_canvas,
+                       self._head_tail_fastener_cover_canvas):
+            canvas.delete('all')
+        self.axis.figure.canvas.draw_idle()
+        if announce:
+            self.status.set('已取消固定帶 CHECK 預覽；專案與正式 DXF 未變。')
+        return True
 
     def _head_tail_check_source_state(self):
         """Bind this view-only CHECK to the exact saved Main source revision."""

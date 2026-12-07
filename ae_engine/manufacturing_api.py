@@ -1304,6 +1304,23 @@ def preview_wire_pull_head_tail_flat_cover_check(project_path, *,
                    identity=identity)
 
 
+def preview_wire_pull_head_tail_fastener_band_check(
+        project_path, *, expected_source_sha256, identity, band_id,
+        band_polygon_uv, centerline_uv, overlay_joint):
+    """CHECK explicit paired fasteners on the saved v16 head/tail overlay.
+
+    The band and centerline are caller-owned MountFace UV input. The Engine
+    replays the saved source and matching OVERLAY Joint and returns CHECK-only
+    drawings; it does not write a Project or create manufacturing features.
+    """
+    from .cabinet_types.wire_pull_head_tail_fastener_check import preview
+    return preview(
+        project_path, expected_source_sha256=expected_source_sha256,
+        identity=identity, band_id=band_id, band_polygon_uv=band_polygon_uv,
+        centerline_uv=centerline_uv, overlay_joint=overlay_joint,
+    )
+
+
 def confirm_wire_pull_left_independent_covers_check_source(
         snapshot, *, expected_snapshot, identity, placements):
     """Confirm source-only independently seated covers, for CHECK only."""
