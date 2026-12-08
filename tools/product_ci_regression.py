@@ -661,7 +661,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_rear_flat_cover_main.py": 17,
     "tests/test_issue3508_rear_fixed_pairs_main_gui.py": 17,
     "tests/test_issue3508_rear_fixed_pairs_confirm_main.py": 1,
-    "tests/test_issue3508_rear_fixed_pairs_left_after_main.py": 17,
+    "tests/test_issue3508_rear_fixed_pairs_left_after_main.py": 4,
     "tests/test_issue3414_upper_side_frame_owner.py": 8,
     "tests/test_issue3414_upper_side_frame_marking.py": 10,
     "tests/test_issue3414_upper_side_frame_copy_source.py": 10,
