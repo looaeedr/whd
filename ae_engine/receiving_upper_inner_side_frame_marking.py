@@ -261,11 +261,13 @@ def require_current_selected_left_side_frame_marking_owner(
     )
 
 
-def open_selected_side_frame_marking_draft(snapshot, owner):
+def _open_side_frame_marking_draft(snapshot, owner, *, require_selected):
     from .operator_root_marking_store import (
         WorkspaceOwnerMarkingDraft, _root_store,
     )
-    receipt = _open_selected_side_frame_receipt(snapshot, owner, require_selected=True)
+    receipt = _open_selected_side_frame_receipt(
+        snapshot, owner, require_selected=require_selected,
+    )
     record = _root_store(snapshot)['records'].get(owner.owner_id)
     if record is not None and record['source_sha256'] != receipt.source_sha256:
         raise ValueError('ROOT_MARKING_SOURCE_STALE')
@@ -273,6 +275,15 @@ def open_selected_side_frame_marking_draft(snapshot, owner):
     return receipt, WorkspaceOwnerMarkingDraft(
         owner.part_key, owner.owner_id, receipt.source_sha256, marks, record,
     )
+
+
+def open_selected_side_frame_marking_draft(snapshot, owner):
+    return _open_side_frame_marking_draft(snapshot, owner, require_selected=True)
+
+
+def _open_saved_side_frame_marking_draft(snapshot, owner):
+    """Read an exact persisted owner after identity lookup, without selecting by index."""
+    return _open_side_frame_marking_draft(snapshot, owner, require_selected=False)
 
 
 def open_selected_left_side_frame_marking_draft(snapshot, owner):

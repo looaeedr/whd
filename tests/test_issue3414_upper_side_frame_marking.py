@@ -359,6 +359,240 @@ def test_native_ordinary_to_right_side_frame_copy(tmp_path, monkeypatch, donor_p
     _native_ordinary_to_side_frame_copy(tmp_path, monkeypatch, donor_part, donor_label, "right", shape)
 
 
+def test_native_ordinary_copy_to_explicit_bay2_left_side_frame(
+    tmp_path, monkeypatch,
+):
+    """A saved normal donor can target only the explicitly selected Bay2 owner."""
+    from copy import deepcopy
+    from hashlib import sha256
+    from tkinter import simpledialog
+    from ae_engine.receiving_upper_inner_side_frame_owner import (
+        open_receiving_upper_side_frame_owner_receipt,
+    )
+    from ae_engine.sheetmetal_feature_core import CircleFeature, FeatureAnchor
+    from gui import Phase6PrimaryApplication
+    from phase6_receiving_modes import fresh_receiving_mode
+    from tests.test_issue3414_selected_side_frame_marking import (
+        _entity_signature, _main_export, _open_marking, _save_as, _select_main_bay,
+    )
+
+    key = KEYS["left"]
+    errors = _dialogs(monkeypatch)
+    root = tk.Tk()
+    root.geometry("1400x900+0+0")
+    try:
+        host = Phase6PrimaryApplication(root)
+
+        def load(path):
+            host.load_phase6_project(path, open_designer=True)
+            root.update()
+            assert not errors, errors
+
+        def copy_to_target(editor, state, *, dy=0):
+            monkeypatch.setattr(filedialog, "askopenfilename", lambda **kw: str(donor_path))
+            monkeypatch.setattr(simpledialog, "askstring", lambda *a, **kw: "門板")
+            state.manual_mark_copy_button.invoke()
+            root.update()
+            status = state.manual_mark_status.cget("text")
+            assert "點選目標" in status, status
+            point = state.manual_marking_draft.context.render_data.material.representative_point()
+            x, y = state.canvas_view.transform.world_to_canvas(Vec2(point.x, point.y + dy))
+            host.last_hole_editor_canvas.event_generate("<Button-1>", x=round(x), y=round(y))
+            root.update()
+            copies = tuple(f for f in state.live_context.feature_list if api.is_manual_mark(f))
+            assert copies
+            return copies[-1]
+
+        # Save a real ordinary Door donor through Main, with exactly one verified line.
+        donor_input = Path(__file__).parent / "fixtures" / "vault_overlay_w400_t2_fw25.p6fold"
+        load(donor_input)
+        donor_seed, _ = _save_as(host, monkeypatch, tmp_path, "donor-seed")
+        load(donor_seed)
+        host.fold_designer_app.activate_part("door")
+        root.update()
+        host.open_part_hole_editor("door")
+        root.update()
+        donor_editor = host.last_unified_hole_editor
+        place = donor_editor._manual_marking_place
+        closure = dict(zip(
+            place.__code__.co_freevars,
+            (cell.cell_contents for cell in place.__closure__),
+        ))
+        donor_state = closure["s"]
+        assert donor_state.manual_marking_draft.output_capability == "verified_normal"
+        donor_state.manual_mark_length.set("5")
+        donor_state.manual_mark_angle.set("0")
+        donor_editor._manual_marking_controls[0].invoke()
+        point = donor_state.manual_marking_draft.context.render_data.material.representative_point()
+        x, y = donor_state.canvas_view.transform.world_to_canvas(Vec2(point.x, point.y))
+        host.last_hole_editor_canvas.event_generate("<Button-1>", x=round(x), y=round(y))
+        root.update()
+        donor_marks = tuple(f for f in donor_state.live_context.feature_list if api.is_manual_mark(f))
+        assert len(donor_marks) == 1
+        _actual_editor_confirm(donor_editor)
+        root.update()
+        assert not errors and not donor_editor.winfo_exists(), errors
+        donor_path, donor_snapshot = _save_as(host, monkeypatch, tmp_path, "donor-marked")
+        donor_bytes = donor_path.read_bytes()
+        donor_source = dict(
+            source_snapshot=donor_snapshot, source_project_path=donor_path,
+            source_project_sha256=sha256(donor_bytes).hexdigest(), source_part_key="door",
+            resolve_saved_geometry=api.resolve_saved_ordinary_copy_geometry,
+        )
+        donor_groups = api.list_saved_endcap_marking_copy_candidates(donor_source)
+        assert len(donor_groups) == 1 and donor_groups[0][1] == "line"
+        donor_group_id = donor_groups[0][0]
+
+        # Save/reopen a real two-Bay target, then explicitly select Bay2 in Main.
+        single = fresh_receiving_mode(
+            "set_bay", {"w": 800, "h": 1600, "d": 350}, thickness=2,
+        )
+        layout, _removed = api.resize_receiving_operator_topology_with_removed_ids(
+            single["receiving_layout"], set_index=0, bay_count=2,
+        )
+        seed = write_project(tmp_path / "two-bay-seed.p6fold", {
+            "schema": PROJECT_SCHEMA, "snapshot": {**single, "receiving_layout": layout},
+        })
+        load(seed)
+        target_path, target_snapshot = _save_as(host, monkeypatch, tmp_path, "target-two-bay")
+        load(target_path)
+        owners = tuple(
+            open_receiving_upper_side_frame_owner_receipt(
+                target_snapshot, key, set_index=0, bay_index=i,
+            ) for i in (0, 1)
+        )
+        assert owners[0].part_key == owners[1].part_key == key
+        assert owners[0].set_id == owners[1].set_id and owners[0].bay_id != owners[1].bay_id
+        assert owners[0].owner_id != owners[1].owner_id
+        _select_main_bay(host, root, 1)
+        from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
+        live = current_workspace_marking_source(host.fold_designer_app, host=host)
+        assert api.select_saved_selected_left_side_frame_marking_owner(live) == owners[1]
+
+        # Keep true Main DXFs and their mtimes for both cancel and failure checks.
+        before = _main_export(host, root, monkeypatch, tmp_path / "baseline-dxfs")
+        assert len(before) == 14
+        protected_dir = tmp_path / "protected-dxfs"
+        protected_dir.mkdir()
+        for path in before.values():
+            protected = protected_dir / path.name
+            protected.write_bytes(path.read_bytes())
+            os.utime(protected, ns=(path.stat().st_atime_ns, path.stat().st_mtime_ns))
+        old_manifest = _bytes(protected_dir)
+        target_bytes = target_path.read_bytes()
+        target_workspace = deepcopy(host.fold_designer_app.designer_workspace.snapshot())
+
+        # Cancel after a copy is placed: no saved project, workspace or DXF changes.
+        editor, state = _open_marking(host, root, key, errors)
+        assert state.manual_marking_draft.owner_id == owners[1].owner_id
+        assert state.manual_mark_copy_button.winfo_ismapped()
+        copy_to_target(editor, state)
+        _button(editor, "取消全部").invoke()
+        root.update()
+        assert not editor.winfo_exists() and not errors, errors
+        assert target_path.read_bytes() == target_bytes
+        assert host.fold_designer_app.designer_workspace.snapshot() == target_workspace
+        assert _bytes(protected_dir) == old_manifest
+
+        # A fresh editor can copy the same donor. Late donor drift is still atomic.
+        editor, state = _open_marking(host, root, key, errors)
+        assert state.manual_marking_draft.owner_id == owners[1].owner_id
+        copied = copy_to_target(editor, state)
+        donor_path.write_bytes(donor_bytes + b"\n")
+        _actual_editor_confirm(editor)
+        root.update()
+        assert editor.winfo_exists()
+        assert any("MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED" in str(e) for e in errors), errors
+        assert target_path.read_bytes() == target_bytes and _bytes(protected_dir) == old_manifest
+        errors.clear()
+        donor_path.write_bytes(donor_bytes)
+        _actual_editor_confirm(editor)
+        root.update()
+        assert not errors and not editor.winfo_exists(), errors
+
+        marked_path, _ = _save_as(host, monkeypatch, tmp_path, "marked-bay2")
+        marked_bytes = marked_path.read_bytes()
+        load(marked_path)
+        marked_snapshot = read_project(marked_path)["snapshot"]
+        final_owners = tuple(
+            open_receiving_upper_side_frame_owner_receipt(
+                marked_snapshot, key, set_index=0, bay_index=i,
+            ) for i in (0, 1)
+        )
+        assert final_owners == owners
+        assert api.read_workspace_marking_owner_record(
+            marked_snapshot, owners[1].owner_id,
+        )["features"] == (copied,)
+        assert api.read_workspace_marking_owner_record(marked_snapshot, owners[0].owner_id) is None
+
+        # The actual Main DXF writer updates only the selected physical Bay2 target.
+        after = _main_export(host, root, monkeypatch, protected_dir)
+        assert not errors and set(after) == set(before)
+        bay_name = owners[1].bay_id.replace(":", "_")
+        target_name = next(
+            name for name in after
+            if f"__{bay_name}__inner_door_upper_left_frame.dxf" in name
+        )
+        for name in sorted(before):
+            old_doc, new_doc = ezdxf.readfile(before[name]), ezdxf.readfile(after[name])
+            assert old_doc.header["$INSUNITS"] == new_doc.header["$INSUNITS"] == 4
+            assert not old_doc.audit().errors and not new_doc.audit().errors
+            if name == target_name:
+                assert _raw(before[name], {"CUTTING", "BEND", "BLIND_HOLE"}) == _raw(
+                    after[name], {"CUTTING", "BEND", "BLIND_HOLE"},
+                )
+                additions = list(_raw(after[name], {"MARKING"}))
+                for row in _raw(before[name], {"MARKING"}):
+                    additions.remove(row)
+                assert len(additions) == 1 and additions[0][0] == "LWPOLYLINE"
+            else:
+                assert _entity_signature(before[name]) == _entity_signature(after[name]), name
+        dxf_manifest = _bytes(protected_dir)
+        assert dxf_manifest != old_manifest and marked_path.read_bytes() == marked_bytes
+
+        # The public Engine transaction stays bound to Bay2 after Save/Open.
+        _select_main_bay(host, root, 1)
+        live_bay2 = current_workspace_marking_source(host.fold_designer_app, host=host)
+        target_opened, _draft = api.open_selected_side_frame_marking_draft(live_bay2, owners[1])
+        target_binding = dict(
+            target_snapshot=marked_snapshot, target_project_path=marked_path,
+            target_project_sha256=sha256(marked_bytes).hexdigest(), target_part_key=key,
+            target_live_snapshot=live_bay2,
+            target_live_geometry=host.fold_designer_app._phase6_resolve_manufacturing_geometry(),
+            target_opened_receipt=target_opened,
+            resolve_saved_geometry=api.resolve_saved_ordinary_copy_geometry,
+        )
+        assert api.verify_saved_endcap_marking_copy(
+            source_group_id=donor_group_id, source=donor_source, target=target_binding,
+        )[1].owner_id == owners[1].owner_id
+
+        # A Main selection switch to the same-named Bay1 fails closed; no old file changes.
+        _select_main_bay(host, root, 0)
+        live_bay1 = current_workspace_marking_source(host.fold_designer_app, host=host)
+        with pytest.raises(ValueError, match="MANUAL_COPY_TARGET_LIVE_OWNER_CHANGED"):
+            api.verify_saved_endcap_marking_copy(
+                source_group_id=donor_group_id, source=donor_source,
+                target={**target_binding, "target_live_snapshot": live_bay1},
+            )
+        assert marked_path.read_bytes() == marked_bytes and _bytes(protected_dir) == dxf_manifest
+
+        # A hole introduced in the selected target's live source is also rejected.
+        _select_main_bay(host, root, 1)
+        live_bay2 = current_workspace_marking_source(host.fold_designer_app, host=host)
+        holed = deepcopy(live_bay2)
+        part_features = dict(holed.get("part_features") or {})
+        part_features[key] = [CircleFeature(5., FeatureAnchor.PANEL_CENTER, Vec2(0, 0))]
+        holed["part_features"] = part_features
+        with pytest.raises(ValueError, match="RECEIVING_SIDE_FRAME_SAVED_FEATURE_SCOPE_UNSUPPORTED"):
+            api.verify_saved_endcap_marking_copy(
+                source_group_id=donor_group_id, source=donor_source,
+                target={**target_binding, "target_live_snapshot": holed},
+            )
+        assert marked_path.read_bytes() == marked_bytes and _bytes(protected_dir) == dxf_manifest
+    finally:
+        root.destroy()
+
+
 def _native_ordinary_to_side_frame_copy(tmp_path, monkeypatch, donor_part, donor_label, side, shape):
     """Existing saved-copy editor, explicit destination and real selected DXFs."""
     from hashlib import sha256
@@ -525,7 +759,12 @@ def _native_ordinary_to_side_frame_copy(tmp_path, monkeypatch, donor_part, donor
             host._phase6_update_scheduler.mark_dirty('inner_door')
         _actual_editor_confirm(window)
         root.update()
-        assert errors and any('ROOT_MARKING_OWNER_STALE' in str(e) or 'ROOT_MARKING_SELECTION_STALE' in str(e) for e in errors), errors
+        assert errors and any(
+            code in str(e) for e in errors for code in (
+                'ROOT_MARKING_OWNER_STALE', 'ROOT_MARKING_SELECTION_STALE',
+                'RECEIVING_SIDE_FRAME_OWNER_STALE',
+            )
+        ), errors
         assert final.read_bytes() == final_bytes and _bytes(tmp_path / 'after') == after_files
         print('native pending copy rejected after same-shape retirement', errors, flush=True)
         errors.clear()
@@ -548,7 +787,7 @@ def _native_ordinary_to_side_frame_copy(tmp_path, monkeypatch, donor_part, donor
                        target_project_sha256=sha256(rebound.read_bytes()).hexdigest(), target_part_key=key,
                        target_live_snapshot=s, target_live_geometry=g,
                        resolve_saved_geometry=api.resolve_saved_ordinary_copy_geometry)
-        with pytest.raises(ValueError, match='MANUAL_COPY_TARGET_EDITOR_SESSION_STALE'):
+        with pytest.raises(ValueError, match='MANUAL_COPY_TARGET_(?:EDITOR_SESSION_STALE|LIVE_OWNER_CHANGED)'):
             api.verify_saved_endcap_marking_copy(source_group_id=choice, source=source,
                                                target={**binding, 'target_opened_receipt': opened})
         api.verify_saved_endcap_marking_copy(source_group_id=choice, source=source,
@@ -567,7 +806,12 @@ def _native_ordinary_to_side_frame_copy(tmp_path, monkeypatch, donor_part, donor
         multi = deepcopy(s)
         multi['receiving_layout'] = api.resize_receiving_operator_topology_with_removed_ids(
             multi['receiving_layout'], set_index=0, bay_count=2)[0]
-        for invalid in (multi, {**s, 'active_mode': 'quantity'}, {**s, 'nfb_config_submitted': True}):
+        # An explicit stable Set/Bay owner remains eligible when another Bay is
+        # added; quantity mode and submitted NFB remain outside this route.
+        api.verify_saved_endcap_marking_copy(source_group_id=choice, source=source,
+                                             target={**binding, 'target_live_snapshot': multi,
+                                                     'target_opened_receipt': fresh})
+        for invalid in ({**s, 'active_mode': 'quantity'}, {**s, 'nfb_config_submitted': True}):
             with pytest.raises(ValueError):
                 api.verify_saved_endcap_marking_copy(source_group_id=choice, source=source,
                     target={**binding, 'target_live_snapshot': invalid, 'target_opened_receipt': fresh})
