@@ -167,6 +167,33 @@ def _read_ordinary_copy_owner(snapshot, geometry, key, version_id, *, require_se
     return receipt, tuple(marks)
 
 
+def _read_selected_side_frame_copy_target(
+    snapshot, key, *, expected_owner, require_selected,
+):
+    """Read one explicit side-frame owner for the existing ordinary copy lane."""
+    from . import manufacturing_api as api
+    from .receiving_upper_inner_side_frame_marking import (
+        _open_saved_side_frame_marking_draft,
+        select_saved_selected_side_frame_marking_owner,
+    )
+    from .receiving_upper_inner_side_frame_owner import (
+        open_saved_upper_side_frame_owner_receipt_by_identity,
+    )
+
+    if require_selected:
+        owner = select_saved_selected_side_frame_marking_owner(snapshot, part_key=key)
+        if owner is None or owner != expected_owner:
+            raise ValueError("MANUAL_COPY_TARGET_LIVE_OWNER_CHANGED")
+        receipt, draft = api.open_selected_side_frame_marking_draft(snapshot, owner)
+    else:
+        owner = open_saved_upper_side_frame_owner_receipt_by_identity(snapshot, expected_owner)
+        receipt, draft = _open_saved_side_frame_marking_draft(snapshot, owner)
+    if (receipt.part_key != key or receipt.owner_id != owner.owner_id
+            or receipt.output_capability != "verified_normal" or not receipt.marking_only):
+        raise ValueError("MANUAL_COPY_PHYSICAL_OWNER_UNRESOLVED")
+    return owner, receipt, tuple(draft.saved_marks)
+
+
 def _read_copy_source_owner(snapshot, geometry, key, version_id):
     """A custom donor can prove saved ink without becoming a normal marked sink."""
     from .custom_part_catalog import is_custom_part, resolve_custom_part_catalog
@@ -552,6 +579,44 @@ def _open_ordinary_saved_copy_target(
         raise ValueError("MANUAL_COPY_EXPLICIT_ORDINARY_TARGET_REQUIRED")
     path, raw = _file_identity(target_project_path, target_project_sha256, "TARGET")
     saved = _bound_project_snapshot(raw, target_snapshot, "TARGET")
+    if _is_upper_side_frame_copy_target(target_part_key):
+        from . import manufacturing_api as api
+        from .receiving_upper_inner_side_frame_marking import (
+            select_saved_selected_side_frame_marking_owner,
+        )
+        if target_version_id is not None:
+            raise ValueError("MANUAL_COPY_QUANTITY_VERSION_UNAVAILABLE")
+        opened = target_opened_receipt
+        if (not isinstance(opened, SelectedPhysicalMarkingReceipt)
+                or opened.part_key != target_part_key
+                or opened.output_capability != "verified_normal"
+                or not opened.marking_only or not opened.owner_id):
+            raise ValueError("MANUAL_COPY_TARGET_EDITOR_SESSION_STALE")
+        live_owner = select_saved_selected_side_frame_marking_owner(
+            target_live_snapshot, part_key=target_part_key,
+        )
+        if live_owner is None:
+            raise ValueError("MANUAL_COPY_TARGET_EXPLICIT_SIDE_FRAME_REQUIRED")
+        if live_owner.owner_id != opened.owner_id:
+            raise ValueError("MANUAL_COPY_TARGET_LIVE_OWNER_CHANGED")
+        live_owner, live_receipt, live_marks = _read_selected_side_frame_copy_target(
+            target_live_snapshot, target_part_key, expected_owner=live_owner,
+            require_selected=True,
+        )
+        saved_owner, saved_receipt, saved_marks = _read_selected_side_frame_copy_target(
+            saved, target_part_key, expected_owner=live_owner,
+            require_selected=False,
+        )
+        if (saved_owner != live_owner or saved_receipt.owner_id != live_receipt.owner_id):
+            raise ValueError("MANUAL_COPY_TARGET_LIVE_OWNER_CHANGED")
+        if saved_receipt.source_sha256 != live_receipt.source_sha256:
+            raise ValueError("MANUAL_COPY_TARGET_SAVED_PHYSICAL_SOURCE_CHANGED")
+        if (opened.owner_id != live_receipt.owner_id
+                or opened.source_sha256 != live_receipt.source_sha256):
+            raise ValueError("MANUAL_COPY_TARGET_EDITOR_SESSION_STALE")
+        if saved_marks != live_marks:
+            raise ValueError("MANUAL_COPY_TARGET_EDITOR_SESSION_STALE")
+        return path, live_receipt
     target_saved_geometry = _resolve_bound_saved_marking_geometry(
         saved, target_part_key, resolve_saved_geometry, target_version_id,
     )

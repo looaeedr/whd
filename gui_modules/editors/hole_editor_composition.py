@@ -1580,16 +1580,30 @@ def _install_manual_marking_actions(s):
                     raise ValueError("MANUAL_COPY_TARGET_EDITOR_SESSION_STALE")
                 return geometry, live
             if derived_copy_target:
+                selected_side_owner = None
                 if upper_copy_owner is not None:
                     api.require_current_saved_upper_panel_occupant(
                         live, copy_host.workspace_controller.workspace_snapshot(),
                         expected_owner=upper_copy_owner,
                     )
                 if side_copy_owner is not None:
-                    api.require_current_saved_upper_side_frame_occupant(
-                        live, copy_host.workspace_controller.workspace_snapshot(),
-                        part_key=s.part_key, expected_owner=side_copy_owner,
+                    selected_side_owner = api.select_saved_selected_side_frame_marking_owner(
+                        live, part_key=s.part_key,
                     )
+                    if selected_side_owner is None:
+                        # Preserve the established single-owner fallback when
+                        # this project has no valid runtime Set/Bay selection.
+                        api.require_current_saved_upper_side_frame_occupant(
+                            live, copy_host.workspace_controller.workspace_snapshot(),
+                            part_key=s.part_key, expected_owner=side_copy_owner,
+                        )
+                    else:
+                        if selected_side_owner.owner_id != side_copy_owner:
+                            raise ValueError("ROOT_MARKING_OWNER_STALE")
+                        api.require_current_selected_side_frame_marking_owner(
+                            live, copy_host.workspace_controller.workspace_snapshot(),
+                            selected_side_owner, require_selected=True,
+                        )
                 if top_copy_owner is not None:
                     api.require_current_saved_upper_top_frame_occupant(
                         live, copy_host.workspace_controller.workspace_snapshot(),
@@ -1605,6 +1619,10 @@ def _install_manual_marking_actions(s):
                 if version_receipt.owner.version_id != copy_version:
                     raise ValueError("MANUAL_COPY_TARGET_EDITOR_SESSION_STALE")
                 current = version_receipt.stock
+            elif side_copy_owner is not None and selected_side_owner is not None:
+                current, _draft = api.open_selected_side_frame_marking_draft(
+                    live, selected_side_owner,
+                )
             else:
                 current = api.open_selected_ordinary_marking_modal_source(live, geometry, s.part_key)
             opened = s.manual_marking_draft
