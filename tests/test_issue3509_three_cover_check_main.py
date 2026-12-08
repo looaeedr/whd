@@ -26,7 +26,7 @@ def _text(rows):
                     for key, bounds, thickness in rows)
 
 
-@pytest.mark.parametrize("case", ("basic", "rows", "face", "sha", "epoch", "open"))
+@pytest.mark.parametrize("case", ("basic", "rows", "face", "sha", "epoch", "open", "sha_during_confirm"))
 def test_three_detached_main(tmp_path, monkeypatch, case):
     from gui import Phase6PrimaryApplication
     from matplotlib.backend_bases import MouseEvent
@@ -109,7 +109,7 @@ def test_three_detached_main(tmp_path, monkeypatch, case):
             pending = controls._independent_detached_pending
             assert pending is not None, controls.status.get()
             assert pending['check'] == expected
-            assert controls.independent_cover_confirm_button.instate(('disabled',))
+            assert controls.independent_cover_confirm_button.instate(('!disabled',))
             assert controls.assembly_cover_confirm_button.instate(('disabled',))
             assert {k for _, k in designer.final_scene_view._hole_pick_artists} == {p.part_key for p in expected.geometry.parts}
             unchanged()
@@ -121,7 +121,7 @@ def test_three_detached_main(tmp_path, monkeypatch, case):
             assert {key for _, key in designer.final_scene_view._hole_pick_artists} == {p.part_key for p in committed.geometry.parts}
             unchanged()
         preview()
-        print('three detached Main: seven rendered parts, three joints, confirm disabled', flush=True)
+        print('three detached Main: seven rendered parts, three joints, explicit confirmation available', flush=True)
         if case == 'basic':
             evidence = os.environ.get('WHD3509_MAIN_EVIDENCE')
             if evidence:
@@ -135,8 +135,6 @@ def test_three_detached_main(tmp_path, monkeypatch, case):
                 assert len(controls._independent_detached_canvas.find_all()) > 1
                 if evidence:
                     ImageGrab.grab(xdisplay=os.environ.get('DISPLAY')).save(evidence / (key.replace(':', '_') + '.png'))
-            assert not controls.confirm_independent_covers()
-            assert not controls.confirm()
             designer.output_export_button.invoke()
             root.update()
             assert not dialogs and 'WIRE_PULL_PRIMARY_UNSAVED_EDIT' in str(messages[-1])
@@ -147,6 +145,20 @@ def test_three_detached_main(tmp_path, monkeypatch, case):
             root.update()
             assert not dialogs and 'WIRE_PULL_LEFT_SPLIT_OPENINGS_CHECK_ONLY' in str(messages[-1])
             print('cancel and export rejection, original saved and DXF unchanged', flush=True)
+        elif case == 'sha_during_confirm':
+            confirm = api.confirm_wire_pull_three_independent_covers_check_source
+            def drift(*args, **kwargs):
+                result = confirm(*args, **kwargs)
+                path.write_bytes(raw + b'\n')
+                return result
+            monkeypatch.setattr(api, 'confirm_wire_pull_three_independent_covers_check_source', drift)
+            assert not controls.confirm_independent_covers()
+            assert 'WIRE_PULL_SAVED_SOURCE_CHANGED' in controls.status.get()
+            assert controller.committed_snapshot() == snapshot
+            path.write_bytes(raw)
+            os.utime(path, ns=(path.stat().st_atime_ns, mtime))
+            assert controls.cancel_independent_covers()
+            clear()
         elif case == 'rows':
             controls.independent_cover_placements.set(_text(ROWS[:-1]))
             clear()

@@ -677,6 +677,12 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # #3508 tail v18: #3603 measured lanes 10=561s and 11=501s.
     "tests/test_issue3508_tail_fastener_v18_engine.py": 10,
     "tests/test_issue3508_tail_fastener_v18_main.py": 0,
+    # #3509 three-cover: run 48125903186 job wall times were 515s,
+    # 522s and 593s for lanes 16, 3 and 2. Main measured 84s locally;
+    # the source replay and physical selection files measured about 19s together.
+    "tests/test_issue3509_three_cover_main_transaction.py": 16,
+    "tests/test_issue3509_three_cover_pick.py": 3,
+    "tests/test_issue3509_three_cover_persistence.py": 2,
 }
 _ACCEPTANCE_OWNERS = _ISSUE2517_ACCEPTANCE_OWNERS | _ADDITIONAL_ACCEPTANCE_OWNERS
 PYTEST_PATHS += _ISSUE2517_ACCEPTANCE_PATHS + tuple(_ADDITIONAL_ACCEPTANCE_OWNERS)
