@@ -92,6 +92,10 @@ def _read_for_saved_export(path, expected=None):
     if isinstance(standard, dict) and standard.get('version') == 14:
         proposal, renders, physical, rows = _saved_independent_cover_rows(snapshot)
         return digest, proposal, renders, snapshot, physical, None, rows
+    if isinstance(standard, dict) and standard.get('version') == 18:
+        from .wire_pull_head_tail_fastener_manufacturing_project import saved_export_rows
+        proposal, renders, physical, rows = saved_export_rows(snapshot)
+        return digest, proposal, renders, snapshot, physical, None, rows
     return (*_read(path, expected, _loaded=loaded), None)
 
 
@@ -101,7 +105,7 @@ def inspect(project_path, *, expected_snapshot=None):
     if expected_snapshot is not None:
         # V3 replay already validates the persisted rear-hole identity against
         # current geometry; rebuilding from the bare proposal loses it.
-        current_source = (snapshot if snapshot['wire_pull_standard']['version'] in (3,7,9,11,12,13,14,15,16,17)
+        current_source = (snapshot if snapshot['wire_pull_standard']['version'] in (3,7,9,11,12,13,14,15,16,17,18)
                           else _source_snapshot(proposal.spec, proposal))
         if expected_snapshot != current_source:
             raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
@@ -115,8 +119,8 @@ def inspect(project_path, *, expected_snapshot=None):
 
 
 def _uses_composed_scoped_output(snapshot, scoped_rows):
-    """Only the two independently qualified split-cover owners can compose."""
-    return scoped_rows is not None and snapshot['wire_pull_standard']['version'] in (11, 14)
+    """Only independently qualified source owners can use the composed writer."""
+    return scoped_rows is not None and snapshot['wire_pull_standard']['version'] in (11, 14, 18)
 
 
 def _saved_rows_blocker(proposal, renders, physical, fixed, *, snapshot=None):
@@ -627,6 +631,10 @@ def _validate_saved_rows(proposal, renders, physical, fixed, *, snapshot=None):
     # Circular cover pairs remain CHECK-only; do not misclassify their cut
     # as an unverified overlay contact gap.
     standard = snapshot.get('wire_pull_standard') if isinstance(snapshot, dict) else None
+    if isinstance(standard, dict) and standard.get('version') == 18:
+        return _head_fastener_manufacturing_rows(
+            snapshot, proposal=proposal, renders=renders, physical=physical,
+        )
     # V17 adds only source-bound, operator-confirmed fixed-band CHECK inputs
     # around the already validated v16 overlay. It never grants output.
     if isinstance(standard, dict) and standard.get('version') == 17:
@@ -718,6 +726,18 @@ def _validate_saved_rows(proposal, renders, physical, fixed, *, snapshot=None):
         cover_thickness=spec.rear_flat_cover_thickness_mm, body_thickness=spec.thickness)
 
 
+def _head_fastener_manufacturing_rows(snapshot, *, proposal=None, renders=None, physical=None):
+    """Requalify the exact head-only v18 source through its Project owner."""
+    from .wire_pull_head_tail_fastener_manufacturing_project import saved_export_rows
+
+    saved_proposal, saved_renders, saved_physical, rows = saved_export_rows(snapshot)
+    if ((proposal is not None and proposal != saved_proposal)
+            or (renders is not None and renders != saved_renders)
+            or (physical is not None and physical != saved_physical)):
+        raise ValueError('WIRE_PULL_SAVED_PHYSICAL_IDENTITY_CHANGED')
+    return rows
+
+
 
 def _row_signature(rows):
     return tuple((key,name,tuple(render.scene.primitives),render.material.wkb,
@@ -734,6 +754,7 @@ class _SavedProjectRows:
     signature: tuple
     operator_guard: object
     composed_geometry: object
+    split_blocker: str | None
 
     def __init__(self, project_path, expected_source_sha256, operator_guard=None):
         if operator_guard is not None and not callable(operator_guard):
@@ -755,6 +776,11 @@ class _SavedProjectRows:
             from .wire_pull_project import _resolved_geometry
             geometry = _resolved_geometry(physical)
         object.__setattr__(self, 'composed_geometry', geometry)
+        split_blocker = (
+            'WIRE_PULL_HEAD_TAIL_FASTENER_COMPOSED_DXF_REQUIRED'
+            if snapshot.get('wire_pull_standard', {}).get('version') == 18 else None
+        )
+        object.__setattr__(self, 'split_blocker', split_blocker)
         self.assert_current()
 
     def assert_rows(self, rows):
@@ -798,6 +824,8 @@ def save(project_path, output_dir, *, expected_source_sha256, overwrite=False, p
     from ..dxf_serialization import save_scene_dxf
     manufacturing_export.require_dxf_overwrite_boolean(overwrite)
     source=_SavedProjectRows(project_path,expected_source_sha256,pre_commit_guard)
+    if source.split_blocker is not None:
+        raise ValueError(source.split_blocker)
     # Reuse the original stage, writer, independent reopen and rollback. No
     # generic caller render is ever relabeled as manufacturing_verified.
     return manufacturing_export._save_resolved_rows_atomic(

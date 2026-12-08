@@ -999,7 +999,8 @@ def choose_alternative(spec, proposal, alternative, *, manual=()):
     return chosen
 
 
-def _confirmed_renders(spec, proposal, *, manual=(), rear_flat_cover=None, left_flat_cover=None):
+def _confirmed_renders(spec, proposal, *, manual=(), rear_flat_cover=None, left_flat_cover=None,
+                       physical_feature_additions=None):
     """One source check and canonical render owner, independent of hole meshing."""
     if rear_flat_cover is None and left_flat_cover is None:
         source=resolve(spec)
@@ -1014,10 +1015,45 @@ def _confirmed_renders(spec, proposal, *, manual=(), rear_flat_cover=None, left_
         raise ValueError("WIRE_PULL_HOLE_SOURCE_CHANGED")
     if fresh.conflicts:
         raise ValueError("WIRE_PULL_HOLE_CONFLICT:"+";".join(fresh.conflicts))
+    additions_by_part = {} if physical_feature_additions is None else dict(physical_feature_additions)
+    def valid_head_tail_fixed_additions(key, rows):
+        if key not in {"head", "tail"} or not isinstance(rows, (tuple, list)) or len(rows) < 2:
+            return False
+        groups = []
+        band_groups = []
+        group_indices = []
+        for feature in rows:
+            if (not isinstance(feature, CircleFeature)
+                    or feature.diameter != 5.3
+                    or feature.anchor is not FeatureAnchor.ABSOLUTE_FINISHED_FACE
+                    or feature.layer != "CUTTING" or feature.add_centerline
+                    or feature.rotation_deg != 0
+                    or feature.source_type != "WIRE_PULL_FIXED"
+                    or len(feature.source_params) != 2
+                    or feature.source_params[1] != ("face_id", "outer")):
+                return False
+            group = feature.source_params[0][1]
+            if (feature.source_params[0][0] != "group_id"
+                    or type(group) is not str
+                    or not group.startswith(f"fixed:{key}_flat_cover:")
+                    or not group.rsplit(":", 1)[-1].isdigit()):
+                return False
+            groups.append(group)
+            band_groups.append(group.rsplit(":", 1)[0])
+            group_indices.append(int(group.rsplit(":", 1)[-1]))
+        return (len(set(groups)) == len(rows)
+                and len(set(band_groups)) == 1
+                and sorted(group_indices) == list(range(len(rows))))
+
+    if (len(additions_by_part) > 1
+            or any(not valid_head_tail_fixed_additions(key, rows)
+                   for key, rows in additions_by_part.items())):
+        raise ValueError("WIRE_PULL_ENDCAP_DETACHED_FEATURE_SOURCE_INVALID")
     old=dict(fresh.manual)
     def render_transform(key, render):
         return with_physical_sheet_features(key,render,
-                   (*old.get(key,()),*(m.feature for m in fresh.members if m.part_key==key)))
+                   (*old.get(key,()),*(m.feature for m in fresh.members if m.part_key==key),
+                    *additions_by_part.get(key,())))
     # Reuse the existing topology owner's material/identity/hinge checks.
     # Use the original physical part's canonical scene, including dual-axis end caps.
     from .wire_pull_topology import _render_with_features
@@ -1029,10 +1065,11 @@ def _confirmed_renders(spec, proposal, *, manual=(), rear_flat_cover=None, left_
 
 
 def confirm_topology(spec, proposal, *, manual=(), rear_flat_cover=None, left_flat_cover=None,
-                     _head_rear_amount_check=None):
+                     physical_feature_additions=None, _head_rear_amount_check=None):
     """Atomic confirmed canonical scene + matching closed physical mesh."""
     source,renders=_confirmed_renders(spec,proposal,manual=manual,
-        rear_flat_cover=rear_flat_cover,left_flat_cover=left_flat_cover)
+        rear_flat_cover=rear_flat_cover,left_flat_cover=left_flat_cover,
+        physical_feature_additions=physical_feature_additions)
     by_key=dict(renders)
     from .wire_pull_topology import resolve as resolve_physical
     # Consume the already-confirmed renders. The physical resolver retains
@@ -1043,7 +1080,8 @@ def confirm_topology(spec, proposal, *, manual=(), rear_flat_cover=None, left_fl
         # Apply the original feature sources to the new structural scene, not
         # the old CUTTING. The shared feature owner rejects invalid stock.
         features = (*dict(manual).get(key, ()),
-                    *(member.feature for member in proposal.members if member.part_key == key))
+                    *(member.feature for member in proposal.members if member.part_key == key),
+                    *(dict(physical_feature_additions or ()).get(key, ())))
         return with_physical_sheet_features(key, render, features)
 
     result=resolve_physical(spec,render_transform=render_transform,

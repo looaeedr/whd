@@ -1236,6 +1236,14 @@ def project_wire_pull_head_tail_fastener_band_check(snapshot):
     return proposal, cover_check, band_check
 
 
+def confirm_wire_pull_head_fastener_manufacturing_source(
+        snapshot, *, expected_snapshot, identity, overlay_joint, confirmed):
+    """Explicitly confirm the source-bound head v17 pair CUTTING as v18."""
+    from .cabinet_types.wire_pull_head_tail_fastener_manufacturing_project import confirm
+    return confirm(snapshot, expected_snapshot=expected_snapshot, identity=identity,
+                   overlay_joint=overlay_joint, confirmed=confirmed)
+
+
 def project_wire_pull_default_opening_bounds(snapshot, *, identity):
     """Return existing UV or a source-validated default candidate for P1."""
     from .cabinet_types.wire_pull_project import project_default_opening_bounds
@@ -1348,6 +1356,16 @@ def preview_wire_pull_head_tail_fastener_band_check(
         identity=identity, band_id=band_id, band_polygon_uv=band_polygon_uv,
         centerline_uv=centerline_uv, overlay_joint=overlay_joint,
     )
+
+
+def resolve_wire_pull_head_tail_fastener_band_cut_check(snapshot):
+    """Build detached paired CUTTING geometry from a validated v17 source.
+
+    This is an Engine physical-geometry result only. It does not save the new
+    features or change the CHECK-only formal-export gate.
+    """
+    from .cabinet_types.wire_pull_head_tail_fastener_cut import resolve
+    return resolve(snapshot)
 
 
 def confirm_wire_pull_left_independent_covers_check_source(
