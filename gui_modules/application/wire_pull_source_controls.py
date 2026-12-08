@@ -6,7 +6,7 @@ committed state; the common resolver owns material, faces, joints and mesh.
 from copy import deepcopy
 from dataclasses import replace
 import tkinter as tk
-from tkinter import ttk
+from tkinter import messagebox, ttk
 
 from ae_engine import manufacturing_api as api
 
@@ -353,6 +353,7 @@ class WirePullSourceControls:
         self._head_tail_check_pending = None
         self._head_tail_fastener_band_pending = None
         self._head_tail_fastener_band_committed_check = None
+        self._head_fastener_manufacturing_pending = None
         self._head_tail_fastener_band_markers = []
         self._head_tail_fastener_band_draw_connection = None
         self._fixed_pair_check = None
@@ -434,6 +435,34 @@ class WirePullSourceControls:
             command=self.cancel_head_tail_fastener_band_check,
         )
         self.head_tail_fastener_band_cancel_button.pack(side='left')
+        self._head_fastener_manufacturing_frame = ttk.LabelFrame(
+            self._head_tail_fastener_band_frame,
+            text='封頭正式加工（由已保存 v17 CHECK 另行確認）',
+        )
+        ttk.Label(
+            self._head_fastener_manufacturing_frame,
+            text='下方預覽仍是 v17 CHECK。只有再次明確確認後，Engine 才建立封頭 v18 正式來源；'
+                 '封尾及未確認 v17 仍不授權正式出圖。',
+            wraplength=340,
+        ).pack(anchor='w')
+        manufacturing_actions = ttk.Frame(self._head_fastener_manufacturing_frame)
+        manufacturing_actions.pack(fill='x')
+        self.head_fastener_manufacturing_preview_button = ttk.Button(
+            manufacturing_actions, text='預覽已保存封頭 CHECK',
+            command=self.preview_head_fastener_manufacturing,
+        )
+        self.head_fastener_manufacturing_preview_button.pack(side='left')
+        self.head_fastener_manufacturing_confirm_button = ttk.Button(
+            manufacturing_actions, text='另行確認封頭正式加工',
+            command=self.confirm_head_fastener_manufacturing,
+        )
+        self.head_fastener_manufacturing_confirm_button.pack(side='left')
+        self.head_fastener_manufacturing_cancel_button = ttk.Button(
+            manufacturing_actions, text='取消加工預覽',
+            command=self.cancel_head_fastener_manufacturing_preview,
+        )
+        self.head_fastener_manufacturing_cancel_button.pack(side='left')
+        self._head_fastener_manufacturing_frame.pack_forget()
         self._head_tail_fastener_band_view = ttk.LabelFrame(
             self._head_tail_fastener_band_frame, text='Engine 2D CHECK（mm）',
         )
@@ -885,6 +914,7 @@ class WirePullSourceControls:
             self._sync_assembly_cover_actions()
         self._head_tail_fastener_band_pending = None
         self._head_tail_fastener_band_committed_check = None
+        self._head_fastener_manufacturing_pending = None
         self._remove_head_tail_fastener_band_markers()
         for canvas in (self._head_tail_fastener_host_canvas,
                        self._head_tail_fastener_cover_canvas):
@@ -899,8 +929,9 @@ class WirePullSourceControls:
         is_strip_check = snapshot.get('wire_pull_standard', {}).get('version') == 11
         is_independent_check = snapshot.get('wire_pull_standard', {}).get('version') == 14
         standard=snapshot.get('wire_pull_standard', {})
-        is_head_tail_check = standard.get('version') in (16, 17)
+        is_head_tail_check = standard.get('version') in (16, 17, 18)
         is_head_tail_fastener_check = standard.get('version') == 17
+        is_head_tail_fastener_manufacturing = standard.get('version') == 18
         is_left_seal=standard.get('version')==12
         is_right_seal=standard.get('version')==13
         is_rear_seal=standard.get('version')==15
@@ -931,7 +962,13 @@ class WirePullSourceControls:
             self.proposal, _, self._source_opening_bounds = api.project_wire_pull_folded_cover_check_view(snapshot)
         elif is_head_tail_check:
             self.proposal, self._source_opening_bounds = api.project_wire_pull_opening_controls(snapshot)
-            _, self._head_tail_committed_check = api.project_wire_pull_head_tail_flat_cover_source(snapshot)
+            if not is_head_tail_fastener_manufacturing:
+                _, self._head_tail_committed_check = api.project_wire_pull_head_tail_flat_cover_source(snapshot)
+            else:
+                # v18 is replayed by the Engine's committed source resolver.
+                # The v17 CHECK projection is deliberately not called with a
+                # v18 record, and GUI code does not reconstruct manufacturing.
+                self._head_tail_committed_check = None
             if is_head_tail_fastener_check:
                 (_proposal, _cover_check,
                  self._head_tail_fastener_band_committed_check) = api.project_wire_pull_head_tail_fastener_band_check(snapshot)
@@ -1090,6 +1127,15 @@ class WirePullSourceControls:
                            self.cover_thickness_entry, self.left_cover_thickness_entry, self.right_cover_thickness_entry):
                 widget.state(('disabled',))
             self.status.set('折邊蓋 CHECK：僅供檢視，未授權正式 DXF 出圖。')
+        elif is_head_tail_fastener_manufacturing:
+            warning = '封頭配對孔正式來源已由 Engine 確認；Save/Open 會重驗，正式出圖走原合圖 DXF。'
+            self._check_banner.configure(text=warning)
+            self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
+            for widget in (*self._raw_widgets, self.preview_button, self.confirm_button, self.cancel_button,
+                           self.cover_button, self.left_cover_button, self.right_cover_button,
+                           self.cover_thickness_entry, self.left_cover_thickness_entry, self.right_cover_thickness_entry):
+                widget.state(('disabled',))
+            self.status.set(warning)
         elif is_head_tail_check:
             warning = ('封頭／封尾固定帶 CHECK 已保存，Save/Open 由 Engine 重算；'
                        '僅供檢視，未新增加工孔或授權正式 DXF 出圖。'
@@ -2616,6 +2662,14 @@ class WirePullSourceControls:
             withdraw = version in (16, 17)
             matching_installed = (not withdraw or saved_identity == list(identity))
             side_label = '封頭' if identity == _HEAD_FACE else '封尾'
+            if version == 18:
+                preview.configure(text='已確認封頭正式加工來源')
+                confirm.configure(text='正式來源已保存')
+                preview.state(('disabled',))
+                confirm.state(('disabled',))
+                cancel.state(('disabled',))
+                self._sync_head_tail_fastener_band_controls()
+                return
             preview.configure(text=(f'預覽撤除{side_label}蓋' if withdraw
                                     else f'預覽{side_label}外貼蓋 CHECK'))
             pending_operation = None if not pending else self._head_tail_check_pending.get('operation')
@@ -2629,6 +2683,8 @@ class WirePullSourceControls:
         self._head_tail_fastener_band_frame.pack_forget()
         if self._head_tail_fastener_band_pending is not None:
             self.cancel_head_tail_fastener_band_check(announce=False)
+        if self._head_fastener_manufacturing_pending is not None:
+            self.cancel_head_fastener_manufacturing_preview(announce=False)
         preview.configure(text='預覽所選面蓋板')
         confirm.configure(text='確認蓋板')
         preview.state(('!disabled',))
@@ -2694,10 +2750,39 @@ class WirePullSourceControls:
             self.head_tail_fastener_band_preview_button.state(
                 ('disabled',) if readonly else ('!disabled',)
             )
+            manufacturing_frame = self._head_fastener_manufacturing_frame
+            manufacturing_pending = self._head_fastener_manufacturing_pending
+            if readonly and identity == _HEAD_FACE:
+                manufacturing_frame.pack(fill='x', after=self._head_tail_fastener_band_view)
+                self.head_fastener_manufacturing_preview_button.state(
+                    ('disabled',) if manufacturing_pending is not None else ('!disabled',)
+                )
+                self.head_fastener_manufacturing_confirm_button.state(
+                    ('!disabled',) if manufacturing_pending is not None else ('disabled',)
+                )
+                self.head_fastener_manufacturing_cancel_button.state(
+                    ('!disabled',) if manufacturing_pending is not None else ('disabled',)
+                )
+            else:
+                manufacturing_frame.pack_forget()
+                for widget in (
+                        self.head_fastener_manufacturing_preview_button,
+                        self.head_fastener_manufacturing_confirm_button,
+                        self.head_fastener_manufacturing_cancel_button):
+                    widget.state(('disabled',))
+                if manufacturing_pending is not None:
+                    self.cancel_head_fastener_manufacturing_preview(announce=False)
         else:
             frame.pack_forget()
+            for widget in (
+                    self.head_fastener_manufacturing_preview_button,
+                    self.head_fastener_manufacturing_confirm_button,
+                    self.head_fastener_manufacturing_cancel_button):
+                widget.state(('disabled',))
             if self._head_tail_fastener_band_pending is not None:
                 self.cancel_head_tail_fastener_band_check(announce=False)
+            if self._head_fastener_manufacturing_pending is not None:
+                self.cancel_head_fastener_manufacturing_preview(announce=False)
 
     def _head_tail_fastener_band_input_changed(self, *_args):
         if self._head_tail_fastener_band_pending is not None:
@@ -2994,6 +3079,156 @@ class WirePullSourceControls:
             )
         except (OSError, ValueError, TypeError, KeyError):
             return False
+
+    def preview_head_fastener_manufacturing(self):
+        """Recheck the saved v17 CHECK before the separate formal consent step."""
+        try:
+            if (self._assembly_face_mode.get() != 'cover'
+                    or self.designer._phase6_3d_display_mode != 'assembly'
+                    or self._mesh_selected_face != _HEAD_FACE):
+                raise ValueError('WIRE_PULL_HEAD_TAIL_FASTENER_MANUFACTURING_HEAD_FACE_REQUIRED')
+            if self._head_fastener_manufacturing_pending is not None:
+                if not self._head_fastener_manufacturing_source_is_current(
+                        self._head_fastener_manufacturing_pending):
+                    self.cancel_head_fastener_manufacturing_preview(announce=False)
+                    raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
+                self.status.set('請先取消目前正式來源預覽，再重新預覽。')
+                return False
+            path, digest, snapshot, epoch = self._head_tail_check_source_state()
+            standard = snapshot.get('wire_pull_standard', {})
+            if (standard.get('version') != 17
+                    or standard.get('head_tail_flat_cover', {}).get('identity') != list(_HEAD_FACE)):
+                raise ValueError('WIRE_PULL_HEAD_TAIL_FASTENER_MANUFACTURING_V17_SOURCE_REQUIRED')
+            if self._source_snapshot != snapshot:
+                raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
+            panel = self.designer._phase6_assembly_panel_owner
+            if (not panel.visible_vars.get('head')
+                    or not panel.visible_vars['head'].get()
+                    or not panel.visible_vars.get('head_flat_cover')
+                    or not panel.visible_vars['head_flat_cover'].get()):
+                raise ValueError('WIRE_PULL_HEAD_TAIL_FASTENER_MANUFACTURING_HEAD_HIDDEN')
+
+            proposal, cover_check, band_check = api.project_wire_pull_head_tail_fastener_band_check(snapshot)
+            if (band_check.identity != _HEAD_FACE
+                    or band_check.warning_code != 'WIRE_PULL_HEAD_TAIL_FASTENER_BAND_CHECK_ONLY'
+                    or not cover_check.geometry.joints):
+                raise ValueError('WIRE_PULL_HEAD_TAIL_FASTENER_MANUFACTURING_CHECK_CHANGED')
+            overlay_joint = band_check.joint.to_dict()
+            pending = {
+                'path': path, 'source_sha256': digest, 'snapshot': snapshot,
+                'epoch': epoch, 'identity': _HEAD_FACE,
+                'committed_result': self.designer._phase6_committed_source_result,
+                'proposal': proposal, 'cover_check': cover_check,
+                'check': band_check, 'overlay_joint': overlay_joint,
+            }
+            if not self._head_fastener_manufacturing_source_is_current(pending):
+                raise ValueError('WIRE_PULL_HEAD_TAIL_FASTENER_MANUFACTURING_SOURCE_CHANGED')
+            self._head_fastener_manufacturing_pending = pending
+            self._render_head_tail_fastener_band_check_scene(
+                self._head_tail_fastener_host_canvas, band_check.host_scene,
+            )
+            self._render_head_tail_fastener_band_check_scene(
+                self._head_tail_fastener_cover_canvas, band_check.cover_scene,
+            )
+            self._update_head_tail_fastener_band_markers()
+            self.axis.figure.canvas.draw_idle()
+            self._sync_head_tail_fastener_band_controls()
+            self.status.set(
+                '封頭 v17 固定帶仍是 CHECK；請另行確認正式加工。尚未建立 v18 來源或更改專案。'
+            )
+            return True
+        except (OSError, ValueError, TypeError, OverflowError, KeyError, RuntimeError) as exc:
+            if self._head_fastener_manufacturing_pending is not None:
+                self.cancel_head_fastener_manufacturing_preview(announce=False)
+            self.status.set(str(exc))
+            return False
+
+    def _head_fastener_manufacturing_source_is_current(self, pending):
+        return (
+            pending.get('identity') == _HEAD_FACE
+            and self._assembly_face_mode.get() == 'cover'
+            and self.designer._phase6_3d_display_mode == 'assembly'
+            and self._mesh_selected_face == _HEAD_FACE
+            and self._head_tail_check_source_is_current(pending)
+        )
+
+    def confirm_head_fastener_manufacturing(self):
+        """Explicitly promote only the saved head v17 CHECK through Engine v18."""
+        pending = self._head_fastener_manufacturing_pending
+        if pending is None:
+            self.status.set('請先預覽已保存封頭 CHECK。')
+            return False
+        if not self._head_fastener_manufacturing_source_is_current(pending):
+            self.cancel_head_fastener_manufacturing_preview(announce=False)
+            self.status.set('WIRE_PULL_HEAD_TAIL_FASTENER_MANUFACTURING_SOURCE_CHANGED')
+            return False
+        if not messagebox.askyesno(
+                '另行確認封頭正式加工',
+                '將以目前已保存的封頭 v17 固定帶 CHECK 建立 v18 正式配對孔來源。'
+                '封尾不包含在此確認內。確認後仍須另存專案；正式 DXF 會由 Engine 重驗並使用原合圖入口。',
+                default='no', parent=getattr(self.host, 'root', None)):
+            self.cancel_head_fastener_manufacturing_preview(announce=False)
+            self.status.set('已取消封頭正式加工確認；原 v17 專案與 DXF 未變。')
+            return False
+        try:
+            if not self._head_fastener_manufacturing_source_is_current(pending):
+                raise ValueError('WIRE_PULL_HEAD_TAIL_FASTENER_MANUFACTURING_SOURCE_CHANGED')
+            candidate = api.confirm_wire_pull_head_fastener_manufacturing_source(
+                pending['snapshot'], expected_snapshot=pending['snapshot'],
+                identity=pending['identity'], overlay_joint=pending['overlay_joint'],
+                confirmed=True,
+            )
+            proposal, _opening_bounds = api.project_wire_pull_opening_controls(candidate)
+            result = api.resolve_manufacturing_request(
+                api.ManufacturingResolveRequest(input_snapshot=candidate),
+            )
+            if not self._head_fastener_manufacturing_source_is_current(pending):
+                raise ValueError('WIRE_PULL_HEAD_TAIL_FASTENER_MANUFACTURING_SOURCE_CHANGED')
+
+            self.controller.confirm_designer(candidate)
+            self._head_fastener_manufacturing_pending = None
+            self.designer._phase6_input_snapshot.clear()
+            self.designer._phase6_input_snapshot.update(deepcopy(candidate))
+            self.designer._phase6_committed_source_result = result
+            self._source_snapshot = deepcopy(candidate)
+            self._source_epoch = self.controller.project_load_epoch
+            self._draft_removed = tuple(proposal.removed)
+            self.restore(candidate)
+            self._mesh_selected_face = _HEAD_FACE
+            self._display(proposal, result, confirmed=True, keep_selected_face=True)
+            self._sync_head_tail_fastener_band_controls()
+            self.status.set(
+                '已明確確認封頭配對孔正式來源；請另存專案。Save/Open 會由 Engine 重驗，'
+                '正式 DXF 使用原合圖入口。封尾及舊 v17 未自動升級。'
+            )
+            return True
+        except (OSError, ValueError, TypeError, OverflowError, KeyError, RuntimeError) as exc:
+            if self._head_fastener_manufacturing_pending is not None:
+                self.cancel_head_fastener_manufacturing_preview(announce=False)
+            self.status.set(str(exc))
+            return False
+
+    def cancel_head_fastener_manufacturing_preview(self, *, announce=True):
+        pending = self._head_fastener_manufacturing_pending
+        self._head_fastener_manufacturing_pending = None
+        if pending is not None and self._head_fastener_manufacturing_source_is_current(pending):
+            check = pending['check']
+            self._render_head_tail_fastener_band_check_scene(
+                self._head_tail_fastener_host_canvas, check.host_scene,
+            )
+            self._render_head_tail_fastener_band_check_scene(
+                self._head_tail_fastener_cover_canvas, check.cover_scene,
+            )
+            self._update_head_tail_fastener_band_markers()
+        else:
+            self._remove_head_tail_fastener_band_markers()
+            self._head_tail_fastener_host_canvas.delete('all')
+            self._head_tail_fastener_cover_canvas.delete('all')
+        self.axis.figure.canvas.draw_idle()
+        self._sync_head_tail_fastener_band_controls()
+        if announce:
+            self.status.set('已取消封頭正式加工預覽；專案及正式 DXF 未變。')
+        return True
 
     def _render_head_tail_flat_cover_candidate(self, result, dimensions, *, scope):
         from phase6_final_scene_view import build_wire_pull_committed_view_request

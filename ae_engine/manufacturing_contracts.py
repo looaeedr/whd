@@ -295,9 +295,13 @@ class ManufacturingResolveRequest:
             from .project_feature_codec import _encode
             source = self.input_snapshot
             record = source.get(wire_pull_source_key)
-            # V9 hashes the original authored slot vertices. The general DTO
-            # precision normalization would alter that signed project source.
-            preserve_source_reals = isinstance(record, Mapping) and record.get("version") == 9
+            # V9 hashes the original authored slot vertices; v18 hashes the
+            # source-derived CUTTING profiles it persists. Generic DTO
+            # precision normalization would alter either signed Project.
+            preserve_source_reals = (
+                isinstance(record, Mapping)
+                and record.get("version") in (9, 18)
+            )
             if not isinstance(source, FrozenMapping):
                 object.__setattr__(self, "input_snapshot", _encode(dict(source)))
         for name in (

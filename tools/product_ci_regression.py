@@ -666,6 +666,13 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3414_upper_side_frame_marking.py": 10,
     "tests/test_issue3414_upper_side_frame_copy_source.py": 10,
     "tests/test_issue3414_selected_side_frame_marking.py": 13,
+    # #3508 v18 split modules; observed #3602 lane bases leave these loads below 900s:
+    # six detached cut nodes (~159s) -> lane 15 (416+159=575s)
+    "tests/test_issue3508_head_tail_fastener_detached_cut.py": 15,
+    # two formal Engine nodes (~225s) -> lane 9 (475+225=700s)
+    "tests/test_issue3508_head_fastener_v18_engine.py": 9,
+    # one real Main node (~365s) -> lane 5 (499+365=864s)
+    "tests/test_issue3508_head_fastener_v18_main.py": 5,
 }
 _ACCEPTANCE_OWNERS = _ISSUE2517_ACCEPTANCE_OWNERS | _ADDITIONAL_ACCEPTANCE_OWNERS
 PYTEST_PATHS += _ISSUE2517_ACCEPTANCE_PATHS + tuple(_ADDITIONAL_ACCEPTANCE_OWNERS)

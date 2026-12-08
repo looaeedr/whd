@@ -1,0 +1,267 @@
+"""Real Main v18 head-manufacturing confirmation node for #3508."""
+import os
+from hashlib import sha256
+import tkinter as tk
+from tkinter import filedialog, messagebox
+
+import pytest
+
+from ae_engine import WirePullBoxSpec, manufacturing_api as api
+from ae_engine.sheetmetal_feature_core import CircleFeature, FeatureAnchor
+from ae_engine.sheetmetal_geometry import Vec2
+from phase6_project_file import PROJECT_SCHEMA, read_project, write_project
+from tests.test_issue3508_head_tail_flat_cover_check_main import (
+    _click_cover_outer_skin, _fingerprints,
+)
+
+
+@pytest.mark.requires_tk_display
+def test_main_explicit_head_manufacturing_confirm_save_open_uses_composed_export(
+        tmp_path, monkeypatch):
+    """Only an explicit Main consent promotes saved head v17 CHECK to Engine v18."""
+    import gui
+    import ezdxf
+    from tests._issue3508_head_tail_fastener_test_support import (
+        _saved_v17_head_with_opening_and_original_features,
+    )
+    from tests._issue3508_head_tail_fastener_test_support import _saved_v17_band
+
+    v17, source_path, _joint = _saved_v17_head_with_opening_and_original_features(tmp_path)
+    original_bytes = source_path.read_bytes()
+    original_mtime = source_path.stat().st_mtime_ns
+
+    # Preserve existing formal P1 outputs as a sentinel across v17 rejection
+    # and the later v18 composed export.
+    spec = WirePullBoxSpec(637, 411, 223, 3)
+    from ae_engine.sheetmetal_feature_core import CircleFeature, FeatureAnchor
+    from ae_engine.sheetmetal_geometry import Vec2
+    manual = (
+        CircleFeature(4., FeatureAnchor.ABSOLUTE_FINISHED_FACE, Vec2(300., 200.),
+                      source_type='MANUAL_body'),
+        CircleFeature(2., FeatureAnchor.ABSOLUTE_FINISHED_FACE, Vec2(330., 200.),
+                      layer='MARKING', source_type='MANUAL_body'),
+    )
+    p1_proposal = api.propose_wire_pull_holes(spec, manual=(('box_body', manual),))
+    p1_proposal = api.set_wire_pull_head_opening(
+        p1_proposal, flat_bounds=(90., 70., 150., 110.),
+    )
+    p1 = api.build_wire_pull_project_snapshot(p1_proposal.spec, p1_proposal)
+    p1_path = write_project(tmp_path / 'p1-head-open.p6fold', {
+        'schema': PROJECT_SCHEMA, 'snapshot': p1,
+    })
+    old_dxf = tmp_path / 'old-p1-dxf'
+    old_dxf.mkdir()
+    receipt = api.inspect_wire_pull_saved_export(p1_path)
+    api.save_wire_pull_saved_project_dxf(
+        p1_path, old_dxf, expected_source_sha256=receipt.source_sha256,
+    )
+    old_dxfs = _fingerprints(old_dxf)
+    assert len(old_dxfs) == 4
+
+    tail_v17, tail_path = _saved_v17_band(tmp_path, 'tail')
+    tail_bytes = tail_path.read_bytes()
+    saved_v18_path = tmp_path / 'head-v18-main-saveas.p6fold'
+    composed_dxf = tmp_path / 'head-v18-main-composed.dxf'
+    errors, infos, confirm_calls, pickers = [], [], [], []
+    mutate_after_consent = [False]
+    consent_results = [False, True, True]
+
+    def askyesno(title, message, **_kwargs):
+        confirm_calls.append((title, message))
+        if mutate_after_consent[0]:
+            mutate_after_consent[0] = False
+            source_path.write_bytes(original_bytes + b' ')
+            return True
+        return consent_results.pop(0)
+
+    monkeypatch.setattr(messagebox, 'showerror', lambda *a, **k: errors.append(a))
+    monkeypatch.setattr(messagebox, 'showinfo', lambda *a, **k: infos.append(a))
+    monkeypatch.setattr(messagebox, 'showwarning', lambda *a, **k: None)
+    monkeypatch.setattr(messagebox, 'askyesno', askyesno)
+    monkeypatch.setattr(messagebox, 'askokcancel', lambda *a, **k: True)
+    active_path = [source_path]
+    monkeypatch.setattr(filedialog, 'askopenfilename', lambda **_kw: str(active_path[0]))
+
+    def ask_saveas(**kwargs):
+        title = kwargs.get('title', '')
+        return str(composed_dxf if 'DXF' in title else saved_v18_path)
+
+    monkeypatch.setattr(filedialog, 'asksaveasfilename', ask_saveas)
+    monkeypatch.setattr(
+        filedialog, 'askdirectory',
+        lambda **_kw: pickers.append('directory') or str(tmp_path / 'unexpected-split-export'),
+    )
+    original_confirm = api.confirm_wire_pull_head_fastener_manufacturing_source
+
+    def tracked_confirm(*args, **kwargs):
+        confirm_calls.append(('Engine v18 API', kwargs.get('confirmed')))
+        return original_confirm(*args, **kwargs)
+
+    monkeypatch.setattr(api, 'confirm_wire_pull_head_fastener_manufacturing_source', tracked_confirm)
+
+    callback_errors = []
+    root = tk.Tk()
+    root.geometry('1600x1050+0+0')
+    root.report_callback_exception = lambda *_args: callback_errors.append(_args[-1])
+    try:
+        host = gui.Phase6PrimaryApplication(root)
+        root.update()
+        designer = host.fold_designer_app
+        designer.project_file_menu.invoke(0)
+        root.update()
+        controls = designer._wire_pull_source_controls
+        assert host.project_controller.committed_snapshot() == v17
+        assert host.project_controller.project_path == str(source_path)
+
+        controls.assembly_cover_mode_button.invoke()
+        root.update()
+        panel = designer._phase6_assembly_panel_owner
+        for key, variable in panel.visible_vars.items():
+            wanted = key in ('head', 'head_flat_cover')
+            if bool(variable.get()) != wanted and key in panel.checkbuttons:
+                panel.checkbuttons[key].invoke()
+                root.update()
+        controls.axis.view_init(elev=82, azim=0, vertical_axis='y')
+        controls.axis.figure.canvas.draw()
+        _click_cover_outer_skin(root, controls, 'head')
+        assert controls._mesh_selected_face == ('head', 'outer')
+        assert controls._head_fastener_manufacturing_frame.winfo_viewable()
+        assert host.project_controller.committed_snapshot()['wire_pull_standard']['version'] == 17
+
+        # The ordinary Main DXF button remains fail-closed on unconfirmed v17.
+        designer.output_export_button.invoke()
+        root.update()
+        assert errors and 'WIRE_PULL_HEAD_TAIL_FASTENER_BAND_CHECK_ONLY' in str(errors[-1])
+        assert pickers == []
+        assert _fingerprints(old_dxf) == old_dxfs
+
+        # Preview and explicit cancel do not update the project or old DXFs.
+        controls.head_fastener_manufacturing_preview_button.invoke()
+        root.update()
+        assert controls._head_fastener_manufacturing_pending is not None
+        controls.head_fastener_manufacturing_cancel_button.invoke()
+        root.update()
+        assert controls._head_fastener_manufacturing_pending is None
+        assert host.project_controller.committed_snapshot() == v17
+        assert source_path.read_bytes() == original_bytes
+        assert source_path.stat().st_mtime_ns == original_mtime
+        assert _fingerprints(old_dxf) == old_dxfs
+
+        # Declining the separate confirmation also leaves v17 untouched.
+        controls.head_fastener_manufacturing_preview_button.invoke()
+        root.update()
+        controls.head_fastener_manufacturing_confirm_button.invoke()
+        root.update()
+        assert controls._head_fastener_manufacturing_pending is None
+        assert host.project_controller.committed_snapshot() == v17
+        assert source_path.read_bytes() == original_bytes
+        assert _fingerprints(old_dxf) == old_dxfs
+
+        # A source rewrite while the consent dialog is active is caught by the
+        # post-dialog hash/epoch/snapshot/Joint guard before Engine v18 is called.
+        controls.head_fastener_manufacturing_preview_button.invoke()
+        root.update()
+        mutate_after_consent[0] = True
+        controls.head_fastener_manufacturing_confirm_button.invoke()
+        root.update()
+        assert 'WIRE_PULL_HEAD_TAIL_FASTENER_MANUFACTURING_SOURCE_CHANGED' in controls.status.get()
+        assert host.project_controller.committed_snapshot() == v17
+        assert source_path.read_bytes() == original_bytes + b' '
+        assert _fingerprints(old_dxf) == old_dxfs
+        source_path.write_bytes(original_bytes)
+        os.utime(source_path, ns=(source_path.stat().st_atime_ns, original_mtime))
+
+        # Fresh source, fresh preview, then the explicit Yes is the only v18 call.
+        controls.head_fastener_manufacturing_preview_button.invoke()
+        root.update()
+        assert controls._head_fastener_manufacturing_pending is not None
+        controls.head_fastener_manufacturing_confirm_button.invoke()
+        root.update()
+        confirmed = host.project_controller.committed_snapshot()
+        assert confirmed['wire_pull_standard']['version'] == 18
+        assert confirmed['wire_pull_standard']['head_tail_fastener_band_check'] == v17['wire_pull_standard']['head_tail_fastener_band_check']
+        assert len([row for row in confirm_calls if row[0] == 'Engine v18 API']) == 1
+        assert source_path.read_bytes() == original_bytes
+        assert source_path.stat().st_mtime_ns == original_mtime
+
+        # Use the existing Main SaveAs/Open controls; v18 replay must restore
+        # the committed source before the unmodified Primary DXF button routes
+        # through receipt.composed_output and the common Engine writer.
+        designer.project_file_menu.invoke(2)
+        root.update()
+        assert saved_v18_path.is_file()
+        saved_v18 = read_project(saved_v18_path)['snapshot']
+        assert saved_v18 == confirmed
+        assert api.inspect_wire_pull_saved_export(saved_v18_path).composed_output is True
+        active_path[0] = saved_v18_path
+        designer.project_file_menu.invoke(0)
+        root.update()
+        assert host.project_controller.committed_snapshot() == confirmed
+        assert '正式來源已由 Engine 確認' in controls.status.get()
+
+        before_renders = dict(api.restore_wire_pull_project_snapshot(v17)[1])
+        reopened_renders = dict(api.restore_wire_pull_project_snapshot(confirmed)[1])
+        for key in ('box_body', 'head', 'tail', 'lid'):
+            original_process = tuple(
+                primitive for primitive in before_renders[key].scene.primitives
+                if primitive.layer in ('CUTTING', 'BEND', 'MARKING', 'BLIND_HOLE')
+            )
+            assert all(
+                primitive in reopened_renders[key].scene.primitives
+                for primitive in original_process
+            )
+
+        designer.output_export_button.invoke()
+        root.update()
+        assert composed_dxf.is_file()
+        assert pickers == []
+        doc = ezdxf.readfile(composed_dxf)
+        assert doc.header['$INSUNITS'] == 4
+        assert not doc.audit().errors
+        entities = tuple(doc.modelspace())
+        layers = {str(entity.dxf.layer).upper() for entity in entities}
+        assert {'CUTTING', 'BEND', 'MARKING'} <= layers
+        assert sum(
+            entity.dxftype() == 'CIRCLE' and entity.dxf.layer.upper() == 'CUTTING'
+            for entity in entities
+        ) >= 2
+        assert len(tuple(tmp_path.glob('head-v18-main-composed.dxf'))) == 1
+        assert _fingerprints(old_dxf) == old_dxfs
+        assert source_path.read_bytes() == original_bytes
+
+        # Selecting a saved tail CHECK never exposes the head-only formal
+        # action, and the standard Main DXF button still refuses it.
+        active_path[0] = tail_path
+        designer.project_file_menu.invoke(0)
+        root.update()
+        assert host.project_controller.committed_snapshot() == tail_v17
+        controls = designer._wire_pull_source_controls
+        controls.assembly_cover_mode_button.invoke()
+        root.update()
+        panel = designer._phase6_assembly_panel_owner
+        for key, variable in panel.visible_vars.items():
+            wanted = key in ('tail', 'tail_flat_cover')
+            if bool(variable.get()) != wanted and key in panel.checkbuttons:
+                panel.checkbuttons[key].invoke()
+                root.update()
+        controls.axis.view_init(elev=-82, azim=0, vertical_axis='y')
+        controls.axis.figure.canvas.draw()
+        _click_cover_outer_skin(root, controls, 'tail')
+        assert controls._mesh_selected_face == ('tail', 'outer')
+        assert not controls._head_fastener_manufacturing_frame.winfo_viewable()
+        assert not controls.head_fastener_manufacturing_confirm_button.instate(('!disabled',))
+        designer.output_export_button.invoke()
+        root.update()
+        assert pickers == []
+        assert _fingerprints(old_dxf) == old_dxfs
+        assert tail_path.read_bytes() == tail_bytes
+        assert len([row for row in confirm_calls if row[0] == 'Engine v18 API']) == 1
+        assert not callback_errors
+        assert any('正式 DXF 出圖完成' in str(info) for info in infos)
+        print(
+            'Main v17 explicit consent -> v18 Save/Open -> primary composed DXF; '
+            'v17/tail fail closed; mm/audit 0; old DXFs preserved',
+            flush=True,
+        )
+    finally:
+        root.destroy()

@@ -211,6 +211,13 @@ def _restore_project(snapshot, *, include_rear_fixed_holes=True, return_fixed_ho
         renders = tuple((part.part_key, part.render_data) for part in physical.parts)
         result = (proposal, renders, physical)
         return (*result, None) if return_fixed_holes else result
+    if isinstance(raw, dict) and raw.get('version') == 18:
+        from .wire_pull_head_tail_fastener_manufacturing_project import validate
+        _, proposal, _cover_check, cut = validate(snapshot)
+        physical = cut.geometry
+        renders = tuple((part.part_key, part.render_data) for part in physical.parts)
+        result = (proposal, renders, physical)
+        return (*result, None) if return_fixed_holes else result
     if isinstance(raw, dict) and raw.get('version') in (12,13):
         from .wire_pull_left_seal_project import validate
         _,proposal,physical,_=validate(snapshot)
@@ -691,6 +698,10 @@ def edit_part_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bo
 
 
 def normalize_wire_pull_project_snapshot(snapshot):
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 18:
+        from .wire_pull_head_tail_fastener_manufacturing_project import validate
+        validate(snapshot)
+        return deepcopy(snapshot)
     if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 17:
         from .wire_pull_head_tail_fastener_project import validate
         validate(snapshot)
@@ -853,6 +864,14 @@ def resolve_committed_manufacturing(request, snapshot):
             ManufacturingDiagnosticsResult(warnings=(blocker,) if blocker else ()),
             ManufacturingMutationResult(), ManufacturingEffects(), ManufacturingCacheReceipt())
     proposal, renders, physical = _restore_project(source)
+    if source[KEY]['version'] == 18:
+        from .wire_pull_saved_export import _saved_rows_blocker
+        blocker = _saved_rows_blocker(proposal, renders, physical, None, snapshot=source)
+        return ManufacturingResolveResult(
+            _resolved_geometry(physical),
+            ManufacturingDiagnosticsResult(warnings=(blocker,) if blocker else ()),
+            ManufacturingMutationResult(), ManufacturingEffects(), ManufacturingCacheReceipt(),
+        )
     installed = physical is not None
     if not installed:
         physical = confirm_topology(proposal.spec, proposal, manual=proposal.manual)
