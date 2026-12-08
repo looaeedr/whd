@@ -144,13 +144,16 @@ def _saved_upper_panel_context(snapshot, part_key, *, expected_owner):
             if not isinstance(rows, Mapping) or rows.get(part_key):
                 raise ValueError(feature_error)
     # This is ordinary hole stock only, not another source for authored ink,
-    # NFB openings, face projections or a mixed-layer automatic feature.
+    # NFB openings, face projections or a mixed-layer automatic feature. The
+    # canonical pipe-catalog BLIND_HOLE circle carries its drawing centerline
+    # as a DATUM primitive, so keep that existing single-layer hole semantic.
     for feature in features:
         if (not isinstance(feature, (CircleFeature, RectFeature, ProfileFeature))
                 or feature.layer not in ('CUTTING', 'BLIND_HOLE')
                 or api.is_manual_mark(feature)
                 or str(feature.source_type or '').startswith(('NFB', 'PAD_SELECTED_NFB'))
-                or getattr(feature, 'add_centerline', False)
+                or (getattr(feature, 'add_centerline', False)
+                    and not (isinstance(feature, CircleFeature) and feature.layer == 'BLIND_HOLE'))
                 or any(layer not in ('CUTTING', 'BLIND_HOLE') or not closed
                        for layer, _, closed in getattr(feature, 'layered_profiles', ()))):
             raise ValueError(feature_error)
