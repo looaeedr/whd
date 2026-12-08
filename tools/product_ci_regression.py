@@ -673,6 +673,9 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_head_fastener_v18_engine.py": 9,
     # one real Main node (~365s) -> lane 5 (499+365=864s)
     "tests/test_issue3508_head_fastener_v18_main.py": 5,
+    # #3508 tail v18: #3603 measured lanes 10=561s and 11=501s.
+    "tests/test_issue3508_tail_fastener_v18_engine.py": 10,
+    "tests/test_issue3508_tail_fastener_v18_main.py": 11,
 }
 _ACCEPTANCE_OWNERS = _ISSUE2517_ACCEPTANCE_OWNERS | _ADDITIONAL_ACCEPTANCE_OWNERS
 PYTEST_PATHS += _ISSUE2517_ACCEPTANCE_PATHS + tuple(_ADDITIONAL_ACCEPTANCE_OWNERS)

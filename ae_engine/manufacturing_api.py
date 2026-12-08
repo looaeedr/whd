@@ -1244,6 +1244,14 @@ def confirm_wire_pull_head_fastener_manufacturing_source(
                    overlay_joint=overlay_joint, confirmed=confirmed)
 
 
+def confirm_wire_pull_tail_fastener_manufacturing_source(
+        snapshot, *, expected_snapshot, identity, overlay_joint, confirmed):
+    """Explicitly confirm the source-bound tail v17 pair CUTTING as v18."""
+    from .cabinet_types.wire_pull_head_tail_fastener_manufacturing_project import confirm
+    return confirm(snapshot, expected_snapshot=expected_snapshot, identity=identity,
+                   overlay_joint=overlay_joint, confirmed=confirmed, side="tail")
+
+
 def project_wire_pull_default_opening_bounds(snapshot, *, identity):
     """Return existing UV or a source-validated default candidate for P1."""
     from .cabinet_types.wire_pull_project import project_default_opening_bounds
