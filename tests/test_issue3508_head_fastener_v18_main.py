@@ -229,8 +229,8 @@ def test_main_explicit_head_manufacturing_confirm_save_open_uses_composed_export
         assert _fingerprints(old_dxf) == old_dxfs
         assert source_path.read_bytes() == original_bytes
 
-        # Selecting a saved tail CHECK never exposes the head-only formal
-        # action, and the standard Main DXF button still refuses it.
+        # A saved tail CHECK exposes its own explicit confirmation entry;
+        # without that confirmation the standard Main DXF still refuses it.
         active_path[0] = tail_path
         designer.project_file_menu.invoke(0)
         root.update()
@@ -248,10 +248,14 @@ def test_main_explicit_head_manufacturing_confirm_save_open_uses_composed_export
         controls.axis.figure.canvas.draw()
         _click_cover_outer_skin(root, controls, 'tail')
         assert controls._mesh_selected_face == ('tail', 'outer')
-        assert not controls._head_fastener_manufacturing_frame.winfo_viewable()
+        assert controls._head_fastener_manufacturing_frame.winfo_viewable()
+        assert '封尾' in controls._head_fastener_manufacturing_frame.cget('text')
+        assert controls.head_fastener_manufacturing_preview_button.instate(('!disabled',))
         assert not controls.head_fastener_manufacturing_confirm_button.instate(('!disabled',))
         designer.output_export_button.invoke()
         root.update()
+        assert 'WIRE_PULL_HEAD_TAIL_FASTENER_BAND_CHECK_ONLY' in str(errors[-1])
+        assert host.project_controller.committed_snapshot() == tail_v17
         assert pickers == []
         assert _fingerprints(old_dxf) == old_dxfs
         assert tail_path.read_bytes() == tail_bytes

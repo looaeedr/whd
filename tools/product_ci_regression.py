@@ -577,7 +577,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_wire_pull_split_openings.py": 5,
     "tests/test_issue3509_independent_cover_fixed_pairs.py": 4,
     "tests/test_issue3509_wire_pull_split_main.py": 6,
-    "tests/test_issue3509_wire_pull_fixed_pairs_main.py": 0,
+    "tests/test_issue3509_wire_pull_fixed_pairs_main.py": 6,
     "tests/test_issue3509_three_cover_check_main.py": 0,
     "tests/test_issue3509_wire_pull_saved_diagnostics_main.py": 10,
     "tests/test_issue3509_independent_cover_saved_export.py": 17,
@@ -669,10 +669,14 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # #3508 v18 split modules; observed #3602 lane bases leave these loads below 900s:
     # six detached cut nodes (~159s) -> lane 15 (416+159=575s)
     "tests/test_issue3508_head_tail_fastener_detached_cut.py": 15,
-    # two formal Engine nodes (~225s) -> lane 9 (475+225=700s)
-    "tests/test_issue3508_head_fastener_v18_engine.py": 9,
+    # two formal Engine nodes (127.56+96.48s) -> lane 7; measured lane 7
+    # pytest baselines were 666.61s and 457.29s, both below the 1200s limit.
+    "tests/test_issue3508_head_fastener_v18_engine.py": 7,
     # one real Main node (~365s) -> lane 5 (499+365=864s)
     "tests/test_issue3508_head_fastener_v18_main.py": 5,
+    # #3508 tail v18: #3603 measured lanes 10=561s and 11=501s.
+    "tests/test_issue3508_tail_fastener_v18_engine.py": 10,
+    "tests/test_issue3508_tail_fastener_v18_main.py": 0,
 }
 _ACCEPTANCE_OWNERS = _ISSUE2517_ACCEPTANCE_OWNERS | _ADDITIONAL_ACCEPTANCE_OWNERS
 PYTEST_PATHS += _ISSUE2517_ACCEPTANCE_PATHS + tuple(_ADDITIONAL_ACCEPTANCE_OWNERS)
