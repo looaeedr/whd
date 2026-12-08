@@ -696,6 +696,8 @@ class WirePullWindow:
             detail = str(exc)
             if detail == 'WIRE_PULL_HEAD_TAIL_FLAT_COVER_CHECK_ONLY':
                 detail = '封頭／封尾外貼蓋目前僅供檢視與來源重播，未授權正式 DXF 出圖。'
+            elif detail == 'WIRE_PULL_HEAD_TAIL_FASTENER_BAND_CHECK_ONLY':
+                detail = '封頭／封尾固定帶 CHECK 僅供檢視；未新增加工孔，未授權正式 DXF 出圖。'
             self.status.set(detail)
 
     def open(self):

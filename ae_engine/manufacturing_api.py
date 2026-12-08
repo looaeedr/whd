@@ -1196,15 +1196,44 @@ def edit_wire_pull_left_flat_cover_source(snapshot, *, enabled, cover_thickness_
 
 def edit_wire_pull_head_tail_flat_cover_source(snapshot, *, expected_snapshot, identity, enabled):
     """Confirm or withdraw one source-bound head/tail flat overlay CHECK."""
+    if (not enabled
+            and snapshot.get("wire_pull_standard", {}).get("version") == 17):
+        from .cabinet_types.wire_pull_head_tail_fastener_project import withdraw_cover
+        return withdraw_cover(
+            snapshot, expected_snapshot=expected_snapshot, identity=identity,
+        )
     from .cabinet_types.wire_pull_head_tail_flat_cover_project import edit
     return edit(snapshot, expected_snapshot=expected_snapshot, identity=identity, enabled=enabled)
 
 
 def project_wire_pull_head_tail_flat_cover_source(snapshot):
     """Replay an installed source-only head/tail flat-cover CHECK for display."""
+    if snapshot.get("wire_pull_standard", {}).get("version") == 17:
+        from .cabinet_types.wire_pull_head_tail_fastener_project import validate
+        _base, proposal, cover_check, _band_check = validate(snapshot)
+        return proposal, cover_check
     from .cabinet_types.wire_pull_head_tail_flat_cover_project import validate
     _base, proposal, check = validate(snapshot)
     return proposal, check
+
+
+def confirm_wire_pull_head_tail_fastener_band_check_source(
+        snapshot, *, expected_snapshot, identity, band_id, band_polygon_uv,
+        centerline_uv, overlay_joint):
+    """Persist operator fixed-band inputs as a source-only CHECK record."""
+    from .cabinet_types.wire_pull_head_tail_fastener_project import confirm
+    return confirm(
+        snapshot, expected_snapshot=expected_snapshot, identity=identity,
+        band_id=band_id, band_polygon_uv=band_polygon_uv,
+        centerline_uv=centerline_uv, overlay_joint=overlay_joint,
+    )
+
+
+def project_wire_pull_head_tail_fastener_band_check(snapshot):
+    """Replay a persisted fixed-band CHECK from its v16 source and inputs."""
+    from .cabinet_types.wire_pull_head_tail_fastener_project import validate
+    _base, proposal, cover_check, band_check = validate(snapshot)
+    return proposal, cover_check, band_check
 
 
 def project_wire_pull_default_opening_bounds(snapshot, *, identity):
