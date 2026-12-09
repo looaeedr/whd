@@ -82,7 +82,40 @@ def test_three_cover_main_transaction(tmp_path, monkeypatch):
         designer.project_file_menu.invoke(0); root.update()
         assert api.project_wire_pull_three_independent_covers_check(controller.committed_snapshot()).opening_ids == ('slice-a','slice-b')
         assert controller.committed_snapshot()['wire_pull_standard']['manual'] == snapshot['wire_pull_standard']['manual']
-        dialogs.clear();designer.output_export_button.invoke();root.update();assert not dialogs and messages
+        controls=designer._wire_pull_source_controls
+        assert not controls.independent_cover_preview_button.instate(('disabled',))
+        if controls._assembly_face_mode.get()!='cover': controls.assembly_cover_mode_button.invoke()
+        axis=controls.axis; canvas=axis.figure.canvas; axis.view_init(elev=0,azim=180); canvas.draw()
+        click(-318.5,0,0)
+        assert controls._mesh_selected_face==FACE
+        controls.independent_cover_placements.set(_text(ROWS[-1:]))
+        assert controls.preview_independent_covers(),controls.status.get()
+        assert controller.committed_snapshot()==current
+        raw=savepath.read_bytes()
+        savepath.write_bytes(raw+b'\n')
+        try:
+            assert not controls.confirm_independent_covers()
+            assert 'WIRE_PULL_SAVED_SOURCE_CHANGED' in controls.status.get()
+            assert controller.committed_snapshot()==current
+        finally:
+            savepath.write_bytes(raw)
+        assert controls.cancel_independent_covers()
+        if controls._assembly_face_mode.get()!='cover': controls.assembly_cover_mode_button.invoke()
+        axis=controls.axis; canvas=axis.figure.canvas; axis.view_init(elev=0,azim=180); canvas.draw()
+        click(-318.5,0,0)
+        controls.independent_cover_placements.set(_text(ROWS[-1:]))
+        assert controls.preview_independent_covers(),controls.status.get()
+        assert controls.confirm_independent_covers(),controls.status.get()
+        check_before=api.project_wire_pull_three_independent_covers_check(current)
+        designer.project_file_menu.invoke(1); root.update()
+        designer.project_file_menu.invoke(0); root.update()
+        check_after=api.project_wire_pull_three_independent_covers_check(controller.committed_snapshot())
+        assert check_after.opening_ids==('slice-a','slice-b','slice-c')
+        assert all(check_after.geometry.part(p.part_key)==p for p in check_before.geometry.parts)
+        assert all(j in check_after.geometry.joints for j in check_before.geometry.joints)
+        assert controller.committed_snapshot()['wire_pull_standard']['manual']==snapshot['wire_pull_standard']['manual']
+        dialogs.clear();messages.clear();designer.output_export_button.invoke();root.update()
+        assert not dialogs and any('WIRE_PULL_LEFT_THREE_INDEPENDENT_COVERS_CHECK_ONLY' in str(m) for m in messages)
         assert (sha256(old.read_bytes()).hexdigest(),old.stat().st_mtime_ns)==before
         assert not errors
     finally:
