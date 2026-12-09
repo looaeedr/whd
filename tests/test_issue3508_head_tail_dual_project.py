@@ -118,3 +118,51 @@ def test_dual_saved_openings_report_separate_contacts_and_keep_actual_dxf(tmp_pa
     with pytest.raises(ValueError, match='HEAD_TAIL_FLAT_COVER_CHECK_ONLY'):
         api.save_wire_pull_saved_project_dxf(path, out, expected_source_sha256=receipt.source_sha256, overwrite=True)
     assert witnesses() == original_witnesses
+
+
+def test_saved_dual_outer_skin_selection_and_invalid_joint_fail_closed(tmp_path):
+    from dataclasses import replace
+
+    spec = WirePullBoxSpec(637, 411, 223, 3)
+    proposal = api.propose_wire_pull_holes(spec)
+    base = api.build_wire_pull_project_snapshot(spec, proposal)
+    head = api.edit_wire_pull_head_tail_flat_cover_source(
+        base, expected_snapshot=base, identity=('head', 'outer'), enabled=True,
+    )
+    dual = api.edit_wire_pull_head_tail_flat_cover_source(
+        head, expected_snapshot=head, identity=('tail', 'outer'), enabled=True,
+    )
+    path = write_project(tmp_path / 'dual-select.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': dual})
+    loaded = read_project(path)['snapshot']
+    _, view = api.project_wire_pull_head_tail_flat_cover_source(loaded)
+    geometry = view.geometry
+    rays = {}
+    for side, sign in (('head', 1), ('tail', -1)):
+        key = side + '_flat_cover'
+        triangles = geometry.part(key).formed_world_triangles
+        outer = max(sign * vertex[1] for triangle in triangles for vertex in triangle)
+        triangle = next(row for row in triangles
+                        if all(abs(sign * vertex[1] - outer) < 1e-8 for vertex in row))
+        x, y, z = (sum(vertex[i] for vertex in triangle) / 3 for i in range(3))
+        identity = (side, 'outer')
+        rays[identity] = ((x, y + sign * 100, z), (0, -sign, 0))
+        assert api.wire_pull_selectable_face_render_part(geometry, identity) == key
+        assert api.pick_wire_pull_selectable_face(geometry, *rays[identity]) == identity
+
+    for side, invalid_direction in (('head', '-Y'), ('tail', '+Y')):
+        invalid = replace(geometry, joints=tuple(
+            replace(joint, direction=invalid_direction) if joint.subject_part == side + '_flat_cover'
+            else joint for joint in geometry.joints
+        ))
+        assert api.wire_pull_selectable_face_ids(invalid) == ()
+        for identity, ray in rays.items():
+            assert api.wire_pull_selectable_face_render_part(invalid, identity) is None
+            assert api.pick_wire_pull_selectable_face(invalid, *ray) is None
+
+    with pytest.raises(ValueError, match='duplicate canonical part'):
+        replace(geometry, parts=(*geometry.parts, geometry.part('head_flat_cover')))
+    unrelated = replace(geometry.part('head_flat_cover'), part_key='unsupported_extra_part')
+    extra = replace(geometry, parts=(*geometry.parts, unrelated))
+    assert api.wire_pull_selectable_face_ids(extra) == ()
+    for ray in rays.values():
+        assert api.pick_wire_pull_selectable_face(extra, *ray) is None
