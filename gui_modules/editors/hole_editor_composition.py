@@ -1842,6 +1842,7 @@ def _install_manual_marking_actions(s):
                     )
                     if source_label is None:
                         return False
+                source_owner_receipt = None
                 if source_role is None:
                     source_role = {"封頭": "head", "封尾": "tail", "\u9580\u677f": "door", "\u5e95\u677f": "base_plate"}.get(source_label.strip())
                     if source_label.strip() == "C 水平中隔":
@@ -1855,15 +1856,40 @@ def _install_manual_marking_actions(s):
                         "上層內門右側框": "right",
                     }.get(source_label.strip())
                     if side_frame_source is not None:
-                        source_role = api.select_saved_upper_side_frame_marking_copy_part(
-                            source_data, side=side_frame_source,
+                        owner_choices = api.list_saved_upper_side_frame_marking_copy_owners(
+                            source_snapshot=source_data,
+                            source_project_path=source_path,
+                            source_project_sha256=source_sha,
+                            side=side_frame_source,
                         )
+                        if not owner_choices:
+                            raise ValueError("MANUAL_COPY_SIDE_FRAME_SOURCE_OWNER_UNRESOLVED")
+                        if len(owner_choices) == 1:
+                            # Preserve the unambiguous legacy single-owner
+                            # interaction; the exact receipt still travels.
+                            owner_choice = 1
+                        else:
+                            owner_lines = [
+                                f"{i}. Set ID {owner.set_id} / Bay ID {owner.bay_id} / Owner {owner.owner_id}"
+                                for i, owner in enumerate(owner_choices, 1)
+                            ]
+                            owner_choice = simpledialog.askinteger(
+                                "選擇來源 Set/Bay",
+                                "明確選擇已存來源實體：\n" + "\n".join(owner_lines),
+                                minvalue=1, maxvalue=len(owner_choices), parent=s.editor,
+                            )
+                            if owner_choice is None:
+                                return False
+                        source_owner_receipt = owner_choices[owner_choice - 1]
+                        source_role = source_owner_receipt.part_key
                 if source_role is None:
                     raise ValueError("MANUAL_COPY_EXPLICIT_ORDINARY_SOURCE_REQUIRED")
                 source = dict(
                     source_snapshot=source_data, source_project_path=source_path,
                     source_project_sha256=source_sha, source_part_key=source_role,
                     resolve_saved_geometry=api.resolve_saved_ordinary_copy_geometry,
+                    **({"source_owner_receipt": source_owner_receipt}
+                       if source_owner_receipt is not None else {}),
                 )
                 source_versions = api.list_ordinary_marking_copy_versions(source_data, source_role)
                 if source_versions:

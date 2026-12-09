@@ -583,7 +583,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_independent_cover_saved_export.py": 17,
     "tests/test_issue3509_wire_pull_split_view.py": 14,
     "tests/test_issue3509_left_shared_opening_folded_strip_check.py": 17,
-    "tests/test_issue3509_left_shared_opening_strip_project.py": 14,
+    "tests/test_issue3509_left_shared_opening_strip_project.py": 11,
     "tests/test_issue3509_left_shared_opening_strip_main.py": 14,
     "tests/test_issue3508_left_fixed_pair_check.py": 7,
     "tests/test_issue3508_left_cover_seal_pairs_check.py": 12,
@@ -675,7 +675,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # one real Main node (~365s) -> lane 5 (499+365=864s)
     "tests/test_issue3508_head_fastener_v18_main.py": 5,
     # #3508 tail v18: #3603 measured lanes 10=561s and 11=501s.
-    "tests/test_issue3508_tail_fastener_v18_engine.py": 10,
+    "tests/test_issue3508_tail_fastener_v18_engine.py": 9,
     "tests/test_issue3508_tail_fastener_v18_main.py": 0,
     # #3509 three-cover: run 48125903186 job wall times were 515s,
     # 522s and 593s for lanes 16, 3 and 2. Main measured 84s locally;

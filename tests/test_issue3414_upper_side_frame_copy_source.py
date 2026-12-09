@@ -230,6 +230,241 @@ def test_native_saved_side_frame_copy_to_ordinary_door_main_save_open_dxf(
         root.destroy()
 
 
+def test_native_saved_explicit_bay2_side_frame_donor_to_ordinary_door(
+    actual_sources, tmp_path, monkeypatch,
+):
+    """A stable Bay-2 owner, not its shared part key, identifies the donor."""
+    from gui import Phase6PrimaryApplication
+    from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
+    from tests.test_issue3414_selected_side_frame_marking import (
+        _draw_line, _open_marking, _save_as, _select_main_bay,
+    )
+
+    errors = _dialogs(monkeypatch)
+    single = deepcopy(actual_sources[0][0])
+    two_bay_layout, _removed = api.resize_receiving_operator_topology_with_removed_ids(
+        single["receiving_layout"], set_index=0, bay_count=2,
+    )
+    seed = write_project(
+        tmp_path / "two-bay-seed.p6fold",
+        {"schema": PROJECT_SCHEMA, "snapshot": {**single, "receiving_layout": two_bay_layout}},
+    )
+    target_input = tmp_path / "door-target-input.p6fold"
+    target_input.write_bytes(
+        (Path(__file__).parent / "fixtures" / "vault_overlay_w400_t2_fw25.p6fold").read_bytes(),
+    )
+    root = tk.Tk()
+    root.geometry("1400x900+0+0")
+    try:
+        host = Phase6PrimaryApplication(root)
+
+        def load(path):
+            host.load_phase6_project(path, open_designer=True)
+            root.update()
+            assert not errors, errors
+
+        # Main saves the actual two-Bay donor, then the operator selects Bay 2
+        # through the existing Set/Bay adapter before marking that occupant.
+        load(seed)
+        source_path, _ = _save_as(host, monkeypatch, tmp_path, "two-bay-main-saved")
+        load(source_path)
+        _select_main_bay(host, root, 1)
+        editor, state = _open_marking(host, root, KEYS["left"], errors)
+        owner_1 = open_receiving_upper_side_frame_owner_receipt(
+            current_workspace_marking_source(host.fold_designer_app, host=host),
+            KEYS["left"], set_index=0, bay_index=0,
+        )
+        owner_2 = open_receiving_upper_side_frame_owner_receipt(
+            current_workspace_marking_source(host.fold_designer_app, host=host),
+            KEYS["left"], set_index=0, bay_index=1,
+        )
+        assert state.manual_marking_draft.owner_id == owner_2.owner_id
+        assert owner_1.part_key == owner_2.part_key == KEYS["left"]
+        assert owner_1.set_id == owner_2.set_id and owner_1.bay_id != owner_2.bay_id
+        assert owner_1.owner_id != owner_2.owner_id
+        donor_mark = _draw_line(host, root, editor, state)
+        _actual_editor_confirm(editor)
+        root.update()
+        assert not errors and not editor.winfo_exists(), errors
+        source_path, _ = _save_as(host, monkeypatch, tmp_path, "bay2-marked-main-saved")
+        donor_original = source_path.read_bytes()
+        load(source_path)
+        donor_snapshot = read_project(source_path)["snapshot"]
+        donor_owner_1 = open_receiving_upper_side_frame_owner_receipt(
+            donor_snapshot, KEYS["left"], set_index=0, bay_index=0,
+        )
+        donor_owner_2 = open_receiving_upper_side_frame_owner_receipt(
+            donor_snapshot, KEYS["left"], set_index=0, bay_index=1,
+        )
+        assert donor_owner_1 == owner_1 and donor_owner_2 == owner_2
+        assert api.read_workspace_marking_owner_record(donor_snapshot, owner_1.owner_id) is None
+        bay2_record = api.read_workspace_marking_owner_record(donor_snapshot, owner_2.owner_id)
+        assert bay2_record is not None and bay2_record["features"] == (donor_mark,)
+
+        owner_choices = api.list_saved_upper_side_frame_marking_copy_owners(
+            source_snapshot=donor_snapshot,
+            source_project_path=source_path,
+            source_project_sha256=sha256(donor_original).hexdigest(),
+            side="left",
+        )
+        assert owner_choices == (donor_owner_1, donor_owner_2)
+        source = dict(
+            source_snapshot=donor_snapshot,
+            source_project_path=source_path,
+            source_project_sha256=sha256(donor_original).hexdigest(),
+            source_part_key=KEYS["left"],
+            source_owner_receipt=donor_owner_2,
+            resolve_saved_geometry=api.resolve_saved_ordinary_copy_geometry,
+        )
+        options = api.list_saved_endcap_marking_copy_candidates(source)
+        assert len(options) == 1 and options[0][1] == "line"
+
+        # Same part key at Bay 1 is not a donor alias for the Bay-2 mark.
+        wrong_bay_source = {**source, "source_owner_receipt": donor_owner_1}
+        with pytest.raises(ValueError, match="MANUAL_COPY_SOURCE_GROUP_MISSING"):
+            api.list_saved_endcap_marking_copy_candidates(wrong_bay_source)
+
+        # Retire and recreate Bay 2's same-shaped frame. Its old receipt must
+        # remain stale even though the derived part key and Bay ID are reused.
+        original_door = deepcopy(donor_snapshot["receiving_layout"]["sets"][0]["bays"][1]["door_state"])
+        removed_door = deepcopy(original_door)
+        removed_door["inner_doors"][0]["included_frame_sides"].remove("left")
+        retired_layout = api.update_receiving_bay(
+            donor_snapshot["receiving_layout"], set_index=0, bay_index=1,
+            door_state=removed_door,
+        )
+        replaced_layout = api.update_receiving_bay(
+            retired_layout, set_index=0, bay_index=1, door_state=original_door,
+        )
+        replaced = {**donor_snapshot, "receiving_layout": replaced_layout}
+        replacement_path = write_project(
+            tmp_path / "same-name-replacement.p6fold",
+            {"schema": PROJECT_SCHEMA, "snapshot": replaced},
+        )
+        replacement_snapshot = read_project(replacement_path)["snapshot"]
+        replacement_owner = open_receiving_upper_side_frame_owner_receipt(
+            replacement_snapshot, KEYS["left"], set_index=0, bay_index=1,
+        )
+        assert replacement_owner.part_key == donor_owner_2.part_key
+        assert replacement_owner.set_id == donor_owner_2.set_id
+        assert replacement_owner.bay_id == donor_owner_2.bay_id
+        assert replacement_owner.owner_id != donor_owner_2.owner_id
+        stale_owner_source = {
+            **source,
+            "source_snapshot": replacement_snapshot,
+            "source_project_path": replacement_path,
+            "source_project_sha256": sha256(replacement_path.read_bytes()).hexdigest(),
+        }
+        with pytest.raises(ValueError, match="RECEIVING_SIDE_FRAME_OWNER_STALE"):
+            api.list_saved_endcap_marking_copy_candidates(stale_owner_source)
+
+        load(target_input)
+        target_path, _target_snapshot = _save_as(host, monkeypatch, tmp_path, "ordinary-door-target")
+        load(target_path)
+        before_dir = tmp_path / "door-before"
+        before = _main_export(host, root, monkeypatch, before_dir)
+        assert len(before) == 1, sorted(before)
+        before_bytes = _bytes(before_dir)
+        before_stamps = {
+            path.name: (sha256(path.read_bytes()).hexdigest(), path.stat().st_mtime_ns)
+            for path in before.values()
+        }
+        target_original = target_path.read_bytes()
+
+        editor, state = _open_marking(host, root, "door", errors)
+        assert state.manual_marking_draft.output_capability == "verified_normal"
+        monkeypatch.setattr(filedialog, "askopenfilename", lambda **kw: str(source_path))
+        monkeypatch.setattr(simpledialog, "askstring", lambda *a, **kw: "上層內門左側框")
+        owner_choice = {"value": 1}
+
+        def choose_owner(title, *args, **kwargs):
+            assert title == "選擇來源 Set/Bay"
+            return owner_choice["value"]
+
+        monkeypatch.setattr(simpledialog, "askinteger", choose_owner)
+        state.manual_mark_copy_button.invoke()
+        root.update()
+        assert "MANUAL_COPY_SOURCE_GROUP_MISSING" in state.manual_mark_status.cget("text")
+        assert "點選目標" not in state.manual_mark_status.cget("text")
+        assert target_path.read_bytes() == target_original
+        assert _bytes(before_dir) == before_bytes
+        assert {
+            path.name: (sha256(path.read_bytes()).hexdigest(), path.stat().st_mtime_ns)
+            for path in before.values()
+        } == before_stamps
+
+        errors.clear()
+        owner_choice["value"] = 2
+        state.manual_mark_copy_button.invoke()
+        root.update()
+        assert not errors, errors
+        assert "點選目標" in state.manual_mark_status.cget("text")
+        target_point = state.manual_marking_draft.context.render_data.material.representative_point()
+        x, y = state.canvas_view.transform.world_to_canvas(Vec2(target_point.x, target_point.y))
+        host.last_hole_editor_canvas.event_generate("<Button-1>", x=round(x), y=round(y))
+        root.update()
+        copied, = tuple(
+            mark for mark in state.live_context.feature_list if api.is_manual_mark(mark)
+        )
+        assert api.is_manual_straight_mark(copied) and copied != donor_mark
+
+        # A saved-source byte change after preview is rejected without changing
+        # the target project or the already-existing formal DXF.
+        source_path.write_bytes(donor_original + b"\n")
+        changed_source_sha = sha256(source_path.read_bytes()).hexdigest()
+        _actual_editor_confirm(editor)
+        root.update()
+        assert editor.winfo_exists()
+        assert any("MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED" in str(row) for row in errors), errors
+        assert sha256(source_path.read_bytes()).hexdigest() == changed_source_sha
+        assert target_path.read_bytes() == target_original
+        assert _bytes(before_dir) == before_bytes
+        assert {
+            path.name: (sha256(path.read_bytes()).hexdigest(), path.stat().st_mtime_ns)
+            for path in before.values()
+        } == before_stamps
+        errors.clear()
+
+        source_path.write_bytes(donor_original)
+        _actual_editor_confirm(editor)
+        root.update()
+        assert not editor.winfo_exists() and not errors, errors
+        copied_path, _ = _save_as(host, monkeypatch, tmp_path, "door-after-bay2-copy")
+        load(copied_path)
+        copied_snapshot = read_project(copied_path)["snapshot"]
+        target_owner = api.resolve_workspace_physical_root_owner(copied_snapshot, "door")
+        record = api.read_workspace_marking_owner_record(copied_snapshot, target_owner)
+        assert record is not None and record["features"] == (copied,)
+
+        after_dir = tmp_path / "door-after"
+        after = _main_export(host, root, monkeypatch, after_dir)
+        assert len(after) == 1
+        old_path, = before.values()
+        new_path, = after.values()
+        for path in (old_path, new_path):
+            doc = ezdxf.readfile(path)
+            assert doc.header["$INSUNITS"] == 4 and not doc.audit().errors
+        stock_layers = {"CUTTING", "BEND", "BLIND_HOLE"}
+        assert _raw(old_path, stock_layers) == _raw(new_path, stock_layers)
+        before_marks = _raw(old_path, {"MARKING"})
+        after_marks = _raw(new_path, {"MARKING"})
+        assert len(after_marks) == len(before_marks) + 1
+        added = list(after_marks)
+        for original in before_marks:
+            added.remove(original)
+        assert len(added) == 1
+        assert source_path.read_bytes() == donor_original
+        print(
+            "Main Bay-2 owner donor -> ordinary door: explicit stable owner, same-name Bay rejected, "
+            "late source drift refused, Save/Open and formal DXF passed",
+            {"source_bay_id": owner_2.bay_id, "owner_id": owner_2.owner_id,
+             "marking_delta": len(after_marks) - len(before_marks)},
+            flush=True,
+        )
+    finally:
+        root.destroy()
+
+
 def test_side_frame_copy_rejects_reauthored_same_shape_retired_owner(actual_sources, tmp_path):
     from ae_engine.operator_root_marking_store import apply_workspace_owner_marking_commit
 
