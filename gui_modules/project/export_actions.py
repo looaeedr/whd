@@ -1300,7 +1300,8 @@ def export_selected_dxf(self):
         epoch = controller.project_load_epoch
         path = os.path.abspath(os.fspath(project_path))
         digest, saved_snapshot, saved_geometry = saved_endcap
-        saved_part_key = saved_geometry.parts[0].part_key
+        saved_part_key = (saved_geometry.parts[0].part_key if len(saved_geometry.parts) == 1
+                          else "endcaps")
 
         def read_current_vault_saved_endcap():
             active_path = controller.project_path

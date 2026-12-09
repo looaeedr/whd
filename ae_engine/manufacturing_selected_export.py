@@ -110,16 +110,20 @@ def resolve_saved_vault_marked_endcap_export(
     from .operator_root_marking_store import require_existing_normal_owner_marking_route
 
     selected = normalize_operator_selected_export_flags(flags)
-    if not require_existing_normal_owner_marking_route(snapshot, flags, ordinary=True):
+    owner_keys = require_existing_normal_owner_marking_route(snapshot, flags, ordinary=True)
+    if not owner_keys:
         return None
     parts = tuple(key for key, on in selected.items() if on)
-    if (parts not in (("head",), ("tail",))
+    if len(parts) == 2 and set(parts) == {"head", "tail"}:
+        parts = ("head", "tail")
+    if (parts not in (("head",), ("tail",), ("head", "tail"))
+            or (len(parts) == 2 and set(owner_keys) != set(parts))
             or canonical_family_name(snapshot) != "金庫型"
             or api.normalize_quantity_snapshot(snapshot)["quantity"] != api.QuantityModel().snapshot()):
         require_existing_normal_owner_marking_route(snapshot, flags, ordinary=False)
-    part_key, = parts
-    scope = f"VAULT_SAVED_{part_key.upper()}_EXPORT"
-    if part_key == "tail":
+    part_key = parts[0]
+    scope = f"VAULT_SAVED_{part_key.upper()}_EXPORT" if len(parts) == 1 else "VAULT_SAVED_ENDCAPS_EXPORT"
+    if "tail" in parts:
         from .operator_tail_lower_v import (
             TAIL_LOWER_V_FIRST_BENDS_KEY, TAIL_LOWER_V_ORIGINAL, TAIL_LOWER_V_SNAPSHOT_KEY,
             normalize_operator_tail_lower_v_choice,
@@ -132,7 +136,7 @@ def resolve_saved_vault_marked_endcap_export(
     if (live_family["reader_present"] is not True
             or canonical_family_name(live_family["value"]) != "金庫型"
             or api.normalize_operator_settings_boolean(operator_source["controls"]["stock"])):
-        raise ValueError(f"ROOT_MARKING_EXISTING_NORMAL_ROUTE_REQUIRED: {part_key}")
+        raise ValueError("ROOT_MARKING_EXISTING_NORMAL_ROUTE_REQUIRED: " + ", ".join(owner_keys))
     dimensions = operator_source["dimensions"]
     if (any(key not in snapshot or dimensions.get(key) != snapshot[key]
             for key in ("w", "h", "d", "t", "fw"))
@@ -140,7 +144,7 @@ def resolve_saved_vault_marked_endcap_export(
                        dimensions, part_name=part,
                    ) != api.resolve_fold_designer_legacy_numeric_settings(
                        snapshot, part_name=part,
-                   ) for part in (part_key, "box_body"))):
+                   ) for part in (*parts, "box_body"))):
         raise ValueError(f"{scope}_DIMENSIONS_CHANGED")
     if (not isinstance(live_endcap_controls, Mapping)
             or live_endcap_controls.get("assembly_relief") != (snapshot.get("assembly_relief") or {})
@@ -161,7 +165,9 @@ def resolve_saved_vault_marked_endcap_export(
     )["snapshot"]
     if saved != snapshot:
         raise ValueError(f"{scope}_SOURCE_CHANGED")
-    geometry = api.resolve_saved_endcap_copy_geometry(saved, part_key)
+    geometries = tuple(api.resolve_saved_endcap_copy_geometry(saved, part) for part in parts)
+    from dataclasses import replace
+    geometry = replace(geometries[0], parts=tuple(part for item in geometries for part in item.parts))
     return digest, saved, geometry
 
 
