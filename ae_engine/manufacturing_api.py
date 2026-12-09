@@ -1207,7 +1207,11 @@ def edit_wire_pull_head_tail_flat_cover_source(snapshot, *, expected_snapshot, i
 
 
 def project_wire_pull_head_tail_flat_cover_source(snapshot):
-    """Replay an installed source-only head/tail flat-cover CHECK for display."""
+    """Replay saved endcap overlays for display, with per-cover proof for v20."""
+    if snapshot.get("wire_pull_standard", {}).get("version") == 20:
+        from .cabinet_types.wire_pull_head_tail_flat_cover_project import _dual_validate
+        _base, proposal, check = _dual_validate(snapshot)
+        return proposal, check
     if snapshot.get("wire_pull_standard", {}).get("version") == 17:
         from .cabinet_types.wire_pull_head_tail_fastener_project import validate
         _base, proposal, cover_check, _band_check = validate(snapshot)
