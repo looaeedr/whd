@@ -4371,3 +4371,34 @@ def withdraw_wire_pull_right_cover_seal_pairs_check(snapshot, *, expected_snapsh
     """Restore the previously confirmed right-cover source without its seal CHECK."""
     from .cabinet_types.wire_pull_left_seal_project import withdraw
     return withdraw(snapshot,expected_snapshot=expected_snapshot,side='right')
+
+
+def confirm_wire_pull_three_independent_covers_check_source(snapshot, *, expected_snapshot, identity, placements):
+    from .cabinet_types.wire_pull_three_cover_project import confirm
+    return confirm(snapshot, expected_snapshot=expected_snapshot, identity=identity, placements=placements)
+
+
+def project_wire_pull_three_independent_covers_check(snapshot):
+    from .cabinet_types.wire_pull_three_cover_project import project_selection
+    return project_selection(snapshot)
+
+
+def withdraw_wire_pull_three_independent_cover_check_source(snapshot, *, expected_snapshot, opening_id):
+    from .cabinet_types.wire_pull_three_cover_project import withdraw
+    return withdraw(snapshot, expected_snapshot=expected_snapshot, opening_id=opening_id)
+
+
+def pick_wire_pull_three_independent_cover_face(snapshot, geometry, ray_origin, ray_direction):
+    """Pick an actual v19 cover or left host from a current replayed scene."""
+    from .cabinet_types.wire_pull_three_cover_project import pick_face
+    return pick_face(snapshot, geometry, ray_origin, ray_direction)
+
+
+def project_wire_pull_three_independent_covers_workspace(snapshot):
+    from .cabinet_types.wire_pull_three_cover_project import workspace_view
+    return workspace_view(snapshot)
+
+
+def wire_pull_three_independent_cover_selection_part(snapshot, geometry, identity):
+    from .cabinet_types.wire_pull_three_cover_project import selection_part
+    return selection_part(snapshot, geometry, identity)

@@ -60,9 +60,9 @@ def _checked_seat(host, body, spec, part_key, footprint, thickness, own_opening,
     return cover,cover_skin,(lo,hi),contact.area
 
 
-def _parse_placements(placements, *, partial=False, detached=False):
+def _parse_placements(placements, *, partial=False, detached=False, three_replay=False):
     # v14 confirm/replay retains its original two-seat (or withdrawal) contract.
-    counts = (2, 3) if detached else ((1, 2) if partial else (2,))
+    counts = (1, 2, 3) if three_replay else ((2, 3) if detached else ((1, 2) if partial else (2,)))
     if not isinstance(placements, (tuple, list)) or len(placements) not in counts:
         raise ValueError(_PREFIX+('TWO_OR_THREE_PLACEMENTS_REQUIRED' if detached else 'TWO_PLACEMENTS_REQUIRED'))
     inputs = {}
@@ -97,11 +97,13 @@ def preview(project_path, *, expected_source_sha256, identity, placements):
     return result
 
 
-def _solve(proposal, inputs, digest, *, fixed_rows=(), detached=False):
+def _solve(proposal, inputs, digest, *, fixed_rows=(), detached=False, three_replay=False):
     """Solve physical contact from canonical source for both preview and replay."""
     opening_rows = left_split_openings(proposal)
     ids = tuple(key for key, _ in opening_rows)
-    if detached:
+    if three_replay:
+        valid = len(ids) == 3 and bool(inputs) and set(inputs).issubset(ids) and not fixed_rows
+    elif detached:
         valid = len(ids) in (2, 3) and set(inputs) == set(ids) and not fixed_rows
     else:
         valid = len(ids) == 2 and bool(inputs) and set(inputs).issubset(ids)

@@ -183,6 +183,9 @@ def _restore_project(snapshot, *, include_rear_fixed_holes=True, return_fixed_ho
         raise ValueError('WIRE_PULL_FOLDED_COVER_CHECK_ONLY')
     if isinstance(raw, dict) and raw.get('version') == 10:
         raise ValueError('WIRE_PULL_HEAD_REAR_CORNER_CHECK_ONLY')
+    if isinstance(raw, dict) and raw.get('version') == 19:
+        from .wire_pull_three_cover_project import BLOCKER
+        raise ValueError(BLOCKER)
     if isinstance(raw, dict) and raw.get('version') == 14:
         from .wire_pull_independent_cover_project import BLOCKER
         raise ValueError(BLOCKER)
@@ -698,6 +701,10 @@ def edit_part_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bo
 
 
 def normalize_wire_pull_project_snapshot(snapshot):
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 19:
+        from .wire_pull_three_cover_project import validate
+        validate(snapshot)
+        return deepcopy(snapshot)
     if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 18:
         from .wire_pull_head_tail_fastener_manufacturing_project import validate
         validate(snapshot)
