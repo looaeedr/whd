@@ -85,7 +85,12 @@ def _head_tail_overlay_face(geometry, side):
         return None
     cover_key = side + "_flat_cover"
     keys = {part.part_key for part in geometry.parts}
-    if keys != {"box_body", "head", "tail", "lid", cover_key}:
+    host_keys = {"box_body", "head", "tail", "lid"}
+    dual_keys = host_keys | {"head_flat_cover", "tail_flat_cover"}
+    if keys == dual_keys:
+        if len(geometry.parts) != len(dual_keys) or len(geometry.joints_for(cover_key)) != 1:
+            return None
+    elif keys != (host_keys | {cover_key}):
         return None
     direction = "+Y" if side == "head" else "-Y"
     normal = (0, 1, 0) if side == "head" else (0, -1, 0)
@@ -154,6 +159,9 @@ def _canonical_faces(geometry):
     if keys == base | {"head_flat_cover"} and head_cover is None:
         return ()
     if keys == base | {"tail_flat_cover"} and tail_cover is None:
+        return ()
+    if keys == base | {"head_flat_cover", "tail_flat_cover"} and (
+            head_cover is None or tail_cover is None):
         return ()
     if keys == base | {"left_flat_cover","rear_flat_cover"} and (
             _left_overlay_face(geometry) is None or _rear_overlay_face(geometry) is None):
