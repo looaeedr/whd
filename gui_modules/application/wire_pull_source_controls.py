@@ -930,7 +930,7 @@ class WirePullSourceControls:
         is_independent_check = snapshot.get('wire_pull_standard', {}).get('version') in (14, 19)
         self._three_selected_cover = None
         standard=snapshot.get('wire_pull_standard', {})
-        is_head_tail_check = standard.get('version') in (16, 17, 18)
+        is_head_tail_check = standard.get('version') in (16, 17, 18, 20)
         is_head_tail_fastener_check = standard.get('version') == 17
         is_head_tail_fastener_manufacturing = standard.get('version') == 18
         is_left_seal=standard.get('version')==12
@@ -2276,7 +2276,7 @@ class WirePullSourceControls:
         spec = proposal.spec
         self.designer._phase6_committed_source_result = result
         committed = self.controller.committed_snapshot() or {}
-        if committed.get('wire_pull_standard', {}).get('version') in (16, 17):
+        if committed.get('wire_pull_standard', {}).get('version') in (16, 17, 20):
             _, check = api.project_wire_pull_head_tail_flat_cover_source(committed)
             dimensions = (*check.preview_envelope_dimensions, spec.thickness)
         else:
@@ -2733,10 +2733,9 @@ class WirePullSourceControls:
         if side_selection:
             standard = (self.controller.committed_snapshot() or {}).get('wire_pull_standard', {})
             version = standard.get('version')
-            saved_identity = standard.get('head_tail_flat_cover', {}).get('identity')
             identity = self._mesh_selected_face
-            withdraw = version in (16, 17)
-            matching_installed = (not withdraw or saved_identity == list(identity))
+            operation = self._head_tail_cover_operation(standard, identity)
+            withdraw = operation == 'withdraw'
             side_label = '封頭' if identity == _HEAD_FACE else '封尾'
             if version == 18:
                 formal_row = standard.get('head_fastener_manufacturing') or standard.get('tail_fastener_manufacturing') or {}
@@ -2753,7 +2752,7 @@ class WirePullSourceControls:
             pending_operation = None if not pending else self._head_tail_check_pending.get('operation')
             confirm.configure(text='確認撤除蓋板' if pending_operation == 'withdraw'
                               else '確認蓋板 CHECK')
-            preview.state(('!disabled',) if matching_installed and not pending else ('disabled',))
+            preview.state(('!disabled',) if operation is not None and not pending else ('disabled',))
             confirm.state(('!disabled',) if pending else ('disabled',))
             cancel.state(('!disabled',) if pending else ('disabled',))
             self._sync_head_tail_fastener_band_controls()
@@ -3332,6 +3331,34 @@ class WirePullSourceControls:
         # render. This is a view-only request; committed source remains intact.
         self.designer.final_scene_view.render_view_only_request(request)
 
+    @staticmethod
+    def _head_tail_cover_operation(standard, identity):
+        if identity not in (_HEAD_FACE, _TAIL_FACE):
+            return None
+        version = standard.get('version')
+        if version == 1:
+            return 'install'
+        if version == 20:
+            return 'withdraw'
+        if version in (16, 17):
+            saved_identity = standard.get('head_tail_flat_cover', {}).get('identity')
+            if saved_identity == list(identity):
+                return 'withdraw'
+            if version == 16:
+                return 'install'
+        return None
+
+    @staticmethod
+    def _head_tail_cover_view_source(snapshot):
+        check = None
+        if snapshot.get('wire_pull_standard', {}).get('version') in (16, 17, 20):
+            proposal, check = api.project_wire_pull_head_tail_flat_cover_source(snapshot)
+            span = check.preview_envelope_dimensions
+        else:
+            proposal, _renders = api.restore_wire_pull_project_snapshot(snapshot)
+            span = (proposal.spec.width, proposal.spec.height, proposal.spec.depth)
+        return proposal, check, (*span, proposal.spec.thickness)
+
     def _preview_head_tail_flat_cover_check(self, identity):
         try:
             if self._head_tail_check_pending is not None:
@@ -3344,31 +3371,18 @@ class WirePullSourceControls:
                 raise ValueError('WIRE_PULL_HEAD_TAIL_FLAT_COVER_FACE_REQUIRED')
             path, digest, snapshot, epoch = self._head_tail_check_source_state()
             standard = snapshot.get('wire_pull_standard', {})
-            if standard.get('version') in (16, 17):
-                saved_identity = standard.get('head_tail_flat_cover', {}).get('identity')
-                if saved_identity != list(identity):
+            operation = self._head_tail_cover_operation(standard, identity)
+            if operation is None:
+                if standard.get('version') == 17:
                     raise ValueError('WIRE_PULL_HEAD_TAIL_FLAT_COVER_FACE_REQUIRED')
-                enabled = False
-                operation = 'withdraw'
-            elif standard.get('version') == 1:
-                enabled = True
-                operation = 'install'
-            else:
                 raise ValueError('WIRE_PULL_HEAD_TAIL_FLAT_COVER_BASE_REQUIRED')
+            enabled = operation == 'install'
             committed_result = self.designer._phase6_committed_source_result
             candidate = api.edit_wire_pull_head_tail_flat_cover_source(
                 snapshot, expected_snapshot=snapshot, identity=identity, enabled=enabled,
             )
-            if enabled:
-                proposal, check = api.project_wire_pull_head_tail_flat_cover_source(candidate)
-                dimensions = (*check.preview_envelope_dimensions, proposal.spec.thickness)
-                scope = '預覽包外（未確認）'
-            else:
-                proposal, _renders = api.restore_wire_pull_project_snapshot(candidate)
-                check = None
-                dimensions = (proposal.spec.width, proposal.spec.height,
-                              proposal.spec.depth, proposal.spec.thickness)
-                scope = '預覽撤除（未確認）'
+            proposal, check, dimensions = self._head_tail_cover_view_source(candidate)
+            scope = '預覽包外（未確認）' if enabled else '預覽撤除（未確認）'
             result = api.resolve_manufacturing_request(
                 api.ManufacturingResolveRequest(input_snapshot=candidate),
             )
@@ -3433,12 +3447,9 @@ class WirePullSourceControls:
             )
             if candidate != pending['candidate']:
                 raise ValueError('WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_CHANGED')
-            if pending['enabled']:
-                proposal, check = api.project_wire_pull_head_tail_flat_cover_source(candidate)
-                if check != pending['check']:
-                    raise ValueError('WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_CHANGED')
-            else:
-                proposal, _renders = api.restore_wire_pull_project_snapshot(candidate)
+            proposal, check, dimensions = self._head_tail_cover_view_source(candidate)
+            if check != pending['check'] or dimensions != pending['dimensions']:
+                raise ValueError('WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_CHANGED')
             result = api.resolve_manufacturing_request(
                 api.ManufacturingResolveRequest(input_snapshot=candidate),
             )
@@ -3460,7 +3471,7 @@ class WirePullSourceControls:
             if pending['enabled']:
                 self.status.set('已確認封頭／封尾平板蓋 CHECK；請另存專案。未授權正式 DXF 出圖。')
             else:
-                self.status.set('已確認撤除封頭／封尾平板蓋；原箱身來源已重播。')
+                self.status.set('已確認撤除所選平板蓋；保留來源已由 Engine 重播。')
             return True
         except (OSError, ValueError, TypeError, OverflowError, KeyError, RuntimeError) as exc:
             if self._head_tail_check_pending is not None:
