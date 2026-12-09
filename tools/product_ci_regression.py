@@ -684,6 +684,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_three_cover_main_transaction.py": 16,
     "tests/test_issue3509_three_cover_pick.py": 3,
     "tests/test_issue3509_three_cover_persistence.py": 2,
+    "tests/test_issue3509_three_cover_reattach.py": 10,
 }
 _ACCEPTANCE_OWNERS = _ISSUE2517_ACCEPTANCE_OWNERS | _ADDITIONAL_ACCEPTANCE_OWNERS
 PYTEST_PATHS += _ISSUE2517_ACCEPTANCE_PATHS + tuple(_ADDITIONAL_ACCEPTANCE_OWNERS)

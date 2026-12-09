@@ -27,7 +27,31 @@ def confirm(snapshot, *, expected_snapshot, identity, placements):
     _require_current(snapshot, expected_snapshot)
     if identity != ('box_body', 'left'):
         raise ValueError('WIRE_PULL_INDEPENDENT_COVER_FACE_REQUIRED')
-    base = _decode(snapshot)
+    decoded = _decode(snapshot)
+    if isinstance(decoded.get(KEY), dict) and decoded[KEY].get('version') == VERSION:
+        base, previous = validate(decoded)
+        incoming = _parse_placements(placements, three_replay=True)
+        if len(incoming) != 1:
+            raise ValueError('WIRE_PULL_THREE_COVER_REATTACH_ONE_REQUIRED')
+        opening_id = next(iter(incoming))
+        if opening_id in previous.opening_ids:
+            raise ValueError('WIRE_PULL_THREE_COVER_ALREADY_INSTALLED')
+        proposal = _proposal(base)
+        if opening_id not in dict(left_split_openings(proposal)):
+            raise ValueError('WIRE_PULL_INDEPENDENT_COVER_OPENING_IDS_CHANGED')
+        existing = _parse_placements(decoded[KEY][RECORD]['placements'], three_replay=True)
+        combined = {**existing, **incoming}
+        check = _solve(proposal, combined, _digest(base), three_replay=True)
+        old_geometry, new_geometry = previous.geometry, check.geometry
+        for part in old_geometry.parts:
+            if new_geometry.part(part.part_key) != part:
+                raise ValueError('WIRE_PULL_THREE_COVER_EXISTING_GEOMETRY_CHANGED')
+        if any(joint not in new_geometry.joints for joint in old_geometry.joints):
+            raise ValueError('WIRE_PULL_THREE_COVER_EXISTING_GEOMETRY_CHANGED')
+        result = _pack(base, _rows(combined, check))
+        validate(result)
+        return result
+    base = decoded
     proposal = _proposal(base)
     inputs = _parse_placements(placements, detached=True)
     if len(inputs) != 3:
