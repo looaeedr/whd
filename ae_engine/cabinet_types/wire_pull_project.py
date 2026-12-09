@@ -200,6 +200,13 @@ def _restore_project(snapshot, *, include_rear_fixed_holes=True, return_fixed_ho
         renders=tuple((part.part_key, part.render_data) for part in check.geometry.parts) if enabled else original_renders
         result=(proposal, renders, physical)
         return (*result, fixed) if return_fixed_holes else result
+    if isinstance(raw, dict) and raw.get('version') == 20:
+        from .wire_pull_head_tail_flat_cover_project import _dual_validate
+        _, proposal, check = _dual_validate(snapshot)
+        physical = check.geometry
+        renders = tuple((part.part_key, part.render_data) for part in physical.parts)
+        result = (proposal, renders, physical)
+        return (*result, None) if return_fixed_holes else result
     if isinstance(raw, dict) and raw.get('version') == 16:
         from .wire_pull_head_tail_flat_cover_project import validate
         _, proposal, check = validate(snapshot)
@@ -701,6 +708,10 @@ def edit_part_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bo
 
 
 def normalize_wire_pull_project_snapshot(snapshot):
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 20:
+        from .wire_pull_head_tail_flat_cover_project import _dual_validate
+        _dual_validate(snapshot)
+        return deepcopy(snapshot)
     if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 19:
         from .wire_pull_three_cover_project import validate
         validate(snapshot)
@@ -900,7 +911,7 @@ def resolve_committed_manufacturing(request, snapshot):
                      else ('WIRE_PULL_LEFT_SEAL_CHECK_ONLY',) if source[KEY]['version']==12
                      else ('WIRE_PULL_HEAD_TAIL_FASTENER_BAND_CHECK_ONLY',
                            'WIRE_PULL_HEAD_TAIL_FLAT_COVER_CHECK_ONLY') if source[KEY]['version']==17
-                     else ('WIRE_PULL_HEAD_TAIL_FLAT_COVER_CHECK_ONLY',) if source[KEY]['version']==16
+                     else ('WIRE_PULL_HEAD_TAIL_FLAT_COVER_CHECK_ONLY',) if source[KEY]['version'] in (16,20)
                      else ('WIRE_PULL_LEFT_PAIR_CHECK_ONLY',) if source[KEY]['version']==9
                      else ('WIRE_PULL_OPPOSED_SIDE_COVERS_CHECK_ONLY',) if source[KEY]['version']==6
                      else ('WIRE_PULL_RIGHT_FLAT_COVER_CHECK_ONLY',) if source[KEY]['version']==5

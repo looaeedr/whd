@@ -1,4 +1,4 @@
-"""Source-only Project transaction for one head/tail flat-overlay CHECK.
+"""Source-only Project transactions for head/tail flat-overlay CHECKs.
 
 The Project stores only the selected physical face, host thickness and the
 canonical overlay Joint intent. Every Save/Open replays the source through the
@@ -6,13 +6,15 @@ existing endcap MountFace/contact solver; no mesh or FinalScene is authority.
 This source remains CHECK-only and does not grant DXF qualification.
 """
 from copy import deepcopy
+from dataclasses import dataclass, replace
 from hashlib import sha256
 import json
 
+from ..assembly_geometry_primitives import triangle_bounds
 from ..assembly_joint import AssemblyJoint
 from ..project_feature_codec import _decode, _encode
 from .wire_pull_head_tail_flat_cover_check import (
-    _IDENTITIES, _require_joint, _solve,
+    HeadTailFlatCoverCheck, _IDENTITIES, _require_joint, _solve,
 )
 from .wire_pull_project import KEY, _strict_record, normalize_wire_pull_project_snapshot
 
@@ -110,10 +112,88 @@ def validate(snapshot):
     return base, proposal, check
 
 
+
+DUAL_VERSION = 20
+DUAL_RECORD = "head_tail_flat_covers"
+
+
+@dataclass(frozen=True)
+class DualHeadTailFlatCoverCheck:
+    """Combined display geometry and the independent contact proof for each end."""
+
+    source_sha256: str
+    geometry: object
+    cover_checks: tuple[HeadTailFlatCoverCheck, HeadTailFlatCoverCheck]
+    outside_bounds: tuple
+    preview_envelope_dimensions: tuple
+    warning_code: str = CHECK_ONLY
+
+
+def _dual_validate(snapshot):
+    decoded = deepcopy(_decode(snapshot))
+    _strict_record(decoded, ("model", KEY))
+    raw = decoded[KEY]
+    if not isinstance(raw, dict) or type(raw.get("version")) is not int or raw["version"] != DUAL_VERSION:
+        raise ValueError("WIRE_PULL_HEAD_TAIL_FLAT_COVER_PROJECT_REQUIRED")
+    record = _strict_record(raw.pop(DUAL_RECORD, None), ("base_sha256", "covers", "record_sha256"))
+    if record["record_sha256"] != _digest({k: v for k, v in record.items() if k != "record_sha256"}):
+        raise ValueError("WIRE_PULL_HEAD_TAIL_FLAT_COVER_RECORD_CHANGED")
+    raw["version"] = 1
+    base = {"model": decoded["model"], KEY: raw}
+    normalized = normalize_wire_pull_project_snapshot(base)
+    if _encode(normalized) != _encode(base) or record["base_sha256"] != _digest(base):
+        raise ValueError("WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_CHANGED")
+    rows = record["covers"]
+    if not isinstance(rows, list) or len(rows) != 2:
+        raise ValueError("WIRE_PULL_HEAD_TAIL_FLAT_COVER_IDENTITY_CHANGED")
+    checks = []
+    for row in rows:
+        _strict_record(row, _FIELDS)
+        if row["record_sha256"] != _digest({k: v for k, v in row.items() if k != "record_sha256"}) or row["base_sha256"] != _digest(base):
+            raise ValueError("WIRE_PULL_HEAD_TAIL_FLAT_COVER_RECORD_CHANGED")
+        proposal, check = _replay(base, row)
+        checks.append(check)
+    if {check.identity for check in checks} != set(_IDENTITIES):
+        raise ValueError("WIRE_PULL_HEAD_TAIL_FLAT_COVER_IDENTITY_CHANGED")
+    head, tail = sorted(checks, key=lambda check: check.identity[0])
+    if head.geometry.parts[:-1] != tail.geometry.parts[:-1] or head.geometry.joints[:-1] != tail.geometry.joints[:-1]:
+        raise ValueError("WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_CHANGED")
+    head_part, tail_part = head.geometry.parts[-1], tail.geometry.parts[-1]
+    head_y = [p[1] for tri in head_part.formed_world_triangles for p in tri]
+    tail_y = [p[1] for tri in tail_part.formed_world_triangles for p in tri]
+    if not head_y or not tail_y or min(head_y) <= max(tail_y):
+        raise ValueError("WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOLID_PENETRATION")
+    geometry = replace(head.geometry, parts=(*head.geometry.parts, tail_part),
+                       joints=(*head.geometry.joints, tail.geometry.joints[-1]))
+    outside = triangle_bounds(tuple(
+        triangle for part in geometry.parts for triangle in part.formed_world_triangles
+    ))
+    return base, proposal, DualHeadTailFlatCoverCheck(
+        record["base_sha256"], geometry, (head, tail), outside,
+        tuple(float(high - low) for low, high in outside),
+    )
+
+
+def _dual_pack(base, rows):
+    result = deepcopy(base)
+    record = {"base_sha256": _digest(base), "covers": deepcopy(rows)}
+    record["record_sha256"] = _digest(record)
+    result[KEY]["version"] = DUAL_VERSION
+    result[KEY][DUAL_RECORD] = record
+    _dual_validate(result)
+    return result
+
 def confirm(snapshot, *, expected_snapshot, identity):
     """Confirm one source-backed face; the selected overlay inherits host T."""
     _require_current(snapshot, expected_snapshot)
     decoded = _decode(snapshot)
+    if isinstance(decoded.get(KEY), dict) and decoded[KEY].get("version") == VERSION:
+        base, row = _base(decoded)
+        _replay(base, row)
+        if tuple(row["identity"]) == identity:
+            raise ValueError("WIRE_PULL_HEAD_TAIL_FLAT_COVER_IDENTITY_CHANGED")
+        second = confirm(base, expected_snapshot=base, identity=identity)
+        return _dual_pack(base, [row, second[KEY][RECORD]])
     base = normalize_wire_pull_project_snapshot(decoded)
     if (base != decoded or base.get(KEY, {}).get("version") != 1):
         raise ValueError("WIRE_PULL_HEAD_TAIL_FLAT_COVER_BASE_REQUIRED")
@@ -147,6 +227,17 @@ def confirm(snapshot, *, expected_snapshot, identity):
 def withdraw(snapshot, *, expected_snapshot, identity):
     """Withdraw only the committed overlay and return the exact base source."""
     _require_current(snapshot, expected_snapshot)
+    if snapshot.get(KEY, {}).get("version") == DUAL_VERSION:
+        base, _, _ = _dual_validate(snapshot)
+        rows = _decode(snapshot)[KEY][DUAL_RECORD]["covers"]
+        remaining = [row for row in rows if tuple(row["identity"]) != identity]
+        if len(remaining) != 1:
+            raise ValueError("WIRE_PULL_HEAD_TAIL_FLAT_COVER_FACE_REQUIRED")
+        result = deepcopy(base)
+        result[KEY]["version"] = VERSION
+        result[KEY][RECORD] = deepcopy(remaining[0])
+        validate(result)
+        return result
     base, row = _base(snapshot)
     saved_identity = tuple(row["identity"]) if isinstance(row["identity"], list) else ()
     if identity != saved_identity:
