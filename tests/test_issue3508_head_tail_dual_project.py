@@ -22,6 +22,13 @@ def test_dual_cover_save_open_and_withdraw(tmp_path, first, second):
     bounds = tuple((min(p[i] for p in points), max(p[i] for p in points)) for i in range(3))
     assert check.outside_bounds == bounds
     assert check.preview_envelope_dimensions == tuple(hi - lo for lo, hi in bounds) == (637, 417, 223)
+
+    # Main must display the Engine envelope, not the nominal box dimensions.
+    from gui_modules.project_actions import _source_view_result
+
+    displayed, dimensions = _source_view_result(None, loaded)
+    assert dimensions == (*check.preview_envelope_dimensions, spec.thickness)
+    assert displayed.geometry == check.geometry
     assert check.geometry.joints[:-2] == initial.joints
     for part in initial.parts:
         actual = check.geometry.part(part.part_key)
