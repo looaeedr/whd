@@ -41,10 +41,10 @@ def test_three_cover_float_version_is_rejected(tmp_path):
     base = api.build_wire_pull_project_snapshot(spec, proposal)
     current = api.confirm_wire_pull_three_independent_covers_check_source(base, expected_snapshot=base, identity=('box_body','left'), placements=THREE_COVERS)
     path = write_project(tmp_path/'valid.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': current})
-    payload = json.loads(path.read_text())
+    payload = json.loads(path.read_text(encoding="utf-8"))
     payload['snapshot']['wire_pull_standard']['version'] = 19.0
     invalid = tmp_path/'float.p6fold'
-    invalid.write_text(json.dumps(payload))
+    invalid.write_text(json.dumps(payload), encoding="utf-8")
     with pytest.raises(ValueError, match='THREE_COVER_PROJECT_REQUIRED'):
         read_project(invalid)
     with pytest.raises(ValueError, match='THREE_COVER_PROJECT_REQUIRED'):
