@@ -2804,6 +2804,24 @@ from .door_operator_part_spec import (
 )
 
 
+def project_operator_single_door_indicator_inputs(
+    mode, *, thickness, box_groups=(), direct_groups=(),
+):
+    """Resolve enabled single-Door physical indicator inputs for preview and DXF.
+
+    Mode comes from the public raw-flag projector. Inactive controls are not
+    manufacturing source, so only the selected group rows are validated.
+    """
+    if mode not in ("none", "indicator_box", "indicator", "both"):
+        raise ValueError("DOOR_OPERATOR_INDICATOR_MODE_INVALID")
+    opening = (indicator_box_opening_size(
+        normalize_fold_designer_indicator_groups(box_groups), thickness=thickness,
+    ) if mode in ("indicator_box", "both") else None)
+    direct = (normalize_fold_designer_indicator_groups(direct_groups)
+              if mode in ("indicator", "both") else None)
+    return opening, direct
+
+
 def build_door_operator_part_spec(
     values, *, model_name, features=(), indicator_hole=None,
     door_indicator=None, door_indicator_offset=(0.0, 0.0),

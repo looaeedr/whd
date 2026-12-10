@@ -18,7 +18,9 @@ from collections.abc import Mapping
 from tkinter import filedialog, messagebox
 
 from ae_engine import manufacturing_api
-from gui_modules.application.render_snapshots import _collect_live_indicator_groups
+from gui_modules.application.render_snapshots import (
+    _collect_live_indicator_groups, _collect_single_door_indicator_inputs,
+)
 
 
 def export_multi_door_layout_dxfs(self, folder, val, *, draw_stock=False):
@@ -658,24 +660,12 @@ def _export_selected_parts(self, folder, val, flags, draw_stock, *, owner_guard_
                 # The live Door preview and manufacturing DXF must accept the
                 # same physical indicator inputs. Never turn a failed enabled
                 # opening/group source into an apparently valid blank Door.
-                indicator_hole = None
                 mode = manufacturing_api.project_operator_single_door_indicator_mode(
                     self.is_indicator_box_var.get(), self.is_door_indicator_var.get(),
                 )
-                if mode in {"indicator_box", "both"}:
-                    box_groups = _collect_live_indicator_groups(
-                        self.indicator_l_var, self.indicator_layer_g_vars,
-                        label="指示燈盒",
-                    )
-                    indicator_hole = manufacturing_api.indicator_box_opening_size(
-                        box_groups, thickness=val["t"]
-                    )
-                door_indicator = None
-                if mode in {"indicator", "both"}:
-                    door_indicator = _collect_live_indicator_groups(
-                        self.door_indicator_l_var, self.door_indicator_layer_g_vars,
-                        label="門上指示燈",
-                    )
+                indicator_hole, door_indicator = _collect_single_door_indicator_inputs(
+                    self, mode, thickness=val["t"],
+                )
                 run_part(
                     legacy_name("door"),
                     self._single_door_part_spec(
