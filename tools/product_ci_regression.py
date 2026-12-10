@@ -692,7 +692,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # #3508 v23 saved CHECK and read-only Main reopen, no authoring.
     "tests/test_issue3508_dual_fastener_project.py": 17,
     "tests/test_issue3508_dual_fastener_main_routing.py": 8,
-    "tests/test_issue3508_dual_fastener_main_native.py": 5,
+    "tests/test_issue3508_dual_fastener_main_native.py": 13,
 }
 _ACCEPTANCE_OWNERS = _ISSUE2517_ACCEPTANCE_OWNERS | _ADDITIONAL_ACCEPTANCE_OWNERS
 PYTEST_PATHS += _ISSUE2517_ACCEPTANCE_PATHS + tuple(_ADDITIONAL_ACCEPTANCE_OWNERS)
