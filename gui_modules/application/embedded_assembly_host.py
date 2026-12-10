@@ -1,13 +1,11 @@
 """Opt-in embedded presentation of an already rendered native assembly."""
-import os
-from pathlib import Path
-import sys
 import tkinter as tk
 from tkinter import ttk
 from types import SimpleNamespace
 
 from gui_modules.application.embedded_wire_pull_canvas import (
     EmbeddedCanvas,
+    embedded_canvas_root,
     rendered_assembly_payload,
 )
 
@@ -97,12 +95,12 @@ class NativeAssemblyCanvas(EmbeddedCanvas):
 
 
 def install_vault_assembly_canvas(app, renderer):
-    config = os.environ.get("WHD_EMBEDDED_CANVAS_ROOT")
+    config = embedded_canvas_root()
     panel = getattr(app, "_phase6_assembly_panel_owner", None)
-    if sys.platform != "win32" or not config or panel is None:
+    if config is None or panel is None:
         return None
     row = ttk.Frame(panel.host)
-    canvas = NativeAssemblyCanvas(app, renderer, row, Path(config))
+    canvas = NativeAssemblyCanvas(app, renderer, row, config)
     renderer.embedded_assembly_context_provider = canvas._session_context
 
     def update_family(*_):

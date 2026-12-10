@@ -68,12 +68,33 @@ def rendered_assembly_payload(rows):
                       ensure_ascii=True, allow_nan=False, separators=(",", ":"))
 
 
-def install_embedded_canvas(owner, row):
-    """Do not create a control, process, or filesystem state unless explicitly enabled."""
-    config = os.environ.get("WHD_EMBEDDED_CANVAS_ROOT")
-    if sys.platform != "win32" or not config:
+_RUNTIME_FILES = (
+    "WhdCanvasHost.exe",
+    "Microsoft.Web.WebView2.Core.dll",
+    "WebView2Loader.dll",
+    "site/index.html",
+    "site/viewer.js",
+)
+
+
+def embedded_canvas_root():
+    """Locate the shipped runtime without depending on the working directory."""
+    if sys.platform != "win32":
         return None
-    return EmbeddedCanvas(owner, row, Path(config))
+    override = os.environ.get("WHD_EMBEDDED_CANVAS_ROOT")
+    root = Path(override) if override else (
+        Path(__file__).resolve().parents[2] / "integrations" / "embedded_canvas" / "dist"
+    )
+    try:
+        root = root.resolve(strict=True)
+        return root if all((root / file).is_file() for file in _RUNTIME_FILES) else None
+    except (OSError, RuntimeError):
+        return None
+
+
+def install_embedded_canvas(owner, row):
+    config = embedded_canvas_root()
+    return EmbeddedCanvas(owner, row, config) if config is not None else None
 
 
 class EmbeddedCanvas:
@@ -81,7 +102,7 @@ class EmbeddedCanvas:
         self.owner = owner
         self.config = config
         self.session = None
-        self.button = ttk.Button(row, text="加速畫布試用", command=self.toggle)
+        self.button = ttk.Button(row, text="加速畫布", command=self.toggle)
         self.button.pack(side="left")
         self.button.bind("<Destroy>", lambda _event: self.close(), add="+")
 
@@ -112,7 +133,7 @@ class EmbeddedCanvas:
     def open(self):
         committed = self._candidate()
         if committed is None:
-            self.owner.status.set("加速試看只接受已確認的組合體，請先退出其他預覽。")
+            self.owner.status.set("加速畫布只接受已確認的組合體，請先退出其他預覽。")
             return
         tmp = None
         frame = None
@@ -120,7 +141,7 @@ class EmbeddedCanvas:
             host = self.config / "WhdCanvasHost.exe"
             site = self.config / "site"
             if not all(item.is_file() for item in (host, site / "index.html", site / "viewer.js")):
-                raise ValueError("找不到加速畫布試用元件。")
+                raise ValueError("找不到加速畫布元件。")
             widget = self.owner.axis.figure.canvas.get_tk_widget()
             if not widget.winfo_viewable():
                 raise ValueError("組合圖目前不可見。")
@@ -185,7 +206,7 @@ class EmbeddedCanvas:
             (tmp / "close").touch()
         except OSError:
             pass
-        for action in (frame.destroy, lambda: self.button.configure(text="加速畫布試用")):
+        for action in (frame.destroy, lambda: self.button.configure(text="加速畫布")):
             try:
                 action()
             except tk.TclError:

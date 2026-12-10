@@ -18,9 +18,36 @@ def _part():
     return NS(part_key="head", render_data=NS(scene=scene), formed_world_triangles=triangles)
 
 
-def test_preview_disabled_builds_no_widget(monkeypatch):
-    monkeypatch.delenv("WHD_EMBEDDED_CANVAS_ROOT", raising=False)
+def test_preview_disabled_builds_no_widget(monkeypatch, tmp_path):
+    from gui_modules.application import embedded_wire_pull_canvas as canvas
+
+    monkeypatch.setattr(canvas, "sys", NS(platform="win32"))
+    monkeypatch.setenv("WHD_EMBEDDED_CANVAS_ROOT", str(tmp_path))
     assert install_embedded_canvas(None, None) is None
+
+
+def test_windows_resolves_packaged_runtime_with_no_override(monkeypatch, tmp_path):
+    from gui_modules.application import embedded_wire_pull_canvas as canvas
+
+    monkeypatch.setattr(canvas, "sys", NS(platform="win32"))
+    monkeypatch.setattr(canvas, "__file__", str(
+        tmp_path / "gui_modules" / "application" / "embedded_wire_pull_canvas.py"
+    ))
+    monkeypatch.delenv("WHD_EMBEDDED_CANVAS_ROOT", raising=False)
+    dist = tmp_path / "integrations" / "embedded_canvas" / "dist"
+    for rel in (
+        "WhdCanvasHost.exe", "Microsoft.Web.WebView2.Core.dll", "WebView2Loader.dll",
+        "site/index.html", "site/viewer.js",
+    ):
+        file = dist / rel
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.touch()
+    other = tmp_path / "other"
+    other.mkdir()
+    monkeypatch.chdir(other)
+    assert canvas.embedded_canvas_root() == dist
+    (dist / "WebView2Loader.dll").unlink()
+    assert canvas.embedded_canvas_root() is None
 
 
 def test_preview_serializes_only_scene_without_resolving_again():
