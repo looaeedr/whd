@@ -17,8 +17,10 @@ The existing Assembly panel also offers the opt-in preview for a saved standard
 Vault project. It consumes the matching visible drawing and mesh from the
 native assembly render, not a second geometry calculation. Unsupported sheet
 identities, diagnostics, an unfinished edit, or a changed project keep or
-restore the original canvas. A Receiving assembly without a verified
-Set/Bay display handoff stays on its existing renderer.
+restore the original canvas. Saved Receiving Set/Bay assemblies use the same opt-in button. The original
+selector retains ownership, and changing the active Set/Bay closes the preview.
+Quantity mode or a Receiving assembly without a verified Set/Bay source stays
+on its original renderer. Display-only EAR/PAD have no selectable 2D drawing.
 
 Focused Windows verification after building and setting the environment
 variable above:

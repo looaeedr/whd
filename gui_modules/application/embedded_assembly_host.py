@@ -12,7 +12,11 @@ from gui_modules.application.embedded_wire_pull_canvas import (
 )
 
 
-class VaultAssemblyCanvas(EmbeddedCanvas):
+_VAULT = "金庫型"
+_RECEIVING = "受電箱"
+
+
+class NativeAssemblyCanvas(EmbeddedCanvas):
     def __init__(self, app, renderer, row, config):
         self.app = app
         self.renderer = renderer
@@ -27,14 +31,28 @@ class VaultAssemblyCanvas(EmbeddedCanvas):
         signature = getattr(self.app, "_phase6_last_resolved_manufacturing_signature", None)
         if not path or not signature:
             return None
-        return (controller.project_load_epoch, str(path), str(signature))
+        family = self.app.baseline_model_var.get()
+        if family == _RECEIVING:
+            snapshot = getattr(self.app, "_phase6_input_snapshot", None)
+            if not isinstance(snapshot, dict) or snapshot.get("active_mode", "set_bay") != "set_bay":
+                return None
+            selection = snapshot.get("_receiving_runtime_selection")
+            if not isinstance(selection, dict):
+                return None
+            identity = (selection.get("set_id"), selection.get("bay_id"))
+            if not all(isinstance(value, str) and value.strip() == value and value for value in identity):
+                return None
+            return (controller.project_load_epoch, str(path), str(signature), identity)
+        if family == _VAULT:
+            return (controller.project_load_epoch, str(path), str(signature))
+        return None
 
     def _candidate(self):
         app = self.app
         renderer = self.renderer
         scheduler = getattr(app, "_phase6_update_scheduler", None)
         context = self._session_context()
-        if (app.baseline_model_var.get() != "\u91d1\u5eab\u578b"
+        if (app.baseline_model_var.get() not in (_VAULT, _RECEIVING)
                 or getattr(app, "_phase6_3d_display_mode", None) != "assembly"
                 or not getattr(app, "preview_3d_enabled", False)
                 or getattr(app, "_phase6_committed_source_result", None) is not None
@@ -46,6 +64,18 @@ class VaultAssemblyCanvas(EmbeddedCanvas):
         return renderer.embedded_assembly_frame
 
     def _encode_candidate(self, frame):
+        if self.app.baseline_model_var.get() == _RECEIVING:
+            from gui_modules.application.embedded_receiving_canvas import receiving_embedded_rows
+
+            captured = self.renderer.embedded_assembly_context
+            current = self._session_context()
+            if captured is None or current is None or len(captured) != 4 or len(current) != 4:
+                raise ValueError("RECEIVING_EMBEDDED_SCOPE_UNVERIFIED")
+            return rendered_assembly_payload(receiving_embedded_rows(
+                frame, request=frame[0], expected_identity=captured[3], current_identity=current[3],
+                expected_source_token=captured, current_source_token=current,
+                native_display_identity=captured[3],
+            ))
         from gui_modules.application.embedded_vault_canvas import (
             VaultCanvasContext,
             select_vault_canvas_frame,
@@ -72,19 +102,19 @@ def install_vault_assembly_canvas(app, renderer):
     if sys.platform != "win32" or not config or panel is None:
         return None
     row = ttk.Frame(panel.host)
-    canvas = VaultAssemblyCanvas(app, renderer, row, Path(config))
+    canvas = NativeAssemblyCanvas(app, renderer, row, Path(config))
     renderer.embedded_assembly_context_provider = canvas._session_context
 
     def update_family(*_):
-        is_vault = app.baseline_model_var.get() == "\u91d1\u5eab\u578b"
-        renderer.capture_embedded_assembly = is_vault
-        if is_vault:
+        supported = app.baseline_model_var.get() in (_VAULT, _RECEIVING)
+        canvas.close()
+        renderer.embedded_assembly_frame = None
+        renderer.embedded_assembly_context = None
+        renderer.capture_embedded_assembly = supported
+        if supported:
             row.pack(side="top", fill="x", before=panel.canvas.master)
         else:
             row.pack_forget()
-            canvas.close()
-            renderer.embedded_assembly_frame = None
-            renderer.embedded_assembly_context = None
 
     trace = app.baseline_model_var.trace_add("write", update_family)
     row.bind("<Destroy>", lambda _event: app.baseline_model_var.trace_remove("write", trace), add="+")
