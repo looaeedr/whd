@@ -207,6 +207,7 @@ def resolve(request):
                         assembly_graph=resolved_joint_graph,
                         cabinet_family=_cabinet_family(request),
                         allow_3d_fallback=fallback_enabled,
+                        part_input=_request_part(request, key),
                     )
                     solutions[key] = solution
                     diagnostic = endcap_relief_solution_diagnostic(solution)

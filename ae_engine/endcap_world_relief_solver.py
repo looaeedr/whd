@@ -33,6 +33,7 @@ def solve_world_backprojected_endcap_relief(
     assembly_graph=None,
     endcap_part=None,
     certified_result_override=None,
+    render_cut_source=None,
     _deps=None,
 ):
     if _deps is None:
@@ -164,8 +165,14 @@ def solve_world_backprojected_endcap_relief(
 
             final_cuts = tuple(certified.cut_polygons or ())
             cut_polygon = unary_union(final_cuts) if final_cuts else None
-            solved_material = apply_verified_endcap_relief_material(
-                endcap_render_data.material, final_cuts
+            formed_fw_overlay = (
+                certified.rule_id == "ENDCAP_TOP_OVERLAY_STANDARD_V1"
+                and dict(certified.rule.formula_record or {}).get("primary_u") == "mating_width"
+            )
+            # A changed corner can reveal holes clipped out of the old cut.
+            canonical = render_cut_source(cut_polygon) if formed_fw_overlay and render_cut_source else None
+            solved_material = canonical.material if canonical is not None else (
+                apply_verified_endcap_relief_material(endcap_render_data.material, final_cuts)
             )
             if solved_material.is_empty:
                 return AssemblyBackprojectedReliefSolution(
@@ -181,7 +188,7 @@ def solve_world_backprojected_endcap_relief(
                         "geometry_evidence": dict(getattr(certified, "geometry_evidence", {}) or {}),
                     },
                 )
-            solved_render = _render_data_rebuilt_from_material(endcap_render_data, solved_material)
+            solved_render = canonical if canonical is not None else _render_data_rebuilt_from_material(endcap_render_data, solved_material)
 
             verify_segments = []
             verify_points = []
@@ -242,10 +249,10 @@ def solve_world_backprojected_endcap_relief(
             final_residual = FlatInterferenceProjection(
                 tuple(verify_segments), tuple(verify_points), verify_pairs
             )
-            verified = not has_material_penetration
+            verified = not has_material_penetration and (not formed_fw_overlay or verify_pairs == 0)
             trust = (
                 certified.trust_level.value if verified
-                else CertifiedReliefStatus.ENGINE_CONFLICT.value
+                else ("FAILED" if formed_fw_overlay else CertifiedReliefStatus.ENGINE_CONFLICT.value)
             )
             return AssemblyBackprojectedReliefSolution(
                 cut_polygon_2d=cut_polygon,
