@@ -691,7 +691,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_dual_fastener_detached.py": 3,
     # #3508 v23 saved CHECK and read-only Main reopen, no authoring.
     "tests/test_issue3508_dual_fastener_project.py": 17,
-    "tests/test_issue3508_dual_fastener_main_routing.py": 8,
+    "tests/test_issue3508_dual_fastener_main_routing.py": 11,
     "tests/test_issue3508_dual_fastener_main_native.py": 5,
     # #3509 v21/v22: keep the two native Tk paths on separate lanes.
     # Run 48423381576 measured lanes 5/15 at 493.05s/597.82s before additions.
