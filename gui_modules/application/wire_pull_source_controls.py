@@ -930,6 +930,7 @@ class WirePullSourceControls:
         is_independent_check = snapshot.get('wire_pull_standard', {}).get('version') in (14, 19)
         self._three_selected_cover = None
         standard=snapshot.get('wire_pull_standard', {})
+        is_dual_fastener_check = standard.get('version') == 23
         is_head_tail_check = standard.get('version') in (16, 17, 18, 20)
         is_head_tail_fastener_check = standard.get('version') == 17
         is_head_tail_fastener_manufacturing = standard.get('version') == 18
@@ -963,6 +964,9 @@ class WirePullSourceControls:
             self.proposal, independent_result, self._source_opening_bounds = view(snapshot)
         elif is_fold_check:
             self.proposal, _, self._source_opening_bounds = api.project_wire_pull_folded_cover_check_view(snapshot)
+        elif is_dual_fastener_check:
+            self.proposal, _, self._source_opening_bounds, _ = api.project_wire_pull_dual_endcap_fastener_workspace(snapshot)
+            self._head_tail_committed_check = None
         elif is_head_tail_check:
             self.proposal, self._source_opening_bounds = api.project_wire_pull_opening_controls(snapshot)
             if not is_head_tail_fastener_manufacturing:
@@ -1134,6 +1138,15 @@ class WirePullSourceControls:
             formal_row = standard.get('head_fastener_manufacturing') or standard.get('tail_fastener_manufacturing') or {}
             label = '封尾' if (formal_row.get('identity') or [''])[0] == 'tail' else '封頭'
             warning = f'{label}配對孔正式來源已由 Engine 確認；Save/Open 會重驗，正式出圖走原合圖 DXF。'
+            self._check_banner.configure(text=warning)
+            self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
+            for widget in (*self._raw_widgets, self.preview_button, self.confirm_button, self.cancel_button,
+                           self.cover_button, self.left_cover_button, self.right_cover_button,
+                           self.cover_thickness_entry, self.left_cover_thickness_entry, self.right_cover_thickness_entry):
+                widget.state(('disabled',))
+            self.status.set(warning)
+        elif is_dual_fastener_check:
+            warning = '封頭／封尾雙蓋配對孔 CHECK：僅供檢視，不可正式出圖。'
             self._check_banner.configure(text=warning)
             self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
             for widget in (*self._raw_widgets, self.preview_button, self.confirm_button, self.cancel_button,

@@ -200,6 +200,9 @@ def _restore_project(snapshot, *, include_rear_fixed_holes=True, return_fixed_ho
         renders=tuple((part.part_key, part.render_data) for part in check.geometry.parts) if enabled else original_renders
         result=(proposal, renders, physical)
         return (*result, fixed) if return_fixed_holes else result
+    if isinstance(raw, dict) and raw.get('version') == 23:
+        from .wire_pull_dual_endcap_fastener_project import BLOCKER
+        raise ValueError(BLOCKER)
     if isinstance(raw, dict) and raw.get('version') == 20:
         from .wire_pull_head_tail_flat_cover_project import _dual_validate
         _, proposal, check = _dual_validate(snapshot)
@@ -708,6 +711,10 @@ def edit_part_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bo
 
 
 def normalize_wire_pull_project_snapshot(snapshot):
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 23:
+        from .wire_pull_dual_endcap_fastener_project import validate
+        validate(snapshot)
+        return deepcopy(snapshot)
     if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 20:
         from .wire_pull_head_tail_flat_cover_project import _dual_validate
         _dual_validate(snapshot)

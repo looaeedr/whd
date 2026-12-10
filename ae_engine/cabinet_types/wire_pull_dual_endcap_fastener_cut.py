@@ -34,11 +34,18 @@ def resolve_saved(project_path, *, expected_source_sha256, bands):
     if (type(expected_source_sha256) is not str or len(expected_source_sha256) != 64
             or any(c not in '0123456789abcdef' for c in expected_source_sha256)):
         raise ValueError('WIRE_PULL_SAVED_SOURCE_FINGERPRINT_REQUIRED')
+    path = Path(project_path).absolute()
+    digest, snapshot = _read_project_file(path, expected_source_sha256)
+    result = resolve_snapshot(snapshot, source_sha256=digest, bands=bands)
+    if sha256(path.read_bytes()).hexdigest() != digest:
+        raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
+    return result
+
+
+def resolve_snapshot(snapshot, *, source_sha256, bands):
     if (type(bands) is not dict or set(bands) != set(_IDENTITIES)
             or any(type(band) is not dict or set(band) != _BAND_FIELDS for band in bands.values())):
         raise ValueError(_PREFIX + 'TWO_BANDS_REQUIRED')
-    path = Path(project_path).absolute()
-    digest, snapshot = _read_project_file(path, expected_source_sha256)
     _, _, check = _dual_validate(snapshot)
 
     canonical = {}
@@ -83,8 +90,6 @@ def resolve_saved(project_path, *, expected_source_sha256, bands):
     tail_y = _bounds((replacements['tail_flat_cover'],))[1]
     if tail_y[1] >= head_y[0] or _bounds(parts) != check.outside_bounds:
         raise ValueError(_PREFIX + 'ASSEMBLY_BOUNDS_CHANGED')
-    if sha256(path.read_bytes()).hexdigest() != digest:
-        raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
     return DualEndcapFastenerBandCutCheck(
-        digest, tuple(cuts), replace(check.geometry, parts=parts), check.outside_bounds,
+        source_sha256, tuple(cuts), replace(check.geometry, parts=parts), check.outside_bounds,
     )
