@@ -82,9 +82,12 @@ def embedded_canvas_root():
     if sys.platform != "win32":
         return None
     override = os.environ.get("WHD_EMBEDDED_CANVAS_ROOT")
-    root = Path(override) if override else (
-        Path(__file__).resolve().parents[2] / "integrations" / "embedded_canvas" / "dist"
+    app_root = (
+        Path(sys.executable).resolve().parent
+        if getattr(sys, "frozen", False)
+        else Path(__file__).resolve().parents[2]
     )
+    root = Path(override) if override else app_root / "integrations" / "embedded_canvas" / "dist"
     try:
         root = root.resolve(strict=True)
         return root if all((root / file).is_file() for file in _RUNTIME_FILES) else None
