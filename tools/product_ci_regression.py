@@ -569,6 +569,9 @@ _ISSUE2517_ACCEPTANCE_OWNERS = {
 # New acceptance files do not have timings in the historical manifest.
 # Keep its measured lanes intact and assign these whole files explicitly.
 _ADDITIONAL_ACCEPTANCE_OWNERS = {
+    # Flat-X overlay geometry and folded/flat center-span invariance.
+    "tests/test_flat_overlay_formed_fw_candidate.py": 14,
+    "tests/test_overlay_center_span_invariant.py": 15,
     "tests/test_issue3508_assembly_cover_interaction.py": 11,
     # #3508: end-cap detached overlay Engine and Main CHECK preview.
     "tests/test_issue3508_head_tail_flat_cover_check.py": 12,
