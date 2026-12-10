@@ -1392,6 +1392,42 @@ def resolve_wire_pull_dual_endcap_fastener_band_cut_check(
                          bands=bands)
 
 
+def confirm_wire_pull_dual_endcap_fastener_check_source(snapshot, *, expected_snapshot, bands):
+    """Confirm only the two explicit bands for a saved/replayable v23 CHECK."""
+    from .cabinet_types.wire_pull_dual_endcap_fastener_project import confirm
+    return confirm(snapshot, expected_snapshot=expected_snapshot, bands=bands)
+
+
+def project_wire_pull_dual_endcap_fastener_check(snapshot):
+    """Recompute the checked dual CUTTING result, never a formal export permit."""
+    from .cabinet_types.wire_pull_dual_endcap_fastener_project import validate
+    return validate(snapshot)[1]
+
+
+def project_wire_pull_dual_endcap_fastener_workspace(snapshot):
+    """Use the saved, checked physical parts as read-only Main display rows."""
+    from .cabinet_types.wire_pull_dual_endcap_fastener_project import validate
+    from .cabinet_types.wire_pull_project import project_wire_pull_opening_controls
+    from .manufacturing_contracts import (
+        ManufacturingResolveResult, ManufacturingDiagnosticsResult, ManufacturingMutationResult,
+        ManufacturingEffects, ManufacturingCacheReceipt,
+    )
+    base, checked = validate(snapshot)
+    proposal, opening_bounds = project_wire_pull_opening_controls(base)
+    result = ManufacturingResolveResult(
+        checked.geometry, ManufacturingDiagnosticsResult(warnings=(checked.warning_code,)),
+        ManufacturingMutationResult(), ManufacturingEffects(), ManufacturingCacheReceipt(),
+    )
+    dimensions = (*tuple(high - low for low, high in checked.outside_bounds), proposal.spec.thickness)
+    return proposal, result, opening_bounds, dimensions
+
+
+def withdraw_wire_pull_dual_endcap_fastener_check(snapshot, *, expected_snapshot):
+    """Restore the exact v20 double-cover CHECK without either fastener band."""
+    from .cabinet_types.wire_pull_dual_endcap_fastener_project import withdraw
+    return withdraw(snapshot, expected_snapshot=expected_snapshot)
+
+
 def confirm_wire_pull_left_independent_covers_check_source(
         snapshot, *, expected_snapshot, identity, placements):
     """Confirm source-only independently seated covers, for CHECK only."""
