@@ -4,6 +4,7 @@ import * as Three from "three";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
 
 const names={box_body:"箱身",head:"封頭",tail:"封尾",lid:"前蓋",left_flat_cover:"左外蓋",right_flat_cover:"右外蓋",rear_flat_cover:"後外蓋"};
+const displayName=part=>part.label||names[part.id]||part.id;
 const layer={CUTTING:"#a0f1d8",BEND:"#f8bc71",MARKING:"#ee8ca7",BLIND_HOLE:"#df93e3",CHECK:"#f1d276"};
 
 function Flat({part}) {
@@ -12,7 +13,7 @@ function Flat({part}) {
   const xs=points.map(p=>p[0]), ys=points.map(p=>-p[1]);
   const x=Math.min(...xs), y=Math.min(...ys), w=Math.max(...xs)-x, h=Math.max(...ys)-y;
   const pad=Math.max(w,h)*.06 || 1;
-  return <svg viewBox={[x-pad,y-pad,w+2*pad,h+2*pad].join(" ")} aria-label={names[part.id]||part.id}>
+  return <svg viewBox={[x-pad,y-pad,w+2*pad,h+2*pad].join(" ")} aria-label={displayName(part)}>
     {part.flat.map((p,i)=>{
       const style={stroke:layer[p.layer]||"#aac7df",fill:"none",vectorEffect:"non-scaling-stroke",
         strokeWidth:1.4,strokeDasharray:p.layer==="BEND"?"5 4":undefined};
@@ -24,7 +25,7 @@ function Flat({part}) {
   </svg>;
 }
 
-function View({parts,selected,hidden,select}) {
+function View({parts,auxiliary,selected,hidden,select}) {
   const element=useRef(null), state=useRef(null);
   useEffect(()=>{
     const node=element.current;
@@ -35,12 +36,13 @@ function View({parts,selected,hidden,select}) {
     renderer.setClearColor(0x0d1929);
     node.append(renderer.domElement);
     const scene=new Three.Scene(), box=new Three.Box3(), meshes=[];
-    for(const part of parts){
+    for(const [part,selectable] of [...parts.map(p=>[p,true]),...auxiliary.map(p=>[p,false])]){
       const geo=new Three.BufferGeometry();
       geo.setAttribute("position",new Three.Float32BufferAttribute(part.triangles.flat(2),3));
       geo.computeVertexNormals(); geo.computeBoundingBox(); box.union(geo.boundingBox);
       const mesh=new Three.Mesh(geo,new Three.MeshStandardMaterial({color:0x52758c,roughness:.72,side:Three.DoubleSide}));
       mesh.userData.id=part.id;
+      mesh.userData.selectable=selectable;
       scene.add(mesh); meshes.push(mesh);
     }
     const center=box.getCenter(new Three.Vector3()), size=box.getSize(new Three.Vector3()).length();
@@ -69,7 +71,7 @@ function View({parts,selected,hidden,select}) {
       const r=node.getBoundingClientRect();
       ray.setFromCamera(new Three.Vector2((e.clientX-r.x)*2/r.width-1,1-(e.clientY-r.y)*2/r.height),camera);
       const hit=ray.intersectObjects(meshes.filter(m=>m.visible),false)[0];
-      if(hit)select(hit.object.userData.id);
+      if(hit?.object.userData.selectable)select(hit.object.userData.id);
     };
     renderer.domElement.addEventListener("pointerdown",down);renderer.domElement.addEventListener("pointerup",up);
     orbit.addEventListener("change",paint);orbit.update();resize.observe(node);
@@ -79,29 +81,29 @@ function View({parts,selected,hidden,select}) {
       for(const mesh of meshes){mesh.geometry.dispose();mesh.material.dispose();}
       renderer.dispose();renderer.domElement.remove();
     };
-  },[parts]);
+  },[parts,auxiliary]);
   useEffect(()=>{
     const current=state.current;
     if(!current)return;
-    for(const m of current.meshes){const id=m.userData.id; m.visible=!hidden.includes(id); m.material.color.setHex(id===selected?0x49bd9b:0x537e9f);}
+    for(const m of current.meshes){const id=m.userData.id; m.visible=!hidden.includes(id); m.material.color.setHex(m.userData.selectable?(id===selected?0x49bd9b:0x537e9f):0xb891d2);}
     current.paint();
-  },[parts,selected,hidden]);
+  },[parts,auxiliary,selected,hidden]);
   return <div className="viewport" ref={element} aria-label="試用 3D 畫布" />;
 }
 
-function App({parts}) {
+function App({parts,auxiliary}) {
   const [selected,select]=useState(parts.find(p=>p.id==="lid")?.id || parts[0].id);
   const [hidden,hide]=useState([]);
   const part=parts.find(p=>p.id===selected);
   return <main>
     <header><strong>加速畫布試用</strong><span>唯讀。編輯請切回原畫布。</span></header>
-    <nav>{parts.map(p=><button key={p.id} aria-pressed={p.id===selected} onClick={()=>select(p.id)}>{names[p.id]||p.id}</button>)}
+    <nav>{parts.map(p=><button key={p.id} aria-pressed={p.id===selected} onClick={()=>select(p.id)}>{displayName(p)}</button>)}
     <button onClick={()=>hide(old=>old.includes(selected)?old.filter(x=>x!==selected):[...old,selected])}>{hidden.includes(selected)?"顯示":"隱藏"}所選板件</button>
     <button onClick={()=>hide([])}>全部顯示</button></nav>
-    <div className="panes"><section><h2>2D 展開：{names[selected]||selected}</h2><Flat part={part}/></section>
-    <section><h2>3D 組合：拖曳旋轉／滾輪縮放</h2><View parts={parts} selected={selected} hidden={hidden} select={select}/></section></div>
+    <div className="panes"><section><h2>2D 展開：{displayName(part)}</h2><Flat part={part}/></section>
+    <section><h2>3D 組合：拖曳旋轉／滾輪縮放</h2><View parts={parts} auxiliary={auxiliary} selected={selected} hidden={hidden} select={select}/></section></div>
   </main>;
 }
 fetch("scene.json",{cache:"no-store"}).then(r=>{if(!r.ok)throw Error("scene");return r.json();})
-  .then(({parts})=>{if(!Array.isArray(parts)||!parts.length)throw Error("parts");createRoot(document.getElementById("root")).render(<App parts={parts}/>);})
+  .then(({parts,auxiliary=[]})=>{if(!Array.isArray(parts)||!parts.length||!Array.isArray(auxiliary))throw Error("parts");createRoot(document.getElementById("root")).render(<App parts={parts} auxiliary={auxiliary}/>);})
   .catch(()=>window.chrome?.webview?.postMessage("no-webgl"));

@@ -185,6 +185,8 @@ def install_renderer_view(self, namespace):
         return key
 
     result.set_hole_double_click_handler(open_clicked_3d_sheet)
+    from gui_modules.application.embedded_assembly_host import install_vault_assembly_canvas
+    install_vault_assembly_canvas(app, result)
     try:
         app.renderer.canvas.get_tk_widget().configure(takefocus=False)
     except Exception:

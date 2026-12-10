@@ -46,6 +46,28 @@ def _payload(geometry):
     return json.dumps({"parts": rows}, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
 
 
+def rendered_assembly_payload(rows):
+    """Serialize display rows without recalculating or granting DXF eligibility."""
+    parts, auxiliary, seen = [], [], set()
+    for key, label, scene, triangles, selectable in rows:
+        if not isinstance(key, str) or not key or key in seen or not triangles:
+            raise ValueError("Incomplete or ambiguous native display row")
+        seen.add(key)
+        row = {"id": key, "label": str(label), "triangles": triangles}
+        if selectable is True:
+            if scene is None or not scene.primitives:
+                raise ValueError("Physical display row has no matching drawing")
+            parts.append(dict(row, flat=[_drawing(p) for p in scene.primitives]))
+        elif selectable is False and scene is None:
+            auxiliary.append(row)
+        else:
+            raise ValueError("Render-only row cannot be a physical drawing")
+    if not parts:
+        raise ValueError("No selectable native display rows")
+    return json.dumps({"parts": parts, "auxiliary": auxiliary},
+                      ensure_ascii=True, allow_nan=False, separators=(",", ":"))
+
+
 def install_embedded_canvas(owner, row):
     """Do not create a control, process, or filesystem state unless explicitly enabled."""
     config = os.environ.get("WHD_EMBEDDED_CANVAS_ROOT")
@@ -81,6 +103,12 @@ class EmbeddedCanvas:
             return None
         return app._phase6_committed_source_result
 
+    def _session_context(self):
+        return self.owner.controller.committed_snapshot()
+
+    def _encode_candidate(self, committed):
+        return _payload(committed.geometry)
+
     def open(self):
         committed = self._candidate()
         if committed is None:
@@ -96,7 +124,7 @@ class EmbeddedCanvas:
             widget = self.owner.axis.figure.canvas.get_tk_widget()
             if not widget.winfo_viewable():
                 raise ValueError("組合圖目前不可見。")
-            payload = _payload(committed.geometry)
+            payload = self._encode_candidate(committed)
             tmp = Path(tempfile.mkdtemp(prefix="whd-embedded-canvas-"))
             webroot = tmp / "site"
             webroot.mkdir()
@@ -107,7 +135,7 @@ class EmbeddedCanvas:
             frame.place(x=0, y=0, relwidth=1, relheight=1)
             frame.lift()
             frame.update_idletasks()
-            token = (widget, committed, self.owner.controller.committed_snapshot())
+            token = (widget, committed, self._session_context())
             proc = subprocess.Popen([str(host.resolve()), str(frame.winfo_id()), str(os.getpid()), str(tmp)],
                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                     stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
@@ -130,7 +158,7 @@ class EmbeddedCanvas:
             return
         tmp, frame, proc, (widget, committed, previous_source) = session
         current = self._candidate()
-        if (current is not committed or self.owner.controller.committed_snapshot() != previous_source
+        if (current is not committed or self._session_context() != previous_source
                 or self.owner.axis.figure.canvas.get_tk_widget() is not widget):
             self.close("來源或檢視已變更，已切回原畫布。")
             return

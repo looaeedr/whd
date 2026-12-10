@@ -10,3 +10,17 @@
 - 未設定該環境變數時完全不出現試用按鈕；Linux 不啟用。工具啟動失敗、WebGL 不可用、切換專案或進入非組合狀態時回到原畫布。
 - 組合視圖的 2D/3D 不重解算、不更改 Project 或 DXF。WebView2 以本機虛擬來源讀取暫存場景，不開 LAN/HTTP 埠、不載入 CDN、不需要瀏覽器帳號。前端唯一傳回訊號是啟動成功／失敗。結束時收回本次宿主與暫存。
 - 不追求取代原編輯工作流：目前試用的是檢視、拖曳旋轉、縮放、板件高亮、切換展開和隱藏板件。相機及顯示狀態不寫入專案，換來源時需重新啟用。
+
+## Native Vault pilot
+
+The existing Assembly panel also offers the opt-in preview for a saved standard
+Vault project. It consumes the matching visible drawing and mesh from the
+native assembly render, not a second geometry calculation. Unsupported sheet
+identities, diagnostics, an unfinished edit, or a changed project keep or
+restore the original canvas. A Receiving assembly without a verified
+Set/Bay display handoff stays on its existing renderer.
+
+Focused Windows verification after building and setting the environment
+variable above:
+
+    python tools/quick_test.py --test tests/test_prototype_embedded_vault_r5.py --test tests/test_prototype_embedded_wire_pull_canvas.py
