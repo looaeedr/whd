@@ -100,11 +100,33 @@ class _SelectionReceipt:
     source_sha256: str
 
 
-def project_selection(snapshot):
-    _, check = validate(snapshot)
+def _workspace_source(snapshot):
+    """Select the exact source owner; only the writer grants export qualification."""
+    raw = snapshot.get(KEY, {})
+    version = raw.get('version') if isinstance(raw, dict) else None
+    if version == 22:
+        from .wire_pull_three_cover_manufacturing_project import validate as formal
+        _, original, check = formal(snapshot)
+        base, _ = validate(original)
+        return base, check, 'WIRE_PULL_LEFT_INDEPENDENT_COVERS_SAVED_EXPORT_REQUIRES_VALIDATION'
+    if version == 21:
+        from .wire_pull_three_cover_fixed_pair_project import BLOCKER as pair_blocker, validate as paired
+        original, check = paired(snapshot)
+        base, _ = validate(original)
+        return base, check, pair_blocker
+    base, check = validate(snapshot)
+    return base, check, BLOCKER
+
+
+def _with_selection_receipt(snapshot, check):
     receipt = _SelectionReceipt(_digest(_decode(snapshot)))
     geometry = replace(check.geometry, diagnostics=(*check.geometry.diagnostics, receipt))
     return replace(check, geometry=geometry)
+
+
+def project_selection(snapshot):
+    _, check, _ = _workspace_source(snapshot)
+    return _with_selection_receipt(snapshot, check)
 
 
 def pick_face(snapshot, geometry, ray_origin, ray_direction):
@@ -148,17 +170,23 @@ def pick_face(snapshot, geometry, ray_origin, ray_direction):
     return None
 
 
-def workspace_view(snapshot):
-    """Replay v19 as a source-bound CHECK for the existing workspace."""
+def workspace_view(snapshot, *, include_envelope=False):
+    """Replay the saved three-cover source into the existing workspace."""
     from ..manufacturing_contracts import (ManufacturingResolveResult, ManufacturingDiagnosticsResult,
         ManufacturingMutationResult, ManufacturingEffects, ManufacturingCacheReceipt)
     from .wire_pull_project import project_wire_pull_opening_controls
-    base, _ = validate(snapshot)
-    check = project_selection(snapshot)
+    base, check, warning = _workspace_source(snapshot)
+    check = _with_selection_receipt(snapshot, check)
     proposal, bounds = project_wire_pull_opening_controls(base)
-    return proposal, ManufacturingResolveResult(check.geometry,
-        ManufacturingDiagnosticsResult(warnings=(BLOCKER,)), ManufacturingMutationResult(),
-        ManufacturingEffects(), ManufacturingCacheReceipt()), bounds
+    view = ManufacturingResolveResult(check.geometry,
+        ManufacturingDiagnosticsResult(warnings=(warning,)), ManufacturingMutationResult(),
+        ManufacturingEffects(), ManufacturingCacheReceipt())
+    if not include_envelope:
+        return proposal, view, bounds
+    from ..assembly_geometry_primitives import triangle_bounds
+    bounds_3d = triangle_bounds(tuple(t for p in check.geometry.parts for t in p.formed_world_triangles))
+    dimensions = (*(hi-lo for lo,hi in bounds_3d), proposal.spec.thickness)
+    return proposal, view, bounds, dimensions
 
 
 def selection_part(snapshot, geometry, identity):

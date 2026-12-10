@@ -236,8 +236,11 @@ def _source_view_result(host, snapshot):
         proposal, result, _, _ = api.project_wire_pull_head_rear_corner_check_view(snapshot)
     elif snapshot.get('wire_pull_standard', {}).get('version') == 11:
         proposal, result, _ = api.project_wire_pull_left_shared_opening_strip_workspace(snapshot)
-    elif snapshot.get('wire_pull_standard', {}).get('version') == 19:
-        proposal, result, _ = api.project_wire_pull_three_independent_covers_workspace(snapshot)
+    elif snapshot.get('wire_pull_standard', {}).get('version') in (19, 21, 22):
+        _, result, _, dimensions = api.project_wire_pull_three_independent_covers_workspace(
+            snapshot, include_envelope=True,
+        )
+        return result, dimensions
     elif snapshot.get('wire_pull_standard', {}).get('version') == 14:
         proposal, result, _ = api.project_wire_pull_left_independent_covers_workspace(snapshot)
     else:

@@ -693,6 +693,15 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_dual_fastener_project.py": 17,
     "tests/test_issue3508_dual_fastener_main_routing.py": 8,
     "tests/test_issue3508_dual_fastener_main_native.py": 5,
+    # #3509 v21/v22: keep the two native Tk paths on separate lanes.
+    # Run 48423381576 measured lanes 5/15 at 493.05s/597.82s before additions.
+    "tests/test_issue3509_three_cover_fixed_pair_native.py": 5,
+    "tests/test_issue3509_three_cover_saved_main_native.py": 15,
+    "tests/test_issue3509_three_cover_fixed_pair_project.py": 13,
+    "tests/test_issue3509_three_cover_formal_composed.py": 3,
+    "tests/test_issue3509_three_cover_main_reopen_routing.py": 10,
+    "tests/test_issue3509_three_cover_fixed_pair_controls.py": 8,
+    "tests/test_issue3509_three_cover_formal_controls.py": 17,
 }
 _ACCEPTANCE_OWNERS = _ISSUE2517_ACCEPTANCE_OWNERS | _ADDITIONAL_ACCEPTANCE_OWNERS
 PYTEST_PATHS += _ISSUE2517_ACCEPTANCE_PATHS + tuple(_ADDITIONAL_ACCEPTANCE_OWNERS)
