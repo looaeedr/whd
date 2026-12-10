@@ -1380,6 +1380,18 @@ def resolve_wire_pull_head_tail_fastener_band_cut_check(snapshot):
     return resolve(snapshot)
 
 
+def resolve_wire_pull_dual_endcap_fastener_band_cut_check(
+        project_path, *, expected_source_sha256, bands):
+    """Preview physical pairs for two explicit bands on a saved v20 assembly.
+
+    Address each band by its real (part, face) identity with its exact OVERLAY
+    Joint. The detached result never confirms manufacture or saves a Project.
+    """
+    from .cabinet_types.wire_pull_dual_endcap_fastener_cut import resolve_saved
+    return resolve_saved(project_path, expected_source_sha256=expected_source_sha256,
+                         bands=bands)
+
+
 def confirm_wire_pull_left_independent_covers_check_source(
         snapshot, *, expected_snapshot, identity, placements):
     """Confirm source-only independently seated covers, for CHECK only."""
