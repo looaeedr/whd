@@ -64,8 +64,8 @@ class SharedLeftOpeningStripCheck:
     seam_v: float | None = None
 
 
-def _folded_strip(face, center, span_min, span_max, fw, t, *, along_u=False, features=()):
-    key = 'left_shared_opening_u_strip'
+def _folded_strip(face, center, span_min, span_max, fw, t, *, along_u=False, features=(),
+                  key='left_shared_opening_u_strip'):
     length = _number(span_max - span_min, 'strip_span')
     rows = [
         dict(len=_LEG_MATERIAL_MM, angle=-90., phase6_key='left_leg'),
@@ -295,14 +295,14 @@ def resolve_left_shared_opening_strip_check(snapshot, *, identity, strip_thickne
 def _screw_features(host, strip, covers, contacts, screws):
     if not isinstance(screws,(tuple,list)):
         raise ValueError('WIRE_PULL_SHARED_STRIP_SCREWS_REQUIRED')
-    sheet_features=([],[],[])
-    sheet_footprints=([],[],[])
+    sheet_features=tuple([] for _ in range(len(covers)+1))
+    sheet_footprints=tuple([] for _ in sheet_features)
     seen=set()
     pairs=[]
     for row in screws:
         if (not isinstance(row,StripScrewPlacement) or not isinstance(row.group_id,str)
                 or not row.group_id.strip() or row.group_id in seen
-                or type(row.cover_index) is not int or row.cover_index not in (0,1)):
+                or type(row.cover_index) is not int or not 0 <= row.cover_index < len(covers)):
             raise ValueError('WIRE_PULL_SHARED_STRIP_SCREW_ID_INVALID')
         seen.add(row.group_id)
         u=_number(row.host_u,'strip_screw_host_u',allow_zero=True)

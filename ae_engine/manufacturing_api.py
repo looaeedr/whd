@@ -1289,6 +1289,42 @@ def project_wire_pull_opening_controls(snapshot):
     return project(snapshot)
 
 
+def resolve_wire_pull_left_mixed_u_strip_junction_check(
+        snapshot, *, identity, seam_u, seam_v, strip_thickness_mm, priority=None, screw_rows=()):
+    """Resolve four cover seats over three physical U strips (CHECK only)."""
+    from .cabinet_types.wire_pull_mixed_strip_junction_check import resolve
+    return resolve(snapshot, identity=identity, seam_u=seam_u, seam_v=seam_v,
+                   strip_thickness_mm=strip_thickness_mm, priority=priority, screw_rows=screw_rows)
+
+
+def confirm_wire_pull_left_mixed_u_strip_project_check(
+        snapshot, *, expected_snapshot, identity, seam_u, seam_v, strip_thickness_mm,
+        priority=None, screw_rows=()):
+    """Confirm the source of the mixed layout without granting DXF admission."""
+    from .cabinet_types.wire_pull_mixed_strip_project import confirm
+    return confirm(snapshot, expected_snapshot=expected_snapshot, identity=identity,
+                   seam_u=seam_u, seam_v=seam_v, strip_thickness_mm=strip_thickness_mm,
+                   priority=priority, screw_rows=screw_rows)
+
+
+def project_wire_pull_left_mixed_u_strip_project_check_view(snapshot):
+    """Replay the confirmed mixed layout from its operator and aperture sources."""
+    from .cabinet_types.wire_pull_mixed_strip_project import project_view
+    return project_view(snapshot)
+
+
+def project_wire_pull_left_mixed_u_strip_workspace(snapshot):
+    """Display a saved mixed CHECK in the ordinary assembly using one Engine result."""
+    from .cabinet_types.wire_pull_mixed_strip_project import workspace_view
+    return workspace_view(snapshot)
+
+
+def withdraw_wire_pull_left_mixed_u_strip_project_check(snapshot, *, expected_snapshot):
+    """Restore the original validated aperture without modifying the stored file."""
+    from .cabinet_types.wire_pull_mixed_strip_project import withdraw
+    return withdraw(snapshot, expected_snapshot=expected_snapshot)
+
+
 def confirm_wire_pull_left_shared_opening_strip_check(
         snapshot, *, expected_snapshot, identity, strip_thickness_mm, cover_thickness_mm, screws,
         seam_u=None, seam_v=None):

@@ -1,0 +1,129 @@
+"""Persist the confirmed mixed layout as source only, never as manufacturing admission."""
+from copy import deepcopy
+
+from ..project_feature_codec import _decode, _encode
+from .wire_pull_folded_cover_project import _digest
+from .wire_pull_mixed_strip_junction_check import resolve
+from .wire_pull_project import KEY, normalize_wire_pull_project_snapshot
+
+VERSION = 25
+RECORD = 'left_mixed_u_strip_check'
+BLOCKER = 'WIRE_PULL_MIXED_U_STRIP_CHECK_ONLY'
+_PREFIX = 'WIRE_PULL_MIXED_U_STRIP_PROJECT_'
+_FORM = 'left_shared_opening_mixed_u_strip_check'
+_IDENTITY = ('box_body', 'left')
+_OPERANDS = ('seam_u', 'seam_v', 'strip_thickness_mm', 'priority', 'screw_rows')
+_FIELDS = {'form', 'identity', 'base_sha256', 'record_sha256', 'part_keys', 'seat_keys', *_OPERANDS}
+
+
+def _same_source(snapshot, expected):
+    if (snapshot is None or expected is None
+            or _encode(snapshot) != _encode(expected)
+            or _digest(snapshot) != _digest(expected)):
+        raise ValueError(_PREFIX + 'SOURCE_CHANGED')
+
+
+def _identity_witness(view):
+    return {
+        'part_keys': [part.part_key for part in (*view.strips, *view.covers)],
+        'seat_keys': [[seat.strip_id, seat.cover_id] for seat in view.cover_seats],
+    }
+
+
+def _replay(base, row):
+    if row['identity'] != list(_IDENTITY):
+        raise ValueError(_PREFIX + 'FACE_REQUIRED')
+    if type(row['screw_rows']) is not list:
+        raise ValueError(_PREFIX + 'SCREWS_REQUIRED')
+    return resolve(base, identity=_IDENTITY, **{key: row[key] for key in _OPERANDS})
+
+
+def validate(snapshot):
+    decoded = deepcopy(_decode(snapshot))
+    if type(decoded) is not dict or decoded.keys() != {'model', KEY}:
+        raise ValueError(_PREFIX + 'PROJECT_REQUIRED')
+    raw = decoded[KEY]
+    if type(raw) is not dict or type(raw.get('version')) is not int or raw['version'] != VERSION:
+        raise ValueError(_PREFIX + 'PROJECT_REQUIRED')
+    row = raw.pop(RECORD, None)
+    if type(row) is not dict or row.keys() != _FIELDS:
+        raise ValueError(_PREFIX + 'SCHEMA_INVALID')
+    if (row['form'] != _FORM
+            or row['record_sha256'] != _digest({key: value for key, value in row.items() if key != 'record_sha256'})):
+        raise ValueError(_PREFIX + 'RECORD_CHANGED')
+    raw['version'] = 1
+    if row['base_sha256'] != _digest(decoded):
+        raise ValueError(_PREFIX + 'SOURCE_CHANGED')
+    # resolve restores and validates the actual v1 aperture and physical
+    # source before deriving this record's seven detached sheets.
+    view = _replay(decoded, row)
+    if any(row[key] != value for key, value in _identity_witness(view).items()):
+        raise ValueError(_PREFIX + 'PHYSICAL_IDENTITY_CHANGED')
+    return decoded, view
+
+
+def confirm(snapshot, *, expected_snapshot, identity, seam_u, seam_v,
+            strip_thickness_mm, priority=None, screw_rows=()):
+    _same_source(snapshot, expected_snapshot)
+    if identity != _IDENTITY:
+        raise ValueError(_PREFIX + 'FACE_REQUIRED')
+    raw = snapshot.get(KEY)
+    if type(raw) is not dict or type(raw.get('version')) is not int or raw['version'] != 1:
+        raise ValueError(_PREFIX + 'PROJECT_REQUIRED')
+    base = normalize_wire_pull_project_snapshot(snapshot)
+    if _encode(base) != _encode(snapshot):
+        raise ValueError(_PREFIX + 'SOURCE_CHANGED')
+    if type(screw_rows) not in (list, tuple):
+        raise ValueError(_PREFIX + 'SCREWS_REQUIRED')
+    row = dict(form=_FORM, identity=list(identity), base_sha256=_digest(base),
+               seam_u=seam_u, seam_v=seam_v, strip_thickness_mm=strip_thickness_mm,
+               priority=priority, screw_rows=deepcopy(list(screw_rows)))
+    view = _replay(base, row)
+    row.update(_identity_witness(view))
+    row['record_sha256'] = _digest(row)
+    updated = deepcopy(base)
+    updated[KEY].update(version=VERSION, **{RECORD: row})
+    return updated, view
+
+
+def project_view(snapshot):
+    return validate(snapshot)[1]
+
+
+def withdraw(snapshot, *, expected_snapshot):
+    _same_source(snapshot, expected_snapshot)
+    return validate(snapshot)[0]
+
+
+def workspace_view(snapshot):
+    """Use the common visual geometry; never pass CHECK to the formal resolver."""
+    from dataclasses import replace
+
+    from ..assembly_geometry_primitives import triangle_bounds
+    from ..assembly_joint import (
+        AssemblyJoint, AssemblyJointRelation, AssemblyJointSource, ResolvedAssemblyGraph,
+    )
+    from ..manufacturing_contracts import (
+        ManufacturingCacheReceipt, ManufacturingDiagnosticsResult, ManufacturingEffects,
+        ManufacturingMutationResult, ManufacturingResolveResult,
+    )
+    from .wire_pull_holes import confirm_topology
+    from .wire_pull_project import _resolved_geometry, project_wire_pull_opening_controls
+
+    base, check = validate(snapshot)
+    proposal, bounds = project_wire_pull_opening_controls(base)
+    original = confirm_topology(proposal.spec, proposal, manual=proposal.manual)
+    parts = (*original.parts, *check.strips, *check.covers)
+    seat_joints = tuple(AssemblyJoint(
+        f'{seat.cover_id}:mixed-seat:{seat.strip_id}', seat.cover_id, seat.strip_id,
+        'inner', 'seat', AssemblyJointRelation.OVERLAY,
+        source=AssemblyJointSource.FAMILY_GEOMETRY, direction='-X',
+    ) for seat in check.cover_seats)
+    graph = ResolvedAssemblyGraph(tuple(part.part_key for part in parts), (*original.joints, *seat_joints))
+    envelope = triangle_bounds(tuple(triangle for part in parts for triangle in part.world_triangles))
+    assembly = replace(original, parts=parts, joint_graph=graph, outside_bounds=envelope)
+    result = ManufacturingResolveResult(
+        _resolved_geometry(assembly), ManufacturingDiagnosticsResult(warnings=(BLOCKER,)),
+        ManufacturingMutationResult(), ManufacturingEffects(), ManufacturingCacheReceipt(),
+    )
+    return proposal, result, bounds, (*(high-low for low, high in envelope), proposal.spec.thickness)

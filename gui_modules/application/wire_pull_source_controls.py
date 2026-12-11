@@ -78,13 +78,14 @@ class WirePullSourceControls:
                    command=lambda: self.preview_head_corner(withdraw=True)).pack(side='left')
         ttk.Button(corner_row, text='取消截角預覽', command=self.cancel_head_corner).pack(side='left')
         self._strip_pending = None
+        self._mixed_strip_guard = None
         self._strip_frame = ttk.LabelFrame(self.frame, text='左側共用開口｜折邊固定條')
         self._strip_input_row = ttk.Frame(self._strip_frame)
         self._strip_input_row.pack(anchor='w')
         self.strip_axis = tk.StringVar(self.frame, value='左右')
         ttk.Label(self._strip_input_row, text='分割方向').pack(side='left')
         self._strip_axis_picker = ttk.Combobox(
-            self._strip_input_row, textvariable=self.strip_axis, values=('左右','上下'), state='readonly', width=5)
+            self._strip_input_row, textvariable=self.strip_axis, values=('左右','上下','混合'), state='readonly', width=5)
         self._strip_axis_picker.pack(side='left')
         self.strip_fields = {}
         for key, label in (('seam', '分割座標 mm'), ('thickness', '固定條厚度 mm')):
@@ -105,7 +106,31 @@ class WirePullSourceControls:
                 var = fields[key] = tk.StringVar(self.frame)
                 ttk.Entry(row, textvariable=var, width=5).pack(side='left')
             self.strip_screw_fields.append(fields)
-        ttk.Label(self._strip_frame, text='從組合體選左面；蓋板厚度用原箱體 TH。每片先指定一組配對孔。').pack(anchor='w')
+        self._strip_hint = ttk.Label(
+            self._strip_frame, text='從組合體選左面；蓋板使用箱體 TH。單向分割每片指定一組。')
+        self._strip_hint.pack(anchor='w')
+        self._mixed_strip_inputs_frame = ttk.Frame(self._strip_frame)
+        self.mixed_strip_seam_v = tk.StringVar(self.frame)
+        self.mixed_strip_priority = tk.StringVar(self.frame, value='自動')
+        self.mixed_strip_rows = tk.StringVar(self.frame)
+        self._mixed_strip_widget_row = ttk.Frame(self._mixed_strip_inputs_frame)
+        self._mixed_strip_widget_row.pack(anchor='w')
+        ttk.Label(self._mixed_strip_widget_row, text='V 分割座標 mm').pack(side='left')
+        self._mixed_strip_seam_entry = ttk.Entry(
+            self._mixed_strip_widget_row, textvariable=self.mixed_strip_seam_v, width=7)
+        self._mixed_strip_seam_entry.pack(side='left')
+        ttk.Label(self._mixed_strip_widget_row, text='連續條優先').pack(side='left')
+        self._mixed_strip_priority_picker = ttk.Combobox(
+            self._mixed_strip_widget_row, textvariable=self.mixed_strip_priority,
+            values=('自動', 'U', 'V'), state='readonly', width=5)
+        self._mixed_strip_priority_picker.pack(side='left')
+        ttk.Label(self._mixed_strip_inputs_frame, wraplength=535,
+                  text='混合分割：上方輸入 U。配對孔逐組以分號隔開：群組,條,蓋,U,V,槽寬,槽長,角度,孔徑。'
+                       '條為 主／低段／高段，蓋為 1–4。未指定不排孔。').pack(anchor='w')
+        self._mixed_strip_rows_entry = ttk.Entry(
+            self._mixed_strip_inputs_frame, textvariable=self.mixed_strip_rows, width=70)
+        self._mixed_strip_rows_entry.pack(fill='x')
+        self._strip_axis_picker.bind('<<ComboboxSelected>>', lambda _: self._refresh_strip_controls())
         row = ttk.Frame(self._strip_frame)
         row.pack(anchor='w')
         self.strip_preview_button = ttk.Button(row, text='預覽固定條', command=self.preview_strip)
@@ -739,12 +764,12 @@ class WirePullSourceControls:
     def _refresh_strip_controls(self):
         version = (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version')
         available = version == 1 and self._source_opening_bounds[2] is not None
-        if (version == 11 or available) and not self._strip_frame.winfo_manager():
+        if (version in (11, 25) or available) and not self._strip_frame.winfo_manager():
             self._strip_frame.pack(fill='x', before=self.frame.pack_slaves()[0])
-        elif version != 11 and not available:
+        elif version not in (11, 25) and not available:
             self._strip_frame.pack_forget()
         self.strip_preview_button.state(('!disabled',) if available else ('disabled',))
-        self.strip_remove_button.state(('!disabled',) if version == 11 else ('disabled',))
+        self.strip_remove_button.state(('!disabled',) if version in (11, 25) else ('disabled',))
         self._strip_axis_picker.configure(state='readonly' if available else 'disabled')
         for frame in (self._strip_input_row, self._strip_screw_frame):
             for widget in frame.winfo_children():
@@ -752,8 +777,37 @@ class WirePullSourceControls:
                     if isinstance(entry, ttk.Entry):
                         entry.state(('!disabled',) if available else ('disabled',))
 
+        if self.strip_axis.get() == '混合':
+            self._strip_screw_frame.pack_forget()
+            if not self._mixed_strip_inputs_frame.winfo_manager():
+                self._mixed_strip_inputs_frame.pack(fill='x', before=self._strip_hint)
+        else:
+            self._mixed_strip_inputs_frame.pack_forget()
+            if not self._strip_screw_frame.winfo_manager():
+                self._strip_screw_frame.pack(anchor='w', before=self._strip_hint)
+        self._mixed_strip_priority_picker.configure(state='readonly' if available else 'disabled')
+        for entry in (self._mixed_strip_seam_entry, self._mixed_strip_rows_entry):
+            entry.state(('!disabled',) if available else ('disabled',))
+
+    _MIXED_STRIP_IDS = {'主': 'left_mixed_u_strip_primary', '低段': 'left_mixed_u_strip_branch_min',
+                        '高段': 'left_mixed_u_strip_branch_max'}
+    _MIXED_COVER_IDS = {str(n): f'left_mixed_cover_{n}' for n in range(1, 5)}
+
     def _strip_inputs(self):
         direction = self.strip_axis.get()
+        if direction == '混合':
+            rows = []
+            for group in self.mixed_strip_rows.get().split(';'):
+                if not group.strip():
+                    continue
+                key, strip, cover, u, v, width, length, angle, diameter = map(str.strip, group.split(','))
+                rows.append(dict(group_id=key, strip_id=self._MIXED_STRIP_IDS[strip],
+                                 cover_id=self._MIXED_COVER_IDS[cover], host_u=float(u), host_v=float(v),
+                                 cover_slot_width_mm=float(width), cover_slot_length_mm=float(length),
+                                 cover_slot_rotation_deg=int(angle), strip_diameter_mm=float(diameter)))
+            return (direction, float(self.strip_fields['seam'].get()), float(self.mixed_strip_seam_v.get()),
+                    float(self.strip_fields['thickness'].get()),
+                    {'自動': None, 'U': 'u', 'V': 'v'}[self.mixed_strip_priority.get()], tuple(rows))
         if direction not in ('左右','上下'):
             raise ValueError('請先選擇分割方向。')
         return (
@@ -764,10 +818,22 @@ class WirePullSourceControls:
         )
 
     def _solve_strip(self, source, inputs, *, identity):
+        dimensions = None
         if inputs is None:
-            candidate = api.withdraw_wire_pull_left_shared_opening_strip_check(source)
+            if source['wire_pull_standard']['version'] == 25:
+                candidate = api.withdraw_wire_pull_left_mixed_u_strip_project_check(
+                    source, expected_snapshot=self._source_snapshot)
+            else:
+                candidate = api.withdraw_wire_pull_left_shared_opening_strip_check(source)
             proposal, _ = api.restore_wire_pull_project_snapshot(candidate)
             result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=candidate))
+        elif inputs[0] == '混合':
+            _, seam_u, seam_v, thickness, priority, screws = inputs
+            candidate, _ = api.confirm_wire_pull_left_mixed_u_strip_project_check(
+                source, expected_snapshot=self._source_snapshot, identity=identity,
+                seam_u=seam_u, seam_v=seam_v, strip_thickness_mm=thickness,
+                priority=priority, screw_rows=screws)
+            proposal, result, _, dimensions = api.project_wire_pull_left_mixed_u_strip_workspace(candidate)
         else:
             direction, seam, thickness, rows = inputs
             keys = ('host_u', 'host_v', 'cover_slot_width_mm', 'cover_slot_length_mm',
@@ -780,7 +846,30 @@ class WirePullSourceControls:
                 strip_thickness_mm=thickness, screw_rows=screws,
             )
             proposal, result, _ = api.project_wire_pull_left_shared_opening_strip_workspace(candidate)
-        return candidate, proposal, result
+        return candidate, proposal, result, dimensions
+
+    def _mixed_strip_saved_state(self, source):
+        from hashlib import sha256
+        from pathlib import Path
+        from phase6_project_file import read_project
+
+        project_path = self.controller.project_path
+        if not project_path:
+            raise ValueError('請先儲存左側開口來源，再使用混合固定條。')
+        path = Path(project_path)
+        raw = path.read_bytes()
+        if read_project(path)['snapshot'] != source or path.read_bytes() != raw:
+            raise ValueError('WIRE_PULL_MIXED_U_STRIP_PROJECT_SOURCE_CHANGED')
+        return path, sha256(raw).hexdigest()
+
+    def _require_mixed_strip_saved_state(self):
+        from hashlib import sha256
+        from pathlib import Path
+
+        if self._mixed_strip_guard is not None:
+            path, digest = self._mixed_strip_guard
+            if Path(self.controller.project_path or '') != path or sha256(path.read_bytes()).hexdigest() != digest:
+                raise ValueError('WIRE_PULL_MIXED_U_STRIP_PROJECT_SOURCE_CHANGED')
 
     def preview_strip(self, *, remove=False):
         try:
@@ -794,15 +883,19 @@ class WirePullSourceControls:
                 raise ValueError('請先在組合體確認已保存的左側開口面。')
             inputs = None if remove else self._strip_inputs()
             identity = self._mesh_selected_face
-            candidate, proposal, result = self._solve_strip(source, inputs, identity=identity)
+            guard = (self._mixed_strip_saved_state(source)
+                     if source['wire_pull_standard']['version'] == 25 or (inputs and inputs[0] == '混合')
+                     else None)
+            candidate, proposal, result, dimensions = self._solve_strip(source, inputs, identity=identity)
             self._strip_pending = (source, candidate, inputs, identity)
+            self._mixed_strip_guard = guard
             self._preview = (proposal, candidate, result)
-            self._display(proposal, result, keep_selected_opening=True)
+            self._display(proposal, result, keep_selected_opening=True, display_dimensions=dimensions)
             self._check_banner.configure(text='固定條 CHECK 預覽：未確認，不可正式出圖。')
             self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
             self.status.set('固定條預覽已更新；尚未修改專案。')
             return True
-        except (ValueError, TypeError, KeyError, OverflowError) as exc:
+        except (ValueError, TypeError, KeyError, OverflowError, OSError) as exc:
             self.status.set(str(exc))
             return False
 
@@ -819,7 +912,9 @@ class WirePullSourceControls:
             if inputs is not None and (self._strip_inputs() != inputs
                                        or self._mesh_selected_face not in (None, identity)):
                 raise ValueError('固定條輸入或所選面已變更，請重新預覽。')
-            again, proposal, result = self._solve_strip(source, inputs, identity=identity)
+            self._require_mixed_strip_saved_state()
+            again, proposal, result, dimensions = self._solve_strip(source, inputs, identity=identity)
+            self._require_mixed_strip_saved_state()
             if again != candidate:
                 raise ValueError('WIRE_PULL_SHARED_STRIP_PROJECT_SOURCE_CHANGED')
             self.controller.confirm_designer(again)
@@ -827,13 +922,15 @@ class WirePullSourceControls:
             self.designer._phase6_input_snapshot.update(deepcopy(again))
             self.designer._phase6_committed_source_result = result
             self.restore(again)
-            self._display(proposal, result, confirmed=True)
+            self._display(proposal, result, confirmed=True, display_dimensions=dimensions)
             if inputs is None:
                 self.status.set('已撤除固定條及分割蓋板。')
+            elif again['wire_pull_standard']['version'] == 25:
+                self.status.set('混合固定條 CHECK 已確認；可存檔，不可正式出圖。')
             else:
                 self.status.set('固定條組件已確認；正式 DXF 需先存檔並通過 Engine 驗證。')
             return True
-        except (ValueError, TypeError, KeyError, OverflowError) as exc:
+        except (ValueError, TypeError, KeyError, OverflowError, OSError) as exc:
             self.status.set(str(exc))
             return False
 
@@ -843,8 +940,11 @@ class WirePullSourceControls:
         try:
             self._require_current_source()
             self.designer._phase6_committed_source_result = self._committed_result
-            self.restore(self.controller.committed_snapshot())
-            self._display(self.proposal, self._committed_result, confirmed=True)
+            snapshot = self.controller.committed_snapshot()
+            dimensions = (api.project_wire_pull_left_mixed_u_strip_workspace(snapshot)[3]
+                          if snapshot['wire_pull_standard']['version'] == 25 else None)
+            self.restore(snapshot)
+            self._display(self.proposal, self._committed_result, confirmed=True, display_dimensions=dimensions)
             self.status.set('已取消固定條預覽。')
             return True
         except (ValueError, TypeError, KeyError) as exc:
@@ -937,7 +1037,8 @@ class WirePullSourceControls:
         is_fold_check = snapshot.get('wire_pull_standard', {}).get('version') == 8
         is_left_pair = snapshot.get('wire_pull_standard', {}).get('version') == 9
         is_corner_check = snapshot.get('wire_pull_standard', {}).get('version') == 10
-        is_strip_check = snapshot.get('wire_pull_standard', {}).get('version') == 11
+        is_mixed_strip_check = snapshot.get('wire_pull_standard', {}).get('version') == 25
+        is_strip_check = snapshot.get('wire_pull_standard', {}).get('version') in (11, 25)
         is_independent_check = snapshot.get('wire_pull_standard', {}).get('version') in (14, 19, 21, 22)
         self._three_selected_cover = None
         standard=snapshot.get('wire_pull_standard', {})
@@ -968,6 +1069,8 @@ class WirePullSourceControls:
         corner_amount = ''
         if is_corner_check:
             self.proposal, _, self._source_opening_bounds, corner_amount = api.project_wire_pull_head_rear_corner_check_view(snapshot)
+        elif is_mixed_strip_check:
+            self.proposal, _, self._source_opening_bounds, _ = api.project_wire_pull_left_mixed_u_strip_workspace(snapshot)
         elif is_strip_check:
             self.proposal, _, self._source_opening_bounds = api.project_wire_pull_left_shared_opening_strip_workspace(snapshot)
         elif is_independent_check:
@@ -1083,6 +1186,7 @@ class WirePullSourceControls:
         self._corner_preview_active = False
         self._head_corner_pending = None
         self._strip_pending = None
+        self._mixed_strip_guard = None
         self._independent_pending = None
         self._refresh_independent_controls(snapshot)
         self._refresh_strip_controls()
@@ -1117,9 +1221,27 @@ class WirePullSourceControls:
         self._refresh_fixed_group_list(self.proposal, snapshot=snapshot)
         self._lock_raw_controls()
         if is_strip_check:
-            record = standard['left_shared_opening_strip_check']
-            self.strip_axis.set('上下' if 'seam_v' in record else '左右')
-            warning = '固定條組件已儲存；正式 DXF 需通過 Engine 來源驗證。'
+            if is_mixed_strip_check:
+                record = standard['left_mixed_u_strip_check']
+                self.strip_axis.set('混合')
+                self.strip_fields['seam'].set(str(record['seam_u']))
+                self.strip_fields['thickness'].set(str(record['strip_thickness_mm']))
+                self.mixed_strip_seam_v.set(str(record['seam_v']))
+                self.mixed_strip_priority.set({None:'自動', 'u':'U', 'v':'V'}[record['priority']])
+                strip_labels = {v:k for k, v in self._MIXED_STRIP_IDS.items()}
+                cover_labels = {v:k for k, v in self._MIXED_COVER_IDS.items()}
+                fields = ('host_u','host_v','cover_slot_width_mm','cover_slot_length_mm',
+                          'cover_slot_rotation_deg','strip_diameter_mm')
+                self.mixed_strip_rows.set('; '.join(','.join(map(str, (
+                    row['group_id'], strip_labels[row['strip_id']], cover_labels[row['cover_id']],
+                    *(row[key] for key in fields),
+                ))) for row in record['screw_rows']))
+                warning = '混合固定條 CHECK：可檢視與撤除，不可正式出圖。'
+            else:
+                record = standard['left_shared_opening_strip_check']
+                self.strip_axis.set('上下' if 'seam_v' in record else '左右')
+                warning = '固定條組件已儲存；正式 DXF 需通過 Engine 來源驗證。'
+            self._refresh_strip_controls()
             self._check_banner.configure(text=warning)
             self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
             for widget in (*self._raw_widgets, self.preview_button, self.confirm_button, self.cancel_button,
@@ -2333,7 +2455,7 @@ class WirePullSourceControls:
         if self._independent_pending is not None or (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') == 14:
             self.status.set('需先撤除獨立蓋板，再編輯原板件。')
             return
-        if self._strip_pending is not None or (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') == 11:
+        if self._strip_pending is not None or (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') in (11, 25):
             self.status.set('需先撤除已儲存的固定條，再編輯原板件。')
             return
         if self._corner_preview_active or (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') == 10:
@@ -2375,8 +2497,11 @@ class WirePullSourceControls:
         geometry = getattr(result, 'geometry', None)
         if geometry is None:
             return False
+        strip_version = check.get('version')
+        if self._strip_pending is not None and self._preview is not None:
+            strip_version = self._preview[1].get('wire_pull_standard', {}).get('version')
         if key not in ('box_body','head','tail','lid') and key != check_part and (
-                check.get('version') != 11 or key not in {p.part_key for p in geometry.parts}):
+                strip_version not in (11, 25) or key not in {p.part_key for p in geometry.parts}):
             return False
         import fold_designer_bridge as bridge
 
@@ -2512,7 +2637,7 @@ class WirePullSourceControls:
                 raise ValueError('請先取消獨立蓋板預覽或撤除蓋板。')
             if self._strip_pending is not None:
                 raise ValueError('請先確認或取消固定條預覽。')
-            if (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') == 11:
+            if (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') in (11, 25):
                 raise ValueError('需先撤除已儲存的固定條，再編輯原板件。')
             if (self._corner_preview_active
                     or (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') == 10):
