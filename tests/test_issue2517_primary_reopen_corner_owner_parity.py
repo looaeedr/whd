@@ -287,9 +287,20 @@ def test_primary_save_as_open_keeps_validated_corner_owner_and_real_dxf_parity(
             assert solution.verified is True
             assert solution.trust_level == "CERTIFIED"
             assert solution.rule_id == "ENDCAP_TOP_OVERLAY_STANDARD_V1"
-            assert solution.rule_revision == 3
-            assert all(trace.revision == 3 for trace in first_result.geometry.relief_rules_for(key))
-            assert all(trace.revision == 3 for trace in second_result.geometry.relief_rules_for(key))
+            assert solution.rule_revision == 4
+            for result in (first_result, second_result):
+                assert all(trace.revision == 4 for trace in result.geometry.relief_rules_for(key))
+                render = result.geometry.part(key).render_data
+                # Saved W400 / T2 / stock FW25. Keep the actual finite front
+                # BEND between the formed FW29 edges after both opens.
+                front_y = 16.0 if key == "head" else 284.0
+                spans = [
+                    (guide.span_start, guide.span_end)
+                    for guide in render.fold_guides
+                    if guide.axis == "y" and abs(guide.position - front_y) <= 1e-7
+                ]
+                assert len(spans) == 1
+                assert spans[0] == pytest.approx((29.0, 371.0), abs=1e-7)
         assert hashlib.sha256(FIXTURE.read_bytes()).hexdigest() == original_sha
         assert hashlib.sha256(saved.read_bytes()).hexdigest() == saved_sha
         assert reopened_snapshot == saved_snapshot

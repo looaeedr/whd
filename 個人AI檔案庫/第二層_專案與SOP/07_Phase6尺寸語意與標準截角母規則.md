@@ -15,8 +15,9 @@ whd_doc_id: WHD-SOP-PHASE6-DIMENSION-SEMANTICS
 - `WRAP = 下方局部包覆 Joint`；**包覆貼外 ≠ OVERLAY ≠ WRAP**。
 - Receiving EndCap D core = `D - 2T`。
 - Vault EndCap D core = `D - 3T`。
-- `40×23 + 16×4` 只能標為 linked-FW INSERT_OVERLAY fixture；標準 OVERLAY current fixture 由 `ENDCAP_TOP_OVERLAY_STANDARD_V1@3` 推導為 `40×39 + 15×2`（T2/side15/FW25/ytop1=16）。
-- formed FW 只可作 3D shadow/collision evidence，不得作正式 CUTTING oracle。
+- `40×23 + 16×4` 只能標為 linked-FW INSERT_OVERLAY fixture，不能套用到純貼外。
+- **[CURRENT，2026-12-10]** `ENDCAP_TOP_OVERLAY_STANDARD_V1@4` 適用有前折、X 向左右不折的純貼外，不限箱型。沒做側折即 `side_fold = 0`；截角主寬用對應側的箱身成形包外 FW，主深保留既有 `ytop1 + FW料長 − T`。
+- **[HISTORICAL]** `ENDCAP_TOP_OVERLAY_STANDARD_V1@3` 的 `40×39 + 15×2` 僅記舊規則（T2、名義側折15、FW料長25、前折16）。不能當 @4 範例答案，也不代表貼外實際有側折。
 
 > **狀態：最高優先級機械語意規格（2026-08-30 使用者逐條確認）**
 >
@@ -767,37 +768,16 @@ Y 總料：
 
 ---
 
-## 10.2 在 FW 25 區段如何從 STANDARD 衍生
+## 10.2 上方截角後的中間段（2026-12-10 使用者確認）
 
-STANDARD 在 X=15~40 的 FW 區段是：
+**中間段 + 左箱身包外 FW + 右箱身包外 FW = 輸入 W**。
 
-```text
-196
-```
+同一 W、左右包外 FW 相同時，有側折／無側折的中間段必須相同。左右 FW 不同時，分別取同側成形尺寸，不得把其中一側乘二。驗收讀取 Engine 的 CUTTING 與實際有限 BEND 所界定的中間段，並用折後 3D 查干涉。展開總寬、截角起點及單側切除寬在不同拓撲下可以不同；不可拿它們冒充中間段，也不延伸折線補答案。
 
-正常主面 / 目標面是：
-
-```text
-198
-```
-
-所以貼外要讓該區段面齊 198：
-
-```text
-198 - 196 = 1T
-```
-
-因此：
-
-```text
-OVERLAY = 在 FW 區段相對 STANDARD 留肉 1T
-```
-
-T=2 時：
-
-```text
-196 + 2 = 198
-```
+- 平 X 純貼外：左右沒有實際側折，不可從預設、基準檔或舊存檔挪用名義 `yl1/yr1` 當作現行 `side_fold`。成形包外 FW 由箱身同側實際 Fold Profile 和板厚解析，不寫死尺寸、不按箱型名稱分流。
+- 成形包外 FW 不是展開 FW 料長：以具備兩端折邊的已驗案例，FW 料長 25、T2，成形包外 FW 為 29。W400 左右各 29 得中間段 342；料長 30、T3 左右各 36 得 328。這兩組數值是回歸樣例，不是預設。
+- STEP 深度留肉仍只依貼外接合面：前折 16、FW 料長 25、T2 時主深 39。成形 FW 不能寫回料長欄位；也不能為了避撞改 W 或改另一端的工法。
+- 縮小截角可能露出原先被切掉的孔。折後干涉驗證、2D 與 DXF 使用同一份 PartSpec 原始孔與材料，保留既有一致性與干涉拒絕，不以綠燈標籤取代真相交證據。
 
 ---
 

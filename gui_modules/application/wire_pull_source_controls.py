@@ -376,6 +376,8 @@ class WirePullSourceControls:
         self.assembly_cover_mode_button = ttk.Radiobutton(mode_row, text='套蓋選面', variable=self._assembly_face_mode, value='cover', command=self._assembly_face_mode_changed)
         for button in (self.assembly_opening_mode_button, self.assembly_cover_mode_button):
             button.pack(side='left')
+        from .embedded_wire_pull_canvas import install_embedded_canvas
+        self.embedded_canvas = install_embedded_canvas(self, mode_row)
         self.assembly_cover_preview_button = ttk.Button(action_row, text='預覽所選面蓋板', command=self._preview_assembly_cover)
         self.assembly_cover_confirm_button = ttk.Button(action_row, text='確認蓋板', command=self.confirm)
         self.assembly_cover_cancel_button = ttk.Button(action_row, text='取消預覽', command=self.cancel)
