@@ -29,3 +29,70 @@ def test_new_flat_overlay_uses_formed_fw_without_nominal_side_fold(fw,t,expected
         if cuts:
             m=api.build_part_render_data(replace(spec,resolved_assembly_relief_cuts=cuts),ManufacturingContext(draw_stock=False)).material
             assert m.symmetric_difference(q.solved_render_data.material).area < 1e-8
+
+
+@pytest.mark.parametrize("is_tail", [False, True])
+def test_flat_overlay_graph_prevents_stale_corner_policy_restoring_side_bends(
+    is_tail, tmp_path,
+):
+    import ezdxf
+
+    # Exact new-project sizes and X source from the true GUI regression.
+    # A stale INSERT_OVERLAY corner mirror must not bring back 15 mm folds
+    # after the physical Joint transaction and Fold source have both switched.
+    old_top = CornerTypeSelection(CornerTypeId.INSERT_OVERLAY)
+    bottom = CornerTypeSelection(CornerTypeId.CROSS)
+    policy = FourCornerTypePolicy(bottom, bottom, old_top, old_top, 25.0)
+    parts = ("box_body", "head", "tail")
+    source = api.commit_operator_box_assembly_joint_state(
+        {"assembly_type": "INSERT_OVERLAY", "existing_parts": parts},
+        "OVERLAY", available_parts=parts,
+    )
+    def _seg(length, angle=None, core=None, key=None):
+        from ae_engine.contracts import FoldProfileSegment
+        return FoldProfileSegment(length=length, angle=angle, core=core, phase6_key=key)
+
+    y_head = (
+        _seg(16, -90, key="ytop1"), _seg(25, -90, key="fw"),
+        _seg(244, -90, core="D-T", key="endcap_d_core"), _seg(15, key="ybottom1"),
+    )
+    y_tail = (
+        _seg(15, -90, key="ybottom1"), _seg(244, -90, core="D-T", key="endcap_d_core"),
+        _seg(25, -90, key="fw"), _seg(16, key="ytop1"),
+    )
+    spec = EndCapPartSpec(
+        width=400, depth=250, height=600, thickness=2, frame_width=25,
+        fold_left=15, fold_right=15, fold_top=16, fold_bottom=15,
+        is_tail=is_tail, corner_policy=policy,
+        assembly_joints=tuple(source["assembly_joints"]),
+        fold_profile_x=(_seg(400, core="W-FLAT", key="endcap_w_flat"),),
+        fold_profile_y=y_tail if is_tail else y_head,
+    )
+    render = api.build_part_render_data(spec, ManufacturingContext(draw_stock=False))
+    assert render.material.bounds[2] - render.material.bounds[0] == pytest.approx(400)
+    assert not any(guide.axis == "x" for guide in render.fold_guides)
+    resolved = api.resolve_endcap_request(spec)
+    assert resolved.x_topology == "flat"
+    assert (resolved.fold_left, resolved.fold_right) == (0.0, 0.0)
+    assert resolved.corner_policy.bottom_left == bottom
+    assert resolved.corner_policy.bottom_right == bottom
+    assert spec.corner_policy == policy
+
+    out = tmp_path / ("tail.dxf" if is_tail else "head.dxf")
+    api.save_part_render_data_dxf(render, out)
+    doc = ezdxf.readfile(out)
+    assert doc.units == 4 and not doc.audit().errors
+    assert not any(
+        abs(line.dxf.start.x - line.dxf.end.x) <= 1e-9
+        for line in doc.modelspace().query('LINE[layer=="BEND"]')
+    )
+
+    # The abutting preset includes side INSERT joints. A stale flat profile
+    # from the previous pure-overlay mode must not silently flatten them.
+    adjacent = api.commit_operator_box_assembly_joint_state(
+        source, "INSERT_OVERLAY", available_parts=parts,
+    )
+    adjacent_spec = replace(spec, assembly_joints=tuple(adjacent["assembly_joints"]))
+    adjacent_resolved = api.resolve_endcap_request(adjacent_spec)
+    assert adjacent_resolved.x_topology == "folded"
+    assert (adjacent_resolved.fold_left, adjacent_resolved.fold_right) == (15.0, 15.0)

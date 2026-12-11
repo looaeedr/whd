@@ -11,7 +11,7 @@ from dataclasses import dataclass, replace
 from typing import Literal
 
 from .contracts import EndCapPartSpec, FeatureLike, FoldProfileSegment
-from .sheetmetal_geometry import EndCapAssemblySemantics, FourCornerTypePolicy
+from .sheetmetal_geometry import CornerTypeId, EndCapAssemblySemantics, FourCornerTypePolicy
 
 
 @dataclass(frozen=True)
@@ -40,6 +40,27 @@ class ResolvedEndCapRequest:
     assembly: EndCapAssemblySemantics | None
     depth_comp_t: float
     holes: tuple[FeatureLike, ...]
+
+
+def _confirmed_flat_overlay_joint_pattern(spec: EndCapPartSpec) -> bool:
+    """Require both actual cap-to-body top corner Joint patterns, not an intent label."""
+    from .assembly_joint import AssemblyJoint, ResolvedAssemblyGraph
+    from .corner_resolver import registry_intent_for_corner
+
+    part = "tail" if spec.is_tail else "head"
+    joints = tuple(
+        row if isinstance(row, AssemblyJoint) else AssemblyJoint.from_dict(row)
+        for row in spec.assembly_joints
+    )
+    local = tuple(j for j in joints if j.subject_part == part and j.target_part == "box_body")
+    graph = ResolvedAssemblyGraph((part, "box_body"), local)
+    for corner, side in (("top_left", "LEFT"), ("top_right", "RIGHT")):
+        rows = graph.nearby_joints(part, corner)
+        if sorted(row.edge for row in rows) != sorted(("TOP", side)):
+            return False
+        if registry_intent_for_corner(graph, part, corner) is not CornerTypeId.OVERLAY:
+            return False
+    return True
 
 
 def resolve_endcap_request(
@@ -92,6 +113,19 @@ def resolve_endcap_request(
     if corner_policy is not None and canonical_fw is not None:
         corner_policy = replace(corner_policy, fw=float(canonical_fw))
     if corner_policy is not None:
+        if (
+            len(x_rows) == 1 and flat_x and x_rows[0].angle in (None, 0.0)
+            and spec.assembly_joints
+            and _confirmed_flat_overlay_joint_pattern(spec)
+        ):
+            # The active flat Fold and both physical Joint corners agree.
+            # Project only the stale upper CornerType mirror; leave authored
+            # lower selections/parameters and the original PartSpec intact.
+            corner_policy = replace(
+                corner_policy,
+                top_left=replace(corner_policy.top_left, type_id=CornerTypeId.OVERLAY),
+                top_right=replace(corner_policy.top_right, type_id=CornerTypeId.OVERLAY),
+            )
         assembly = resolve_assembly_semantics(corner_policy)
         if assembly.x_topology == 'flat':
             left = 0.0
