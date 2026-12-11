@@ -33,20 +33,30 @@ def _fixture(folder: Path) -> Path:
 
 
 def _wait_for_draw(process, runtime: Path):
+    saw_session = False
+    saw_scene = False
     deadline = time.monotonic() + 90
     while time.monotonic() < deadline:
         if process.poll() is not None:
             raise RuntimeError(f"PACKAGED_CANVAS_EXE_EXITED: {process.returncode}")
         for session in sorted(runtime.glob("whd-embedded-canvas-*")):
-            if (session / "error").is_file():
-                raise RuntimeError("PACKAGED_CANVAS_WEBVIEW_ERROR: " +
-                                   (session / "error").read_text(encoding="utf-8-sig"))
-            if (session / "ready").is_file() and (
-                    session / "ready").read_text(encoding="utf-8-sig") == "WebView2":
-                # The actual host grants ready only after its first WebGL draw.
-                return json.loads((session / "site" / "scene.json").read_text(encoding="utf-8"))
+            saw_session = True
+            scene = session / "site" / "scene.json"
+            saw_scene |= scene.is_file()
+            try:
+                if (session / "error").is_file():
+                    raise RuntimeError("PACKAGED_CANVAS_WEBVIEW_ERROR: " +
+                                       (session / "error").read_text(encoding="utf-8-sig"))
+                if (session / "ready").is_file() and (
+                        session / "ready").read_text(encoding="utf-8-sig") == "WebView2":
+                    # The actual host grants ready only after its first WebGL draw.
+                    return json.loads(scene.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                # The application can retire an old scene during startup.
+                continue
         time.sleep(0.25)
-    raise RuntimeError("PACKAGED_CANVAS_DID_NOT_DRAW_WITHOUT_OVERRIDE")
+    raise RuntimeError("PACKAGED_CANVAS_DID_NOT_DRAW_WITHOUT_OVERRIDE: "
+                       f"session_created={saw_session}, scene_written={saw_scene}")
 
 
 def main(archive: Path) -> None:
@@ -62,8 +72,9 @@ def main(archive: Path) -> None:
         fixture = _fixture(work)
         original = hashlib.sha256(fixture.read_bytes()).digest()
         env = {k: v for k, v in os.environ.items()
-               if k.upper() not in {"WHD_EMBEDDED_CANVAS_ROOT", "PYTHONPATH", "PYTHONHOME"}}
-        env.update(TEMP=str(runtime), TMP=str(runtime))
+               if k.upper() not in {"WHD_EMBEDDED_CANVAS_ROOT", "PYTHONPATH", "PYTHONHOME",
+                                    "TMPDIR", "TEMP", "TMP"}}
+        env.update(TMPDIR=str(runtime), TEMP=str(runtime), TMP=str(runtime))
         # Run from outside both the checkout and the package like a file association.
         process = subprocess.Popen([str(folder / "WHD.exe"), str(fixture)], cwd=work, env=env)
         try:
@@ -76,6 +87,13 @@ def main(archive: Path) -> None:
             if hashlib.sha256(fixture.read_bytes()).digest() != original:
                 raise RuntimeError("PACKAGED_CANVAS_CHANGED_SAVED_FIXTURE")
             print("PACKAGED_CANVAS_READY_WITHOUT_OVERRIDE parts=" + ",".join(expected))
+        except RuntimeError:
+            log = folder / "logs" / "runtime_error.log"
+            if log.is_file():
+                print(log.read_text(encoding="utf-8", errors="replace")[-12000:], flush=True)
+            else:
+                print("PACKAGED_CANVAS_NO_TK_RUNTIME_ERROR_LOG", flush=True)
+            raise
         finally:
             for session in runtime.glob("whd-embedded-canvas-*"):
                 if session.is_dir():

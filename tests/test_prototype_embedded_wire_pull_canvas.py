@@ -1,8 +1,7 @@
 import json
-from pathlib import Path
-import tempfile
-import unittest
-from unittest.mock import patch
+import os
+import sys
+import time
 from pathlib import Path
 import tempfile
 import unittest
@@ -10,8 +9,6 @@ from unittest.mock import patch
 from types import SimpleNamespace as NS
 
 import pytest
-
-from gui_modules.application import embedded_wire_pull_canvas as ui
 
 from gui_modules.application import embedded_wire_pull_canvas as ui
 
@@ -209,87 +206,6 @@ class DefaultProbe(unittest.TestCase):
                     self.assertIsNone(control.session)
                     control.toggle()
                     self.assertEqual(len(starts), 4)
-                finally:
-                    control.close()
-
-
-class DefaultProbe(unittest.TestCase):
-    def test_default_is_deferred_and_does_not_override_native_choice(self):
-        with tempfile.TemporaryDirectory() as d:
-            config = Path(d)
-            (config/"site").mkdir()
-            for f in ("WhdCanvasHost.exe", "site/index.html", "site/viewer.js"):
-                (config/f).touch()
-            queued, checks, stack, starts = [], [], [], []
-            class Button:
-                def __init__(self, *args, **kw): pass
-                def pack(self, **kw): pass
-                def bind(self, *a, **kw): pass
-                def after_idle(self, fn): queued.append(fn)
-                def winfo_viewable(self): return True
-                def configure(self, **kw): pass
-            class Frame:
-                def __init__(self, parent, **kw): assert parent is native.master
-                def place(self, **kw): assert kw.get("in_") is native
-                def lower(self, widget): assert widget is native; stack.append("native")
-                def lift(self, widget): assert widget is native; stack.append("web")
-                def update_idletasks(self): pass
-                def winfo_id(self): return 23
-                def after(self, ms, fn): checks.append(fn)
-                def destroy(self): stack.append("cleanup")
-            native = NS(master=object(), winfo_viewable=lambda: True)
-            owner = NS(axis=NS(figure=NS(canvas=NS(get_tk_widget=lambda: native))),
-                       status=NS(set=lambda _: None))
-            def popen(*a, **kw):
-                starts.append(a)
-                return NS(poll=lambda: None, wait=lambda timeout: 0)
-            with (patch.object(ui.ttk,"Button",Button), patch.object(ui.tk,"Frame",Frame),
-                  patch.object(ui.subprocess,"Popen",popen),
-                  patch.object(ui.subprocess,"CREATE_NO_WINDOW",0,create=True)):
-                control=ui.EmbeddedCanvas(owner, object(), config)
-                source=[object(), "one"]
-                control._candidate=lambda: source[0]
-                control._session_context=lambda: source[1]
-                control._encode_candidate=lambda _: "{}"
-                try:
-                    control.sync_after_native_draw()
-                    control.sync_after_native_draw()
-                    self.assertEqual(len(queued), 1)
-                    self.assertEqual(starts, [])
-                    queued.pop(0)()
-                    self.assertEqual(len(starts), 1)
-                    self.assertEqual(stack, ["native"])
-                    session = control.session
-                    (session[0]/"ready").touch()
-                    checks.pop(0)()
-                    self.assertEqual(stack, ["native","web"])
-
-                    # A stale host is removed before the next candidate opens;
-                    # a late callback cannot lift a superseded host.
-                    source[:]=[object(), "two"]
-                    control.sync_after_native_draw()
-                    queued.pop(0)()
-                    self.assertEqual(len(starts), 2)
-                    self.assertIsNot(control.session, session)
-                    checks.pop(0)()
-                    self.assertEqual(stack, ["native", "web", "cleanup", "native"])
-
-                    # A failed host does not retry on every redraw.
-                    (control.session[0]/"error").touch()
-                    checks.pop(0)()
-                    self.assertIsNone(control.session)
-                    control.sync_after_native_draw()
-                    self.assertEqual(queued, [])
-                    self.assertEqual(len(starts), 2)
-
-                    control.toggle() # explicit retry is available
-                    self.assertEqual(len(starts), 3)
-                    control.toggle() # explicit native preference
-                    control.sync_after_native_draw()
-                    self.assertEqual(queued, [])
-                    self.assertIsNone(control.session)
-                    control.toggle()
-                    self.assertEqual(len(starts), 4)
 
                     # A detached/failed render closes the host and cancels the
                     # queued priority instruction until a new committed draw.
@@ -304,3 +220,55 @@ class DefaultProbe(unittest.TestCase):
                     self.assertEqual(len(starts), 5)
                 finally:
                     control.close()
+
+
+@pytest.mark.requires_tk_display
+@pytest.mark.skipif(sys.platform != "win32" or not os.getenv("WHD_EMBEDDED_CANVAS_ROOT"),
+                    reason="requires explicitly provisioned Windows canvas host")
+def test_saved_wire_pull_cover_defaults_to_embedded_canvas_on_startup(tmp_path):
+    import tkinter as tk
+
+    import gui
+    from tools.verify_packaged_whd_canvas import _fixture
+
+    project = _fixture(tmp_path)
+    original = project.read_bytes()
+    root = tk.Tk()
+    control = None
+    failures = []
+    try:
+        main = gui.Phase6PrimaryApplication(root)
+        root.report_callback_exception = lambda _type, exc, _tb: failures.append(exc)
+
+        def load_project():
+            main.load_phase6_project(project, open_designer=True)
+
+        # Follow the same startup ordering as gui.main's CLI project argument.
+        root.after_idle(load_project)
+        end = time.monotonic() + 25
+        while time.monotonic() < end and not failures:
+            root.update()
+            owner = getattr(main.fold_designer_app, "_wire_pull_source_controls", None)
+            control = getattr(owner, "embedded_canvas", None)
+            if control and control.session and (control.session[0] / "ready").is_file():
+                break
+            time.sleep(0.05)
+        assert not failures, failures
+        assert control and control.session and (control.session[0] / "ready").is_file(), {
+            "native_canvas_visible": bool(control and control.button.winfo_viewable()),
+            "assembly_mode": main.fold_designer_app._phase6_3d_display_mode,
+            "candidate_present": bool(control and control._candidate() is not None),
+            "committed_draw": bool(control and control._committed_draw),
+            "status": owner.status.get() if owner is not None else "no Wire Pull controls",
+        }
+        payload = json.loads((control.session[0] / "site" / "scene.json").read_text(encoding="utf-8"))
+        assert [p["id"] for p in payload["parts"]] == [
+            "box_body", "head", "tail", "lid", "right_flat_cover",
+        ]
+        control.button.invoke()
+        root.update()
+        assert control.session is None and project.read_bytes() == original
+    finally:
+        if control is not None:
+            control.close()
+        root.destroy()
