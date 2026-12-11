@@ -64,8 +64,9 @@ def test_real_overlay_project_rejects_stale_committed_cache_and_rebuilds_standar
         app.load_phase6_project(FIXTURE, open_designer=False)
         val = app.get_float_values()
         # The historical fixture contains an old committed relief signature.
-        # Graph/rule revision mismatch must reject replay; 2D then rebuilds from
-        # the current STANDARD + Semantic Delta contract before 3D is opened.
+        # Graph/rule revision mismatch must reject committed replay. Before
+        # the certified solve, the draft has flat stock but retains the legacy
+        # provisional 40 mm trim on each side; it is not manufacturing relief.
         for part_key, is_tail in (("head", False), ("tail", True)):
             spec = app._end_cap_part_spec(val, is_tail=is_tail)
             assert spec.resolved_assembly_relief_cuts == ()
@@ -73,7 +74,10 @@ def test_real_overlay_project_rejects_stale_committed_cache_and_rebuilds_standar
                 spec, app._manufacturing_context(draw_stock=False)
             )
             top = _edge_span(render.material, high=(part_key == "tail"))
-            assert top == pytest.approx((40.0, 40.0, 342.0))
+            x0, _, x1, _ = render.material.bounds
+            assert x1 - x0 == pytest.approx(400.0)
+            assert not any(guide.axis == "x" for guide in render.fold_guides)
+            assert top == pytest.approx((40.0, 40.0, 320.0))
     finally:
         _destroy(app, root)
 
@@ -92,7 +96,15 @@ def test_overlay_3d_solver_uses_certified_standard_material_rule_and_zero_illega
         bundle = bridge._phase6_final_scene_adapter(designer).query_assembly_render_data()
         assert dict(getattr(designer, "_phase6_last_relief_errors", {}) or {}) == {}
         assert bundle.assembly_parts
+        rendered_by_part = {part.part_key: part.render_data for part in bundle.assembly_parts}
         for part_key in ("head", "tail"):
+            # Once certified, verify the actual CUTTING edge, not only the
+            # registry's rule/measurement or the raw legacy draft.
+            render = rendered_by_part[part_key]
+            assert not any(guide.axis == "x" for guide in render.fold_guides)
+            assert _edge_span(render.material, high=(part_key == "tail")) == pytest.approx(
+                (29.0, 29.0, 342.0)
+            )
             solution = designer._phase6_last_relief_solutions[part_key]
             assert solution.verified is True
             assert solution.trust_level == "CERTIFIED"
