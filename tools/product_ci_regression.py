@@ -661,7 +661,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_overlay_fw_width_invariant.py": 8,
     "tests/test_issue3508_head_opening_main.py": 17,
     "tests/test_issue3508_tail_opening_main.py": 17,
-    "tests/test_issue3508_rear_flat_cover_main.py": 17,
+    "tests/test_issue3508_rear_flat_cover_main.py": 0,
     "tests/test_issue3508_rear_fixed_pairs_main_gui.py": 17,
     "tests/test_issue3508_rear_fixed_pairs_confirm_main.py": 1,
     "tests/test_issue3508_rear_fixed_pairs_left_after_main.py": 4,
@@ -678,7 +678,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # one real Main node (~365s) -> lane 5 (499+365=864s)
     "tests/test_issue3508_head_fastener_v18_main.py": 5,
     # #3508 tail v18: #3603 measured lanes 10=561s and 11=501s.
-    "tests/test_issue3508_tail_fastener_v18_engine.py": 9,
+    "tests/test_issue3508_tail_fastener_v18_engine.py": 7,
     "tests/test_issue3508_tail_fastener_v18_main.py": 0,
     # #3509 three-cover: run 48125903186 job wall times were 515s,
     # 522s and 593s for lanes 16, 3 and 2. Main measured 84s locally;
@@ -691,8 +691,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_dual_fastener_detached.py": 3,
     # #3508 v23 saved CHECK and read-only Main reopen, no authoring.
     "tests/test_issue3508_dual_fastener_project.py": 17,
-    "tests/test_issue3508_dual_fastener_main_routing.py": 8,
-    "tests/test_issue3508_dual_fastener_main_native.py": 5,
+    "tests/test_issue3508_dual_fastener_main_routing.py": 2,
+    "tests/test_issue3508_dual_fastener_main_native.py": 13,
 }
 _ACCEPTANCE_OWNERS = _ISSUE2517_ACCEPTANCE_OWNERS | _ADDITIONAL_ACCEPTANCE_OWNERS
 PYTEST_PATHS += _ISSUE2517_ACCEPTANCE_PATHS + tuple(_ADDITIONAL_ACCEPTANCE_OWNERS)

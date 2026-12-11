@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<title>WHD 加速畫布試用</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0d1929;color:#dbeafa;font:13px system-ui,"Microsoft JhengHei",sans-serif}
+main{display:flex;flex-direction:column;padding:8px;height:100vh;gap:6px}header{display:flex;gap:12px;align-items:baseline}header strong{color:#8de4ce}header span{color:#a9bcd1}
+nav{display:flex;flex-wrap:wrap;gap:4px}button{padding:4px 7px;border:1px solid #54718b;border-radius:5px;background:#20364d;color:#e3f1fb;cursor:pointer}
+button[aria-pressed=true]{background:#70dfbc;color:#11312b}.panes{min-height:0;flex:1;display:grid;grid-template-columns:1fr 1fr;gap:6px}
+section{min-width:0;min-height:0;display:flex;flex-direction:column;border:1px solid #354d64;border-radius:5px;overflow:hidden}
+h2{font-size:12px;margin:0;padding:4px 6px;background:#192b40}svg,.viewport{min-height:0;flex:1;width:100%;display:block}svg{background-image:radial-gradient(#2b475e 1px,transparent 1px);background-size:14px 14px}
+canvas{display:block;touch-action:none;cursor:grab}
+</style>
+<div id="root"></div><script defer src="viewer.js"></script></html>
