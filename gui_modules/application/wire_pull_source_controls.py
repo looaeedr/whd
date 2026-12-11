@@ -541,6 +541,10 @@ class WirePullSourceControls:
         self.independent_fixed_preview_button = ttk.Button(fixed_action, text='預覽配對孔',
             command=lambda: self.preview_independent_covers(fixed_pairs=True))
         self.independent_fixed_preview_button.pack(side='left')
+        self.independent_fixed_collect_button = ttk.Button(fixed_action, text='記錄此蓋',
+            command=self.record_three_independent_pair_row)
+        self.independent_formal_confirm_button = ttk.Button(self._independent_frame,
+            text='確認三蓋正式配對孔', command=self.confirm_three_independent_manufacturing)
         self._independent_detached_view = ttk.LabelFrame(self._independent_frame,
             text='三片 Engine 2D CHECK（非加工圖）')
         self._independent_detached_part = tk.StringVar(master=panel.host)
@@ -929,7 +933,7 @@ class WirePullSourceControls:
         is_left_pair = snapshot.get('wire_pull_standard', {}).get('version') == 9
         is_corner_check = snapshot.get('wire_pull_standard', {}).get('version') == 10
         is_strip_check = snapshot.get('wire_pull_standard', {}).get('version') == 11
-        is_independent_check = snapshot.get('wire_pull_standard', {}).get('version') in (14, 19)
+        is_independent_check = snapshot.get('wire_pull_standard', {}).get('version') in (14, 19, 21, 22)
         self._three_selected_cover = None
         standard=snapshot.get('wire_pull_standard', {})
         is_dual_fastener_check = standard.get('version') == 23
@@ -961,7 +965,7 @@ class WirePullSourceControls:
         elif is_strip_check:
             self.proposal, _, self._source_opening_bounds = api.project_wire_pull_left_shared_opening_strip_workspace(snapshot)
         elif is_independent_check:
-            view = (api.project_wire_pull_three_independent_covers_workspace if standard.get('version') == 19
+            view = (api.project_wire_pull_three_independent_covers_workspace if standard.get('version') in (19, 21, 22)
                     else api.project_wire_pull_left_independent_covers_workspace)
             self.proposal, independent_result, self._source_opening_bounds = view(snapshot)
         elif is_fold_check:
@@ -1807,12 +1811,19 @@ class WirePullSourceControls:
         ids = ((api.project_wire_pull_three_independent_covers_check(snapshot) if version == 19
                 else api.project_wire_pull_left_independent_covers_check(snapshot)).opening_ids if can_remove else ())
         count = len(api.project_wire_pull_left_split_openings(snapshot)) if version == 1 else 0
+        self._three_pair_rows = {}
+        self._three_pair_receipt = None
+        collect_pairs = version == 19 and len(ids) == 3
         can_reattach = version == 19 and len(ids) < 3
         can_add = (version == 1 and count in (2, 3)) or can_reattach
-        self._independent_frame.configure(text='左側獨立三蓋 CHECK' if count == 3 or version == 19 else '左側獨立雙蓋 CHECK')
+        self._independent_frame.configure(text='左側獨立三蓋 CHECK' if count == 3 or version in (19, 21) else '左側獨立雙蓋 CHECK')
         self.independent_cover_preview_button.configure(
             text='預覽補裝單蓋 CHECK' if version == 19 else '預覽三蓋 CHECK' if count == 3 else '預覽雙蓋')
-        if can_add or can_remove:
+        if version == 21:
+            self.independent_formal_confirm_button.pack(fill='x')
+        else:
+            self.independent_formal_confirm_button.pack_forget()
+        if can_add or can_remove or version == 21:
             if not self._independent_frame.winfo_manager():
                 self._independent_frame.pack(fill='x')
         else:
@@ -1823,26 +1834,111 @@ class WirePullSourceControls:
         for variable in (self.independent_fixed_id, self.independent_fixed_bounds,
                          self.independent_fixed_rotation):
             variable.set('')
-        if version == 14:
+        self._independent_fixed_frame.configure(text='三蓋普通配對孔 CHECK' if collect_pairs else '單蓋普通配對孔 CHECK')
+        if collect_pairs:
+            self.independent_fixed_collect_button.pack(side='left', before=self.independent_fixed_preview_button)
+        else:
+            self.independent_fixed_collect_button.pack_forget()
+        self.independent_fixed_picker.configure(state='disabled' if collect_pairs else 'readonly')
+        if version == 14 or collect_pairs:
             if not self._independent_fixed_frame.winfo_manager():
                 self._independent_fixed_frame.pack(fill='x')
         else:
             self._independent_fixed_frame.pack_forget()
-        self.independent_fixed_preview_button.state(('!disabled',) if version == 14 else ('disabled',))
+        self.independent_fixed_preview_button.state(('!disabled',) if version == 14 or collect_pairs else ('disabled',))
         self.independent_cover_preview_button.state(('!disabled',) if can_add else ('disabled',))
         self.independent_cover_entry.state(('!disabled',) if can_add else ('disabled',))
         self.independent_cover_remove_button.state(('!disabled',) if can_remove else ('disabled',))
         for button in (self.independent_cover_confirm_button, self.independent_cover_cancel_button):
             button.state(('disabled',))
 
+    def confirm_three_independent_manufacturing(self):
+        """Require separate operator consent on the current saved all-cover CHECK."""
+        try:
+            if self.designer._phase6_3d_display_mode != 'assembly':
+                raise ValueError('請回到 3D 組合體確認三蓋。')
+            path, digest, snapshot, epoch = self._head_tail_check_source_state()
+            if snapshot['wire_pull_standard']['version'] != 21:
+                raise ValueError('需先儲存三蓋配對孔 CHECK。')
+            pending = dict(path=path, source_sha256=digest, snapshot=snapshot, epoch=epoch,
+                           committed_result=self.designer._phase6_committed_source_result)
+            if not self._head_tail_check_source_is_current(pending):
+                raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
+            if not messagebox.askyesno(
+                    '確認三蓋正式配對孔',
+                    '確認後會建立三片蓋的正式配對孔來源。請另存專案，再用原出圖按鈕輸出單一合圖 DXF。',
+                    default='no', parent=getattr(self.host, 'root', None)):
+                self.status.set('已取消正式確認；原 CHECK 專案與 DXF 未變。')
+                return False
+            if (self.designer._phase6_3d_display_mode != 'assembly'
+                    or not self._head_tail_check_source_is_current(pending)):
+                raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
+            candidate = api.confirm_wire_pull_three_independent_cover_manufacturing_source(
+                snapshot, expected_snapshot=snapshot, identity=_LEFT_FACE, manufacturing_confirmed=True)
+            proposal, result, _ = api.project_wire_pull_three_independent_covers_workspace(candidate)
+            if (self.designer._phase6_3d_display_mode != 'assembly'
+                    or not self._head_tail_check_source_is_current(pending)):
+                raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
+            self.controller.confirm_designer(candidate)
+            self.designer._phase6_input_snapshot.clear()
+            self.designer._phase6_input_snapshot.update(deepcopy(candidate))
+            self.designer._phase6_committed_source_result = result
+            self.restore(candidate)
+            self._display(proposal, result, confirmed=True)
+            split_controls = getattr(self.designer, '_wire_pull_split_controls', None)
+            if split_controls is not None:
+                split_controls.restore(candidate)
+            self.status.set('已確認三蓋正式配對孔。請另存專案，再輸出單一合圖 DXF。')
+            return True
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
+            self.status.set(str(exc))
+            return False
+
+    def record_three_independent_pair_row(self):
+        try:
+            self._require_current_source()
+            source = self.controller.committed_snapshot()
+            if (source['wire_pull_standard']['version'] != 19 or self._preview is not None
+                    or self._dirty or self.controller.has_draft
+                    or self._assembly_face_mode.get() != 'cover'
+                    or self.designer._phase6_3d_display_mode != 'assembly'):
+                raise ValueError('請在已確認的組合體 3D 選取蓋板，並先完成其他預覽。')
+            key, bounds, rotation = self._independent_pair_fields()
+            if key != self._three_selected_cover:
+                raise ValueError('請在 3D 點選實體蓋板外皮。')
+            if self._three_pair_receipt is None:
+                path, digest, snapshot, epoch = self._head_tail_check_source_state()
+                self._three_pair_receipt = dict(path=path, source_sha256=digest, snapshot=snapshot, epoch=epoch,
+                    committed_result=self.designer._phase6_committed_source_result)
+            elif not self._head_tail_check_source_is_current(self._three_pair_receipt):
+                self._three_pair_rows.clear()
+                self._three_pair_receipt = None
+                raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
+            self._three_pair_rows[key] = (key, bounds, rotation)
+            self.status.set(f'已記錄 {key}（{len(self._three_pair_rows)}/3）；尚未寫入專案。')
+            return True
+        except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
+            self.status.set(str(exc))
+            return False
+
+    def _independent_pair_fields(self):
+        key = self.independent_fixed_id.get().strip()
+        fields = tuple(field.strip() for field in self.independent_fixed_bounds.get().split(','))
+        rotation = self.independent_fixed_rotation.get()
+        if not key or len(fields) != 4 or rotation not in ('0', '90'):
+            raise ValueError('請選已裝開口 ID，輸入 U0,V0,U1,V1 與起始槽向 0/90°。')
+        return key, tuple(float(field) for field in fields), int(rotation)
+
     def _independent_inputs(self, remove, fixed_pairs=False):
         if fixed_pairs:
-            key = self.independent_fixed_id.get().strip()
-            fields = tuple(field.strip() for field in self.independent_fixed_bounds.get().split(','))
-            rotation = self.independent_fixed_rotation.get()
-            if not key or len(fields) != 4 or rotation not in ('0', '90'):
-                raise ValueError('請選已裝開口 ID，輸入 U0,V0,U1,V1 與起始槽向 0/90°。')
-            return key, tuple(float(field) for field in fields), int(rotation)
+            if self.controller.committed_snapshot()['wire_pull_standard']['version'] == 19:
+                if len(self._three_pair_rows) != 3:
+                    raise ValueError('請在 3D 逐一選取並記錄三個已裝蓋板。')
+                key = self.independent_fixed_id.get()
+                if key and self._three_pair_rows.get(key) != self._independent_pair_fields():
+                    raise ValueError('孔位欄位已變更；請先按「記錄此蓋」。')
+                return tuple(self._three_pair_rows[key] for key in sorted(self._three_pair_rows))
+            return self._independent_pair_fields()
         if remove:
             if (self.controller.committed_snapshot().get('wire_pull_standard', {}).get('version') == 19):
                 if getattr(self, '_three_selected_cover', None) is None:
@@ -1860,10 +1956,14 @@ class WirePullSourceControls:
     @staticmethod
     def _solve_independent_preview(source, inputs, remove, face, fixed_pairs=False):
         if fixed_pairs:
-            key, bounds, rotation = inputs
-            candidate = api.confirm_wire_pull_left_independent_cover_fixed_pairs_check_source(
-                source, expected_snapshot=source, identity=face, opening_id=key,
-                corner_centers_uv=bounds, first_rotation_deg=rotation)
+            if source['wire_pull_standard']['version'] == 19:
+                candidate = api.confirm_wire_pull_three_independent_cover_fixed_pairs_check_source(
+                    source, expected_snapshot=source, identity=face, pair_rows=inputs)
+            else:
+                key, bounds, rotation = inputs
+                candidate = api.confirm_wire_pull_left_independent_cover_fixed_pairs_check_source(
+                    source, expected_snapshot=source, identity=face, opening_id=key,
+                    corner_centers_uv=bounds, first_rotation_deg=rotation)
         elif remove:
             withdraw = (api.withdraw_wire_pull_three_independent_cover_check_source
                         if source['wire_pull_standard']['version'] == 19
@@ -1874,7 +1974,7 @@ class WirePullSourceControls:
                        if source['wire_pull_standard']['version'] == 19 or len(inputs) == 3
                        else api.confirm_wire_pull_left_independent_covers_check_source)
             candidate = confirm(source, expected_snapshot=source, identity=face, placements=inputs)
-        if candidate['wire_pull_standard']['version'] == 19:
+        if candidate['wire_pull_standard']['version'] in (19, 21):
             proposal, result, _ = api.project_wire_pull_three_independent_covers_workspace(candidate)
         elif candidate['wire_pull_standard']['version'] == 14:
             proposal, result, _ = api.project_wire_pull_left_independent_covers_workspace(candidate)
@@ -1894,11 +1994,13 @@ class WirePullSourceControls:
             if (self._dirty or self.controller.has_draft or self._preview is not None
                     or self.designer._phase6_3d_display_mode != 'assembly'):
                 raise ValueError('請到 3D 組合體並先確認或取消目前變更。')
-            face = self._mesh_selected_face
+            source = self.controller.committed_snapshot()
+            version = source['wire_pull_standard']['version']
+            is_three_pairs = fixed_pairs and version == 19
+            face = _LEFT_FACE if is_three_pairs else self._mesh_selected_face
             if not remove and (self._assembly_face_mode.get() != 'cover' or face != _LEFT_FACE):
                 raise ValueError('請使用套蓋選面，在 3D 組合體選擇箱身左側。')
-            source = self.controller.committed_snapshot()
-            if fixed_pairs and (remove or source['wire_pull_standard']['version'] != 14):
+            if fixed_pairs and (remove or version not in (14, 19)):
                 raise ValueError('請先確認獨立蓋板，再預覽所選蓋的普通配對孔。')
             inputs = self._independent_inputs(remove, fixed_pairs)
             if not remove and not fixed_pairs:
@@ -1909,7 +2011,13 @@ class WirePullSourceControls:
                         raise ValueError('三片 CHECK 必須對應已儲存的三個開口 ID。')
                     return self._preview_independent_detached(inputs, face)
             saved_receipt = None
-            if source['wire_pull_standard']['version'] == 19 and not remove and not fixed_pairs:
+            if is_three_pairs:
+                saved_receipt = self._three_pair_receipt
+                if not self._head_tail_check_source_is_current(saved_receipt):
+                    self._three_pair_rows.clear()
+                    self._three_pair_receipt = None
+                    raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
+            elif version == 19 and not remove:
                 path, digest, original, epoch = self._head_tail_check_source_state()
                 saved_receipt = dict(path=path, source_sha256=digest, snapshot=original, epoch=epoch,
                                      committed_result=self.designer._phase6_committed_source_result)
@@ -1927,7 +2035,7 @@ class WirePullSourceControls:
                 button.state(('!disabled',))
             self._check_banner.configure(text='獨立蓋板預覽：未確認，不可正式出圖。')
             self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
-            self.status.set('單蓋配對孔預覽，還沒寫入專案。' if fixed_pairs else '獨立蓋板預覽，還沒寫入專案。')
+            self.status.set('配對孔預覽，還沒寫入專案。' if fixed_pairs else '獨立蓋板預覽，還沒寫入專案。')
             return True
         except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
             self.status.set(str(exc))
@@ -1974,7 +2082,7 @@ class WirePullSourceControls:
                 raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
             if (self.controller.committed_snapshot() != source or self._independent_inputs(remove, fixed_pairs) != inputs
                     or self._mesh_selected_face != selected
-                    or (fixed_pairs and selected != face)
+                    or (fixed_pairs and source['wire_pull_standard']['version'] == 14 and selected != face)
                     or self.designer._phase6_3d_display_mode != 'assembly'
                     or (not remove and self._assembly_face_mode.get() != 'cover')):
                 raise ValueError('專案、所選面或蓋板輸入已變更，請重新預覽。')
@@ -1993,8 +2101,8 @@ class WirePullSourceControls:
             split_controls = getattr(self.designer, '_wire_pull_split_controls', None)
             if split_controls is not None:
                 split_controls.restore(again)
-            message = '已確認單蓋配對孔。' if fixed_pairs else '已確認獨立蓋板變更。'
-            if again['wire_pull_standard']['version'] in (14, 19):
+            message = '已確認配對孔 CHECK。' if fixed_pairs else '已確認獨立蓋板變更。'
+            if again['wire_pull_standard']['version'] in (14, 19, 21):
                 message += self._check_banner.cget('text')
             self.status.set(message + '請先儲存專案。')
             return True
@@ -2567,7 +2675,7 @@ class WirePullSourceControls:
         self._geometry = geometry
         snapshot = self.controller.committed_snapshot()
         self._three_cover_host_render_part = None
-        if geometry is not None and (snapshot or {}).get('wire_pull_standard', {}).get('version') == 19:
+        if geometry is not None and (snapshot or {}).get('wire_pull_standard', {}).get('version') in (19, 21, 22):
             try:
                 self._three_cover_host_render_part = api.wire_pull_three_independent_cover_selection_part(
                     snapshot, geometry, _LEFT_FACE)
@@ -2598,7 +2706,7 @@ class WirePullSourceControls:
         if value is not None and value not in self._identities:
             return
         version = (self.controller.committed_snapshot() or {}).get('wire_pull_standard', {}).get('version')
-        if version in (14, 16, 17, 19):
+        if version in (14, 16, 17, 19, 21, 22):
             # An installed independent CHECK is a read-only host for selection;
             # selecting a face must not start a new opening transaction.
             activate_rear = activate_right = activate_left = activate_head = activate_tail = False
@@ -2644,7 +2752,7 @@ class WirePullSourceControls:
             self._mesh_face_selector.current(current)
         selected_part = (api.wire_pull_selectable_face_render_part(self._geometry, value)
                          if value is not None and self._geometry is not None else None)
-        if version == 19 and value == _LEFT_FACE:
+        if version in (19, 21, 22) and value == _LEFT_FACE:
             selected_part = getattr(self, '_three_cover_host_render_part', None)
         artists = {
             artist: key for artist, key in self.designer.final_scene_view._hole_pick_artists
@@ -3538,7 +3646,7 @@ class WirePullSourceControls:
         direction = tuple(start - end for start, end in zip(clip_near, clip_far))
         geometry = self._geometry
         snapshot = self.controller.committed_snapshot()
-        if snapshot.get('wire_pull_standard', {}).get('version') == 19:
+        if snapshot.get('wire_pull_standard', {}).get('version') in (19, 21, 22):
             if self.designer._phase6_3d_display_mode != 'assembly':
                 return
             try:
@@ -3550,6 +3658,12 @@ class WirePullSourceControls:
                 self._select(identity if identity == _LEFT_FACE else None)
                 self._three_selected_cover = identity[1] if identity and identity[0] == 'left_independent_cover' else None
                 self.independent_cover_remove_id.set(self._three_selected_cover or '')
+                if snapshot['wire_pull_standard']['version'] == 19:
+                    key = self._three_selected_cover or ''
+                    previous = self._three_pair_rows.get(key)
+                    self.independent_fixed_id.set(key)
+                    self.independent_fixed_bounds.set(','.join(map(str, previous[1])) if previous else '')
+                    self.independent_fixed_rotation.set(str(previous[2]) if previous else '')
                 if identity == _LEFT_FACE:
                     self.status.set('已選箱身左面；可預覽補裝缺少的蓋板。')
                 else:
@@ -3558,6 +3672,7 @@ class WirePullSourceControls:
                 self._select(None)
                 self._three_selected_cover = None
                 self.independent_cover_remove_id.set('')
+                self.independent_fixed_id.set('')
             return
         try:
             identity = api.pick_wire_pull_selectable_face(geometry, clip_far, direction)

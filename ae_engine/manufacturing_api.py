@@ -4464,11 +4464,44 @@ def pick_wire_pull_three_independent_cover_face(snapshot, geometry, ray_origin, 
     return pick_face(snapshot, geometry, ray_origin, ray_direction)
 
 
-def project_wire_pull_three_independent_covers_workspace(snapshot):
+def project_wire_pull_three_independent_covers_workspace(snapshot, *, include_envelope=False):
     from .cabinet_types.wire_pull_three_cover_project import workspace_view
-    return workspace_view(snapshot)
+    return workspace_view(snapshot, include_envelope=include_envelope)
 
 
 def wire_pull_three_independent_cover_selection_part(snapshot, geometry, identity):
     from .cabinet_types.wire_pull_three_cover_project import selection_part
     return selection_part(snapshot, geometry, identity)
+
+
+def confirm_wire_pull_three_independent_cover_fixed_pairs_check_source(snapshot, *, expected_snapshot, identity, pair_rows):
+    """Confirm explicit paired-hole CHECK inputs on all three v19 covers."""
+    from .cabinet_types.wire_pull_three_cover_fixed_pair_project import confirm
+    return confirm(snapshot, expected_snapshot=expected_snapshot, identity=identity, pair_rows=pair_rows)
+
+
+def project_wire_pull_three_independent_cover_fixed_pairs_check(snapshot):
+    """Replay actual paired cuts without granting saved manufacturing export."""
+    from .cabinet_types.wire_pull_three_cover_fixed_pair_project import validate
+    return validate(snapshot)[1]
+
+
+def withdraw_wire_pull_three_independent_cover_fixed_pairs_check_source(snapshot, *, expected_snapshot):
+    """Restore the exact three-cover CHECK source before the pair transaction."""
+    from .cabinet_types.wire_pull_three_cover_fixed_pair_project import withdraw
+    return withdraw(snapshot, expected_snapshot=expected_snapshot)
+
+
+
+def confirm_wire_pull_three_independent_cover_manufacturing_source(
+        snapshot, *, expected_snapshot, identity, manufacturing_confirmed):
+    """Admit the exact saved three-cover paired-cut CHECK to composed output."""
+    from .cabinet_types.wire_pull_three_cover_manufacturing_project import confirm
+    return confirm(snapshot, expected_snapshot=expected_snapshot, identity=identity,
+                   manufacturing_confirmed=manufacturing_confirmed)
+
+
+def withdraw_wire_pull_three_independent_cover_manufacturing_source(snapshot, *, expected_snapshot):
+    """Remove formal confirmation while preserving the exact checked pair source."""
+    from .cabinet_types.wire_pull_three_cover_manufacturing_project import withdraw
+    return withdraw(snapshot, expected_snapshot=expected_snapshot)

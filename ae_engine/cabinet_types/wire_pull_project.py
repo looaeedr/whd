@@ -183,6 +183,13 @@ def _restore_project(snapshot, *, include_rear_fixed_holes=True, return_fixed_ho
         raise ValueError('WIRE_PULL_FOLDED_COVER_CHECK_ONLY')
     if isinstance(raw, dict) and raw.get('version') == 10:
         raise ValueError('WIRE_PULL_HEAD_REAR_CORNER_CHECK_ONLY')
+    if isinstance(raw, dict) and raw.get('version') == 22:
+        # Saved composed export uses its dedicated validated owner until the
+        # workspace learns to display this source; never project the bare box.
+        raise ValueError('WIRE_PULL_THREE_INDEPENDENT_COVER_MANUFACTURING_WORKSPACE_UNSUPPORTED')
+    if isinstance(raw, dict) and raw.get('version') == 21:
+        from .wire_pull_three_cover_fixed_pair_project import BLOCKER
+        raise ValueError(BLOCKER)
     if isinstance(raw, dict) and raw.get('version') == 19:
         from .wire_pull_three_cover_project import BLOCKER
         raise ValueError(BLOCKER)
@@ -713,6 +720,14 @@ def edit_part_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bo
 def normalize_wire_pull_project_snapshot(snapshot):
     if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 23:
         from .wire_pull_dual_endcap_fastener_project import validate
+        validate(snapshot)
+        return deepcopy(snapshot)
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 22:
+        from .wire_pull_three_cover_manufacturing_project import validate
+        validate(snapshot)
+        return deepcopy(snapshot)
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 21:
+        from .wire_pull_three_cover_fixed_pair_project import validate
         validate(snapshot)
         return deepcopy(snapshot)
     if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 20:

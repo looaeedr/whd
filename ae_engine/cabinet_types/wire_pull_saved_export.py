@@ -96,6 +96,9 @@ def _read_for_saved_export(path, expected=None):
         from .wire_pull_head_tail_fastener_manufacturing_project import saved_export_rows
         proposal, renders, physical, rows = saved_export_rows(snapshot)
         return digest, proposal, renders, snapshot, physical, None, rows
+    if isinstance(standard, dict) and standard.get('version') == 22:
+        proposal, renders, physical, rows = _saved_three_independent_cover_rows(snapshot)
+        return digest, proposal, renders, snapshot, physical, None, rows
     return (*_read(path, expected, _loaded=loaded), None)
 
 
@@ -105,7 +108,7 @@ def inspect(project_path, *, expected_snapshot=None):
     if expected_snapshot is not None:
         # V3 replay already validates the persisted rear-hole identity against
         # current geometry; rebuilding from the bare proposal loses it.
-        current_source = (snapshot if snapshot['wire_pull_standard']['version'] in (3,7,9,11,12,13,14,15,16,17,18,20)
+        current_source = (snapshot if snapshot['wire_pull_standard']['version'] in (3,7,9,11,12,13,14,15,16,17,18,20,22)
                           else _source_snapshot(proposal.spec, proposal))
         if expected_snapshot != current_source:
             raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
@@ -120,7 +123,7 @@ def inspect(project_path, *, expected_snapshot=None):
 
 def _uses_composed_scoped_output(snapshot, scoped_rows):
     """Only independently qualified source owners can use the composed writer."""
-    return scoped_rows is not None and snapshot['wire_pull_standard']['version'] in (11, 14, 18)
+    return scoped_rows is not None and snapshot['wire_pull_standard']['version'] in (11, 14, 18, 22)
 
 
 def _saved_rows_blocker(proposal, renders, physical, fixed, *, snapshot=None):
@@ -350,9 +353,7 @@ def _saved_independent_cover_rows(snapshot):
 
 
 def _independent_cover_rows_from_replay(snapshot, base, check):
-    """Shared qualification of the owner's validated replay, not a saved receipt."""
-    from ..assembly_joint import AssemblyJoint, AssemblyJointRelation, AssemblyJointSource
-    from ..manufacturing_export import safe_dxf_part_stem
+    """Qualify the existing v14 owner without broadening its two-seat contract."""
     from . import wire_pull_independent_cover_project as owner
     from .wire_pull_independent_cover_fixed_pairs import parse_rows
 
@@ -363,20 +364,45 @@ def _independent_cover_rows_from_replay(snapshot, base, check):
     fixed = parse_rows(record[owner._FIXED], ids)
     if set(fixed) != set(ids):
         raise ValueError(owner.BLOCKER)
+    proposal = owner._proposal(base)
+    inputs = owner._parse_placements(record['placements'], partial=True)
+    bare = owner._solve(proposal, inputs, check.source_sha256).geometry
+    return _qualify_independent_cover_rows(proposal, bare, check, inputs, 2, owner.BLOCKER)
+
+
+def _saved_three_independent_cover_rows(snapshot):
+    """Qualify only separately confirmed v22; v19/v21 remain CHECK-only."""
+    from . import wire_pull_three_cover_project as covers
+    from . import wire_pull_three_cover_manufacturing_project as owner
+    from .wire_pull_independent_cover_project import _proposal
+
+    _, cover_source, check = owner.validate(snapshot)
+    base, before = covers.validate(cover_source)
+    raw = cover_source[covers.KEY][covers.RECORD]
+    inputs = covers._parse_placements(raw['placements'], three_replay=True)
+    return _qualify_independent_cover_rows(
+        _proposal(base), before.geometry, check, inputs, 3, owner.CHANGED,
+    )
+
+
+def _qualify_independent_cover_rows(proposal, bare, check, inputs, expected_count, blocker):
+    from ..assembly_joint import AssemblyJoint, AssemblyJointRelation, AssemblyJointSource
+    from ..manufacturing_export import safe_dxf_part_stem
+
+    ids = check.opening_ids
+    if len(ids) != expected_count or set(inputs) != set(ids):
+        raise ValueError(blocker)
     if (check.clearance_mm is None or check.clearance_mm <= TOL
-            or len(check.contact_areas_mm2) != 2
+            or len(check.contact_areas_mm2) != expected_count
             or any(area <= TOL for area in check.contact_areas_mm2)):
-        raise ValueError(owner.BLOCKER)
+        raise ValueError(blocker)
     pairs = check.fixed_pairs
     if (len({pair.group_id for pair in pairs}) != len(pairs)
             or {pair.opening_id for pair in pairs} != set(ids)
             or any(sum(pair.opening_id == key for pair in pairs) < 4 for key in ids)):
-        raise ValueError(owner.BLOCKER)
-    proposal = owner._proposal(base)
+        raise ValueError(blocker)
     baseline = confirm_topology(proposal.spec, proposal, manual=proposal.manual)
     _validate_physical(proposal, tuple((p.part_key, p.render_data) for p in baseline.parts))
-    inputs = owner._parse_placements(record['placements'], partial=True)
-    bare = owner._solve(proposal, inputs, check.source_sha256).geometry
     physical = check.geometry
     cover_keys = tuple('left_independent_cover:' + key for key in ids)
     joints = tuple(AssemblyJoint(key+':left', key, 'box_body', 'inner', 'left',
@@ -398,7 +424,7 @@ def _independent_cover_rows_from_replay(snapshot, base, check):
             raise ValueError('WIRE_PULL_SAVED_RENDER_SOURCE_CHANGED: '+part.part_key)
     _validate_attached_cover_rows(physical, renders, bare, cover_joint=joints[0],
         cover_thickness=inputs[ids[0]][1], body_thickness=proposal.spec.thickness,
-        additional_covers=((joints[1], inputs[ids[1]][1]),))
+        additional_covers=tuple((joint, inputs[key][1]) for joint, key in zip(joints[1:], ids[1:])))
     stems = tuple(safe_dxf_part_stem(key) for key in keys)
     if (len({stem.casefold() for stem in stems}) != len(keys)
             or any(stem.endswith(('.', ' ')) or any(ord(c) < 32 for c in stem) for stem in stems)):
@@ -780,6 +806,9 @@ class _SavedProjectRows:
             'WIRE_PULL_HEAD_TAIL_FASTENER_COMPOSED_DXF_REQUIRED'
             if snapshot.get('wire_pull_standard', {}).get('version') == 18 else None
         )
+        if snapshot.get('wire_pull_standard', {}).get('version') == 22:
+            from .wire_pull_three_cover_manufacturing_project import COMPOSED_REQUIRED
+            split_blocker = COMPOSED_REQUIRED
         object.__setattr__(self, 'split_blocker', split_blocker)
         self.assert_current()
 

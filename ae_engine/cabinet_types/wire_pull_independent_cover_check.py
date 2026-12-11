@@ -102,7 +102,10 @@ def _solve(proposal, inputs, digest, *, fixed_rows=(), detached=False, three_rep
     opening_rows = left_split_openings(proposal)
     ids = tuple(key for key, _ in opening_rows)
     if three_replay:
-        valid = len(ids) == 3 and bool(inputs) and set(inputs).issubset(ids) and not fixed_rows
+        # V19 replay never supplies fixed_rows. The separate v21 owner may
+        # use the existing cutter only after validating all three saved seats.
+        valid = (len(ids) == 3 and bool(inputs) and set(inputs).issubset(ids)
+                 and (not fixed_rows or set(inputs) == set(ids)))
     elif detached:
         valid = len(ids) in (2, 3) and set(inputs) == set(ids) and not fixed_rows
     else:
