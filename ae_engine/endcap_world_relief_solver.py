@@ -190,6 +190,14 @@ def solve_world_backprojected_endcap_relief(
                 )
             solved_render = canonical if canonical is not None else _render_data_rebuilt_from_material(endcap_render_data, solved_material)
 
+            # Cut replay can change the physical span of a finite BEND.
+            # Verify canonical material with its own guides, never with the
+            # pre-cut span. Keep the original reference for assembly placement.
+            verify_fold_guides = getattr(
+                canonical if canonical is not None else endcap_render_data,
+                "fold_guides",
+                (),
+            )
             verify_segments = []
             verify_points = []
             verify_pairs = 0
@@ -204,7 +212,7 @@ def solve_world_backprojected_endcap_relief(
                     endcap_reference_local=full_reference_local,
                     endcap_x_profile=endcap_x_profile,
                     endcap_y_profile=endcap_y_profile,
-                    endcap_fold_guides=getattr(endcap_render_data, "fold_guides", ()),
+                    endcap_fold_guides=verify_fold_guides,
                     endcap_placement=endcap_placement,
                     endcap_offset=endcap_offset,
                     sheet_thickness=t,
@@ -221,7 +229,7 @@ def solve_world_backprojected_endcap_relief(
                         endcap_reference_local=full_reference_local,
                         endcap_x_profile=endcap_x_profile,
                         endcap_y_profile=endcap_y_profile,
-                        endcap_fold_guides=getattr(endcap_render_data, "fold_guides", ()),
+                        endcap_fold_guides=verify_fold_guides,
                         endcap_placement=endcap_placement,
                         endcap_offset=endcap_offset,
                         sheet_thickness=t,
@@ -269,6 +277,11 @@ def solve_world_backprojected_endcap_relief(
                     "policy": certified.rule.solver_shadow_policy,
                     "verified": bool(verified),
                     "residual_pair_count": int(final_residual.pair_count),
+                    **(
+                        {"reason": "3D 回折有剩餘交線，尚未證明無材料穿透"}
+                        if formed_fw_overlay and verify_pairs and not has_material_penetration
+                        else {}
+                    ),
                     "geometry_inputs": list(getattr(certified.rule, "geometry_inputs", ()) or ()),
                     "geometry_evidence": dict(getattr(certified, "geometry_evidence", {}) or {}),
                 },

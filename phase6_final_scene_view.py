@@ -434,7 +434,8 @@ class Phase6FinalSceneViewAdapter:
     def build_request(self):
         dependencies = self.dependencies
         active_part = str(dependencies.active_part() or "")
-        if not active_part:
+        view_mode = str(dependencies.display_mode() or "single")
+        if not active_part and view_mode != "assembly":
             return None
 
         snapshot = dict(dependencies.input_snapshot() or {})
@@ -442,7 +443,6 @@ class Phase6FinalSceneViewAdapter:
         thickness = _operator_final_scene_thickness(snapshot, settings)
         alpha_bend = float(dependencies.alpha_bend())
         dimensions = dependencies.operator_dimensions
-        view_mode = str(dependencies.display_mode() or "single")
 
         if view_mode == "assembly":
             provider = dependencies.assembly_render_provider

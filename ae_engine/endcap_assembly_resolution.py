@@ -19,10 +19,12 @@ def solve_endcap_assembly_relief(
 
     from .endcap_verified_replay import render_endcap_cut_source
 
-    render_cut_source = None
+    cut_source = {}
     if part_input is not None and part_input.part_spec is not None:
         def render_cut_source(cut):
             return render_endcap_cut_source(part_input, cut)
+
+        cut_source["render_cut_source"] = render_cut_source
 
     offset = tuple(getattr(endcap_part, "offset", (0.0, 0.0, 0.0)))
     pose = {"endcap_offset": offset} if any(offset) else {}
@@ -42,7 +44,7 @@ def solve_endcap_assembly_relief(
         cabinet_family=cabinet_family,
         allow_3d_fallback=allow_3d_fallback,
         assembly_joint=None,
-        render_cut_source=render_cut_source,
+        **cut_source,
         **pose,
     )
 

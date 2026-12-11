@@ -51,17 +51,15 @@ def _assert_overlay_material(part_key, material):
     top = _edge_span(material, high=(part_key == 'tail'))
     bottom = _edge_span(material, high=(part_key == 'head'))
 
-    # Certified OVERLAY revision 3 owns the final top relief.  The historical
-    # formed-FW=29 measurement is shadow evidence only; it is not the runtime
-    # formula.  For this fixture STANDARD + Semantic Delta resolves
-    # primary_u = side_fold(15) + FW(25) = 40 mm on both sides.
+    # The saved W400/T2 fixture has FW stock 25 and formed Box Body FW 29.
+    # The cap has no physical X fold. Its certified cut leaves 400-29-29.
     rule = next(
         row for row in registered_certified_relief_rules()
         if row.rule_id == "ENDCAP_TOP_OVERLAY_STANDARD_V1"
     )
-    assert rule.revision == 3
-    assert dict(rule.formula_record or {})["primary_u"] == "side_fold + FW"
-    expected_top_u = 15.0 + 25.0
+    assert rule.revision == 4
+    assert dict(rule.formula_record or {})["primary_u"] == "mating_width"
+    expected_top_u = 29.0
     assert top[0] == pytest.approx(expected_top_u)
     assert top[1] == pytest.approx(expected_top_u)
     assert top[2] == pytest.approx((material.bounds[2] - material.bounds[0]) - 2.0 * expected_top_u)
@@ -196,9 +194,9 @@ def test_vault_overlay_fw_width_invariant_2d_single3d_assembly_and_reload(
             assert solution.verified is True
             assert solution.trust_level == 'CERTIFIED'
             assert solution.rule_id == 'ENDCAP_TOP_OVERLAY_STANDARD_V1'
-            assert solution.rule_revision == 3
+            assert solution.rule_revision == 4
             assert all(
-                trace.revision == 3
+                trace.revision == 4
                 for trace in result.geometry.relief_rules_for(key)
             )
 

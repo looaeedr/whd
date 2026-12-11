@@ -41,13 +41,15 @@ def test_overlay_registry_declares_standard_material_geometry_inputs():
 
     records = load_external_relief_rule_records()
     overlay = next(row for row in records if row["rule_id"] == "ENDCAP_TOP_OVERLAY_STANDARD_V1")
-    assert "BOX_BODY_FORMED_FW" not in overlay["geometry_inputs"]
+    assert overlay["revision"] == 4
+    assert "x_flat" in overlay["preconditions"]
     assert overlay["geometry_inputs"] == [
+        "BOX_BODY_FORMED_FW",
         "ENDCAP_SIDE_FOLD", "ENDCAP_FW", "ENDCAP_YTOP1", "SHEET_THICKNESS",
     ]
     assert overlay["standard_ref"] == "ENDCAP_TOP_STANDARD_V1"
     assert overlay["dimension_space"] == "MATERIAL"
-    assert overlay["formula"]["primary_u"] == "side_fold + FW"
+    assert overlay["formula"]["primary_u"] == "mating_width"
     assert overlay["formula"]["primary_v"] == "ytop1 + FW - T"
     assert overlay["formula"]["secondary_u"] == "side_fold"
     assert overlay["formula"]["secondary_depth"] == "T"
@@ -95,24 +97,23 @@ def test_overlay_3d_solver_uses_certified_standard_material_rule_and_zero_illega
             assert solution.verified is True
             assert solution.trust_level == "CERTIFIED"
             assert solution.rule_id == "ENDCAP_TOP_OVERLAY_STANDARD_V1"
-            assert solution.rule_revision == 3
-            # residual_pair_count may contain legal mating-line / skin contact;
-            # verified=True is the zero-illegal-material-penetration contract.
+            assert solution.rule_revision == 4
+            # This exact saved T2 case has no remaining non-coplanar crossings.
             assert solution.shadow_validation["verified"] is True
-            assert solution.shadow_validation["residual_pair_count"] >= 0
+            assert solution.shadow_validation["residual_pair_count"] == 0
             assert solution.shadow_validation["geometry_inputs"] == [
-                "ENDCAP_SIDE_FOLD", "ENDCAP_FW", "ENDCAP_YTOP1", "SHEET_THICKNESS",
+                "BOX_BODY_FORMED_FW", "ENDCAP_SIDE_FOLD", "ENDCAP_FW", "ENDCAP_YTOP1", "SHEET_THICKNESS",
             ]
             assert solution.shadow_validation["geometry_evidence"]["owner"] == "RESOLVED_ASSEMBLY_GRAPH"
-            assert [r.measurement.primary_u for r in solution.corner_reliefs] == pytest.approx([40.0, 40.0])
+            assert [r.measurement.primary_u for r in solution.corner_reliefs] == pytest.approx([29.0, 29.0])
             assert [r.measurement.primary_v for r in solution.corner_reliefs] == pytest.approx([39.0, 39.0])
-            assert [r.measurement.secondary_u for r in solution.corner_reliefs] == pytest.approx([15.0, 15.0])
+            assert [r.measurement.secondary_u for r in solution.corner_reliefs] == pytest.approx([0.0, 0.0])
             assert [r.measurement.secondary_depth for r in solution.corner_reliefs] == pytest.approx([2.0, 2.0])
             traces = designer._phase6_last_resolved_manufacturing_geometry.relief_rules_for(part_key)
             assert traces
-            assert all(trace.revision == 3 for trace in traces)
+            assert all(trace.revision == 4 for trace in traces)
             assert all(trace.geometry_inputs == (
-                "ENDCAP_SIDE_FOLD", "ENDCAP_FW", "ENDCAP_YTOP1", "SHEET_THICKNESS",
+                "BOX_BODY_FORMED_FW", "ENDCAP_SIDE_FOLD", "ENDCAP_FW", "ENDCAP_YTOP1", "SHEET_THICKNESS",
             ) for trace in traces)
             assert all(trace.geometry_evidence["owner"] == "RESOLVED_ASSEMBLY_GRAPH" for trace in traces)
     finally:

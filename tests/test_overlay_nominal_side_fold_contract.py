@@ -91,7 +91,7 @@ def test_flat_x_overlay_bottom_extra_cut_uses_zero_physical_x_fold_basis():
     assert upper.bounds[2] - upper.bounds[0] == pytest.approx(320.0)
 
 
-def test_certified_overlay_registry_uses_standard_material_fold_basis():
+def test_certified_flat_overlay_uses_formed_fw_without_nominal_side_fold():
     spec = EndCapPartSpec(
         width=400, height=600, depth=250, thickness=2, frame_width=25,
         is_tail=True,
@@ -131,8 +131,10 @@ def test_certified_overlay_registry_uses_standard_material_fold_basis():
     )
     assert result is not None
     assert result.rule_id == "ENDCAP_TOP_OVERLAY_STANDARD_V1"
+    assert result.rule_revision == 4
+    assert len(result.corner_reliefs) == 2
     for relief in result.corner_reliefs:
-        assert relief.measurement.primary_u == pytest.approx(40.0)
+        assert relief.measurement.primary_u == pytest.approx(29.0)
         assert relief.measurement.primary_v == pytest.approx(39.0)
-        assert relief.measurement.secondary_u == pytest.approx(15.0)
+        assert relief.measurement.secondary_u == pytest.approx(0.0)
         assert relief.measurement.secondary_depth == pytest.approx(2.0)

@@ -185,6 +185,16 @@ def install_renderer_view(self, namespace):
         return key
 
     result.set_hole_double_click_handler(open_clicked_3d_sheet)
+    from gui_modules.application.embedded_assembly_host import install_vault_assembly_canvas
+    native_canvas = install_vault_assembly_canvas(app, result)
+
+    def sync_embedded_display(*, committed):
+        wire_pull = getattr(app, "_wire_pull_source_controls", None)
+        for control in (native_canvas, getattr(wire_pull, "embedded_canvas", None)):
+            if control is not None:
+                control.sync_after_native_draw(committed=committed)
+
+    result.embedded_display_sync = sync_embedded_display
     try:
         app.renderer.canvas.get_tk_widget().configure(takefocus=False)
     except Exception:
