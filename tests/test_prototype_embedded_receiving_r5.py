@@ -44,7 +44,8 @@ def test_saved_receiving_switches_four_scopes_without_retaining_old_surface(tmp_
             b._phase6_show_assembly(app)
             assert until(lambda:control._candidate() is not None), (control._session_context(),control.renderer.embedded_assembly_context)
             if last is not None:
-                assert until(lambda:control.session is None and last.poll() is not None,5)
+                assert until(lambda:last.poll() is not None
+                             and (control.session is None or control.session[2] is not last),5)
             frame=control._candidate()
             source=control._session_context()
             payload=json.loads(control._encode_candidate(frame))
@@ -60,7 +61,6 @@ def test_saved_receiving_switches_four_scopes_without_retaining_old_surface(tmp_
             for row,(key,role,mesh) in zip(payload['auxiliary'],frame[2],strict=True):
                 assert json.loads(row['id'])==[*source[-1],role,key]
                 assert 'flat' not in row
-            control.button.invoke()
             assert until(lambda:control.session is not None and (control.session[0]/'ready').is_file()),control.owner.status.get()
             work,child,last,_=control.session
             assert child.winfo_viewable() and last.poll() is None

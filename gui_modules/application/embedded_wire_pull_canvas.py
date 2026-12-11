@@ -1,4 +1,4 @@
-"""Opt-in Windows canvas display. Consumes a committed Engine scene, never edits it."""
+"""Accelerated Windows canvas display. Consumes a committed Engine scene, never edits it."""
 import json
 import os
 from pathlib import Path
@@ -105,15 +105,54 @@ class EmbeddedCanvas:
         self.owner = owner
         self.config = config
         self.session = None
+        self._auto_enabled = True
+        self._sync_pending = False
+        self._opening = False
+        self._committed_draw = False
         self.button = ttk.Button(row, text="加速畫布", command=self.toggle)
         self.button.pack(side="left")
         self.button.bind("<Destroy>", lambda _event: self.close(), add="+")
 
     def toggle(self):
         if self.session is not None:
+            self._auto_enabled = False
             self.close()
         else:
+            self._auto_enabled = True
             self.open()
+
+    def sync_after_native_draw(self, *, committed=True):
+        """Prefer the current committed assembly after Tk finishes the redraw."""
+        self._committed_draw = committed
+        if not committed:
+            self.close()
+            return
+        if self._sync_pending or self._opening or (not self._auto_enabled and self.session is None):
+            return
+        try:
+            self._sync_pending = True
+            self.button.after_idle(self._sync_display)
+        except tk.TclError:
+            self._sync_pending = False
+
+    def _sync_display(self):
+        try:
+            if not self._committed_draw or not self.button.winfo_viewable():
+                self.close()
+                return
+            if self.session is not None and not self._session_is_current(self.session):
+                self.close()
+            if self.session is None and self._auto_enabled and self._candidate() is not None:
+                self.open()
+        except tk.TclError:
+            self.close()
+        finally:
+            self._sync_pending = False
+
+    def _session_is_current(self, session):
+        widget, committed, previous_source = session[3]
+        return (self._candidate() is committed and self._session_context() == previous_source
+                and self.owner.axis.figure.canvas.get_tk_widget() is widget)
 
     def _candidate(self):
         app = self.owner.designer
@@ -122,6 +161,7 @@ class EmbeddedCanvas:
         if (getattr(app, "_phase6_3d_display_mode", None) != "assembly"
                 or standard.get("version") not in (1, 4, 5)
                 or self.owner._preview is not None
+                or getattr(self.owner, "_pending_part_fold_edit", None) is not None
                 or self.owner._dirty
                 or getattr(app, "_phase6_committed_source_result", None) is None):
             return None
@@ -134,12 +174,15 @@ class EmbeddedCanvas:
         return _payload(committed.geometry)
 
     def open(self):
+        if self._opening or self.session is not None:
+            return
         committed = self._candidate()
         if committed is None:
             self.owner.status.set("加速畫布只接受已確認的組合體，請先退出其他預覽。")
             return
         tmp = None
         frame = None
+        self._opening = True
         try:
             host = self.config / "WhdCanvasHost.exe"
             site = self.config / "site"
@@ -155,10 +198,10 @@ class EmbeddedCanvas:
             for name in ("index.html", "viewer.js"):
                 shutil.copyfile(site / name, webroot / name)
             (webroot / "scene.json").write_text(payload, encoding="utf-8")
-            frame = tk.Frame(widget, bg="#0d1929", bd=0, highlightthickness=0)
-            frame.place(x=0, y=0, relwidth=1, relheight=1)
-            frame.lift()
-            frame.update_idletasks()
+            # Keep the native display usable while the mapped host starts.
+            frame = tk.Frame(widget.master, bg="#0d1929", bd=0, highlightthickness=0)
+            frame.place(in_=widget, x=0, y=0, relwidth=1, relheight=1)
+            frame.lower(widget)
             token = (widget, committed, self._session_context())
             proc = subprocess.Popen([str(host.resolve()), str(frame.winfo_id()), str(os.getpid()), str(tmp)],
                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -168,6 +211,7 @@ class EmbeddedCanvas:
             self.owner.status.set("加速畫布啟動中。")
             self._poll(self.session, time.monotonic() + 15, False)
         except (AttributeError, OSError, TypeError, ValueError, tk.TclError) as exc:
+            self._auto_enabled = False
             if self.session is not None:
                 self.close()
             else:
@@ -176,28 +220,32 @@ class EmbeddedCanvas:
                 if tmp is not None:
                     shutil.rmtree(tmp, ignore_errors=True)
             self.owner.status.set("加速畫布未啟動，保留原畫布：" + str(exc))
+        finally:
+            self._opening = False
 
     def _poll(self, session, deadline, was_ready):
         if session is not self.session:
             return
-        tmp, frame, proc, (widget, committed, previous_source) = session
-        current = self._candidate()
-        if (current is not committed or self._session_context() != previous_source
-                or self.owner.axis.figure.canvas.get_tk_widget() is not widget):
+        tmp, frame, proc, (widget, _, _) = session
+        if not self._session_is_current(session):
             self.close("來源或檢視已變更，已切回原畫布。")
             return
         try:
             if proc.poll() is not None or (tmp / "error").exists():
+                self._auto_enabled = False
                 self.close("加速畫布無法啟動或已中斷，已切回原畫布。")
                 return
             ready = (tmp / "ready").is_file()
             if not ready and time.monotonic() > deadline:
+                self._auto_enabled = False
                 self.close("加速畫布啟動逾時，已切回原畫布。")
                 return
             if ready and not was_ready:
+                frame.lift(widget)
                 self.owner.status.set("加速畫布：唯讀檢視。若要套蓋或編輯，請先切回原畫布。")
             frame.after(170, lambda: self._poll(session, deadline, ready))
         except (OSError, tk.TclError):
+            self._auto_enabled = False
             self.close()
 
     def close(self, message=None):

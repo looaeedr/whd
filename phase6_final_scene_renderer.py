@@ -99,6 +99,7 @@ class Phase6FinalSceneRenderer(Phase6FinalSceneRenderHelpersMixin):
         # Optional display tap. Leave disabled for the regular renderer.
         self.capture_embedded_assembly = False
         self.embedded_assembly_context_provider = None
+        self.embedded_display_sync = None
         self.embedded_assembly_frame = None
         self.embedded_assembly_context = None
         self._hole_double_click_handler = None
@@ -902,9 +903,10 @@ class Phase6FinalSceneRenderer(Phase6FinalSceneRenderHelpersMixin):
                 ax2d.axis("off")
             apply_mpl_dark_theme(getattr(ax, "figure", None), (ax, ax2d))
             self.configure_3d_only_figure()
+            request = self._one_shot_view_request
+            self._one_shot_view_request = None
+            detached = request is not None
             try:
-                request = self._one_shot_view_request
-                self._one_shot_view_request = None
                 if request is None:
                     request = request_provider()
                 if generation != self._view_render_generation:
@@ -954,6 +956,10 @@ class Phase6FinalSceneRenderer(Phase6FinalSceneRenderHelpersMixin):
                 return None
             if callable(requested_draw):
                 requested_draw()
+            if generation == self._view_render_generation and callable(self.embedded_display_sync):
+                self.embedded_display_sync(
+                    committed=not detached and self.cutting_mesh_error is None,
+                )
             return None
 
         self.renderer.render = render_3d_only

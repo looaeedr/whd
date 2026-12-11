@@ -88,7 +88,7 @@ function View({parts,auxiliary,selected,hidden,select}) {
     for(const m of current.meshes){const id=m.userData.id; m.visible=!hidden.includes(id); m.material.color.setHex(m.userData.selectable?(id===selected?0x49bd9b:0x537e9f):0xb891d2);}
     current.paint();
   },[parts,auxiliary,selected,hidden]);
-  return <div className="viewport" ref={element} aria-label="試用 3D 畫布" />;
+  return <div className="viewport" ref={element} aria-label="加速 3D 畫布" />;
 }
 
 function App({parts,auxiliary}) {
@@ -96,7 +96,7 @@ function App({parts,auxiliary}) {
   const [hidden,hide]=useState([]);
   const part=parts.find(p=>p.id===selected);
   return <main>
-    <header><strong>加速畫布試用</strong><span>唯讀。編輯請切回原畫布。</span></header>
+    <header><strong>加速畫布</strong><span>唯讀。編輯請切回原畫布。</span></header>
     <nav>{parts.map(p=><button key={p.id} aria-pressed={p.id===selected} onClick={()=>select(p.id)}>{displayName(p)}</button>)}
     <button onClick={()=>hide(old=>old.includes(selected)?old.filter(x=>x!==selected):[...old,selected])}>{hidden.includes(selected)?"顯示":"隱藏"}所選板件</button>
     <button onClick={()=>hide([])}>全部顯示</button></nav>

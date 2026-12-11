@@ -67,7 +67,7 @@ def test_saved_vault_embeds_original_scene_then_closes_on_same_path_reload(tmp_p
         assert [row["id"] for row in expected["parts"]] == ["box_body", "head", "tail", "door", "base_plate"]
         assert sum(len(row["triangles"]) for row in expected["parts"]) == 1142
         assert expected["auxiliary"] == []
-        control.button.invoke()
+        # A verified assembly gets the accelerated view without a button press.
         assert settle(18, lambda: control.session is not None and (control.session[0] / "ready").is_file()), control.owner.status.get()
         scratch, child, process, _ = control.session
         assert child.winfo_viewable() and process.poll() is None
@@ -77,6 +77,7 @@ def test_saved_vault_embeds_original_scene_then_closes_on_same_path_reload(tmp_p
 
         bridge._phase6_show_assembly(designer)
         root.update()
+        assert control.session is None, "Native choice must survive a redraw"
         control.button.invoke()
         assert settle(18, lambda: control.session is not None and (control.session[0] / "ready").is_file()), control.owner.status.get()
         process = control.session[2]
@@ -84,7 +85,8 @@ def test_saved_vault_embeds_original_scene_then_closes_on_same_path_reload(tmp_p
         host.load_phase6_project(source, open_designer=True)
         root.update()
         assert host.project_controller.project_load_epoch > epoch
-        assert settle(5, lambda: control.session is None and process.poll() is not None)
+        assert settle(5, lambda: process.poll() is not None
+                      and (control.session is None or control.session[2] is not process))
         assert hashlib.sha256(source.read_bytes()).hexdigest() == original
     finally:
         if control is not None:
