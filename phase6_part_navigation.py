@@ -105,6 +105,12 @@ def operator_part_label(
     if key in labels:
         return str(labels[key])
     piece_labels = {
+        "head_flat_cover": "封頭外貼平蓋",
+        "tail_flat_cover": "封尾外貼平蓋",
+        "left_mixed_u_strip_primary": "左側主固定條",
+        "left_mixed_u_strip_branch_min": "左側固定條（低段）",
+        "left_mixed_u_strip_branch_max": "左側固定條（高段）",
+        **{f"left_mixed_cover_{i}": f"左側蓋板 {i}" for i in range(1, 5)},
         "box_body:left_side": "左側板",
         "box_body:back": "後面板",
         "box_body:right_side": "右側板",
