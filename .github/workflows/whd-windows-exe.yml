@@ -81,8 +81,16 @@ jobs:
           $env:WHD_EMBEDDED_CANVAS_ROOT = (Resolve-Path 'integrations/embedded_canvas/dist').Path
           python -m pip install --disable-pip-version-check pytest
           if ($LASTEXITCODE -ne 0) { throw 'CANVAS_TEST_DEPENDENCY_FAILED' }
-          python -m pytest -q tests/test_prototype_embedded_wire_pull_canvas.py tests/test_prototype_embedded_vault_r5.py tests/test_prototype_embedded_receiving_r5.py
-          if ($LASTEXITCODE -ne 0) { throw 'CANVAS_WINDOWS_TEST_FAILED' }
+          # Exercise each native Tk family in its own interpreter. A previous
+          # app teardown must not affect Tcl initialization for the next family.
+          foreach ($module in @(
+            'tests/test_prototype_embedded_wire_pull_canvas.py',
+            'tests/test_prototype_embedded_vault_r5.py',
+            'tests/test_prototype_embedded_receiving_r5.py'
+          )) {
+            python -m pytest -q $module
+            if ($LASTEXITCODE -ne 0) { throw "CANVAS_WINDOWS_TEST_FAILED: $module" }
+          }
       - name: Build portable Windows WHD.exe from exact product source
         shell: pwsh
         working-directory: product
