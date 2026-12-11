@@ -1405,21 +1405,56 @@ def project_wire_pull_dual_endcap_fastener_check(snapshot):
 
 
 def project_wire_pull_dual_endcap_fastener_workspace(snapshot):
-    """Use the saved, checked physical parts as read-only Main display rows."""
+    """Show the replayed v23 CHECK or validated v24 physical parts in Main."""
+    from .assembly_geometry_primitives import triangle_bounds
     from .cabinet_types.wire_pull_dual_endcap_fastener_project import validate
-    from .cabinet_types.wire_pull_project import project_wire_pull_opening_controls
+    from .cabinet_types.wire_pull_project import project_wire_pull_opening_controls, _bare_proposal
     from .manufacturing_contracts import (
         ManufacturingResolveResult, ManufacturingDiagnosticsResult, ManufacturingMutationResult,
         ManufacturingEffects, ManufacturingCacheReceipt,
     )
-    base, checked = validate(snapshot)
-    proposal, opening_bounds = project_wire_pull_opening_controls(base)
+    standard = snapshot.get('wire_pull_standard', {})
+    if standard.get('version') == 24:
+        from .cabinet_types.wire_pull_dual_endcap_fastener_manufacturing_project import saved_export_rows
+        from .cabinet_types.wire_pull_holes import (
+            rear_opening_bounds, right_opening_bounds, left_opening_bounds,
+            head_opening_bounds, tail_opening_bounds,
+        )
+
+        proposal, _, geometry, _ = saved_export_rows(snapshot)
+        bare = _bare_proposal(proposal)
+        opening_bounds = tuple(read(bare) for read in (
+            rear_opening_bounds, right_opening_bounds, left_opening_bounds,
+            head_opening_bounds, tail_opening_bounds,
+        ))
+        outside = triangle_bounds(tuple(
+            triangle for part in geometry.parts for triangle in part.formed_world_triangles
+        ))
+        warnings = ()
+    else:
+        base, checked = validate(snapshot)
+        proposal, opening_bounds = project_wire_pull_opening_controls(base)
+        geometry, outside, warnings = checked.geometry, checked.outside_bounds, (checked.warning_code,)
     result = ManufacturingResolveResult(
-        checked.geometry, ManufacturingDiagnosticsResult(warnings=(checked.warning_code,)),
+        geometry, ManufacturingDiagnosticsResult(warnings=warnings),
         ManufacturingMutationResult(), ManufacturingEffects(), ManufacturingCacheReceipt(),
     )
-    dimensions = (*tuple(high - low for low, high in checked.outside_bounds), proposal.spec.thickness)
+    dimensions = (*tuple(high - low for low, high in outside), proposal.spec.thickness)
     return proposal, result, opening_bounds, dimensions
+
+
+def confirm_wire_pull_dual_endcap_fastener_manufacturing_source(
+        snapshot, *, expected_snapshot, identities, manufacturing_confirmed):
+    """Confirm both persisted endcap pair sources for one composed DXF."""
+    from .cabinet_types.wire_pull_dual_endcap_fastener_manufacturing_project import confirm
+    return confirm(snapshot, expected_snapshot=expected_snapshot, identities=identities,
+                   manufacturing_confirmed=manufacturing_confirmed)
+
+
+def withdraw_wire_pull_dual_endcap_fastener_manufacturing_source(snapshot, *, expected_snapshot):
+    """Withdraw manufacturing confirmation without losing either checked band."""
+    from .cabinet_types.wire_pull_dual_endcap_fastener_manufacturing_project import withdraw
+    return withdraw(snapshot, expected_snapshot=expected_snapshot)
 
 
 def withdraw_wire_pull_dual_endcap_fastener_check(snapshot, *, expected_snapshot):
