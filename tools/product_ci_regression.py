@@ -681,7 +681,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # one real Main node (~365s) -> lane 5 (499+365=864s)
     "tests/test_issue3508_head_fastener_v18_main.py": 5,
     # #3508 tail v18: #3603 measured lanes 10=561s and 11=501s.
-    "tests/test_issue3508_tail_fastener_v18_engine.py": 7,
+    "tests/test_issue3508_tail_fastener_v18_engine.py": 3,
     "tests/test_issue3508_tail_fastener_v18_main.py": 0,
     # #3509 three-cover: run 48125903186 job wall times were 515s,
     # 522s and 593s for lanes 16, 3 and 2. Main measured 84s locally;
