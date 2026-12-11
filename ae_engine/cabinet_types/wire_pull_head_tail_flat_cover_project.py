@@ -224,6 +224,17 @@ def confirm(snapshot, *, expected_snapshot, identity):
     return result
 
 
+def _single_source_from_validated_dual(base, rows, identity):
+    """Extract one already revalidated v16 record from a canonical v20 replay."""
+    remaining = [row for row in rows if tuple(row["identity"]) == identity]
+    if len(remaining) != 1:
+        raise ValueError("WIRE_PULL_HEAD_TAIL_FLAT_COVER_FACE_REQUIRED")
+    result = deepcopy(base)
+    result[KEY]["version"] = VERSION
+    result[KEY][RECORD] = deepcopy(remaining[0])
+    return result
+
+
 def withdraw(snapshot, *, expected_snapshot, identity):
     """Withdraw only the committed overlay and return the exact base source."""
     _require_current(snapshot, expected_snapshot)

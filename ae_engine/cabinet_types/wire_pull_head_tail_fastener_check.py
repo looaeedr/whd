@@ -232,6 +232,7 @@ def preview_snapshot(snapshot, *, identity, band_id, band_polygon_uv,
     _base, proposal, cover_check = validate_cover(snapshot)
     return _preview_resolved(
         None, _digest(snapshot), proposal, snapshot, cover_check.geometry, None,
+        _replayed_cover=(proposal, cover_check),
         identity=identity, band_id=band_id, band_polygon_uv=band_polygon_uv,
         centerline_uv=centerline_uv, overlay_joint=overlay_joint,
     )
@@ -239,7 +240,7 @@ def preview_snapshot(snapshot, *, identity, band_id, band_polygon_uv,
 
 def _preview_resolved(path, digest, proposal, snapshot, physical, fixed, *,
                       identity, band_id, band_polygon_uv, centerline_uv,
-                      overlay_joint):
+                      overlay_joint, _replayed_cover=None):
     if (not isinstance(identity, tuple) or len(identity) != 2
             or any(type(value) is not str for value in identity)
             or identity not in _IDENTITIES):
@@ -267,8 +268,11 @@ def _preview_resolved(path, digest, proposal, snapshot, physical, fixed, *,
     if normal not in ((0.0, 1.0, 0.0), (0.0, -1.0, 0.0)):
         raise ValueError(_PREFIX + "MOUNT_FACE_DIRECTION_UNSUPPORTED")
 
-    from .wire_pull_head_tail_flat_cover_project import validate as validate_cover
-    _, cover_proposal, cover_check = validate_cover(snapshot)
+    if _replayed_cover is None:
+        from .wire_pull_head_tail_flat_cover_project import validate as validate_cover
+        _, cover_proposal, cover_check = validate_cover(snapshot)
+    else:
+        cover_proposal, cover_check = _replayed_cover
     if cover_check.geometry != physical or cover_proposal != proposal:
         raise ValueError(_PREFIX + "SAVED_SOURCE_REPLAY_CHANGED")
     try:

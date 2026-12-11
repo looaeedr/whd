@@ -327,6 +327,10 @@ class WirePullSourceControls:
         self._left_seal_pending=None
         self._check_banner = tk.Label(designer.left_global_controls, text='折邊蓋 CHECK：僅供檢視，未授權正式 DXF 出圖。',
                                       fg='#a00000', font=('TkDefaultFont', 11, 'bold'), wraplength=480)
+        self.dual_fastener_formal_confirm_button = ttk.Button(
+            self.frame, text='確認雙蓋正式配對孔',
+            command=self.confirm_dual_fastener_manufacturing,
+        )
         ttk.Label(self.frame, textvariable=self.status, wraplength=480).pack(anchor='w')
         selection = ttk.Frame(self.frame)
         selection.pack(fill='x')
@@ -911,7 +915,8 @@ class WirePullSourceControls:
                 % (label, left, right, bottom, top)
             )
 
-    def restore(self, snapshot):
+    def restore(self, snapshot, *, dual_fastener_view=None):
+        self.dual_fastener_formal_confirm_button.pack_forget()
         self._clear_independent_detached()
         # A project replacement invalidates every detached view receipt.  The
         # caller will render the newly loaded committed source after restore.
@@ -937,6 +942,7 @@ class WirePullSourceControls:
         self._three_selected_cover = None
         standard=snapshot.get('wire_pull_standard', {})
         is_dual_fastener_check = standard.get('version') == 23
+        is_dual_fastener_manufacturing = standard.get('version') == 24
         is_head_tail_check = standard.get('version') in (16, 17, 18, 20)
         is_head_tail_fastener_check = standard.get('version') == 17
         is_head_tail_fastener_manufacturing = standard.get('version') == 18
@@ -970,8 +976,10 @@ class WirePullSourceControls:
             self.proposal, independent_result, self._source_opening_bounds = view(snapshot)
         elif is_fold_check:
             self.proposal, _, self._source_opening_bounds = api.project_wire_pull_folded_cover_check_view(snapshot)
-        elif is_dual_fastener_check:
-            self.proposal, _, self._source_opening_bounds, _ = api.project_wire_pull_dual_endcap_fastener_workspace(snapshot)
+        elif is_dual_fastener_check or is_dual_fastener_manufacturing:
+            if dual_fastener_view is None:
+                dual_fastener_view = api.project_wire_pull_dual_endcap_fastener_workspace(snapshot)
+            self.proposal, _, self._source_opening_bounds, _ = dual_fastener_view
             self._head_tail_committed_check = None
         elif is_head_tail_check:
             self.proposal, self._source_opening_bounds = api.project_wire_pull_opening_controls(snapshot)
@@ -1151,8 +1159,12 @@ class WirePullSourceControls:
                            self.cover_thickness_entry, self.left_cover_thickness_entry, self.right_cover_thickness_entry):
                 widget.state(('disabled',))
             self.status.set(warning)
-        elif is_dual_fastener_check:
-            warning = '封頭／封尾雙蓋配對孔 CHECK：僅供檢視，不可正式出圖。'
+        elif is_dual_fastener_check or is_dual_fastener_manufacturing:
+            if is_dual_fastener_check:
+                warning = '封頭／封尾雙蓋配對孔 CHECK：僅供檢視，不可正式出圖。'
+                self.dual_fastener_formal_confirm_button.pack(fill='x')
+            else:
+                warning = '封頭／封尾雙蓋配對孔已正式確認；出圖由 Engine 重驗並輸出單一合圖 DXF。'
             self._check_banner.configure(text=warning)
             self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
             for widget in (*self._raw_widgets, self.preview_button, self.confirm_button, self.cancel_button,
@@ -1852,6 +1864,46 @@ class WirePullSourceControls:
         for button in (self.independent_cover_confirm_button, self.independent_cover_cancel_button):
             button.state(('disabled',))
 
+    def confirm_dual_fastener_manufacturing(self):
+        """Request explicit consent for both saved bands, without changing the original file."""
+        try:
+            if self.designer._phase6_3d_display_mode != 'assembly':
+                raise ValueError('請回到 3D 組合體確認雙蓋。')
+            path, digest, snapshot, epoch = self._head_tail_check_source_state()
+            if snapshot['wire_pull_standard']['version'] != 23:
+                raise ValueError('需先儲存封頭／封尾雙蓋配對孔 CHECK。')
+            receipt = dict(path=path, source_sha256=digest, snapshot=snapshot, epoch=epoch,
+                           committed_result=self.designer._phase6_committed_source_result)
+            if not messagebox.askyesno(
+                    '確認雙蓋正式配對孔',
+                    '確認目前已存的封頭及封尾配對孔。之後請另存專案，再由出圖按鈕輸出單一合圖 DXF。',
+                    default='no', parent=getattr(self.host, 'root', None)):
+                self.status.set('已取消正式確認；原 CHECK 專案與 DXF 未變。')
+                return False
+            if (self.designer._phase6_3d_display_mode != 'assembly'
+                    or not self._head_tail_check_source_is_current(receipt)):
+                raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
+            candidate = api.confirm_wire_pull_dual_endcap_fastener_manufacturing_source(
+                snapshot, expected_snapshot=snapshot, identities=(_HEAD_FACE, _TAIL_FACE),
+                manufacturing_confirmed=True,
+            )
+            view = api.project_wire_pull_dual_endcap_fastener_workspace(candidate)
+            proposal, result, _, dimensions = view
+            if (self.designer._phase6_3d_display_mode != 'assembly'
+                    or not self._head_tail_check_source_is_current(receipt)):
+                raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
+            self.controller.confirm_designer(candidate)
+            self.designer._phase6_input_snapshot.clear()
+            self.designer._phase6_input_snapshot.update(deepcopy(candidate))
+            self.designer._phase6_committed_source_result = result
+            self.restore(candidate, dual_fastener_view=view)
+            self._display(proposal, result, confirmed=True, display_dimensions=dimensions)
+            self.status.set('已確認雙蓋正式配對孔。請另存專案，再輸出單一合圖 DXF。')
+            return True
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
+            self.status.set(str(exc))
+            return False
+
     def confirm_three_independent_manufacturing(self):
         """Require separate operator consent on the current saved all-cover CHECK."""
         try:
@@ -2393,13 +2445,15 @@ class WirePullSourceControls:
         return self._bind_active_part_profiles(key)
 
     def _display(self, proposal, result, *, confirmed=False, render=True,
-                 keep_selected_opening=False, keep_selected_face=False):
+                 keep_selected_opening=False, keep_selected_face=False, display_dimensions=None):
         import fold_designer_bridge as bridge
         self.proposal = proposal
         spec = proposal.spec
         self.designer._phase6_committed_source_result = result
         committed = self.controller.committed_snapshot() or {}
-        if committed.get('wire_pull_standard', {}).get('version') in (16, 17, 20):
+        if display_dimensions is not None:
+            dimensions = display_dimensions
+        elif committed.get('wire_pull_standard', {}).get('version') in (16, 17, 20):
             _, check = api.project_wire_pull_head_tail_flat_cover_source(committed)
             dimensions = (*check.preview_envelope_dimensions, spec.thickness)
         else:

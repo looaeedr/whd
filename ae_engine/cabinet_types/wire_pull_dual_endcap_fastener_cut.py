@@ -5,9 +5,12 @@ from pathlib import Path
 
 from ..assembly_geometry_primitives import triangle_bounds
 from ..contracts import ResolvedManufacturingGeometry
-from .wire_pull_head_tail_fastener_cut import HeadTailFastenerBandCutCheck, resolve as cut_single
-from .wire_pull_head_tail_fastener_project import confirm as confirm_band
-from .wire_pull_head_tail_flat_cover_project import _dual_validate, withdraw
+from ..project_feature_codec import _decode
+from .wire_pull_head_tail_fastener_cut import HeadTailFastenerBandCutCheck, _resolve_replayed_cut
+from .wire_pull_head_tail_fastener_project import _confirm_replayed_cover
+from .wire_pull_head_tail_flat_cover_project import (
+    DUAL_RECORD, KEY, _dual_validate, _single_source_from_validated_dual,
+)
 from .wire_pull_saved_export import _read_project_file
 
 _PREFIX = 'WIRE_PULL_DUAL_ENDCAP_FASTENER_CUT_'
@@ -43,10 +46,17 @@ def resolve_saved(project_path, *, expected_source_sha256, bands):
 
 
 def resolve_snapshot(snapshot, *, source_sha256, bands):
+    _, _, result = _resolve_snapshot_with_baseline(snapshot, source_sha256=source_sha256, bands=bands)
+    return result
+
+
+def _resolve_snapshot_with_baseline(snapshot, *, source_sha256, bands):
     if (type(bands) is not dict or set(bands) != set(_IDENTITIES)
             or any(type(band) is not dict or set(band) != _BAND_FIELDS for band in bands.values())):
         raise ValueError(_PREFIX + 'TWO_BANDS_REQUIRED')
-    _, _, check = _dual_validate(snapshot)
+    source = _decode(snapshot)
+    base, proposal, check = _dual_validate(source)
+    covers = source[KEY][DUAL_RECORD]["covers"]
 
     canonical = {}
     for single in check.cover_checks:
@@ -62,13 +72,16 @@ def resolve_snapshot(snapshot, *, source_sha256, bands):
     baseline = {part.part_key: part for part in check.geometry.parts}
     replacements = {}
     cuts = []
-    for idx, identity in enumerate(_IDENTITIES):
+    for identity in _IDENTITIES:
         side = identity[0]
         single, joint = canonical[identity]
-        v16 = withdraw(snapshot, expected_snapshot=snapshot, identity=_IDENTITIES[1 - idx])
-        # Re-enter the existing single-band source and CUTTING owners.
-        v17 = confirm_band(v16, expected_snapshot=v16, identity=identity, **bands[identity])
-        cut = cut_single(v17)
+        v16 = _single_source_from_validated_dual(base, covers, identity)
+        # Reuse the v20 replay's validated physical cover in the existing
+        # band validator and common physical CUTTING owner.
+        v17, band_check = _confirm_replayed_cover(
+            v16, proposal, single, identity=identity, **bands[identity],
+        )
+        cut = _resolve_replayed_cut(v17, proposal, single, band_check)
         allowed = {side, side + '_flat_cover'}
         if (cut.identity != identity or cut.overlay_joint != joint
                 or cut.geometry.joints != single.geometry.joints
@@ -90,6 +103,6 @@ def resolve_snapshot(snapshot, *, source_sha256, bands):
     tail_y = _bounds((replacements['tail_flat_cover'],))[1]
     if tail_y[1] >= head_y[0] or _bounds(parts) != check.outside_bounds:
         raise ValueError(_PREFIX + 'ASSEMBLY_BOUNDS_CHANGED')
-    return DualEndcapFastenerBandCutCheck(
+    return proposal, check, DualEndcapFastenerBandCutCheck(
         source_sha256, tuple(cuts), replace(check.geometry, parts=parts), check.outside_bounds,
     )
