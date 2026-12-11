@@ -2497,8 +2497,11 @@ class WirePullSourceControls:
         geometry = getattr(result, 'geometry', None)
         if geometry is None:
             return False
+        strip_version = check.get('version')
+        if self._strip_pending is not None and self._preview is not None:
+            strip_version = self._preview[1].get('wire_pull_standard', {}).get('version')
         if key not in ('box_body','head','tail','lid') and key != check_part and (
-                check.get('version') != 11 or key not in {p.part_key for p in geometry.parts}):
+                strip_version not in (11, 25) or key not in {p.part_key for p in geometry.parts}):
             return False
         import fold_designer_bridge as bridge
 
