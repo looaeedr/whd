@@ -225,7 +225,12 @@ def resolve(snapshot):
     """
     from .wire_pull_head_tail_fastener_project import validate as validate_source
 
-    base, proposal, cover_check, band_check = validate_source(snapshot)
+    _, proposal, cover_check, band_check = validate_source(snapshot)
+    return _resolve_replayed_cut(snapshot, proposal, cover_check, band_check)
+
+
+def _resolve_replayed_cut(snapshot, proposal, cover_check, band_check):
+    """Consume the freshly verified cover, joint and band in the same operation."""
     identity = band_check.identity
     if identity not in _IDENTITIES or cover_check.identity != identity:
         raise ValueError(_PREFIX + "FACE_SOURCE_REQUIRED")

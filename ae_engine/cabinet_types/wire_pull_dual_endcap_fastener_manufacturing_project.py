@@ -3,8 +3,8 @@ from copy import deepcopy
 
 from ..project_feature_codec import _decode
 from . import wire_pull_dual_endcap_fastener_project as paired
-from .wire_pull_dual_endcap_fastener_cut import _IDENTITIES
-from .wire_pull_head_tail_flat_cover_project import KEY, _digest, _dual_validate, _require_current
+from .wire_pull_dual_endcap_fastener_cut import _IDENTITIES, _resolve_snapshot_with_baseline
+from .wire_pull_head_tail_flat_cover_project import KEY, _digest, _require_current
 from .wire_pull_project import _strict_record
 
 VERSION = 24
@@ -28,8 +28,9 @@ def validate(snapshot):
             or row['confirmed_check_sha256'] != _digest(checked)
             or row['record_sha256'] != _digest({k: v for k, v in row.items() if k != 'record_sha256'})):
         raise ValueError(CHANGED)
-    dual, cut = paired.validate(checked)
-    return checked, dual, cut
+    dual, bands, digest = paired._base_and_bands(checked)
+    proposal, before, cut = _resolve_snapshot_with_baseline(dual, source_sha256=digest, bands=bands)
+    return checked, proposal, before, cut
 
 
 def confirm(snapshot, *, expected_snapshot, identities, manufacturing_confirmed):
@@ -60,8 +61,7 @@ def saved_export_rows(snapshot):
     """Replay and qualify source-bound six physical rows through the common gate."""
     from .wire_pull_saved_export import _validate_attached_cover_rows
 
-    _, dual, cut = validate(snapshot)
-    _, proposal, before = _dual_validate(dual)
+    _, proposal, before, cut = validate(snapshot)
     physical = cut.geometry
     renders = tuple((p.part_key, p.render_data) for p in physical.parts)
     keys = ('box_body', 'head', 'tail', 'lid', 'head_flat_cover', 'tail_flat_cover')

@@ -121,6 +121,18 @@ def confirm(snapshot, *, expected_snapshot, identity, band_id,
     from .wire_pull_head_tail_flat_cover_project import validate as validate_cover
 
     _normalized, proposal, cover_check = validate_cover(decoded)
+    result, _ = _confirm_replayed_cover(
+        decoded, proposal, cover_check, identity=identity, band_id=band_id,
+        band_polygon_uv=band_polygon_uv, centerline_uv=centerline_uv,
+        overlay_joint=overlay_joint,
+    )
+    validate(result)
+    return result
+
+
+def _confirm_replayed_cover(decoded, proposal, cover_check, *, identity, band_id,
+                            band_polygon_uv, centerline_uv, overlay_joint):
+    """Use a v16 cover freshly replayed by the calling source owner."""
     if cover_check is None:
         raise ValueError("WIRE_PULL_HEAD_TAIL_FASTENER_BAND_SOURCE_CHANGED")
     try:
@@ -140,10 +152,13 @@ def confirm(snapshot, *, expected_snapshot, identity, band_id,
     )
     if len(joints) != 1 or supplied_joint.to_dict() != joints[0].to_dict():
         raise ValueError("WIRE_PULL_HEAD_TAIL_FASTENER_BAND_OVERLAY_JOINT_CHANGED")
-    check = preview_snapshot(
-        decoded, identity=identity, band_id=band_id,
+    from .wire_pull_head_tail_fastener_check import _preview_resolved
+
+    check = _preview_resolved(
+        None, _digest(decoded), proposal, decoded, cover_check.geometry, None,
+        identity=identity, band_id=band_id,
         band_polygon_uv=band_polygon_uv, centerline_uv=centerline_uv,
-        overlay_joint=joints[0],
+        overlay_joint=joints[0], _replayed_cover=(proposal, cover_check),
     )
     row = {
         "base_sha256": _digest(decoded),
@@ -158,8 +173,11 @@ def confirm(snapshot, *, expected_snapshot, identity, band_id,
     result = deepcopy(decoded)
     result[KEY]["version"] = VERSION
     result[KEY][RECORD] = row
-    validate(result)
-    return result
+    expected_identity, expected_joint = _validated_parameters(row, cover_check)
+    if (check.identity != expected_identity or check.joint != expected_joint
+            or check.source_sha256 != row["base_sha256"] or check.warning_code != CHECK_ONLY):
+        raise ValueError("WIRE_PULL_HEAD_TAIL_FASTENER_BAND_REPLAY_CHANGED")
+    return result, check
 
 
 def withdraw_cover(snapshot, *, expected_snapshot, identity):
