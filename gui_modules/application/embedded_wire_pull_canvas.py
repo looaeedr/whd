@@ -112,6 +112,13 @@ class EmbeddedCanvas:
         self.button = ttk.Button(row, text="加速畫布", command=self.toggle)
         self.button.pack(side="left")
         self.button.bind("<Destroy>", lambda _event: self.close(), add="+")
+        self.button.bind("<Map>", self._on_controls_mapped, add="+")
+
+    def _on_controls_mapped(self, _event):
+        # Loading a saved project can commit and draw before the controls map.
+        # Keep that draw eligible for the first map, but never a detached view.
+        if self._committed_draw:
+            self.sync_after_native_draw()
 
     def toggle(self):
         if self.session is not None:
@@ -138,6 +145,10 @@ class EmbeddedCanvas:
     def _sync_display(self):
         try:
             if not self._committed_draw or not self.button.winfo_viewable():
+                self.close()
+                return
+            widget = self.owner.axis.figure.canvas.get_tk_widget()
+            if not widget.winfo_viewable():
                 self.close()
                 return
             if self.session is not None and not self._session_is_current(self.session):

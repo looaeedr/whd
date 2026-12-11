@@ -254,13 +254,14 @@ def test_saved_wire_pull_cover_defaults_to_embedded_canvas_on_startup(tmp_path):
                 break
             time.sleep(0.05)
         assert not failures, failures
-        assert control and control.session and (control.session[0] / "ready").is_file(), {
-            "native_canvas_visible": bool(control and control.button.winfo_viewable()),
-            "assembly_mode": main.fold_designer_app._phase6_3d_display_mode,
-            "candidate_present": bool(control and control._candidate() is not None),
-            "committed_draw": bool(control and control._committed_draw),
-            "status": owner.status.get() if owner is not None else "no Wire Pull controls",
-        }
+        assert control and control.session and (control.session[0] / "ready").is_file(), (
+            f"status={owner.status.get() if owner is not None else 'no Wire Pull controls'}; "
+            f"button_mapped={bool(control and control.button.winfo_viewable())}; "
+            f"assembly_mode={main.fold_designer_app._phase6_3d_display_mode}; "
+            f"candidate={bool(control and control._candidate() is not None)}; "
+            f"committed_draw={bool(control and control._committed_draw)}; "
+            f"auto_enabled={bool(control and control._auto_enabled)}"
+        )
         payload = json.loads((control.session[0] / "site" / "scene.json").read_text(encoding="utf-8"))
         assert [p["id"] for p in payload["parts"]] == [
             "box_body", "head", "tail", "lid", "right_flat_cover",
@@ -272,3 +273,41 @@ def test_saved_wire_pull_cover_defaults_to_embedded_canvas_on_startup(tmp_path):
         if control is not None:
             control.close()
         root.destroy()
+
+
+def test_canvas_retries_first_committed_draw_when_widget_maps(monkeypatch):
+    mapped = [False]
+    queued, bindings, opened = [], {}, []
+
+    class Button:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def pack(self, **kwargs):
+            pass
+
+        def bind(self, event, callback, **kwargs):
+            bindings[event] = callback
+
+        def after_idle(self, callback):
+            queued.append(callback)
+
+        def winfo_viewable(self):
+            return mapped[0]
+
+    monkeypatch.setattr(ui.ttk, "Button", Button)
+    view = NS(winfo_viewable=lambda: mapped[0])
+    owner = NS(axis=NS(figure=NS(canvas=NS(get_tk_widget=lambda: view))))
+    control = ui.EmbeddedCanvas(owner, object(), object())
+    good = object()
+    control._candidate = lambda: good
+    control.open = lambda: opened.append(good)
+
+    control.sync_after_native_draw()
+    queued.pop(0)()
+    assert opened == []
+    mapped[0] = True
+    bindings.get("<Map>", lambda _event: None)(None)
+    while queued:
+        queued.pop(0)()
+    assert opened == [good]
