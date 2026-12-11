@@ -19,6 +19,7 @@ on:
       - '.github/workflows/whd-official-release.yml'
       - '.github/workflows/whd-windows-exe.yml'
       - 'tools/release_notes_zh_tw.py'
+      - 'tools/verify_packaged_whd_canvas.py'
       - 'integrations/embedded_canvas/**'
       - 'gui_modules/application/embedded_*canvas.py'
       - 'gui_modules/application/embedded_assembly_host.py'
@@ -160,6 +161,14 @@ jobs:
           $hash = (Get-FileHash "output/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $name" | Set-Content -Encoding ascii 'output/SHA256.txt'
           Write-Host "WINDOWS_PORTABLE_EXE_READY sha=$env:PRODUCT_SHA tag=$env:RELEASE_TAG sha256=$hash"
+      - name: Verify the extracted WHD.exe opens a saved assembly with its packaged canvas
+        shell: pwsh
+        working-directory: product
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Resolve-Path "../output/WHD_Windows_x64_$env:RELEASE_TAG.zip"
+          python -m tools.verify_packaged_whd_canvas "$archive"
+          if ($LASTEXITCODE -ne 0) { throw 'EXTRACTED_CANVAS_STARTUP_FAILED' }
       - name: Upload verified candidate for the official Release job
         uses: actions/upload-artifact@v4
         with:
