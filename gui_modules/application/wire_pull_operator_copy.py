@@ -69,3 +69,26 @@ def withdrawal_error_text(error: Exception) -> str:
     if isinstance(error, OSError):
         return '無法讀取專案檔，請檢查位置和存取權限。'
     return '無法撤除所選蓋板，請檢查專案後重新預覽。'
+
+
+
+def opposed_seal_error_text(error: Exception) -> str:
+    detail = str(error)
+    if detail in ('請先確認或取消目前變更。', '請先預覽側蓋封印變更。',
+                  '封印孔輸入已變更；請重新預覽。', '封印孔距角端請輸入毫米數。',
+                  '請依右側開口留邊設定封印。'):
+        return detail
+    _LOG.warning('Wire-pull opposed right seal rejected: %s', detail)
+    if detail == 'WIRE_PULL_PRIMARY_UNSAVED_EDIT':
+        return '請先取消封印預覽，或按「確認封印」並存檔後再出圖。'
+    if detail == 'WIRE_PULL_OPPOSED_RIGHT_SEAL_CHECK_ONLY':
+        return '雙蓋右側封印僅供檢查，不能輸出正式 DXF。若右側封印已啟用，按「確認封印」並存檔即可出圖。'
+    if detail == 'WIRE_PULL_OPPOSED_RIGHT_SEAL_SETTINGS_REQUIRED':
+        return '請輸入沿邊距角端的毫米數，再預覽封印。'
+    if detail.endswith('SOURCE_CHANGED'):
+        return '封印孔專案來源已變更，請重新開啟後再預覽。'
+    if detail.endswith(('CONTACT_INSUFFICIENT', 'MATERIAL_OR_MARKING_CONFLICT')):
+        return '封印孔碰到開口、打標或板料邊界，請調整後再預覽。'
+    if detail.endswith('RETAINED_RIM_REQUIRED'):
+        return '找不到合法的右側開口留邊，不能排封印孔。'
+    return '右側封印未變更，請檢查來源與留邊設定。'

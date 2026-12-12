@@ -1,5 +1,5 @@
 """Shared single-side flat-cover seal placement, using the existing overlay cut owner."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import isfinite
 
 from shapely.geometry import Polygon, box
@@ -82,8 +82,8 @@ def _prepare(source, record, side):
     restored=_restore_project(source,return_fixed_holes=True)
     # v9 restore has already validated its saved fixed-pair digest and its
     # canonical v4 base; serializing its physical result as v4 would erase
-    # the existing fixed-pair source, so compare only ordinary v4 directly.
-    if record['version'] in (4,5):
+    # the existing fixed-pair source. Compare ordinary and opposed stock directly.
+    if record['version'] in (4,5,6):
         canonical=_normalized_snapshot_from_restored_project(source,restored)
         if _encode(canonical)!=_encode(source):
             raise ValueError(prefix+'SOURCE_CHANGED')
@@ -94,7 +94,7 @@ def _prepare(source, record, side):
     return record, proposal, physical, parts, faces, contact, side
 
 
-def _solve_prepared(prepared, positions, enabled):
+def _solve_prepared(prepared, positions, enabled, *, opposed_preview=False):
     record, proposal, physical, parts, faces, contact, side = prepared
     prefix='WIRE_PULL_'+side.upper()+'_SEAL_'
     host,cover=faces
@@ -121,7 +121,8 @@ def _solve_prepared(prepared, positions, enabled):
             prior_footprints[i].append(footprint)
             typed_features[i].append(feature)
         results.append(LeftSealMemberPair(group_id,*features,*worlds))
-    cut=_side_pair_cut(physical,proposal,parts,tuple(tuple(row) for row in typed_features),side) if enabled else physical
+    cut = (_side_pair_cut(physical, proposal, parts, tuple(tuple(row) for row in typed_features), side,
+                          opposed_preview=opposed_preview) if enabled else physical)
     pairs=tuple(results) if enabled else ()
     return proposal,cut,LeftSealPairsCheck(_resolved_geometry(cut),pairs,(prefix+'CHECK_ONLY',))
 
@@ -216,3 +217,34 @@ def preview_default(snapshot, *, expected_snapshot, identity, rail_offset_mm=Non
         snapshot, expected_snapshot=expected_snapshot, identity=identity,
         rail_offset_mm=rail_offset_mm, opposite_diagonal=opposite_diagonal, side=side,
     )[2]
+
+
+def _prepare_opposed_right(snapshot, expected_snapshot, identity):
+    prefix = 'WIRE_PULL_OPPOSED_RIGHT_SEAL_'
+    if identity != ('box_body', 'right'):
+        raise ValueError(prefix+'FACE_REQUIRED')
+    if not isinstance(snapshot, dict) or expected_snapshot is None or _encode(snapshot) != _encode(expected_snapshot):
+        raise ValueError(prefix+'SOURCE_CHANGED')
+    source = _decode(snapshot)
+    record = source.get(KEY)
+    if not isinstance(record, dict) or type(record.get('version')) is not int or record['version'] != 6:
+        raise ValueError(prefix+'DUAL_COVER_SOURCE_REQUIRED')
+    return _prepare(source, record, 'right')
+
+
+def _opposed_right_check(prepared, positions):
+    _validate_positions(positions, 'right')
+    _, _, check = _solve_prepared(prepared, positions, True, opposed_preview=True)
+    return replace(check, warnings=('WIRE_PULL_OPPOSED_RIGHT_SEAL_CHECK_ONLY',))
+
+
+def preview_opposed_right(snapshot, *, expected_snapshot, identity, positions):
+    """Detached only: the original v6 source stays the sole manufacturing input."""
+    return _opposed_right_check(_prepare_opposed_right(snapshot, expected_snapshot, identity), positions)
+
+
+def preview_opposed_right_default(snapshot, *, expected_snapshot, identity, rail_offset_mm, opposite_diagonal):
+    prepared = _prepare_opposed_right(snapshot, expected_snapshot, identity)
+    positions, rails, ends, offset, opposite = _default_layout(prepared, rail_offset_mm, opposite_diagonal)
+    return LeftSealDefaultPreview(positions, rails, ends, offset, opposite,
+                                  _opposed_right_check(prepared, positions))
