@@ -44,9 +44,13 @@ def test_main_keeps_dual_check_until_consented_and_saved(tmp_path, monkeypatch, 
         controls = designer._wire_pull_source_controls
         assert host.project_controller.committed_snapshot() == checked
         assert controls.dual_fastener_formal_confirm_button.winfo_ismapped()
+        assert '確認雙蓋正式配對孔' in controls._check_banner.cget('text')
         designer.output_export_button.invoke()
         root.update()
-        assert len(errors) == 1 and 'DUAL_ENDCAP_FASTENER_CUT_CHECK_ONLY' in errors.pop()
+        assert len(errors) == 1
+        blocked = errors.pop()
+        assert '確認雙蓋正式配對孔' in blocked and '另存' in blocked
+        assert 'WIRE_PULL_' not in blocked
         assert not choices and not output.exists()
 
         controls.dual_fastener_formal_confirm_button.invoke()

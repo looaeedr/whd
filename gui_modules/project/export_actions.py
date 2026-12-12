@@ -18,7 +18,9 @@ from collections.abc import Mapping
 from tkinter import filedialog, messagebox
 
 from ae_engine import manufacturing_api
-from gui_modules.application.wire_pull_operator_copy import opposed_seal_error_text, strip_error_text, withdrawal_error_text
+from gui_modules.application.wire_pull_operator_copy import (
+    dual_fastener_check_export_text, opposed_seal_error_text, strip_error_text, withdrawal_error_text,
+)
 from gui_modules.application.render_snapshots import (
     _collect_live_indicator_groups, _collect_single_door_indicator_inputs,
 )
@@ -1085,7 +1087,10 @@ def _export_primary_wire_pull_saved_dxf(self, designer, source):
         if receipt.manufacturing_blocker is not None:
             raise ValueError(receipt.manufacturing_blocker)
     except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
-        if opposed_seal_source:
+        dual_guidance = dual_fastener_check_export_text(exc)
+        if dual_guidance is not None:
+            messagebox.showerror("正式 DXF 出圖來源不可用", dual_guidance, parent=parent)
+        elif opposed_seal_source:
             messagebox.showerror("正式 DXF 出圖來源不可用", opposed_seal_error_text(exc), parent=parent)
         elif exc.args == ("WIRE_PULL_MIXED_U_STRIP_CHECK_ONLY",):
             messagebox.showerror("正式 DXF 出圖來源不可用", strip_error_text(exc), parent=parent)
