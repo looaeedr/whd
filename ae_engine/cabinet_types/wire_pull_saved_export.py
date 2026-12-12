@@ -99,6 +99,10 @@ def _read_for_saved_export(path, expected=None):
     if isinstance(standard, dict) and standard.get('version') == 22:
         proposal, renders, physical, rows = _saved_three_independent_cover_rows(snapshot)
         return digest, proposal, renders, snapshot, physical, None, rows
+    if isinstance(standard, dict) and standard.get('version') == 26:
+        from .wire_pull_mixed_strip_manufacturing_project import saved_export_rows
+        proposal, renders, physical, rows = saved_export_rows(snapshot)
+        return digest, proposal, renders, snapshot, physical, None, rows
     if isinstance(standard, dict) and standard.get('version') == 24:
         from .wire_pull_dual_endcap_fastener_manufacturing_project import saved_export_rows
         proposal, renders, physical, rows = saved_export_rows(snapshot)
@@ -112,7 +116,7 @@ def inspect(project_path, *, expected_snapshot=None):
     if expected_snapshot is not None:
         # V3 replay already validates the persisted rear-hole identity against
         # current geometry; rebuilding from the bare proposal loses it.
-        current_source = (snapshot if snapshot['wire_pull_standard']['version'] in (3,7,9,11,12,13,14,15,16,17,18,20,22,24)
+        current_source = (snapshot if snapshot['wire_pull_standard']['version'] in (3,7,9,11,12,13,14,15,16,17,18,20,22,24,26)
                           else _source_snapshot(proposal.spec, proposal))
         if expected_snapshot != current_source:
             raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
@@ -127,7 +131,7 @@ def inspect(project_path, *, expected_snapshot=None):
 
 def _uses_composed_scoped_output(snapshot, scoped_rows):
     """Only independently qualified source owners can use the composed writer."""
-    return scoped_rows is not None and snapshot['wire_pull_standard']['version'] in (11, 14, 18, 22, 24)
+    return scoped_rows is not None and snapshot['wire_pull_standard']['version'] in (11, 14, 18, 22, 24, 26)
 
 
 def _saved_rows_blocker(proposal, renders, physical, fixed, *, snapshot=None):
@@ -816,6 +820,8 @@ class _SavedProjectRows:
         if snapshot.get('wire_pull_standard', {}).get('version') == 24:
             from .wire_pull_dual_endcap_fastener_manufacturing_project import COMPOSED_REQUIRED
             split_blocker = COMPOSED_REQUIRED
+        if snapshot.get('wire_pull_standard', {}).get('version') == 26:
+            split_blocker = 'WIRE_PULL_MIXED_STRIP_COMPOSED_DXF_REQUIRED'
         object.__setattr__(self, 'split_blocker', split_blocker)
         self.assert_current()
 

@@ -709,6 +709,14 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_three_cover_main_reopen_routing.py": 10,
     "tests/test_issue3509_three_cover_fixed_pair_controls.py": 6,
     "tests/test_issue3509_three_cover_formal_controls.py": 8,
+    # #3509 four-cover source: run 48903476982 measured lanes 7/17/15/16/10
+    # at 590/514/556/673/708 seconds. Separate the native Main paths;
+    # local saved-source Main was 372s, input Main 115s before switch coverage.
+    "tests/test_issue3509_mixed_saved_v26_main.py": 7,
+    "tests/test_issue3509_mixed_body_pairs_main.py": 17,
+    "tests/test_issue3509_mixed_composed.py": 15,
+    "tests/test_issue3509_mixed_formal_source.py": 16,
+    "tests/test_issue3509_mixed_mesh_witness.py": 10,
 }
 _ACCEPTANCE_OWNERS = _ISSUE2517_ACCEPTANCE_OWNERS | _ADDITIONAL_ACCEPTANCE_OWNERS
 PYTEST_PATHS += _ISSUE2517_ACCEPTANCE_PATHS + tuple(_ADDITIONAL_ACCEPTANCE_OWNERS)

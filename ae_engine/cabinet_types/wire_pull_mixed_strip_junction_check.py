@@ -7,15 +7,19 @@ from shapely.geometry import Polygon, box
 from ..assembly_contact import resolve_legal_coplanar_contact
 from ..assembly_geometry_primitives import triangle_bounds
 from ..contracts import ResolvedLegalContact
+from ..physical_sheet_features import with_physical_sheet_features
+from ..sheetmetal_feature_core import CircleFeature, FeatureAnchor
 from ..sheetmetal_feature_surface import _feature_footprint
+from ..sheetmetal_geometry import Vec2
 from .wire_pull_face_selection import project_left_flat_cover_nominal_dimensions
 from .wire_pull_holes import _face, _uv, _world, confirm_topology, left_opening_bounds, left_split_openings
+from .wire_pull_left_pair_check import _feature, _validate_overlay_pair, build_cover_slot_feature
 from .wire_pull_project import KEY, _resolved_geometry, _restore_project, _side_flat_cover_contact_skins
 from .wire_pull_shared_opening_strip_check import (
     StripScrewPair, StripScrewPlacement, _cover, _folded_strip, _require_strip_outside_body_boundary,
     _require_through_cuts, _screw_features, _strip_end_contacts, _terminal_boundary_region,
 )
-from .wire_pull_topology import GAP_MM, PhysicalPart, TOL, _number
+from .wire_pull_topology import GAP_MM, PhysicalPart, TOL, _number, resolve as resolve_topology
 
 _PREFIX = 'WIRE_PULL_MIXED_U_STRIP_'
 
@@ -42,6 +46,7 @@ class MixedUStripJunctionCheck:
     cover_seats: tuple[MixedStripSeat, ...]
     host_contacts: tuple[ResolvedLegalContact, ...]
     junction_contacts: tuple[ResolvedLegalContact, ...]
+    body: PhysicalPart
     screw_pairs: tuple[MixedStripScrewPair, ...] = ()
     warning_code: str = _PREFIX + 'CHECK_ONLY'
 
@@ -106,21 +111,26 @@ def _seat_polygon(host, strip, cover):
     return a.intersection(b)
 
 
+_SCREW_FIELDS = {
+    'group_id', 'strip_id', 'cover_id', 'host_u', 'host_v', 'cover_slot_width_mm',
+    'cover_slot_length_mm', 'cover_slot_rotation_deg', 'strip_diameter_mm',
+}
+
+
+def _screw_row(row):
+    return (type(row) is dict and row.keys() == _SCREW_FIELDS
+            and all(type(row[key]) is str and row[key].strip()
+                    for key in ('strip_id', 'cover_id', 'group_id')))
+
+
 def _apply_pairs(host, strips, covers, seats, rows, rebuild_strip, rebuild_cover, strip_t, cover_t):
     strip_index = {part.part_key: i for i, part in enumerate(strips)}
     cover_index = {part.part_key: i for i, part in enumerate(covers)}
     seat_ids = {(seat.strip_id, seat.cover_id) for seat in seats}
     grouped = [[] for _ in strips]
     order = {}
-    keys = {
-        'group_id', 'strip_id', 'cover_id', 'host_u', 'host_v', 'cover_slot_width_mm',
-        'cover_slot_length_mm', 'cover_slot_rotation_deg', 'strip_diameter_mm',
-    }
     for row in rows:
-        if (type(row) is not dict or row.keys() != keys
-                or any(type(row[k]) is not str or not row[k].strip()
-                       for k in ('strip_id', 'cover_id', 'group_id'))
-                or row['strip_id'] not in strip_index or row['cover_id'] not in cover_index
+        if (not _screw_row(row) or row['strip_id'] not in strip_index or row['cover_id'] not in cover_index
                 or row['group_id'] in order):
             raise ValueError(_PREFIX + 'SCREW_ID_INVALID')
         if (row['strip_id'], row['cover_id']) not in seat_ids:
@@ -128,7 +138,7 @@ def _apply_pairs(host, strips, covers, seats, rows, rebuild_strip, rebuild_cover
         order[row['group_id']] = len(order)
         grouped[strip_index[row['strip_id']]].append(StripScrewPlacement(
             cover_index=cover_index[row['cover_id']],
-            **{key: row[key] for key in keys - {'strip_id', 'cover_id'}},
+            **{key: row[key] for key in _SCREW_FIELDS - {'strip_id', 'cover_id'}},
         ))
 
     strip_features, cover_features = [[] for _ in strips], [[] for _ in covers]
@@ -178,10 +188,85 @@ def _apply_pairs(host, strips, covers, seats, rows, rebuild_strip, rebuild_cover
     return cut_strips, cut_covers, tuple(remaining), tuple(sorted(pairs, key=lambda p: order[p.group_id]))
 
 
-def resolve(snapshot, *, identity, seam_u, seam_v, strip_thickness_mm, priority=None, screw_rows=()):
+def _apply_body_pairs(physical, proposal, host, body, covers, footprints, rows, existing_pairs):
+    """Only accept explicit centers through both actual outer support skins."""
+    by_cover = {part.part_key: i for i, part in enumerate(covers)}
+    ids = {pair.group_id for pair in existing_pairs} | {member.group_id for member in proposal.members}
+    for row in rows:
+        if (not _screw_row(row) or row['strip_id'] != body.part_key or row['cover_id'] not in by_cover
+                or row['group_id'] in ids):
+            raise ValueError(_PREFIX + 'SCREW_ID_INVALID')
+        ids.add(row['group_id'])
+    by_part = {body.part_key: [], **{part.part_key: [] for part in covers}}
+    prior = {key: [] for key in by_part}
+    pairs = []
+    contacts = {part.part_key: _seat_polygon(host, body, part) for part in covers}
+    for row in rows:
+        key = row['group_id']
+        u = _number(row['host_u'], 'mixed_body_pair_u', allow_zero=True)
+        v = _number(row['host_v'], 'mixed_body_pair_v', allow_zero=True)
+        cover = covers[by_cover[row['cover_id']]]
+        face = _face(cover, 'outer')
+        uv = _uv(face, _world(host, u, v))
+        diameter = _number(row['strip_diameter_mm'], 'mixed_body_pair_diameter')
+        width = _number(row['cover_slot_width_mm'], 'mixed_body_slot_width')
+        length = _number(row['cover_slot_length_mm'], 'mixed_body_slot_length')
+        if not diameter <= width < length:
+            raise ValueError(_PREFIX + 'SCREW_SIZE_INVALID')
+        hole = CircleFeature(diameter, FeatureAnchor.ABSOLUTE_FINISHED_FACE, Vec2(u, v))
+        slot = build_cover_slot_feature(
+            u=uv[0], v=uv[1], width_mm=width, length_mm=length,
+            rotation_deg=row['cover_slot_rotation_deg'],
+        )
+        features = (_feature(hole, key, 'left'), _feature(slot, key, 'outer'))
+        worlds, outlines = _validate_overlay_pair(
+            (body, cover), (host, face), contacts[cover.part_key], features, (1, 2), _PREFIX,
+        )
+        if abs(worlds[0][0] - worlds[1][0] + host.outward_normal[0]*proposal.spec.thickness) > TOL:
+            raise ValueError(_PREFIX + 'SCREW_THICKNESS_SOURCE_CHANGED')
+        for part, feature, outline in zip((body, cover), features, outlines):
+            if any(outline.intersects(existing) for existing in prior[part.part_key]):
+                raise ValueError(_PREFIX + 'SCREW_MATERIAL_OR_OVERLAP')
+            prior[part.part_key].append(outline)
+            by_part[part.part_key].append(feature)
+        pairs.append(MixedStripScrewPair(key, cover.part_key, (u, v), uv, *worlds, body.part_key))
+    # Existing CUTTING/BEND/MARKING comes from the canonical proposal render,
+    # not from re-created features or by attaching a nominal stand-in sheet.
+    baseline = {part.part_key: part.render_data for part in physical.parts}
+    baseline[body.part_key] = with_physical_sheet_features(
+        body.part_key, body.render_data, by_part[body.part_key],
+    )
+    replay = resolve_topology(proposal.spec, render_transform=lambda key, _: baseline[key])
+    if (replay.joints != physical.joints or replay.outside_bounds != physical.outside_bounds
+            or any(replay.part(key) != physical.part(key) for key in ('head', 'tail', 'lid'))):
+        raise ValueError(_PREFIX + 'BODY_SOURCE_CHANGED')
+    cut_body = replay.part(body.part_key)
+    t = proposal.spec.thickness
+    _require_through_cuts(body, cut_body, t, by_part[body.part_key])
+    cut_covers = []
+    for old, footprint in zip(covers, footprints):
+        features = by_part[old.part_key]
+        # Re-use the exact already-derived footprint and the renderer of the
+        # validated cover; retain the existing strip holes in its material.
+        if features:
+            new = _cover(host, old.part_key, proposal.spec, footprint, t,
+                         features=features, base_render=old.render_data)
+            _require_through_cuts(old, new, t, features)
+        else:
+            new = old
+        before = contacts[old.part_key].area
+        after = _seat_polygon(host, cut_body, new).area
+        if after <= TOL or abs(before - after - sum(p.area for p in prior[old.part_key])) > TOL:
+            raise ValueError(_PREFIX + 'BODY_CONTACT_CHANGED')
+        cut_covers.append(new)
+    return cut_body, tuple(cut_covers), tuple(pairs)
+
+
+def resolve(snapshot, *, identity, seam_u, seam_v, strip_thickness_mm, priority=None,
+            screw_rows=(), body_screw_rows=()):
     if identity != ('box_body', 'left') or snapshot.get(KEY, {}).get('version') != 1:
         raise ValueError(_PREFIX + 'SOURCE_REQUIRED')
-    if type(screw_rows) not in (tuple, list):
+    if type(screw_rows) not in (tuple, list) or type(body_screw_rows) not in (tuple, list):
         raise ValueError(_PREFIX + 'SCREWS_REQUIRED')
     if priority not in (None, 'u', 'v'):
         raise ValueError(_PREFIX + 'PRIORITY_INVALID')
@@ -268,6 +353,17 @@ def resolve(snapshot, *, identity, seam_u, seam_v, strip_thickness_mm, priority=
         strips, covers, seats, pairs = _apply_pairs(
             host, strips, covers, seats, screw_rows, rebuild_strip, rebuild_cover, t, spec.thickness,
         )
+    if body_screw_rows:
+        body, covers, host_pairs = _apply_body_pairs(
+            physical, proposal, host, body, covers, footprints, body_screw_rows, pairs,
+        )
+        pairs = (*pairs, *host_pairs)
+        for strip in strips:
+            _require_strip_outside_body_boundary(body, strip)
+        if any(abs(_seat_polygon(host, strip, cover).area-seat.area_mm2) > TOL
+               for seat in seats for strip in strips for cover in covers
+               if (seat.strip_id, seat.cover_id) == (strip.part_key, cover.part_key)):
+            raise ValueError(_PREFIX + 'SCREW_CONTACT_CHANGED')
     added = (*strips, *covers)
     obstacles = tuple(physical.part(key) for key in ('head', 'tail', 'lid'))
     for a, b in combinations(added, 2):
@@ -279,5 +375,5 @@ def resolve(snapshot, *, identity, seam_u, seam_v, strip_thickness_mm, priority=
         _require_separated(cover, body)
     return MixedUStripJunctionCheck(
         opening, axis, (primary_span, *fragments), strips, covers, seats,
-        tuple(host_contacts), tuple(junction_contacts), pairs,
+        tuple(host_contacts), tuple(junction_contacts), body, pairs,
     )

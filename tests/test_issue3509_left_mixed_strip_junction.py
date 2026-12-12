@@ -153,3 +153,48 @@ def test_explicit_pairs_reject_wrong_branch_duplicate_id_and_overlapping_cuts():
         with pytest.raises(ValueError, match=error):
             solve(source, **args, screw_rows=rows)
     assert source == original
+
+
+def test_explicit_outer_pairs_cut_original_body_and_only_bound_covers():
+    from ae_engine.assembly_geometry import diagnose_world_mesh_triangle_edge_incidence
+    from ae_engine.cabinet_types.wire_pull_saved_export import _volume
+
+    args = dict(identity=('box_body', 'left'), seam_u=130., seam_v=195., strip_thickness_mm=2.,
+                screw_rows=(_row('p', 'primary', 1, 100., 185.),))
+    source = _source()
+    original = deepcopy(source)
+    api_solve = api.resolve_wire_pull_left_mixed_u_strip_junction_check
+    check = api_solve(source, **args)
+    rows = (dict(_row('x','primary',1,60.,100.), strip_id='box_body'),
+            dict(_row('z','primary',4,205.,310.), strip_id='box_body', cover_slot_rotation_deg=90))
+    with_body = api_solve(source, **args, body_screw_rows=rows)
+    assert source == original and with_body.warning_code.endswith('CHECK_ONLY')
+    assert with_body.strips == check.strips and with_body.cover_seats == check.cover_seats
+    assert with_body.host_contacts == check.host_contacts and with_body.junction_contacts == check.junction_contacts
+    assert with_body.covers[1:3] == check.covers[1:3]
+    assert [pair.strip_id for pair in with_body.screw_pairs] == ['left_mixed_u_strip_primary','box_body','box_body']
+    assert [pair.cover_id for pair in with_body.screw_pairs[1:]] == ['left_mixed_cover_1','left_mixed_cover_4']
+    for pair in with_body.screw_pairs[1:]:
+        assert pair.strip_world[1:] == pytest.approx(pair.cover_world[1:])
+    for a,b,n in zip((check.body,*check.covers),(with_body.body,*with_body.covers),(2,1,0,0,1)):
+        m, cut = a.render_data.material,b.render_data.material
+        assert len(cut.interiors)-len(m.interiors) == n
+        assert b.render_data.fold_guides == a.render_data.fold_guides
+        assert diagnose_world_mesh_triangle_edge_incidence(b.world_triangles).edges_manifold_closed
+        assert _volume(a.world_triangles)-_volume(b.world_triangles) == pytest.approx(3.*(m.area-cut.area))
+
+
+def test_outer_pairs_cannot_borrow_strip_or_opening_material():
+    source = _source()
+    solve = api.resolve_wire_pull_left_mixed_u_strip_junction_check
+    args = dict(identity=('box_body', 'left'), seam_u=130., seam_v=195., strip_thickness_mm=3.,
+                screw_rows=(_row('p','primary',1,100.,185.),))
+    row = dict(_row('a','primary',1,60.,100.), strip_id='box_body')
+    for other,error in (
+        (dict(row, host_u=110., host_v=160.), 'MATERIAL_OR_MARKING_CONFLICT|CONTACT_INSUFFICIENT'),
+        (dict(row, cover_id='left_mixed_cover_4'), 'CONTACT_INSUFFICIENT'),
+        (dict(row, group_id='p'), 'SCREW_ID_INVALID'),
+        (dict(row, strip_id='left_mixed_u_strip_primary'), 'SCREW_ID_INVALID'),
+    ):
+        with pytest.raises(ValueError, match=error):
+            solve(source, **args, body_screw_rows=(other,))
