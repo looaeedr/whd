@@ -707,7 +707,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_three_cover_fixed_pair_project.py": 14,
     "tests/test_issue3509_three_cover_formal_composed.py": 9,
     "tests/test_issue3509_three_cover_selective_preview.py": 15,
-    "tests/test_issue3509_three_cover_selective_main.py": 10,
+    "tests/test_issue3509_three_cover_selective_main.py": 12,
     "tests/test_issue3509_three_cover_main_reopen_routing.py": 10,
     "tests/test_issue3509_three_cover_fixed_pair_controls.py": 6,
     "tests/test_issue3509_three_cover_formal_controls.py": 8,

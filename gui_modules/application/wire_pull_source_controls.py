@@ -9,7 +9,9 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from ae_engine import manufacturing_api as api
-from gui_modules.application.wire_pull_operator_copy import strip_error_text, withdrawal_error_text
+from gui_modules.application.wire_pull_operator_copy import (
+    DUAL_FASTENER_CHECK_GUIDANCE, strip_error_text, withdrawal_error_text,
+)
 
 
 _REAR_FACE = ('box_body', 'rear')
@@ -1300,7 +1302,7 @@ class WirePullSourceControls:
             self.status.set(warning)
         elif is_dual_fastener_check or is_dual_fastener_manufacturing:
             if is_dual_fastener_check:
-                warning = '封頭／封尾雙蓋配對孔 CHECK：僅供檢視，不可正式出圖。'
+                warning = DUAL_FASTENER_CHECK_GUIDANCE
                 self.dual_fastener_formal_confirm_button.pack(fill='x')
             else:
                 warning = '封頭／封尾雙蓋配對孔已正式確認；出圖由 Engine 重驗並輸出單一合圖 DXF。'

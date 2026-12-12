@@ -1,7 +1,21 @@
-"""Traditional Chinese operator messages for the shared-strip workflow."""
+"""Traditional Chinese operator messages for wire-pull workflows."""
 import logging
 
 _LOG = logging.getLogger(__name__)
+
+DUAL_FASTENER_CHECK_GUIDANCE = (
+    '封頭與封尾雙蓋配對孔目前只供檢查。請在 3D 組合體按「確認雙蓋正式配對孔」，'
+    '確認後另存專案，再輸出單一合圖 DXF。'
+)
+
+
+def dual_fastener_check_export_text(error: Exception) -> str | None:
+    """Describe the next operator action only for the saved dual-pair CHECK."""
+    if error.args != ('WIRE_PULL_DUAL_ENDCAP_FASTENER_CUT_CHECK_ONLY',):
+        return None
+    _LOG.warning('Wire-pull dual fastener export rejected: %s', error)
+    return DUAL_FASTENER_CHECK_GUIDANCE
+
 _STRIP_ERRORS = {
     'WIRE_PULL_MIXED_U_STRIP_CHECK_ONLY': '混合固定條目前只供檢查，不能輸出正式 DXF。',
     'WIRE_PULL_MIXED_U_STRIP_PROJECT_SOURCE_CHANGED': '固定條的專案來源已變更，請重新開啟專案後再預覽。',
