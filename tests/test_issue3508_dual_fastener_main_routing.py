@@ -62,6 +62,9 @@ def test_dual_fastener_check_main_controller_reopen_and_writer_block(tmp_path, m
     monkeypatch.setattr(export_actions.filedialog,'askdirectory',lambda **_: pytest.fail('CHECK opened directory chooser'))
     monkeypatch.setattr(export_actions.filedialog,'asksaveasfilename',lambda **_: pytest.fail('CHECK opened save chooser'))
     _export_primary_wire_pull_saved_dxf(host,designer,result)
-    assert messages==['WIRE_PULL_DUAL_ENDCAP_FASTENER_CUT_CHECK_ONLY']
+    assert len(messages) == 1
+    assert '確認雙蓋正式配對孔' in messages[0]
+    assert '另存' in messages[0]
+    assert 'WIRE_PULL_' not in messages[0]
     assert old_path.read_bytes()==old
     assert not list(tmp_path.glob('*.dxf'))
