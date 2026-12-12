@@ -97,11 +97,16 @@ def preview(project_path, *, expected_source_sha256, identity, placements):
     return result
 
 
-def _solve(proposal, inputs, digest, *, fixed_rows=(), detached=False, three_replay=False):
+def _solve(proposal, inputs, digest, *, fixed_rows=(), detached=False, three_replay=False,
+           retained_pairs_preview=False):
     """Solve physical contact from canonical source for both preview and replay."""
     opening_rows = left_split_openings(proposal)
     ids = tuple(key for key, _ in opening_rows)
-    if three_replay:
+    if retained_pairs_preview:
+        from .wire_pull_independent_cover_fixed_pairs import parse_rows
+        valid = (three_replay and not detached and len(ids) == 3 and len(inputs) == 2
+                 and set(inputs).issubset(ids) and set(parse_rows(fixed_rows, ids)) == set(inputs))
+    elif three_replay:
         # V19 replay never supplies fixed_rows. The separate v21 owner may
         # use the existing cutter only after validating all three saved seats.
         valid = (len(ids) == 3 and bool(inputs) and set(inputs).issubset(ids)

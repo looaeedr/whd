@@ -4572,6 +4572,22 @@ def confirm_wire_pull_three_independent_cover_manufacturing_source(
                    manufacturing_confirmed=manufacturing_confirmed)
 
 
+def project_wire_pull_three_independent_cover_manufacturing_withdrawal(
+        snapshot, *, expected_snapshot, opening_id, include_envelope=False):
+    """Preview withdrawing one cover while retaining the other paired CUTTING."""
+    from .cabinet_types.wire_pull_three_cover_manufacturing_project import project_withdrawal
+    return project_withdrawal(snapshot, expected_snapshot=expected_snapshot, opening_id=opening_id,
+                              include_envelope=include_envelope)
+
+
+def confirm_wire_pull_three_independent_cover_manufacturing_withdrawal(
+        snapshot, *, expected_snapshot, opening_id, withdrawal_confirmed):
+    """Confirm one scoped withdrawal from a valid formal three-cover source."""
+    from .cabinet_types.wire_pull_three_cover_manufacturing_project import confirm_withdrawal
+    return confirm_withdrawal(snapshot, expected_snapshot=expected_snapshot,
+                              opening_id=opening_id, withdrawal_confirmed=withdrawal_confirmed)
+
+
 def withdraw_wire_pull_three_independent_cover_manufacturing_source(snapshot, *, expected_snapshot):
     """Remove formal confirmation while preserving the exact checked pair source."""
     from .cabinet_types.wire_pull_three_cover_manufacturing_project import withdraw

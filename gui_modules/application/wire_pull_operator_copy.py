@@ -40,3 +40,18 @@ def strip_error_text(error: Exception) -> str:
     if detail.startswith(('not enough values to unpack', 'too many values to unpack')):
         return '配對孔資料的欄位數不正確，請依欄位提示修正後重試。'
     return '固定條操作未完成，請檢查來源及輸入後重試。'
+
+
+def withdrawal_error_text(error: Exception) -> str:
+    detail = str(error)
+    _LOG.warning('Wire-pull selective cover withdrawal rejected: %s', detail)
+    if detail == 'WIRE_PULL_PRIMARY_UNSAVED_EDIT':
+        return '請先確認或取消撤除預覽，再儲存專案後出圖。'
+    if detail in ('WIRE_PULL_SAVED_SOURCE_CHANGED', 'WIRE_PULL_PROJECT_SOURCE_CHANGED',
+                  'WIRE_PULL_PRIMARY_PROJECT_SWITCHED', 'WIRE_PULL_INDEPENDENT_COVER_WITHDRAWAL_SOURCE_CHANGED'):
+        return '專案來源已變更，請重新開啟專案並預覽撤除。'
+    if detail in ('請先點選實體蓋板。', 'WIRE_PULL_INDEPENDENT_COVER_OPENING_IDS_CHANGED'):
+        return '請先在組合體選取要撤除的蓋板外皮。'
+    if isinstance(error, OSError):
+        return '無法讀取專案檔，請檢查位置和存取權限。'
+    return '無法撤除所選蓋板，請檢查專案後重新預覽。'

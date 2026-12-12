@@ -9,7 +9,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from ae_engine import manufacturing_api as api
-from gui_modules.application.wire_pull_operator_copy import strip_error_text
+from gui_modules.application.wire_pull_operator_copy import strip_error_text, withdrawal_error_text
 
 
 _REAR_FACE = ('box_body', 'rear')
@@ -1047,7 +1047,7 @@ class WirePullSourceControls:
         is_corner_check = snapshot.get('wire_pull_standard', {}).get('version') == 10
         is_mixed_strip_check = snapshot.get('wire_pull_standard', {}).get('version') in (25, 26)
         is_strip_check = snapshot.get('wire_pull_standard', {}).get('version') in (11, 25, 26)
-        is_independent_check = snapshot.get('wire_pull_standard', {}).get('version') in (14, 19, 21, 22)
+        is_independent_check = snapshot.get('wire_pull_standard', {}).get('version') in (14, 19, 21, 22, 27)
         self._three_selected_cover = None
         standard=snapshot.get('wire_pull_standard', {})
         is_dual_fastener_check = standard.get('version') == 23
@@ -1085,7 +1085,7 @@ class WirePullSourceControls:
         elif is_strip_check:
             self.proposal, _, self._source_opening_bounds = api.project_wire_pull_left_shared_opening_strip_workspace(snapshot)
         elif is_independent_check:
-            view = (api.project_wire_pull_three_independent_covers_workspace if standard.get('version') in (19, 21, 22)
+            view = (api.project_wire_pull_three_independent_covers_workspace if standard.get('version') in (19, 21, 22, 27)
                     else api.project_wire_pull_left_independent_covers_workspace)
             self.proposal, independent_result, self._source_opening_bounds = view(snapshot)
         elif is_fold_check:
@@ -1958,16 +1958,26 @@ class WirePullSourceControls:
     def _refresh_independent_controls(self, snapshot):
         standard = snapshot.get('wire_pull_standard', {})
         version = standard.get('version')
-        can_remove = version in (14, 19)
+        can_remove = version in (14, 19, 22)
+        formal_removal = version == 22
         ids = ((api.project_wire_pull_three_independent_covers_check(snapshot) if version == 19
-                else api.project_wire_pull_left_independent_covers_check(snapshot)).opening_ids if can_remove else ())
+                else api.project_wire_pull_left_independent_covers_check(snapshot)).opening_ids if version in (14, 19) else ())
         count = len(api.project_wire_pull_left_split_openings(snapshot)) if version == 1 else 0
         self._three_pair_rows = {}
         self._three_pair_receipt = None
         collect_pairs = version == 19 and len(ids) == 3
         can_reattach = version == 19 and len(ids) < 3
         can_add = (version == 1 and count in (2, 3)) or can_reattach
-        self._independent_frame.configure(text='左側獨立三蓋 CHECK' if count == 3 or version in (19, 21) else '左側獨立雙蓋 CHECK')
+        self._independent_frame.configure(text=(
+            '左側獨立三蓋' if formal_removal else
+            '左側獨立三蓋 CHECK' if count == 3 or version in (19, 21) else '左側獨立雙蓋 CHECK'))
+        self._independent_input_label.configure(text=(
+            '請在組合體選取要撤除的蓋板外皮。' if formal_removal
+            else '開口 ID,U0,V0,U1,V1,板厚；各列以分號分隔'))
+        if formal_removal:
+            self.independent_cover_remove_picker.pack_forget()
+        else:
+            self.independent_cover_remove_picker.pack(side='left', before=self.independent_cover_remove_button)
         self.independent_cover_preview_button.configure(
             text='預覽補裝單蓋 CHECK' if version == 19 else '預覽三蓋 CHECK' if count == 3 else '預覽雙蓋')
         if version == 21:
@@ -2131,7 +2141,7 @@ class WirePullSourceControls:
                 return tuple(self._three_pair_rows[key] for key in sorted(self._three_pair_rows))
             return self._independent_pair_fields()
         if remove:
-            if (self.controller.committed_snapshot().get('wire_pull_standard', {}).get('version') == 19):
+            if self.controller.committed_snapshot().get('wire_pull_standard', {}).get('version') in (19, 22):
                 if getattr(self, '_three_selected_cover', None) is None:
                     raise ValueError('請先點選實體蓋板。')
                 return self._three_selected_cover
@@ -2175,6 +2185,7 @@ class WirePullSourceControls:
         return candidate, proposal, result
 
     def preview_independent_covers(self, *, remove=False, fixed_pairs=False):
+        formal_removal = False
         try:
             if self._independent_detached_pending is not None:
                 if not self._independent_detached_is_current():
@@ -2187,6 +2198,7 @@ class WirePullSourceControls:
                 raise ValueError('請到 3D 組合體並先確認或取消目前變更。')
             source = self.controller.committed_snapshot()
             version = source['wire_pull_standard']['version']
+            formal_removal = remove and not fixed_pairs and version == 22
             is_three_pairs = fixed_pairs and version == 19
             face = _LEFT_FACE if is_three_pairs else self._mesh_selected_face
             if not remove and (self._assembly_face_mode.get() != 'cover' or face != _LEFT_FACE):
@@ -2208,17 +2220,27 @@ class WirePullSourceControls:
                     self._three_pair_rows.clear()
                     self._three_pair_receipt = None
                     raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
-            elif version == 19 and not remove:
+            elif (version == 19 and not remove) or formal_removal:
                 path, digest, original, epoch = self._head_tail_check_source_state()
                 saved_receipt = dict(path=path, source_sha256=digest, snapshot=original, epoch=epoch,
                                      committed_result=self.designer._phase6_committed_source_result)
-            candidate, proposal, result = self._solve_independent_preview(source, inputs, remove, face, fixed_pairs)
+            dimensions = None
+            if formal_removal:
+                check, dimensions = api.project_wire_pull_three_independent_cover_manufacturing_withdrawal(
+                    source, expected_snapshot=source, opening_id=inputs, include_envelope=True)
+                committed = saved_receipt['committed_result']
+                candidate, proposal = source, self.proposal
+                result = replace(committed, geometry=check.geometry,
+                                 diagnostics=replace(committed.diagnostics, warnings=(check.warning_code,)))
+            else:
+                candidate, proposal, result = self._solve_independent_preview(source, inputs, remove, face, fixed_pairs)
             if saved_receipt is not None and not self._head_tail_check_source_is_current(saved_receipt):
                 raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
             self._preview = (proposal, candidate, result)
             if saved_receipt is not None:
                 saved_receipt['staged'] = self._preview
-            self._display(proposal, result, keep_selected_opening=True, keep_selected_face=fixed_pairs)
+            self._display(proposal, result, keep_selected_opening=True, keep_selected_face=fixed_pairs,
+                          display_dimensions=dimensions)
             self._independent_pending = (
                 source, candidate, inputs, remove, face, self._mesh_selected_face, fixed_pairs, saved_receipt,
             )
@@ -2229,7 +2251,7 @@ class WirePullSourceControls:
             self.status.set('配對孔預覽，還沒寫入專案。' if fixed_pairs else '獨立蓋板預覽，還沒寫入專案。')
             return True
         except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
-            self.status.set(str(exc))
+            self.status.set(withdrawal_error_text(exc) if formal_removal else str(exc))
             return False
 
     def confirm_independent_covers(self):
@@ -2263,11 +2285,13 @@ class WirePullSourceControls:
             except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
                 self.status.set(str(exc))
                 return False
+        formal_removal = False
         try:
             self._require_current_source()
             if self._independent_pending is None or self._dirty or self.controller.has_draft:
                 raise ValueError('請先重新預覽獨立蓋板。')
             source, candidate, inputs, remove, face, selected, fixed_pairs, saved_receipt = self._independent_pending
+            formal_removal = remove and not fixed_pairs and source['wire_pull_standard']['version'] == 22
             if (saved_receipt is not None and not self._head_tail_check_source_is_current(
                     saved_receipt, staged=saved_receipt['staged'], staged_display=True)):
                 raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
@@ -2277,9 +2301,20 @@ class WirePullSourceControls:
                     or self.designer._phase6_3d_display_mode != 'assembly'
                     or (not remove and self._assembly_face_mode.get() != 'cover')):
                 raise ValueError('專案、所選面或蓋板輸入已變更，請重新預覽。')
-            again, proposal, result = self._solve_independent_preview(source, inputs, remove, face, fixed_pairs)
-            if again != candidate:
-                raise ValueError('WIRE_PULL_PROJECT_SOURCE_CHANGED')
+            dimensions = None
+            if formal_removal:
+                again = api.confirm_wire_pull_three_independent_cover_manufacturing_withdrawal(
+                    source, expected_snapshot=source, opening_id=inputs, withdrawal_confirmed=True)
+                proposal, result, _, dimensions = api.project_wire_pull_three_independent_covers_workspace(
+                    again, include_envelope=True)
+                staged_geometry = saved_receipt['staged'][2].geometry
+                if (staged_geometry.parts != result.geometry.parts
+                        or staged_geometry.joints != result.geometry.joints):
+                    raise ValueError('WIRE_PULL_PROJECT_SOURCE_CHANGED')
+            else:
+                again, proposal, result = self._solve_independent_preview(source, inputs, remove, face, fixed_pairs)
+                if again != candidate:
+                    raise ValueError('WIRE_PULL_PROJECT_SOURCE_CHANGED')
             if (saved_receipt is not None and not self._head_tail_check_source_is_current(
                     saved_receipt, staged=saved_receipt['staged'], staged_display=True)):
                 raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
@@ -2288,17 +2323,18 @@ class WirePullSourceControls:
             self.designer._phase6_input_snapshot.update(deepcopy(again))
             self.designer._phase6_committed_source_result = result
             self.restore(again)
-            self._display(proposal, result, confirmed=True)
+            self._display(proposal, result, confirmed=True, display_dimensions=dimensions)
             split_controls = getattr(self.designer, '_wire_pull_split_controls', None)
             if split_controls is not None:
                 split_controls.restore(again)
-            message = '已確認配對孔 CHECK。' if fixed_pairs else '已確認獨立蓋板變更。'
+            message = ('已撤除所選蓋板，另外兩片及其配對孔保留。' if formal_removal
+                       else '已確認配對孔 CHECK。' if fixed_pairs else '已確認獨立蓋板變更。')
             if again['wire_pull_standard']['version'] in (14, 19, 21):
                 message += self._check_banner.cget('text')
             self.status.set(message + '請先儲存專案。')
             return True
         except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
-            self.status.set(str(exc))
+            self.status.set(withdrawal_error_text(exc) if formal_removal else str(exc))
             return False
 
     def cancel_independent_covers(self):
@@ -2310,8 +2346,13 @@ class WirePullSourceControls:
             self._require_current_source()
             result = self._committed_result
             self.designer._phase6_committed_source_result = result
-            self.restore(self.controller.committed_snapshot())
-            self._display(self.proposal, result, confirmed=True)
+            snapshot = self.controller.committed_snapshot()
+            dimensions = None
+            if snapshot['wire_pull_standard']['version'] == 22:
+                _, _, _, dimensions = api.project_wire_pull_three_independent_covers_workspace(
+                    snapshot, include_envelope=True)
+            self.restore(snapshot)
+            self._display(self.proposal, result, confirmed=True, display_dimensions=dimensions)
             self.status.set('已取消獨立蓋板預覽，原專案未變更。')
             return True
         except (ValueError, TypeError, KeyError) as exc:
@@ -2871,7 +2912,7 @@ class WirePullSourceControls:
         self._geometry = geometry
         snapshot = self.controller.committed_snapshot()
         self._three_cover_host_render_part = None
-        if geometry is not None and (snapshot or {}).get('wire_pull_standard', {}).get('version') in (19, 21, 22):
+        if geometry is not None and (snapshot or {}).get('wire_pull_standard', {}).get('version') in (19, 21, 22, 27):
             try:
                 self._three_cover_host_render_part = api.wire_pull_three_independent_cover_selection_part(
                     snapshot, geometry, _LEFT_FACE)
@@ -2902,7 +2943,7 @@ class WirePullSourceControls:
         if value is not None and value not in self._identities:
             return
         version = (self.controller.committed_snapshot() or {}).get('wire_pull_standard', {}).get('version')
-        if version in (14, 16, 17, 19, 21, 22):
+        if version in (14, 16, 17, 19, 21, 22, 27):
             # An installed independent CHECK is a read-only host for selection;
             # selecting a face must not start a new opening transaction.
             activate_rear = activate_right = activate_left = activate_head = activate_tail = False
@@ -2948,7 +2989,7 @@ class WirePullSourceControls:
             self._mesh_face_selector.current(current)
         selected_part = (api.wire_pull_selectable_face_render_part(self._geometry, value)
                          if value is not None and self._geometry is not None else None)
-        if version in (19, 21, 22) and value == _LEFT_FACE:
+        if version in (19, 21, 22, 27) and value == _LEFT_FACE:
             selected_part = getattr(self, '_three_cover_host_render_part', None)
         artists = {
             artist: key for artist, key in self.designer.final_scene_view._hole_pick_artists
@@ -3842,7 +3883,7 @@ class WirePullSourceControls:
         direction = tuple(start - end for start, end in zip(clip_near, clip_far))
         geometry = self._geometry
         snapshot = self.controller.committed_snapshot()
-        if snapshot.get('wire_pull_standard', {}).get('version') in (19, 21, 22):
+        if snapshot.get('wire_pull_standard', {}).get('version') in (19, 21, 22, 27):
             if self.designer._phase6_3d_display_mode != 'assembly':
                 return
             try:
@@ -3860,7 +3901,11 @@ class WirePullSourceControls:
                     self.independent_fixed_id.set(key)
                     self.independent_fixed_bounds.set(','.join(map(str, previous[1])) if previous else '')
                     self.independent_fixed_rotation.set(str(previous[2]) if previous else '')
-                if identity == _LEFT_FACE:
+                version = snapshot['wire_pull_standard']['version']
+                if version in (22, 27):
+                    self.status.set(('已選取蓋板，可預覽撤除。' if version == 22 else '已選取保留的蓋板。')
+                                    if self._three_selected_cover else '請選取實體蓋板外皮。')
+                elif identity == _LEFT_FACE:
                     self.status.set('已選箱身左面；可預覽補裝缺少的蓋板。')
                 else:
                     self.status.set('已選取蓋板：' + self._three_selected_cover if self._three_selected_cover else '請選取實體蓋板外皮。')

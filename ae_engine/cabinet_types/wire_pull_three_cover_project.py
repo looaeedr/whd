@@ -104,6 +104,10 @@ def _workspace_source(snapshot):
     """Select the exact source owner; only the writer grants export qualification."""
     raw = snapshot.get(KEY, {})
     version = raw.get('version') if isinstance(raw, dict) else None
+    if version == 27:
+        from .wire_pull_three_cover_manufacturing_project import validate_withdrawal
+        base, _, check = validate_withdrawal(snapshot)
+        return base, check, 'WIRE_PULL_LEFT_INDEPENDENT_COVERS_SAVED_EXPORT_REQUIRES_VALIDATION'
     if version == 22:
         from .wire_pull_three_cover_manufacturing_project import validate as formal
         _, original, check = formal(snapshot)
@@ -183,10 +187,13 @@ def workspace_view(snapshot, *, include_envelope=False):
         ManufacturingEffects(), ManufacturingCacheReceipt())
     if not include_envelope:
         return proposal, view, bounds
+    return proposal, view, bounds, _envelope(check.geometry, proposal.spec.thickness)
+
+
+def _envelope(geometry, thickness):
     from ..assembly_geometry_primitives import triangle_bounds
-    bounds_3d = triangle_bounds(tuple(t for p in check.geometry.parts for t in p.formed_world_triangles))
-    dimensions = (*(hi-lo for lo,hi in bounds_3d), proposal.spec.thickness)
-    return proposal, view, bounds, dimensions
+    bounds_3d = triangle_bounds(tuple(t for p in geometry.parts for t in p.formed_world_triangles))
+    return (*(hi-lo for lo,hi in bounds_3d), thickness)
 
 
 def selection_part(snapshot, geometry, identity):
