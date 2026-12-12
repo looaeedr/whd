@@ -1065,7 +1065,7 @@ def _export_primary_wire_pull_saved_dxf(self, designer, source):
         version = (snapshot or {}).get('wire_pull_standard', {}).get('version')
         selective_source = version in (22, 27)
         pending_seal = getattr(controls, '_left_seal_pending', None)
-        opposed_seal_source = (version == 28 or (version == 6 and pending_seal is not None
+        opposed_seal_source = (version in (28, 29) or (version == 6 and pending_seal is not None
                                   and pending_seal[1].get('wire_pull_standard', {}).get('version') == 28))
         if getattr(controls, "_dirty", False) or getattr(controls, "_preview", None) is not None:
             raise ValueError("WIRE_PULL_PRIMARY_UNSAVED_EDIT")
@@ -1156,8 +1156,9 @@ def _export_primary_wire_pull_saved_dxf(self, designer, source):
                 return None
             outputs = save(True)
     except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
-        messagebox.showerror("正式 DXF 出圖失敗",
-                             withdrawal_error_text(exc) if selective_source else str(exc), parent=parent)
+        detail = (opposed_seal_error_text(exc) if opposed_seal_source else
+                  withdrawal_error_text(exc) if selective_source else str(exc))
+        messagebox.showerror("正式 DXF 出圖失敗", detail, parent=parent)
         return None
 
     messagebox.showinfo(

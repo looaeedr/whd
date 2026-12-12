@@ -4490,6 +4490,27 @@ def preview_wire_pull_right_cover_default_seal_pairs(
                            rail_offset_mm=rail_offset_mm, opposite_diagonal=opposite_diagonal,side='right')
 
 
+def confirm_wire_pull_opposed_right_seal_manufacturing_source(
+    snapshot, *, expected_snapshot, identity, manufacturing_confirmed,
+):
+    """Confirm a source-bound right seal without removing either saved cover."""
+    from .cabinet_types.wire_pull_opposed_right_seal_manufacturing_project import confirm
+    return confirm(snapshot, expected_snapshot=expected_snapshot, identity=identity,
+                   manufacturing_confirmed=manufacturing_confirmed)
+
+
+def withdraw_wire_pull_opposed_right_seal_manufacturing_source(snapshot, *, expected_snapshot):
+    """Return the verified check source before editing or withdrawing a seal."""
+    from .cabinet_types.wire_pull_opposed_right_seal_manufacturing_project import withdraw
+    return withdraw(snapshot, expected_snapshot=expected_snapshot)
+
+
+def project_wire_pull_opposed_right_seal_manufacturing_workspace(snapshot):
+    """Replay a formally confirmed right seal for the existing assembly view."""
+    from .cabinet_types.wire_pull_opposed_right_seal_manufacturing_project import project_workspace
+    return project_workspace(snapshot)
+
+
 def configure_wire_pull_opposed_right_seal_check(snapshot, *, expected_snapshot, identity, enabled, rail_offset_mm=None, opposite_diagonal=None):
     from .cabinet_types.wire_pull_opposed_right_seal_project import configure
     return configure(snapshot, expected_snapshot=expected_snapshot, identity=identity, enabled=enabled,

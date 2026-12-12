@@ -2,6 +2,7 @@
 from tkinter import filedialog, messagebox
 import tkinter as tk
 
+import ezdxf
 import pytest
 
 from ae_engine import manufacturing_api as api
@@ -10,7 +11,7 @@ from tests.test_issue3508_opposed_right_seal_check import _both
 
 
 @pytest.mark.requires_tk_display
-def test_opposed_right_seal_main_confirm_reopen_and_keep_export_blocked(tmp_path, monkeypatch):
+def test_opposed_right_seal_main_confirm_reopen_and_withdraw(tmp_path, monkeypatch):
     from gui import Phase6PrimaryApplication
 
     base = _both()
@@ -26,11 +27,13 @@ def test_opposed_right_seal_main_confirm_reopen_and_keep_export_blocked(tmp_path
     original_state = file_state(original)
     errors, callbacks, choices = [], [], []
     active = [original]
-    saved = tmp_path/'right-seal-check.p6fold'
+    saved = tmp_path/'right-seal.p6fold'
+    composed = tmp_path/'right-seal.dxf'
 
-    def save_choice(**_):
-        choices.append(saved)
-        return str(saved)
+    def save_choice(**kwargs):
+        selected = composed if 'DXF' in kwargs.get('title', '') else saved
+        choices.append(selected)
+        return str(selected)
 
     monkeypatch.setattr(filedialog,'askopenfilename',lambda **_:str(active[0]))
     monkeypatch.setattr(filedialog,'asksaveasfilename',save_choice)
@@ -76,8 +79,8 @@ def test_opposed_right_seal_main_confirm_reopen_and_keep_export_blocked(tmp_path
         assert control.left_seal_confirm_button.invoke(), control.status.get()
         root.update()
         on = controller.committed_snapshot()
-        assert on['wire_pull_standard']['version'] == 28
-        assert '不能輸出正式' in control._check_banner.cget('text') or '未開放正式' in control._check_banner.cget('text')
+        assert on['wire_pull_standard']['version'] == 29
+        assert '已正式確認' in control._check_banner.cget('text')
         app.project_file_menu.invoke(2)
         root.update()
         assert read_project(saved)['snapshot'] == on
@@ -95,7 +98,9 @@ def test_opposed_right_seal_main_confirm_reopen_and_keep_export_blocked(tmp_path
             len(prior.part('right_flat_cover').render_data.material.interiors)+2)
         app.output_export_button.invoke()
         root.update()
-        assert '不能輸出正式 DXF' in errors.pop() and choices == [saved]
+        assert choices == [saved, composed]
+        doc = ezdxf.readfile(composed)
+        assert doc.units == 4 and not doc.audit().has_errors
         assert control.left_seal_remove_button.invoke(), control.status.get()
         assert control.left_seal_confirm_button.invoke(), control.status.get()
         root.update()

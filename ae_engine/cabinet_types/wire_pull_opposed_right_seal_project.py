@@ -69,17 +69,20 @@ def project(snapshot):
 
 
 def project_workspace(snapshot):
+    base, row, view = validate(snapshot)
+    from .wire_pull_project import project_wire_pull_opening_controls
+    proposal, bounds = project_wire_pull_opening_controls(base)
+    return _workspace(proposal, _geometry(base, row, view), bounds, warnings=(BLOCKER,))
+
+
+def _workspace(proposal, geometry, bounds, *, warnings=()):
     from ..assembly_geometry_primitives import triangle_bounds
     from ..manufacturing_contracts import (ManufacturingCacheReceipt, ManufacturingDiagnosticsResult,
         ManufacturingEffects, ManufacturingMutationResult, ManufacturingResolveResult)
-    from .wire_pull_project import project_wire_pull_opening_controls
 
-    base, row, view = validate(snapshot)
-    proposal, bounds = project_wire_pull_opening_controls(base)
-    geometry = _geometry(base, row, view)
     envelope = triangle_bounds(tuple(t for p in geometry.parts for t in p.formed_world_triangles))
     dimensions = (*(hi-lo for lo,hi in envelope), proposal.spec.thickness)
-    result = ManufacturingResolveResult(geometry, ManufacturingDiagnosticsResult(warnings=(BLOCKER,)),
+    result = ManufacturingResolveResult(geometry, ManufacturingDiagnosticsResult(warnings=warnings),
         ManufacturingMutationResult(), ManufacturingEffects(), ManufacturingCacheReceipt())
     return proposal, result, bounds, dimensions
 

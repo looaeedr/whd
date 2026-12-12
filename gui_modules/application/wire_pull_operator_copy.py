@@ -66,9 +66,9 @@ def opposed_seal_error_text(error: Exception) -> str:
         return detail
     _LOG.warning('Wire-pull opposed right seal rejected: %s', detail)
     if detail == 'WIRE_PULL_PRIMARY_UNSAVED_EDIT':
-        return '請先取消或確認封印預覽；確認的封印專案只能檢查，不能正式出圖。'
+        return '請先取消封印預覽，或按「確認封印」並存檔後再出圖。'
     if detail == 'WIRE_PULL_OPPOSED_RIGHT_SEAL_CHECK_ONLY':
-        return '雙蓋右側封印僅供檢查，不能輸出正式 DXF。'
+        return '雙蓋右側封印僅供檢查，不能輸出正式 DXF。若右側封印已啟用，按「確認封印」並存檔即可出圖。'
     if detail == 'WIRE_PULL_OPPOSED_RIGHT_SEAL_SETTINGS_REQUIRED':
         return '請輸入沿邊距角端的毫米數，再預覽封印。'
     if detail.endswith('SOURCE_CHANGED'):
