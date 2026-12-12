@@ -9,6 +9,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from ae_engine import manufacturing_api as api
+from gui_modules.application.wire_pull_operator_copy import strip_error_text
 
 
 _REAR_FACE = ('box_body', 'rear')
@@ -17,12 +18,12 @@ _LEFT_FACE = ('box_body', 'left')
 _HEAD_FACE = ('head', 'outer')
 _TAIL_FACE = ('tail', 'outer')
 _FACE_LABELS = {
-    ('lid', 'outer'): '前面（lid/outer）',
-    ('head', 'outer'): '封頭上面（head/outer）',
-    ('tail', 'outer'): '封尾下面（tail/outer）',
-    _REAR_FACE: '後面（box_body/rear）',
-    ('box_body', 'left'): '左側（box_body/left）',
-    ('box_body', 'right'): '右側（box_body/right）',
+    ('lid', 'outer'): '前面',
+    ('head', 'outer'): '封頭上面',
+    ('tail', 'outer'): '封尾下面',
+    _REAR_FACE: '後面',
+    ('box_body', 'left'): '左側',
+    ('box_body', 'right'): '右側',
 }
 
 
@@ -896,7 +897,7 @@ class WirePullSourceControls:
             self.status.set('固定條預覽已更新；尚未修改專案。')
             return True
         except (ValueError, TypeError, KeyError, OverflowError, OSError) as exc:
-            self.status.set(str(exc))
+            self.status.set(strip_error_text(exc))
             return False
 
     def confirm_strip(self):
@@ -931,7 +932,7 @@ class WirePullSourceControls:
                 self.status.set('固定條組件已確認；正式 DXF 需先存檔並通過 Engine 驗證。')
             return True
         except (ValueError, TypeError, KeyError, OverflowError, OSError) as exc:
-            self.status.set(str(exc))
+            self.status.set(strip_error_text(exc))
             return False
 
     def cancel_strip(self):
@@ -948,7 +949,7 @@ class WirePullSourceControls:
             self.status.set('已取消固定條預覽。')
             return True
         except (ValueError, TypeError, KeyError) as exc:
-            self.status.set(str(exc))
+            self.status.set(strip_error_text(exc))
             return False
 
     def close(self):
@@ -3875,6 +3876,6 @@ class WirePullSourceControls:
         elif identity == _LEFT_FACE:
             self.status.set('已選取箱身左側；可預覽所選面蓋板。' if self._assembly_face_mode.get() == 'cover' else '已選取箱身左側；輸入左側 CUTTING U/V 範圍後可預覽。')
         elif identity == _HEAD_FACE:
-            self.status.set('已選取封頭上面；輸入 head/outer 開口 U/V 範圍後可預覽。')
+            self.status.set('已選取封頭上面；輸入開口 U/V 範圍後可預覽。')
         elif identity == _TAIL_FACE:
-            self.status.set('已選取封尾下面；輸入 tail/outer 開口 U/V 範圍後可預覽。')
+            self.status.set('已選取封尾下面；輸入開口 U/V 範圍後可預覽。')
