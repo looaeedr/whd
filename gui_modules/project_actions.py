@@ -221,6 +221,9 @@ def load_phase6_project(self, path, *, open_designer=True):
 
 def _source_view_result(host, snapshot):
     from ae_engine import manufacturing_api as api
+    if snapshot.get('wire_pull_standard', {}).get('version') == 26:
+        _, result, _, dimensions = api.project_wire_pull_left_mixed_u_strip_manufacturing_workspace(snapshot)
+        return result, dimensions
     if snapshot.get('wire_pull_standard', {}).get('version') == 25:
         _, result, _, dimensions = api.project_wire_pull_left_mixed_u_strip_workspace(snapshot)
         return result, dimensions
@@ -335,6 +338,13 @@ def _adopt_primary_source(host, snapshot, path):
             split_editor.close()
         split_editor = designer._wire_pull_split_controls = WirePullSplitControls(host, editor)
     split_editor.restore(committed)
+    from gui_modules.application.wire_pull_mixed_body_pairs_controls import WirePullMixedBodyPairsControls
+    pair_editor = getattr(designer, "_wire_pull_mixed_body_pairs_controls", None)
+    if pair_editor is None or pair_editor.source_controls is not editor:
+        if pair_editor is not None:
+            pair_editor.close()
+        pair_editor = designer._wire_pull_mixed_body_pairs_controls = WirePullMixedBodyPairsControls(host, editor)
+    pair_editor.restore(committed)
     bridge._phase6_show_assembly(designer)
     return designer
 
@@ -348,6 +358,10 @@ def _leave_primary_source(host, *, capture):
     source, workspace, old_model = designer._phase6_parked_editor
     editor = getattr(designer, "_wire_pull_source_controls", None)
     split_editor = getattr(designer, "_wire_pull_split_controls", None)
+    pair_editor = getattr(designer, "_wire_pull_mixed_body_pairs_controls", None)
+    if pair_editor is not None:
+        pair_editor.close()
+        designer._wire_pull_mixed_body_pairs_controls = None
     if split_editor is not None:
         split_editor.close()
         designer._wire_pull_split_controls = None

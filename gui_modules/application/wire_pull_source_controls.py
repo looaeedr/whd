@@ -765,9 +765,9 @@ class WirePullSourceControls:
     def _refresh_strip_controls(self):
         version = (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version')
         available = version == 1 and self._source_opening_bounds[2] is not None
-        if (version in (11, 25) or available) and not self._strip_frame.winfo_manager():
+        if (version in (11, 25, 26) or available) and not self._strip_frame.winfo_manager():
             self._strip_frame.pack(fill='x', before=self.frame.pack_slaves()[0])
-        elif version not in (11, 25) and not available:
+        elif version not in (11, 25, 26) and not available:
             self._strip_frame.pack_forget()
         self.strip_preview_button.state(('!disabled',) if available else ('disabled',))
         self.strip_remove_button.state(('!disabled',) if version in (11, 25) else ('disabled',))
@@ -1034,8 +1034,8 @@ class WirePullSourceControls:
         is_fold_check = snapshot.get('wire_pull_standard', {}).get('version') == 8
         is_left_pair = snapshot.get('wire_pull_standard', {}).get('version') == 9
         is_corner_check = snapshot.get('wire_pull_standard', {}).get('version') == 10
-        is_mixed_strip_check = snapshot.get('wire_pull_standard', {}).get('version') == 25
-        is_strip_check = snapshot.get('wire_pull_standard', {}).get('version') in (11, 25)
+        is_mixed_strip_check = snapshot.get('wire_pull_standard', {}).get('version') in (25, 26)
+        is_strip_check = snapshot.get('wire_pull_standard', {}).get('version') in (11, 25, 26)
         is_independent_check = snapshot.get('wire_pull_standard', {}).get('version') in (14, 19, 21, 22)
         self._three_selected_cover = None
         standard=snapshot.get('wire_pull_standard', {})
@@ -1067,7 +1067,10 @@ class WirePullSourceControls:
         if is_corner_check:
             self.proposal, _, self._source_opening_bounds, corner_amount = api.project_wire_pull_head_rear_corner_check_view(snapshot)
         elif is_mixed_strip_check:
-            self.proposal, _, self._source_opening_bounds, _ = api.project_wire_pull_left_mixed_u_strip_workspace(snapshot)
+            view = (api.project_wire_pull_left_mixed_u_strip_manufacturing_workspace
+                    if snapshot['wire_pull_standard']['version'] == 26
+                    else api.project_wire_pull_left_mixed_u_strip_workspace)
+            self.proposal, _, self._source_opening_bounds, _ = view(snapshot)
         elif is_strip_check:
             self.proposal, _, self._source_opening_bounds = api.project_wire_pull_left_shared_opening_strip_workspace(snapshot)
         elif is_independent_check:
@@ -1226,14 +1229,20 @@ class WirePullSourceControls:
                 self.mixed_strip_seam_v.set(str(record['seam_v']))
                 self.mixed_strip_priority.set({None:'自動', 'u':'U', 'v':'V'}[record['priority']])
                 strip_labels = {v:k for k, v in self._MIXED_STRIP_IDS.items()}
+                strip_labels['box_body'] = '箱身'
                 cover_labels = {v:k for k, v in self._MIXED_COVER_IDS.items()}
                 fields = ('host_u','host_v','cover_slot_width_mm','cover_slot_length_mm',
                           'cover_slot_rotation_deg','strip_diameter_mm')
+                rows = list(record['screw_rows'])
+                if standard.get('version') == 26:
+                    rows.extend(standard['left_mixed_u_strip_manufacturing']['body_screw_rows'])
                 self.mixed_strip_rows.set('; '.join(','.join(map(str, (
                     row['group_id'], strip_labels[row['strip_id']], cover_labels[row['cover_id']],
                     *(row[key] for key in fields),
-                ))) for row in record['screw_rows']))
-                warning = '混合固定條 CHECK：可檢視與撤除，不可正式出圖。'
+                ))) for row in rows))
+                warning = ('四蓋固定條來源已確認；正式出圖需先存檔並由系統驗證。'
+                           if standard.get('version') == 26
+                           else '混合固定條 CHECK：可檢視與撤除，不可正式出圖。')
             else:
                 record = standard['left_shared_opening_strip_check']
                 self.strip_axis.set('上下' if 'seam_v' in record else '左右')

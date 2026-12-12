@@ -112,13 +112,14 @@ def _folded_strip(face, center, span_min, span_max, fw, t, *, along_u=False, fea
     return PhysicalPart(key,render,x,y,mesh,(mount,))
 
 
-def _cover(host, key, spec, footprint, t, *, features=()):
+def _cover(host, key, spec, footprint, t, *, features=(), base_render=None):
     u0,v0,u1,v1 = footprint
     # Common exterior helper accepts source bounds and applies the perimeter inset.
     expanded = (u0-GAP_MM,v0-GAP_MM,u1+GAP_MM,v1+GAP_MM)
     return _flat_overlay_on_mount_face(key,u1-u0,v1-v0,t,
                                       (spec.width,spec.height,spec.depth),host,expanded,
-                                      render_transform=lambda key,render: with_physical_sheet_features(key,render,features))
+                                      render_transform=lambda key,render: with_physical_sheet_features(
+                                          key, render if base_render is None else base_render, features))
 
 
 def _terminal_boundary_region(part, region_id, coord, normal_sign, window, *, axis=1):

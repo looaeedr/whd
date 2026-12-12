@@ -1290,11 +1290,11 @@ def project_wire_pull_opening_controls(snapshot):
 
 
 def resolve_wire_pull_left_mixed_u_strip_junction_check(
-        snapshot, *, identity, seam_u, seam_v, strip_thickness_mm, priority=None, screw_rows=()):
+        snapshot, *, identity, seam_u, seam_v, strip_thickness_mm, priority=None, screw_rows=(), body_screw_rows=()):
     """Resolve four cover seats over three physical U strips (CHECK only)."""
     from .cabinet_types.wire_pull_mixed_strip_junction_check import resolve
     return resolve(snapshot, identity=identity, seam_u=seam_u, seam_v=seam_v,
-                   strip_thickness_mm=strip_thickness_mm, priority=priority, screw_rows=screw_rows)
+                   strip_thickness_mm=strip_thickness_mm, priority=priority, screw_rows=screw_rows, body_screw_rows=body_screw_rows)
 
 
 def confirm_wire_pull_left_mixed_u_strip_project_check(
@@ -4576,3 +4576,23 @@ def withdraw_wire_pull_three_independent_cover_manufacturing_source(snapshot, *,
     """Remove formal confirmation while preserving the exact checked pair source."""
     from .cabinet_types.wire_pull_three_cover_manufacturing_project import withdraw
     return withdraw(snapshot, expected_snapshot=expected_snapshot)
+
+
+def confirm_wire_pull_left_mixed_u_strip_manufacturing_source(
+        snapshot, *, expected_snapshot, identity, body_screw_rows, manufacturing_confirmed):
+    """Confirm explicit pairs as a replayable source; DXF remains blocked."""
+    from .cabinet_types.wire_pull_mixed_strip_manufacturing_project import confirm
+    return confirm(snapshot, expected_snapshot=expected_snapshot, identity=identity,
+                   body_screw_rows=body_screw_rows, manufacturing_confirmed=manufacturing_confirmed)
+
+
+def project_wire_pull_left_mixed_u_strip_manufacturing_source(snapshot):
+    """Replay the confirmed source without granting manufacturing admission."""
+    from .cabinet_types.wire_pull_mixed_strip_manufacturing_project import validate
+    return validate(snapshot)[1]
+
+
+def project_wire_pull_left_mixed_u_strip_manufacturing_workspace(snapshot):
+    """Project the saved qualified mixed source into the ordinary workspace."""
+    from .cabinet_types.wire_pull_mixed_strip_manufacturing_project import workspace_view
+    return workspace_view(snapshot)
