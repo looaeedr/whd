@@ -19,6 +19,13 @@ whd_schema: WHD_DOC_META_V1
 - **安裝版 WHD Worker／EXE 退役硬閘門**：2026-11-01 起，`integration_cli/cadsplit_worker.py` 只保留 source-only fail-closed wire boundary；禁止恢復 `WHD-Engine.exe` packaging、`--installation-id`、`_private_installed`、DPAPI/HMAC installer custody 或 public installed certification。舊 #2375/#2381/#2382 與 Git history 只能作 HISTORICAL evidence；若未來重新需要外部 executable/installer，必須有新的明確使用者決策、CURRENT owner 與 exact-SHA 驗收，且只能消費 WHD Engine 公開 API。
 
 
+## 操作畫面繁體中文硬閘門 `WHD_OPERATOR_ZH_TW_DISPLAY_HARD_GATE_V1`
+
+- WHD 各箱型的選單、按鈕、板件／選面名稱、狀態及錯誤提示，新增或改動時須提供臺灣繁體中文；失敗要告知原因及可採取的動作。不可把 Engine 板件／面 ID、錯誤碼或原始例外當成操作畫面的文案；英文診斷留在除錯紀錄。DXF、FW、U/V 等工程縮寫和單位可保留。
+- 翻譯只發生在呈現層；Engine API、選取 ID、存檔、DXF 圖層與製造結果維持原值，選取不得反向用中文名稱辨識實體。
+- 既有 GUI Engine API Ownership Gate 用受信任 base 比對 exact PR diff，拒絕新增的直出例外／內部 ID／英文介面字串。間接或動態文字、WebView 及改動的實際 GUI 入口必須另有操作／驗收測試；已有舊露出不得新增或冒稱已修。沒有繁中正例、原始代碼不得上畫面的反例及原實體 ID 不變證據，不得整合該改動。
+
+
 ## 批次修改 → 本地定向測試 → 單次完整 PR CI `BATCHED_FAST_FEEDBACK_THEN_CANONICAL_CI_V1`
 
 - 同一個 Bug 或可獨立驗收的小功能，先完成**同一批**相關程式、真正的 RED 重現與最小修復，確定需要的單元、GUI、DXF/Save→Reload、製造測試；用 `tools/quick_test.py` 在**實際有權操作的工作區**跑定向 RED→GREEN，必要時做受影響模組整合驗證，通過後原則上**一次 commit／push／PR 提交候選**，再交 GitHub 跑**一輪 exact HEAD 完整必要驗收**。不得每改一個檔就先丟一次完整產品 CI；若新 SHA 是 CI 失敗修正，仍須新 SHA 的完整必要 CI，不沿用舊 GREEN。
