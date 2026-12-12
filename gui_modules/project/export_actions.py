@@ -18,7 +18,7 @@ from collections.abc import Mapping
 from tkinter import filedialog, messagebox
 
 from ae_engine import manufacturing_api
-from gui_modules.application.wire_pull_operator_copy import strip_error_text
+from gui_modules.application.wire_pull_operator_copy import strip_error_text, withdrawal_error_text
 from gui_modules.application.render_snapshots import (
     _collect_live_indicator_groups, _collect_single_door_indicator_inputs,
 )
@@ -1055,14 +1055,16 @@ def _export_primary_wire_pull_saved_dxf(self, designer, source):
     controller = getattr(self, "project_controller", None)
     controls = getattr(designer, "_wire_pull_source_controls", None)
     parent = getattr(self, "root", None)
+    selective_source = False
 
     try:
         if controller is None or controls is None:
             raise ValueError("WIRE_PULL_PRIMARY_SAVED_SOURCE_REQUIRED")
+        snapshot = controller.committed_snapshot()
+        selective_source = (snapshot or {}).get('wire_pull_standard', {}).get('version') in (22, 27)
         if getattr(controls, "_dirty", False) or getattr(controls, "_preview", None) is not None:
             raise ValueError("WIRE_PULL_PRIMARY_UNSAVED_EDIT")
         project_path = getattr(controller, "project_path", None)
-        snapshot = controller.committed_snapshot()
         if not project_path or snapshot is None:
             raise ValueError("WIRE_PULL_PRIMARY_SAVED_PROJECT_REQUIRED")
         controls._require_current_source()
@@ -1080,6 +1082,8 @@ def _export_primary_wire_pull_saved_dxf(self, designer, source):
     except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
         if exc.args == ("WIRE_PULL_MIXED_U_STRIP_CHECK_ONLY",):
             messagebox.showerror("正式 DXF 出圖來源不可用", strip_error_text(exc), parent=parent)
+        elif selective_source:
+            messagebox.showerror("正式 DXF 出圖來源不可用", withdrawal_error_text(exc), parent=parent)
         else:
             messagebox.showerror("正式 DXF 出圖來源不可用", str(exc), parent=parent)
         return None
@@ -1145,7 +1149,8 @@ def _export_primary_wire_pull_saved_dxf(self, designer, source):
                 return None
             outputs = save(True)
     except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
-        messagebox.showerror("正式 DXF 出圖失敗", str(exc), parent=parent)
+        messagebox.showerror("正式 DXF 出圖失敗",
+                             withdrawal_error_text(exc) if selective_source else str(exc), parent=parent)
         return None
 
     messagebox.showinfo(

@@ -96,7 +96,7 @@ def _read_for_saved_export(path, expected=None):
         from .wire_pull_head_tail_fastener_manufacturing_project import saved_export_rows
         proposal, renders, physical, rows = saved_export_rows(snapshot)
         return digest, proposal, renders, snapshot, physical, None, rows
-    if isinstance(standard, dict) and standard.get('version') == 22:
+    if isinstance(standard, dict) and standard.get('version') in (22, 27):
         proposal, renders, physical, rows = _saved_three_independent_cover_rows(snapshot)
         return digest, proposal, renders, snapshot, physical, None, rows
     if isinstance(standard, dict) and standard.get('version') == 26:
@@ -116,7 +116,7 @@ def inspect(project_path, *, expected_snapshot=None):
     if expected_snapshot is not None:
         # V3 replay already validates the persisted rear-hole identity against
         # current geometry; rebuilding from the bare proposal loses it.
-        current_source = (snapshot if snapshot['wire_pull_standard']['version'] in (3,7,9,11,12,13,14,15,16,17,18,20,22,24,26)
+        current_source = (snapshot if snapshot['wire_pull_standard']['version'] in (3,7,9,11,12,13,14,15,16,17,18,20,22,24,26,27)
                           else _source_snapshot(proposal.spec, proposal))
         if expected_snapshot != current_source:
             raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
@@ -131,7 +131,7 @@ def inspect(project_path, *, expected_snapshot=None):
 
 def _uses_composed_scoped_output(snapshot, scoped_rows):
     """Only independently qualified source owners can use the composed writer."""
-    return scoped_rows is not None and snapshot['wire_pull_standard']['version'] in (11, 14, 18, 22, 24, 26)
+    return scoped_rows is not None and snapshot['wire_pull_standard']['version'] in (11, 14, 18, 22, 24, 26, 27)
 
 
 def _saved_rows_blocker(proposal, renders, physical, fixed, *, snapshot=None):
@@ -379,11 +379,16 @@ def _independent_cover_rows_from_replay(snapshot, base, check):
 
 
 def _saved_three_independent_cover_rows(snapshot):
-    """Qualify only separately confirmed v22; v19/v21 remain CHECK-only."""
+    """Qualify confirmed independent sources; v19/v21 remain CHECK-only."""
     from . import wire_pull_three_cover_project as covers
     from . import wire_pull_three_cover_manufacturing_project as owner
     from .wire_pull_independent_cover_project import _proposal
 
+    if snapshot[covers.KEY].get('version') == owner.WITHDRAWAL_VERSION:
+        base, inputs, check = owner.validate_withdrawal(snapshot)
+        proposal = _proposal(base)
+        bare = covers._solve(proposal, inputs, check.source_sha256, three_replay=True).geometry
+        return _qualify_independent_cover_rows(proposal, bare, check, inputs, 2, owner.WITHDRAWAL_CHANGED)
     _, cover_source, check = owner.validate(snapshot)
     base, before = covers.validate(cover_source)
     raw = cover_source[covers.KEY][covers.RECORD]
@@ -814,7 +819,7 @@ class _SavedProjectRows:
             'WIRE_PULL_HEAD_TAIL_FASTENER_COMPOSED_DXF_REQUIRED'
             if snapshot.get('wire_pull_standard', {}).get('version') == 18 else None
         )
-        if snapshot.get('wire_pull_standard', {}).get('version') == 22:
+        if snapshot.get('wire_pull_standard', {}).get('version') in (22, 27):
             from .wire_pull_three_cover_manufacturing_project import COMPOSED_REQUIRED
             split_blocker = COMPOSED_REQUIRED
         if snapshot.get('wire_pull_standard', {}).get('version') == 24:
