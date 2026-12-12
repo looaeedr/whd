@@ -12,7 +12,7 @@ from ..sheetmetal_geometry import Vec2
 from .wire_pull_face_selection import _left_overlay_face, _right_overlay_face
 from .wire_pull_holes import _face, _uv, _world, _protected_ink, _slot
 from .wire_pull_project import (_bare_proposal, _left_flat_cover_source, _resolved_geometry,
-    _side_flat_cover_contact_skins, _attach_right_flat_cover)
+    _side_flat_cover_contact_skins, _attach_right_flat_cover, _merge_opposed_side_covers)
 from .wire_pull_saved_export import _read, _volume
 from .wire_pull_topology import resolve, TOL
 
@@ -116,7 +116,7 @@ def _validate_overlay_pair(parts, faces, contact, features, plane_axes, prefix):
     return worlds,tuple(footprints)
 
 
-def _side_pair_cut(physical,proposal,parts,features_by_part,side):
+def _side_pair_cut(physical,proposal,parts,features_by_part,side, *, opposed_preview=False):
     prefix = 'WIRE_PULL_'+side.upper()+'_PAIR_'
     by_key={p.part_key:p.render_data for p in physical.parts}
     body,cover=parts
@@ -133,6 +133,16 @@ def _side_pair_cut(physical,proposal,parts,features_by_part,side):
             bare.spec,thickness,render_transform=transform)
     else:
         raise ValueError('WIRE_PULL_SIDE_PAIR_FACE_REQUIRED')
+    if opposed_preview:
+        left_thickness = proposal.spec.left_flat_cover_thickness_mm
+        if side != 'right' or left_thickness is None:
+            raise ValueError(prefix+'ASSEMBLY_CHANGED')
+        left = resolve(bare.spec, left_flat_cover=_left_flat_cover_source(bare, left_thickness),
+                       render_transform=transform)
+        cut = _merge_opposed_side_covers(left, cut)
+        if (tuple(p.part_key for p in cut.parts) != tuple(p.part_key for p in physical.parts)
+                or cut.part('left_flat_cover') != physical.part('left_flat_cover')):
+            raise ValueError(prefix+'ASSEMBLY_CHANGED')
     if (cut.joints!=physical.joints or cut.outside_bounds!=physical.outside_bounds
             or any(a.mounting_faces!=b.mounting_faces for a,b in zip(cut.parts,physical.parts))
             or any(cut.part(key)!=physical.part(key) for key in ('head','tail','lid'))):

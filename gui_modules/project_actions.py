@@ -221,6 +221,9 @@ def load_phase6_project(self, path, *, open_designer=True):
 
 def _source_view_result(host, snapshot):
     from ae_engine import manufacturing_api as api
+    if snapshot.get('wire_pull_standard', {}).get('version') == 28:
+        _, result, _, dimensions = api.project_wire_pull_opposed_right_seal_workspace(snapshot)
+        return result, dimensions
     if snapshot.get('wire_pull_standard', {}).get('version') == 26:
         _, result, _, dimensions = api.project_wire_pull_left_mixed_u_strip_manufacturing_workspace(snapshot)
         return result, dimensions

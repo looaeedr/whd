@@ -4490,6 +4490,44 @@ def preview_wire_pull_right_cover_default_seal_pairs(
                            rail_offset_mm=rail_offset_mm, opposite_diagonal=opposite_diagonal,side='right')
 
 
+def configure_wire_pull_opposed_right_seal_check(snapshot, *, expected_snapshot, identity, enabled, rail_offset_mm=None, opposite_diagonal=None):
+    from .cabinet_types.wire_pull_opposed_right_seal_project import configure
+    return configure(snapshot, expected_snapshot=expected_snapshot, identity=identity, enabled=enabled,
+                     rail_offset_mm=rail_offset_mm, opposite_diagonal=opposite_diagonal)
+
+
+def project_wire_pull_opposed_right_seal_check(snapshot):
+    from .cabinet_types.wire_pull_opposed_right_seal_project import project
+    return project(snapshot)
+
+
+def project_wire_pull_opposed_right_seal_workspace(snapshot):
+    """Replay a confirmed opposed-right seal CHECK for display, not formal export."""
+    from .cabinet_types.wire_pull_opposed_right_seal_project import project_workspace
+    return project_workspace(snapshot)
+
+
+def withdraw_wire_pull_opposed_right_seal_check(snapshot, *, expected_snapshot):
+    from .cabinet_types.wire_pull_opposed_right_seal_project import withdraw
+    return withdraw(snapshot, expected_snapshot=expected_snapshot)
+
+
+def preview_wire_pull_opposed_right_cover_seal_pairs(snapshot, *, expected_snapshot, identity, positions):
+    """Check right seal pairs with both opposed covers installed; no saved export admission."""
+    from .cabinet_types.wire_pull_left_seal_check import preview_opposed_right
+    return preview_opposed_right(snapshot, expected_snapshot=expected_snapshot, identity=identity,
+                                 positions=positions)
+
+
+def preview_wire_pull_opposed_right_cover_default_seal_pairs(
+    snapshot, *, expected_snapshot, identity, rail_offset_mm=None, opposite_diagonal=None,
+):
+    """Project canonical right-rim seal pairs without altering the opposite cover."""
+    from .cabinet_types.wire_pull_left_seal_check import preview_opposed_right_default
+    return preview_opposed_right_default(snapshot, expected_snapshot=expected_snapshot, identity=identity,
+                                         rail_offset_mm=rail_offset_mm, opposite_diagonal=opposite_diagonal)
+
+
 def configure_wire_pull_right_cover_seal_pairs_check(snapshot, *, expected_snapshot, identity,
                                                    enabled, positions=None):
     """Return checked project source for explicit right-seal positions."""

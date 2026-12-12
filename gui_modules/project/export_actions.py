@@ -18,7 +18,7 @@ from collections.abc import Mapping
 from tkinter import filedialog, messagebox
 
 from ae_engine import manufacturing_api
-from gui_modules.application.wire_pull_operator_copy import strip_error_text, withdrawal_error_text
+from gui_modules.application.wire_pull_operator_copy import opposed_seal_error_text, strip_error_text, withdrawal_error_text
 from gui_modules.application.render_snapshots import (
     _collect_live_indicator_groups, _collect_single_door_indicator_inputs,
 )
@@ -1056,12 +1056,17 @@ def _export_primary_wire_pull_saved_dxf(self, designer, source):
     controls = getattr(designer, "_wire_pull_source_controls", None)
     parent = getattr(self, "root", None)
     selective_source = False
+    opposed_seal_source = False
 
     try:
         if controller is None or controls is None:
             raise ValueError("WIRE_PULL_PRIMARY_SAVED_SOURCE_REQUIRED")
         snapshot = controller.committed_snapshot()
-        selective_source = (snapshot or {}).get('wire_pull_standard', {}).get('version') in (22, 27)
+        version = (snapshot or {}).get('wire_pull_standard', {}).get('version')
+        selective_source = version in (22, 27)
+        pending_seal = getattr(controls, '_left_seal_pending', None)
+        opposed_seal_source = (version == 28 or (version == 6 and pending_seal is not None
+                                  and pending_seal[1].get('wire_pull_standard', {}).get('version') == 28))
         if getattr(controls, "_dirty", False) or getattr(controls, "_preview", None) is not None:
             raise ValueError("WIRE_PULL_PRIMARY_UNSAVED_EDIT")
         project_path = getattr(controller, "project_path", None)
@@ -1080,7 +1085,9 @@ def _export_primary_wire_pull_saved_dxf(self, designer, source):
         if receipt.manufacturing_blocker is not None:
             raise ValueError(receipt.manufacturing_blocker)
     except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
-        if exc.args == ("WIRE_PULL_MIXED_U_STRIP_CHECK_ONLY",):
+        if opposed_seal_source:
+            messagebox.showerror("正式 DXF 出圖來源不可用", opposed_seal_error_text(exc), parent=parent)
+        elif exc.args == ("WIRE_PULL_MIXED_U_STRIP_CHECK_ONLY",):
             messagebox.showerror("正式 DXF 出圖來源不可用", strip_error_text(exc), parent=parent)
         elif selective_source:
             messagebox.showerror("正式 DXF 出圖來源不可用", withdrawal_error_text(exc), parent=parent)
