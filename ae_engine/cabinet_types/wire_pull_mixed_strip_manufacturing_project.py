@@ -160,6 +160,13 @@ def confirm(snapshot, *, expected_snapshot, identity, body_screw_rows, manufactu
     return result
 
 
+def withdraw(snapshot, *, expected_snapshot):
+    """Remove the confirmed four-cover configuration, not its original opening."""
+    check._same_source(snapshot, expected_snapshot)
+    checked, _ = validate(snapshot)
+    return check.withdraw(checked, expected_snapshot=checked)
+
+
 def saved_export_rows(snapshot):
     """Rebuild and qualify the bounded four-cover source for composed export."""
     from dataclasses import replace

@@ -79,5 +79,34 @@ def test_saved_v26_main_open_save_cancel_reopen_and_composed_export(tmp_path, mo
         assert not errors and not callbacks
         doc=ezdxf.readfile(output);assert doc.units==4 and not doc.audit().errors
         assert (old.read_bytes(),old.stat().st_mtime_ns)==old_state
+
+        formal_output = output.read_bytes(), output.stat().st_mtime_ns
+        assert not controls.strip_remove_button.instate(('disabled',))
+        controls.strip_remove_button.invoke(); root.update()
+        assert controls._preview is not None and controller.committed_snapshot() == saved
+        controls.strip_cancel_button.invoke(); root.update()
+        assert controls._preview is None and controller.committed_snapshot() == saved
+        assert len(app._phase6_committed_source_result.geometry.parts) == 11
+        controls.strip_remove_button.invoke(); root.update()
+        saved_as.write_bytes(actual + b'\n')
+        controls.strip_confirm_button.invoke(); root.update()
+        assert controller.committed_snapshot() == saved
+        assert '來源已變更' in controls.status.get()
+        saved_as.write_bytes(actual)
+        source_state = saved_as.read_bytes(), saved_as.stat().st_mtime_ns
+        controls.strip_confirm_button.invoke(); root.update()
+        assert controller.committed_snapshot() == base
+        assert len(app._phase6_committed_source_result.geometry.parts) == 4
+        restored_path = tmp_path / 'restored.p6fold'
+        monkeypatch.setattr(filedialog, 'asksaveasfilename', lambda **kw: str(restored_path))
+        app.project_file_menu.invoke(2); root.update()
+        assert read_project(restored_path)['snapshot'] == base
+        monkeypatch.setattr(filedialog, 'askopenfilename', lambda **kw: str(restored_path))
+        app.project_file_menu.invoke(0); root.update()
+        assert controller.committed_snapshot() == base
+        assert (saved_as.read_bytes(), saved_as.stat().st_mtime_ns) == source_state
+        assert (old.read_bytes(), old.stat().st_mtime_ns) == old_state
+        assert (output.read_bytes(), output.stat().st_mtime_ns) == formal_output
+        assert not errors and not callbacks
     finally:
         root.destroy()
