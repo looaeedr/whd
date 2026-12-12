@@ -6,6 +6,12 @@ whd_schema: WHD_DOC_META_V1
 ---
 # 🔩 04. WHD 鈑金展開幾何引擎規範（ae_engine）
 
+## [CURRENT] WHD 操作呈現繁中與技術身分分離 — `WHD_OPERATOR_ZH_TW_DISPLAY_HARD_GATE_V1`
+
+- 新增或改動的操作者可見文案須用臺灣繁體中文。板件／面的穩定 ID、Engine 錯誤碼和原始例外只供程式、保存或診斷；畫面顯示中文板件名及可處理的失敗原因，保留 DXF、FW、U/V 等必要術語。
+- 中文標籤是單向的顯示投影，不可改寫 Engine 輸入／輸出、板件身分、保存格式、DXF 圖層或任何製造決策。按照 AGENTS 的受信任 exact-base 非增長檢查及實際入口正反例驗收，顯示改動不得改變選中實體。
+
+
 ## [CURRENT] Engine 合圖／同源單板 DXF 檔頭須宣告毫米（2026-11-22）— `WHD_DXF_MILLIMETER_HEADER_GATE_V1`
 
 - **觀察與範圍**：使用者在正式 X、GitHub `localX` 的**合圖**新產 DXF 重開發現一片座標 100 × 60 mm 的板件，檔頭卻宣告「公尺」。這是已重開檔案的報告，**尚未在使用者 CAM 實機量測，也沒有證明所有 DXF 出口受影響**；本批不改正式 X、不追溯覆寫既有 DXF。

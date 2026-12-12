@@ -164,3 +164,74 @@ def test_cadsplit_api_reference_is_discoverable_before_manufacturing_work() -> N
         assert "04_WHD鈑金展開幾何引擎規範.md" in skill, path
         for term in ("SOURCE_READ_EVIDENCE", "Git SHA", "相關章節", "權威判斷"):
             assert term in skill, (path, term)
+
+
+@pytest.mark.parametrize("source, expected", [
+    ("label.configure(text='左蓋 left_mixed_cover_1')", "GUI_OPERATOR_RAW_IDENTIFIER"),
+    ("_FACE_LABELS = {('head', 'outer'): '封頭上面（head/outer）'}", "GUI_OPERATOR_RAW_IDENTIFIER"),
+    ("self.status.set('WIRE_PULL_SAVED_SOURCE_CHANGED')", "GUI_OPERATOR_RAW_IDENTIFIER"),
+    ("ttk.Button(parent, text='Add cover')", "GUI_OPERATOR_ENGLISH_COPY"),
+    ("try:\n    save()\nexcept ValueError as exc:\n    self.status.set(str(exc))",
+     "GUI_OPERATOR_RAW_EXCEPTION"),
+    ("try:\n    save()\nexcept ValueError as error:\n    messagebox.showerror('出圖失敗', f'{error}')",
+     "GUI_OPERATOR_RAW_EXCEPTION"),
+    ("try:\n    save()\nexcept ValueError as err:\n    self.status.set(err.args[0])",
+     "GUI_OPERATOR_RAW_EXCEPTION"),
+])
+def test_new_raw_operator_copy_fails_closed(source, expected):
+    path = "gui_modules/application/example.py"
+    found = added_violations("", source, path)
+    assert any(item.startswith(expected + ":") for item in found)
+    assert added_violations(source, source, path) == []
+
+
+def test_localized_error_retains_diagnostic_without_displaying_it():
+    source = """
+try:
+    save()
+except ValueError as exc:
+    logger.warning("WIRE_PULL_SAVED_SOURCE_CHANGED: %s", exc)
+    self.status.set(operator_error_message(exc))
+ttk.Button(parent, text='輸出 DXF')
+_FACE_LABELS = {('head', 'outer'): '封頭上面'}
+"""
+    assert added_violations("", source, "gui_modules/application/example.py") == []
+
+
+def test_operator_language_gate_is_documented_in_current_authorities():
+    root = Path(__file__).resolve().parents[2]
+    for name in (
+        "AGENTS.md",
+        "個人AI檔案庫/第二層_專案與SOP/04_WHD鈑金展開幾何引擎規範.md",
+    ):
+        assert "WHD_OPERATOR_ZH_TW_DISPLAY_HARD_GATE_V1" in (root / name).read_text(encoding="utf-8")
+
+
+def test_exact_pr_cli_rejects_new_operator_leak(tmp_path, capsys):
+    import subprocess
+
+    from tools.gui_engine_api_boundary_gate import main
+
+    def git(*args):
+        return subprocess.check_output(("git", "-C", str(tmp_path), *args), text=True).strip()
+
+    git("init", "-q")
+    git("config", "user.name", "WHD test")
+    git("config", "user.email", "whd-test@example.invalid")
+    gui = tmp_path / "gui.py"
+    gui.write_text("label.configure(text='legacy_owner_id')\n", encoding="utf-8")
+    git("add", "gui.py")
+    git("commit", "-qm", "baseline")
+    base = git("rev-parse", "HEAD")
+    gui.write_text(
+        "label.configure(text='legacy_owner_id')\n"
+        "messagebox.showerror('無法儲存', 'WIRE_PULL_SAVED_SOURCE_CHANGED')\n",
+        encoding="utf-8",
+    )
+    git("commit", "-qam", "new operator leak")
+    head = git("rev-parse", "HEAD")
+    assert main(["--repo", str(tmp_path), "--base", base, "--head", head]) == 1
+    err = capsys.readouterr().err
+    assert "GUI_OPERATOR_RAW_IDENTIFIER" in err
+    assert "WIRE_PULL_SAVED_SOURCE_CHANGED" in err
+    assert "legacy_owner_id" not in err

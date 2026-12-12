@@ -275,6 +275,12 @@ Registry HIT 時，Certified JSON 的公式與 metadata 是 canonical 製造答�
 - `/推推` 前能查得的產品／治理範圍和 SHA 應據實回報；GitHub `localX`、CoreELEC、Windows 各自已證實的 SHA 不得混用。Windows 未同步／未測試標 UNKNOWN 或 PENDING，但**不再阻止使用者用 `/推推` 宣告驗收與發布**。不可重複索取第二道驗收口令。
 - 以上政策不變更 `main` 歷史隔離、不准 reset/force-push、不准清除未提交修改、不授權未指定的本機操作。平台層須要求 X PR 通過 `WHD Change Lane Gate` 且禁止直接推送 X；只有文檔或工作流不能替代分支保護。
 
+## 操作畫面繁體中文硬閘門 `WHD_OPERATOR_ZH_TW_DISPLAY_HARD_GATE_V1`
+
+- WHD 各箱型的選單、按鈕、板件／選面名稱、狀態及錯誤提示，新增或改動時須提供臺灣繁體中文；失敗要告知原因及可採取的動作。不可把 Engine 板件／面 ID、錯誤碼或原始例外當成操作畫面的文案；英文診斷留在除錯紀錄。DXF、FW、U/V 等工程縮寫和單位可保留。
+- 翻譯只發生在呈現層；Engine API、選取 ID、存檔、DXF 圖層與製造結果維持原值，選取不得反向用中文名稱辨識實體。
+- 既有 GUI Engine API Ownership Gate 用受信任 base 比對 exact PR diff，拒絕新增的直出例外／內部 ID／英文介面字串。間接或動態文字、WebView 及改動的實際 GUI 入口必須另有操作／驗收測試；已有舊露出不得新增或冒稱已修。沒有繁中正例、原始代碼不得上畫面的反例及原實體 ID 不變證據，不得整合該改動。
+
 ## /推推 最終新版本發布硬閘門 (LOCALX_PUBLISH_OFFICIAL_RELEASE_V1)
 
 - **/推推 最後一步是建立正式 GitHub Release，不是 PR merge**：使用者當次 `/推推` 直接構成驗收與發布授權，對應 exact GitHub `localX` SHA。通過必要 CI、正式 X PR 已合併、GitHub `localX` 安全回同步後，核對 HEAD(X) = HEAD(GitHub localX) = X merge SHA，才可發布正式 Git tag 和 GitHub Release。Windows／CoreELEC 若尚未同步仍獨立標記待辦，不得聲稱已測試或同步。
