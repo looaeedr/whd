@@ -381,20 +381,19 @@ def require_existing_normal_owner_marking_route(
     if witness is not None:
         from .receiving_upper_inner_side_frame_marking import (
             SelectedSideFrameMarkingExportWitness,
+            SelectedSideFrameMarkingBatchWitness,
             plan_selected_side_frame_marking_export,
         )
-        if not isinstance(
-            witness, SelectedSideFrameMarkingExportWitness,
-        ):
+        if not isinstance(witness, (SelectedSideFrameMarkingExportWitness, SelectedSideFrameMarkingBatchWitness)):
             raise ValueError("SIDE_FRAME_MARKING_EXPORT_WITNESS_REQUIRED")
         if selected_left_side_frame_marking_witness is not None:
             from .receiving_upper_inner_side_frame_owner import KEYS
-            if witness.owner.part_key != KEYS["left"]:
+            if not isinstance(witness, SelectedSideFrameMarkingExportWitness) or witness.owner.part_key != KEYS["left"]:
                 raise ValueError("SIDE_FRAME_MARKING_EXPORT_SCOPE_UNSUPPORTED")
         current = plan_selected_side_frame_marking_export(snapshot, flags)
         if current != witness:
             raise ValueError("SIDE_FRAME_MARKING_EXPORT_WITNESS_STALE")
-        explicit_owner = current.owner
+        explicit_owner = current if isinstance(current, SelectedSideFrameMarkingBatchWitness) else current.owner
     keys = selected_workspace_owner_marking_keys(
         snapshot, flags,
         selected_side_frame_marking_owner=explicit_owner,
