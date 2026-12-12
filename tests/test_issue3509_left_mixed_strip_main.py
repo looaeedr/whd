@@ -14,7 +14,7 @@ from tests.test_issue3509_left_mixed_strip_junction import _source
 @pytest.mark.requires_tk_display
 @pytest.mark.skipif(sys.platform.startswith('linux') and not os.environ.get('DISPLAY'),
                     reason='requires native Tk display')
-def test_main_mixed_strip_selected_face_preview_save_reopen_and_withdraw(tmp_path, monkeypatch):
+def test_main_mixed_strip_selected_face_preview_save_reopen_and_withdraw(tmp_path, monkeypatch, caplog):
     from mpl_toolkits.mplot3d import proj3d
     import gui
 
@@ -83,7 +83,8 @@ def test_main_mixed_strip_selected_face_preview_save_reopen_and_withdraw(tmp_pat
         source.write_bytes(original+b'\n')
         controls.strip_confirm_button.invoke()
         assert controller.committed_snapshot() == base
-        assert 'SOURCE_CHANGED' in controls.status.get()
+        assert controls.status.get() == '固定條的專案來源已變更，請重新開啟專案後再預覽。'
+        assert 'WIRE_PULL_MIXED_U_STRIP_PROJECT_SOURCE_CHANGED' in caplog.text
         source.write_bytes(original)
         controls.strip_cancel_button.invoke()
         root.update()
@@ -116,7 +117,8 @@ def test_main_mixed_strip_selected_face_preview_save_reopen_and_withdraw(tmp_pat
         monkeypatch.setattr(filedialog, 'askdirectory', lambda **_: pytest.fail('CHECK opened DXF chooser'))
         app.output_export_button.invoke()
         root.update()
-        assert 'WIRE_PULL_MIXED_U_STRIP_CHECK_ONLY' in errors.pop()
+        assert errors.pop() == '混合固定條目前只供檢查，不能輸出正式 DXF。'
+        assert 'WIRE_PULL_MIXED_U_STRIP_CHECK_ONLY' in caplog.text
         saved_bytes = target.read_bytes()
         controls.strip_remove_button.invoke()
         assert len(app._phase6_committed_source_result.geometry.parts) == 4
@@ -153,3 +155,20 @@ def test_wire_pull_cover_and_strip_labels_keep_stable_identity():
     custom = {"custom_parts": {"items": {"custom:17": {"display_name": "自訂名稱"}}}}
     assert nav.operator_part_label("custom:17", snapshot=custom) == "自訂名稱"
     assert nav.operator_part_label("left_mixed_cover_5") == "left_mixed_cover_5"
+
+
+def test_mixed_strip_operator_errors_show_chinese_and_keep_codes_in_diagnostics(caplog):
+    from gui_modules.application.wire_pull_operator_copy import strip_error_text
+
+    assert strip_error_text(ValueError('WIRE_PULL_MIXED_U_STRIP_PROJECT_SOURCE_CHANGED')) == (
+        '固定條的專案來源已變更，請重新開啟專案後再預覽。'
+    )
+    assert strip_error_text(ValueError('WIRE_PULL_MIXED_U_STRIP_CHECK_ONLY')) == (
+        '混合固定條目前只供檢查，不能輸出正式 DXF。'
+    )
+    native_error = ValueError("could not convert string to float: 'abc'")
+    assert '數字' in strip_error_text(native_error)
+    unknown = 'WIRE_PULL_FUTURE_UNTRANSLATED_CODE'
+    message = strip_error_text(ValueError(unknown))
+    assert message == '固定條操作未完成，請檢查來源及輸入後重試。'
+    assert unknown in caplog.text and unknown not in message

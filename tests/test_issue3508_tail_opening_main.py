@@ -202,10 +202,10 @@ def test_main_tail_opening_cancel_confirm_save_open_and_formal_export(tmp_path, 
         assert controls.frame.winfo_viewable()
         assert controls.controller is controller
         assert controller.committed_snapshot() == snapshot
-        assert controls.tail_face_bounds.get().startswith("Engine tail/outer 範圍：")
+        assert controls.tail_face_bounds.get().startswith("封尾下面範圍：")
 
         labels = tuple(controls._mesh_face_selector["values"])
-        tail_index = labels.index("封尾下面（tail/outer）")
+        tail_index = labels.index("封尾下面")
         controls._mesh_face_selector.current(tail_index)
         controls._mesh_face_selector.event_generate("<<ComboboxSelected>>")
         root.update()

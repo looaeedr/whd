@@ -12,8 +12,8 @@ from phase6_project_file import read_project
 
 
 IDENTITY = ("box_body", "rear")
-FACE_LABEL = "後面（box_body/rear）"
-WRONG_FACE_LABEL = "前面（lid/outer）"
+FACE_LABEL = "後面"
+WRONG_FACE_LABEL = "前面"
 FIXTURE = Path(__file__).parent / "fixtures" / "issue3508_wire_pull_rear_4mm.p6fold"
 V3_FIXTURE = Path(__file__).parent / "fixtures" / "issue3508_wire_pull_rear_fixed_pairs_v3.p6fold"
 EXPECTED_GROUPS = (
