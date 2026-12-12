@@ -674,7 +674,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_tail_opening_main.py": 17,
     "tests/test_issue3508_rear_flat_cover_main.py": 0,
     "tests/test_issue3508_rear_fixed_pairs_main_gui.py": 9,
-    "tests/test_issue3508_rear_fixed_pairs_confirm_main.py": 1,
+    "tests/test_issue3508_rear_fixed_pairs_confirm_main.py": 8,
     "tests/test_issue3508_rear_fixed_pairs_left_after_main.py": 4,
     "tests/test_issue3414_upper_side_frame_owner.py": 8,
     "tests/test_issue3414_upper_side_frame_marking.py": 10,
@@ -708,7 +708,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_dual_fastener_main_native.py": 13,
     # #3509 v21/v22: keep the two native Tk paths on separate lanes.
     "tests/test_issue3509_three_cover_fixed_pair_native.py": 11,
-    "tests/test_issue3509_three_cover_saved_main_native.py": 12,
+    "tests/test_issue3509_three_cover_saved_main_native.py": 6,
     "tests/test_issue3509_three_cover_fixed_pair_project.py": 14,
     "tests/test_issue3509_three_cover_formal_composed.py": 9,
     "tests/test_issue3509_three_cover_selective_preview.py": 15,
@@ -721,7 +721,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # local saved-source Main was 372s, input Main 115s before switch coverage.
     "tests/test_issue3509_mixed_saved_v26_main.py": 7,
     "tests/test_issue3509_mixed_body_pairs_main.py": 5,
-    "tests/test_issue3509_mixed_composed.py": 15,
+    "tests/test_issue3509_mixed_composed.py": 13,
     "tests/test_issue3509_mixed_formal_source.py": 16,
     "tests/test_issue3509_mixed_mesh_witness.py": 10,
 }
