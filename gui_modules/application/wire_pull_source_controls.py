@@ -9,6 +9,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from ae_engine import manufacturing_api as api
+from gui_modules.application.wire_pull_operator_copy import strip_error_text
 
 
 _REAR_FACE = ('box_body', 'rear')
@@ -17,12 +18,12 @@ _LEFT_FACE = ('box_body', 'left')
 _HEAD_FACE = ('head', 'outer')
 _TAIL_FACE = ('tail', 'outer')
 _FACE_LABELS = {
-    ('lid', 'outer'): '前面（lid/outer）',
-    ('head', 'outer'): '封頭上面（head/outer）',
-    ('tail', 'outer'): '封尾下面（tail/outer）',
-    _REAR_FACE: '後面（box_body/rear）',
-    ('box_body', 'left'): '左側（box_body/left）',
-    ('box_body', 'right'): '右側（box_body/right）',
+    ('lid', 'outer'): '前面',
+    ('head', 'outer'): '封頭上面',
+    ('tail', 'outer'): '封尾下面',
+    _REAR_FACE: '後面',
+    ('box_body', 'left'): '左側',
+    ('box_body', 'right'): '右側',
 }
 
 
@@ -896,7 +897,7 @@ class WirePullSourceControls:
             self.status.set('固定條預覽已更新；尚未修改專案。')
             return True
         except (ValueError, TypeError, KeyError, OverflowError, OSError) as exc:
-            self.status.set(str(exc))
+            self.status.set(strip_error_text(exc))
             return False
 
     def confirm_strip(self):
@@ -931,7 +932,7 @@ class WirePullSourceControls:
                 self.status.set('固定條組件已確認；正式 DXF 需先存檔並通過 Engine 驗證。')
             return True
         except (ValueError, TypeError, KeyError, OverflowError, OSError) as exc:
-            self.status.set(str(exc))
+            self.status.set(strip_error_text(exc))
             return False
 
     def cancel_strip(self):
@@ -948,7 +949,7 @@ class WirePullSourceControls:
             self.status.set('已取消固定條預覽。')
             return True
         except (ValueError, TypeError, KeyError) as exc:
-            self.status.set(str(exc))
+            self.status.set(strip_error_text(exc))
             return False
 
     def close(self):
@@ -984,34 +985,30 @@ class WirePullSourceControls:
         self.status.set('設定已變更，請重新預覽／確認。')
 
     def _show_bounds(self, spec):
+        displays = (
+            (_REAR_FACE, self.rear_face_bounds),
+            (_RIGHT_FACE, self.right_face_bounds),
+            (_LEFT_FACE, self.left_face_bounds),
+            (_HEAD_FACE, self.head_face_bounds),
+            (_TAIL_FACE, self.tail_face_bounds),
+        )
         try:
             topology = api.resolve_standard_cabinet_topology(spec)
-            body = topology.part('box_body')
-            head = topology.part('head')
-            tail = topology.part('tail')
+            parts = {part_id: topology.part(part_id) for part_id in ('box_body', 'head', 'tail')}
         except (ValueError, TypeError, StopIteration):
-            self.rear_face_bounds.set('尺寸有效後顯示 Engine 後側面範圍')
-            self.right_face_bounds.set('尺寸有效後顯示 Engine 右側面範圍')
-            self.left_face_bounds.set('尺寸有效後顯示 Engine 左側面範圍')
-            self.head_face_bounds.set('尺寸有效後顯示 Engine head/outer 範圍')
-            self.tail_face_bounds.set('尺寸有效後顯示 Engine tail/outer 範圍')
-            return
-        for part, face_id, label, variable, fallback in (
-            (body, 'rear', 'rear', self.rear_face_bounds, '尺寸有效後顯示 Engine 後側面範圍'),
-            (body, 'right', 'right', self.right_face_bounds, '尺寸有效後顯示 Engine 右側面範圍'),
-            (body, 'left', 'left', self.left_face_bounds, '尺寸有效後顯示 Engine 左側面範圍'),
-            (head, 'outer', 'head/outer', self.head_face_bounds,
-             '尺寸有效後顯示 Engine head/outer 範圍'),
-            (tail, 'outer', 'tail/outer', self.tail_face_bounds,
-             '尺寸有效後顯示 Engine tail/outer 範圍'),
-        ):
-            faces = tuple(face for face in part.mounting_faces if face.face_id == face_id)
+            parts = {}
+        for (part_id, face_id), variable in displays:
+            label = _FACE_LABELS[(part_id, face_id)]
+            part = parts.get(part_id)
+            faces = () if part is None else tuple(
+                face for face in part.mounting_faces if face.face_id == face_id
+            )
             if len(faces) != 1:
-                variable.set(fallback)
+                variable.set(f'尺寸有效後顯示{label}範圍')
                 continue
             left, bottom, right, top = faces[0].flat_bounds
             variable.set(
-                'Engine %s 範圍：U %.3f…%.3f；V %.3f…%.3f'
+                '%s範圍：U %.3f…%.3f；V %.3f…%.3f'
                 % (label, left, right, bottom, top)
             )
 
@@ -3875,6 +3872,6 @@ class WirePullSourceControls:
         elif identity == _LEFT_FACE:
             self.status.set('已選取箱身左側；可預覽所選面蓋板。' if self._assembly_face_mode.get() == 'cover' else '已選取箱身左側；輸入左側 CUTTING U/V 範圍後可預覽。')
         elif identity == _HEAD_FACE:
-            self.status.set('已選取封頭上面；輸入 head/outer 開口 U/V 範圍後可預覽。')
+            self.status.set('已選取封頭上面；輸入開口 U/V 範圍後可預覽。')
         elif identity == _TAIL_FACE:
-            self.status.set('已選取封尾下面；輸入 tail/outer 開口 U/V 範圍後可預覽。')
+            self.status.set('已選取封尾下面；輸入開口 U/V 範圍後可預覽。')
