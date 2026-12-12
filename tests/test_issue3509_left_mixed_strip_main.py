@@ -110,6 +110,7 @@ def test_main_mixed_strip_selected_face_preview_save_reopen_and_withdraw(tmp_pat
         assert controls.preview_button.instate(('disabled',))
         assert controls.activate_part(check.strips[0].part_key)
         root.update()
+        assert app.part_var.get() == "左側主固定條"
         assert app.final_scene_view.last_cutting_material[0].equals(check.strips[0].render_data.material)
         monkeypatch.setattr(filedialog, 'asksaveasfilename', lambda **_: pytest.fail('CHECK opened DXF chooser'))
         monkeypatch.setattr(filedialog, 'askdirectory', lambda **_: pytest.fail('CHECK opened DXF chooser'))
@@ -129,3 +130,26 @@ def test_main_mixed_strip_selected_face_preview_save_reopen_and_withdraw(tmp_pat
         assert not errors and not callbacks
     finally:
         root.destroy()
+
+
+def test_wire_pull_cover_and_strip_labels_keep_stable_identity():
+    import fold_designer_bridge as bridge
+    import phase6_part_navigation as nav
+
+    labels = {
+        "head_flat_cover": "封頭外貼平蓋",
+        "tail_flat_cover": "封尾外貼平蓋",
+        "left_mixed_u_strip_primary": "左側主固定條",
+        "left_mixed_u_strip_branch_min": "左側固定條（低段）",
+        "left_mixed_u_strip_branch_max": "左側固定條（高段）",
+        **{f"left_mixed_cover_{i}": f"左側蓋板 {i}" for i in range(1, 5)},
+    }
+    for key, expected in labels.items():
+        assert bridge._phase6_part_label(key) == expected
+        selected = nav.resolve_navigation(
+            labels, nav.NavigationRequest(requested_key=key)
+        )
+        assert selected.resolved_key == key
+    custom = {"custom_parts": {"items": {"custom:17": {"display_name": "自訂名稱"}}}}
+    assert nav.operator_part_label("custom:17", snapshot=custom) == "自訂名稱"
+    assert nav.operator_part_label("left_mixed_cover_5") == "left_mixed_cover_5"
