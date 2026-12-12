@@ -64,7 +64,17 @@ def test_selective_confirmation_can_save_and_export_one_dxf(tmp_path, source):
     saved = write_project(tmp_path / 'two-remaining.p6fold', {'schema':PROJECT_SCHEMA, 'snapshot':selected})
     reopened = read_project(saved)['snapshot']
     assert reopened == selected
+    from phase6_project_controller import Phase6ProjectController
+    controller = Phase6ProjectController(read_project=read_project, write_project=write_project,
+                                         schema=PROJECT_SCHEMA, route_wire_pull=True)
+    old_epoch = controller.project_load_epoch
+    _, routed = controller.load(saved)
+    assert controller.committed_snapshot() is None
+    adopted, _, renders = controller.load_wire_pull_preview(saved, snapshot=routed)
+    assert controller.project_load_epoch > old_epoch and controller.project_path == str(saved)
+    assert controller.committed_snapshot() == adopted == reopened
     receipt = api.inspect_wire_pull_saved_export(saved, expected_snapshot=reopened)
+    assert tuple(key for key, _ in renders) == receipt.part_keys
     assert receipt.composed_output
     assert receipt.part_keys == ('box_body', 'head', 'tail', 'lid', *('left_independent_cover:'+i for i in (IDS[0],IDS[2])))
     output = tmp_path / 'two-remaining.dxf'

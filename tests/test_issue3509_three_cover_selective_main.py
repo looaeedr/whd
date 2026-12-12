@@ -103,8 +103,12 @@ def test_main_withdraws_one_formal_independent_cover(tmp_path, source, monkeypat
         root.update()
         assert read_project(saved)['snapshot'] == after
         active[0] = saved
+        previous_epoch = host.project_controller.project_load_epoch
         designer.project_file_menu.invoke(0)
         root.update()
+        assert not errors and not callbacks, (errors, callbacks)
+        assert host.project_controller.project_load_epoch > previous_epoch
+        assert host.project_controller.project_path == str(saved)
         assert host.project_controller.committed_snapshot() == after
         assert selected_key not in keys() and len(keys()) == 6
         designer.output_export_button.invoke()
