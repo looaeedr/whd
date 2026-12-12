@@ -177,6 +177,14 @@ def _restore_project(snapshot, *, include_rear_fixed_holes=True, return_fixed_ho
     if snapshot['model'] != FAMILY:
         raise ValueError('WIRE_PULL_PROJECT_FAMILY_INVALID')
     raw = snapshot[KEY]
+    if isinstance(raw, dict) and raw.get('version') == 29:
+        from .wire_pull_opposed_right_seal_manufacturing_project import saved_export_rows
+        proposal, renders, physical, _ = saved_export_rows(snapshot)
+        result = (proposal, renders, physical)
+        return (*result, None) if return_fixed_holes else result
+    if isinstance(raw, dict) and raw.get('version') == 28:
+        from .wire_pull_opposed_right_seal_project import BLOCKER
+        raise ValueError(BLOCKER)
     if isinstance(raw, dict) and raw.get('version') == 26:
         from .wire_pull_mixed_strip_manufacturing_project import BLOCKER
         raise ValueError(BLOCKER)
@@ -732,6 +740,14 @@ def normalize_wire_pull_project_snapshot(snapshot):
     if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 27:
         from .wire_pull_three_cover_manufacturing_project import validate_withdrawal
         validate_withdrawal(snapshot)
+        return deepcopy(snapshot)
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 29:
+        from .wire_pull_opposed_right_seal_manufacturing_project import validate
+        validate(snapshot)
+        return deepcopy(snapshot)
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 28:
+        from .wire_pull_opposed_right_seal_project import validate
+        validate(snapshot)
         return deepcopy(snapshot)
     if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 26:
         from .wire_pull_mixed_strip_manufacturing_project import validate
