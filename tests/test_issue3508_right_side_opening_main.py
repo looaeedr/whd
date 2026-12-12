@@ -564,7 +564,7 @@ def test_main_left_face_cancel_same_round_replace_save_open_and_export_gate(
         left_face = _left_face(designer._phase6_committed_source_result.geometry)
         old_left_bounds = _left_operator_bounds(left_face)
         new_left_bounds = _left_operator_bounds(left_face, u_offset=35)
-        assert controls.left_face_bounds.get().startswith("Engine left 範圍：")
+        assert controls.left_face_bounds.get().startswith("左側範圍：")
         controls.axis.view_init(elev=20, azim=270, vertical_axis="y")
         controls.axis.figure.canvas.draw()
         controls._mesh_face_selector.current(3)
@@ -706,7 +706,7 @@ def test_main_right_3d_selection_cancel_confirm_save_open_and_formal_export(tmp_
         _click_face(root, controls, face)
         assert controls._mesh_selected_face == ("box_body", "right")
         assert controls.right_opening_enabled.get()
-        assert controls.right_face_bounds.get().startswith("Engine right 範圍：")
+        assert controls.right_face_bounds.get().startswith("右側範圍：")
         print("MAIN REAL 3D RIGHT SELECTION", controls._mesh_selected_face,
               "MountFace", face.flat_bounds, "operator bounds", bounds)
 

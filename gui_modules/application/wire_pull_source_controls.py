@@ -985,34 +985,30 @@ class WirePullSourceControls:
         self.status.set('設定已變更，請重新預覽／確認。')
 
     def _show_bounds(self, spec):
+        displays = (
+            (_REAR_FACE, self.rear_face_bounds),
+            (_RIGHT_FACE, self.right_face_bounds),
+            (_LEFT_FACE, self.left_face_bounds),
+            (_HEAD_FACE, self.head_face_bounds),
+            (_TAIL_FACE, self.tail_face_bounds),
+        )
         try:
             topology = api.resolve_standard_cabinet_topology(spec)
-            body = topology.part('box_body')
-            head = topology.part('head')
-            tail = topology.part('tail')
+            parts = {part_id: topology.part(part_id) for part_id in ('box_body', 'head', 'tail')}
         except (ValueError, TypeError, StopIteration):
-            self.rear_face_bounds.set('尺寸有效後顯示 Engine 後側面範圍')
-            self.right_face_bounds.set('尺寸有效後顯示 Engine 右側面範圍')
-            self.left_face_bounds.set('尺寸有效後顯示 Engine 左側面範圍')
-            self.head_face_bounds.set('尺寸有效後顯示 Engine head/outer 範圍')
-            self.tail_face_bounds.set('尺寸有效後顯示 Engine tail/outer 範圍')
-            return
-        for part, face_id, label, variable, fallback in (
-            (body, 'rear', 'rear', self.rear_face_bounds, '尺寸有效後顯示 Engine 後側面範圍'),
-            (body, 'right', 'right', self.right_face_bounds, '尺寸有效後顯示 Engine 右側面範圍'),
-            (body, 'left', 'left', self.left_face_bounds, '尺寸有效後顯示 Engine 左側面範圍'),
-            (head, 'outer', 'head/outer', self.head_face_bounds,
-             '尺寸有效後顯示 Engine head/outer 範圍'),
-            (tail, 'outer', 'tail/outer', self.tail_face_bounds,
-             '尺寸有效後顯示 Engine tail/outer 範圍'),
-        ):
-            faces = tuple(face for face in part.mounting_faces if face.face_id == face_id)
+            parts = {}
+        for (part_id, face_id), variable in displays:
+            label = _FACE_LABELS[(part_id, face_id)]
+            part = parts.get(part_id)
+            faces = () if part is None else tuple(
+                face for face in part.mounting_faces if face.face_id == face_id
+            )
             if len(faces) != 1:
-                variable.set(fallback)
+                variable.set(f'尺寸有效後顯示{label}範圍')
                 continue
             left, bottom, right, top = faces[0].flat_bounds
             variable.set(
-                'Engine %s 範圍：U %.3f…%.3f；V %.3f…%.3f'
+                '%s範圍：U %.3f…%.3f；V %.3f…%.3f'
                 % (label, left, right, bottom, top)
             )
 
