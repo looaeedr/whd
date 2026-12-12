@@ -94,3 +94,34 @@ def test_confirm_and_replay_real_paired_source(tmp_path, monkeypatch):
         monkeypatch.setattr(owner, '_solve', lambda source, rows, view=drifted: view)
         with pytest.raises(ValueError, match='PHYSICAL_SOURCE_CHANGED'):
             owner.validate(loaded)
+
+
+def test_withdraw_saved_formal_configuration_restores_original_opening(tmp_path):
+    from ae_engine.cabinet_types import wire_pull_mixed_strip_manufacturing_project as owner
+
+    strip, body = _rows()
+    base = _source()
+    checked, _ = api.confirm_wire_pull_left_mixed_u_strip_project_check(
+        base, expected_snapshot=base, identity=('box_body', 'left'),
+        seam_u=130., seam_v=195., strip_thickness_mm=2., screw_rows=strip,
+    )
+    saved = api.confirm_wire_pull_left_mixed_u_strip_manufacturing_source(
+        checked, expected_snapshot=checked, identity=('box_body', 'left'),
+        body_screw_rows=body, manufacturing_confirmed=True,
+    )
+    src = write_project(tmp_path / 'formal.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': saved})
+    before = src.read_bytes(), src.stat().st_mtime_ns
+    live = read_project(src)['snapshot']
+    withdraw = api.withdraw_wire_pull_left_mixed_u_strip_manufacturing_configuration
+    with pytest.raises(ValueError, match='SOURCE_CHANGED'):
+        withdraw(live, expected_snapshot=checked)
+    bad = deepcopy(live)
+    bad['wire_pull_standard'][owner.RECORD]['confirmed_check_sha256'] = '0' * 64
+    with pytest.raises(ValueError, match='FORMAL_SOURCE_CHANGED'):
+        withdraw(bad, expected_snapshot=bad)
+    restored = withdraw(live, expected_snapshot=live)
+    assert restored == base
+    raw = write_project(tmp_path / 'restored.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': restored})
+    assert read_project(raw)['snapshot'] == base
+    assert (src.read_bytes(), src.stat().st_mtime_ns) == before
+    assert api.inspect_wire_pull_saved_export(src, expected_snapshot=saved).composed_output

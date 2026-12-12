@@ -4586,6 +4586,12 @@ def confirm_wire_pull_left_mixed_u_strip_manufacturing_source(
                    body_screw_rows=body_screw_rows, manufacturing_confirmed=manufacturing_confirmed)
 
 
+def withdraw_wire_pull_left_mixed_u_strip_manufacturing_configuration(snapshot, *, expected_snapshot):
+    """Restore the validated original source without touching any project or DXF file."""
+    from .cabinet_types.wire_pull_mixed_strip_manufacturing_project import withdraw
+    return withdraw(snapshot, expected_snapshot=expected_snapshot)
+
+
 def project_wire_pull_left_mixed_u_strip_manufacturing_source(snapshot):
     """Replay the confirmed source without granting manufacturing admission."""
     from .cabinet_types.wire_pull_mixed_strip_manufacturing_project import validate

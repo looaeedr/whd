@@ -770,7 +770,10 @@ class WirePullSourceControls:
         elif version not in (11, 25, 26) and not available:
             self._strip_frame.pack_forget()
         self.strip_preview_button.state(('!disabled',) if available else ('disabled',))
-        self.strip_remove_button.state(('!disabled',) if version in (11, 25) else ('disabled',))
+        self.strip_remove_button.state(('!disabled',) if version in (11, 25, 26) else ('disabled',))
+        self.strip_remove_button.configure(
+            text='預覽撤除四蓋與固定條' if version == 26 else '預覽撤除固定條'
+        )
         self._strip_axis_picker.configure(state='readonly' if available else 'disabled')
         for frame in (self._strip_input_row, self._strip_screw_frame):
             for widget in frame.winfo_children():
@@ -821,7 +824,10 @@ class WirePullSourceControls:
     def _solve_strip(self, source, inputs, *, identity):
         dimensions = None
         if inputs is None:
-            if source['wire_pull_standard']['version'] == 25:
+            if source['wire_pull_standard']['version'] == 26:
+                candidate = api.withdraw_wire_pull_left_mixed_u_strip_manufacturing_configuration(
+                    source, expected_snapshot=self._source_snapshot)
+            elif source['wire_pull_standard']['version'] == 25:
                 candidate = api.withdraw_wire_pull_left_mixed_u_strip_project_check(
                     source, expected_snapshot=self._source_snapshot)
             else:
@@ -885,7 +891,7 @@ class WirePullSourceControls:
             inputs = None if remove else self._strip_inputs()
             identity = self._mesh_selected_face
             guard = (self._mixed_strip_saved_state(source)
-                     if source['wire_pull_standard']['version'] == 25 or (inputs and inputs[0] == '混合')
+                     if source['wire_pull_standard']['version'] in (25, 26) or (inputs and inputs[0] == '混合')
                      else None)
             candidate, proposal, result, dimensions = self._solve_strip(source, inputs, identity=identity)
             self._strip_pending = (source, candidate, inputs, identity)
@@ -942,8 +948,13 @@ class WirePullSourceControls:
             self._require_current_source()
             self.designer._phase6_committed_source_result = self._committed_result
             snapshot = self.controller.committed_snapshot()
-            dimensions = (api.project_wire_pull_left_mixed_u_strip_workspace(snapshot)[3]
-                          if snapshot['wire_pull_standard']['version'] == 25 else None)
+            version = snapshot['wire_pull_standard']['version']
+            if version == 26:
+                dimensions = api.project_wire_pull_left_mixed_u_strip_manufacturing_workspace(snapshot)[3]
+            elif version == 25:
+                dimensions = api.project_wire_pull_left_mixed_u_strip_workspace(snapshot)[3]
+            else:
+                dimensions = None
             self.restore(snapshot)
             self._display(self.proposal, self._committed_result, confirmed=True, display_dimensions=dimensions)
             self.status.set('已取消固定條預覽。')
