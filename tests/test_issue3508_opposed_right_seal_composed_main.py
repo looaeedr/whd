@@ -7,18 +7,14 @@ import pytest
 
 from ae_engine import manufacturing_api as api
 from phase6_project_file import PROJECT_SCHEMA, read_project, write_project
-from tests.test_issue3508_opposed_right_seal_check import _both
+from tests.test_issue3508_opposed_right_seal_check import _checked_both
 
 
 @pytest.mark.requires_tk_display
 def test_opposed_right_seal_main_exports_only_after_confirm_and_reopen(tmp_path, monkeypatch):
     from gui import Phase6PrimaryApplication
 
-    base = _both()
-    checked = api.configure_wire_pull_opposed_right_seal_check(
-        base, expected_snapshot=base, identity=('box_body', 'right'), enabled=True,
-        rail_offset_mm=105., opposite_diagonal=True,
-    )
+    checked = _checked_both()
     check_file = write_project(tmp_path/'source.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': checked})
     check_state = (check_file.read_bytes(), check_file.stat().st_mtime_ns)
     formal_file, output = tmp_path/'formal.p6fold', tmp_path/'formal.dxf'

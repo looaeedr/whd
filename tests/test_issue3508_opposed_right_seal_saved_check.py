@@ -2,7 +2,7 @@ from copy import deepcopy
 import pytest
 from ae_engine import manufacturing_api as api
 from phase6_project_file import PROJECT_SCHEMA, read_project, write_project
-from tests.test_issue3508_opposed_right_seal_check import _both
+from tests.test_issue3508_opposed_right_seal_check import _both, _checked_both
 
 
 def test_saved_check_roundtrip_disable_withdraw_and_gate(tmp_path):
@@ -43,8 +43,7 @@ def test_saved_check_roundtrip_disable_withdraw_and_gate(tmp_path):
 def test_malformed_saved_source_and_export_fail_closed(tmp_path):
     import json
     from hashlib import sha256
-    base=_both()
-    on=api.configure_wire_pull_opposed_right_seal_check(base,expected_snapshot=base,identity=('box_body','right'),enabled=True,rail_offset_mm=105.,opposite_diagonal=True)
+    on=_checked_both()
     path=write_project(tmp_path/'original.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':on})
     raw=path.read_bytes(); mtime=path.stat().st_mtime_ns
     digest=sha256(raw).hexdigest()

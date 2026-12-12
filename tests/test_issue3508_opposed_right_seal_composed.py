@@ -5,12 +5,12 @@ import pytest
 import ezdxf
 from ae_engine import manufacturing_api as api
 from phase6_project_file import PROJECT_SCHEMA,read_project,write_project
-from tests.test_issue3508_opposed_right_seal_check import _both
+from tests.test_issue3508_opposed_right_seal_check import _both, _checked_both
 
 
 def test_confirmed_opposed_right_seal_composed(tmp_path):
     base=_both()
-    check=api.configure_wire_pull_opposed_right_seal_check(base,expected_snapshot=base,identity=('box_body','right'),enabled=True,rail_offset_mm=105.,opposite_diagonal=True)
+    check=_checked_both()
     old=write_project(tmp_path/'check.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':check})
     check=read_project(old)['snapshot']; old_sha=sha256(old.read_bytes()).hexdigest()
     with pytest.raises(ValueError,match='CHECK_ONLY'):

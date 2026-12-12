@@ -1,5 +1,6 @@
 """Scoped detached preview for a selected right seal on two installed covers."""
 from copy import deepcopy
+from functools import cache
 
 import pytest
 
@@ -11,10 +12,33 @@ from phase6_project_file import PROJECT_SCHEMA, read_project, write_project
 from tests.test_issue3508_right_cover_seal_pairs import _right_source
 
 
-def _both(manual=()):
+def _build_both(manual=()):
     return api.edit_wire_pull_left_flat_cover_source(
         _right_source(manual=manual), enabled=True, cover_thickness_mm=3,
     )
+
+
+@cache
+def _plain_opposed_source():
+    return _build_both()
+
+
+def _both(manual=()):
+    # Reuse setup, not mutable per-test state. Marked specimens build afresh.
+    return _build_both(manual) if manual else deepcopy(_plain_opposed_source())
+
+
+@cache
+def _default_opposed_check_source():
+    base = _both()
+    return api.configure_wire_pull_opposed_right_seal_check(
+        base, expected_snapshot=base, identity=('box_body', 'right'),
+        enabled=True, rail_offset_mm=105., opposite_diagonal=True,
+    )
+
+
+def _checked_both():
+    return deepcopy(_default_opposed_check_source())
 
 
 def test_opposed_right_seal_replays_stock_without_cutting_left(tmp_path):
