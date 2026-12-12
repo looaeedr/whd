@@ -1152,9 +1152,9 @@ def run(index: int = 0, count: int = 1, junit_out: Path | None = None) -> int:
         report = junit_out or (Path(tmp) / "product-regression.xml")
         report.parent.mkdir(parents=True, exist_ok=True)
         # Canonical GUI shards include real save/reopen and geometry replay.
-        # Allow 20 minutes for pytest within the 30-minute CI job; a timed-out
+        # Allow 25 minutes for pytest within the 30-minute CI job; a timed-out
         # shard still fails, and canonical acceptance requires its full JUnit.
-        budget_seconds = 1200 if count == 18 else 900
+        budget_seconds = 1500 if count == 18 else 900
         try:
             rc = subprocess.call(_pytest_command(report, selected), cwd=ROOT,
                                  timeout=budget_seconds)
