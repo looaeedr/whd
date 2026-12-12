@@ -34,10 +34,12 @@ def test_main_reopens_saved_dual_fastener_check_in_real_tk(tmp_path, monkeypatch
         assert {p.part_key for p in actual.parts} == {
             'box_body','lid','head','tail','head_flat_cover','tail_flat_cover',
         }
-        assert '雙蓋配對孔 CHECK' in designer._wire_pull_source_controls._check_banner.cget('text')
+        banner = designer._wire_pull_source_controls._check_banner.cget('text')
+        assert '只供檢查' in banner and '確認雙蓋正式配對孔' in banner
         designer.output_export_button.invoke()
         root.update()
-        assert len(errors)==1 and 'WIRE_PULL_DUAL_ENDCAP_FASTENER_CUT_CHECK_ONLY' in errors[0]
+        assert len(errors) == 1 and errors[0] == banner
+        assert '另存' in errors[0] and 'WIRE_PULL_' not in errors[0]
         assert not callback_errors and old_path.read_bytes()==old and not list(tmp_path.glob('*.dxf'))
     finally:
         root.destroy()
