@@ -256,6 +256,7 @@ def export_current_receiving_multibay_dxf(
             raise ValueError("SIDE_FRAME_MARKING_EXPORT_SCOPE_UNSUPPORTED")
     from .receiving_upper_inner_side_frame_marking import (
         plan_selected_side_frame_marking_export,
+        selected_side_frame_marking_export_rows,
     )
     current_side_frame_witness = plan_selected_side_frame_marking_export(
         saved_snapshot, flags, group_mode=group_mode,
@@ -363,8 +364,15 @@ def export_current_receiving_multibay_dxf(
     if not callable(physical_bay_geometry_provider):
         raise TypeError("RECEIVING_MULTIBAY_LIVE_BAY_RESOLVER_REQUIRED")
     output_rows=[]
-    selected_side_frame_marking_seen = False
-    selected_side_frame_marking_filenames=set()
+    side_frame_rows = selected_side_frame_marking_export_rows(current_side_frame_witness)
+    side_frame_by_sheet = {
+        (row.owner.set_id, row.owner.bay_id, row.owner.part_key): row
+        for row in side_frame_rows
+    }
+    if len(side_frame_by_sheet) != len(side_frame_rows):
+        raise ValueError("SIDE_FRAME_MARKING_EXPORT_SCOPE_UNSUPPORTED")
+    selected_side_frame_marking_seen = set()
+    selected_side_frame_marking_files = {}
     # Preserve canonical BoxBody owner across the verified flat-sheet sink;
     # the grouped composer otherwise sees only detached PartRenderData.
     box_body_owners={}
@@ -549,12 +557,8 @@ def export_current_receiving_multibay_dxf(
             part_only=False,
         )
         for key,render in physical_rows:
-            selected_side_frame_row = (
-                current_side_frame_witness is not None
-                and key == current_side_frame_witness.owner.part_key
-                and layout["sets"][si]["stable_id"] == current_side_frame_witness.owner.set_id
-                and layout["sets"][si]["bays"][bi]["stable_id"] == current_side_frame_witness.owner.bay_id
-            )
+            sheet = (layout["sets"][si]["stable_id"], layout["sets"][si]["bays"][bi]["stable_id"], key)
+            selected_side_frame_row = side_frame_by_sheet.get(sheet)
             scoped_row = scoped_marks.get((si, bi))
             if scoped_row is not None and key == "base_plate":
                 if key not in approved:
@@ -566,15 +570,17 @@ def export_current_receiving_multibay_dxf(
                     apply_selected_side_frame_marking_export,
                 )
                 render = apply_selected_side_frame_marking_export(
-                    saved_snapshot, render, current_side_frame_witness,
+                    saved_snapshot, render, selected_side_frame_row,
                     set_index=si, bay_index=bi,
                 )
-                selected_side_frame_marking_seen = True
+                if sheet in selected_side_frame_marking_seen:
+                    raise ValueError("SIDE_FRAME_MARKING_EXPORT_SCOPE_UNSUPPORTED")
+                selected_side_frame_marking_seen.add(sheet)
             filename=_resolved_physical_dxf_filename(
                 key,instance_namespace=ns,
             )
             if selected_side_frame_row:
-                selected_side_frame_marking_filenames.add(filename)
+                selected_side_frame_marking_files[filename] = selected_side_frame_row
             if filename in expected_keys:
                 raise ValueError("RECEIVING_MULTIBAY_OUTPUT_NAMESPACE_COLLISION")
             expected_keys.add(filename)
@@ -643,7 +649,7 @@ def export_current_receiving_multibay_dxf(
                 ),owner.scene))
     if scoped_seen != set(scoped_marks):
         raise ValueError("SCOPED_MARK_SELECTED_PHYSICAL_SHEET_MISSING")
-    if current_side_frame_witness is not None and not selected_side_frame_marking_seen:
+    if selected_side_frame_marking_seen != set(side_frame_by_sheet):
         raise ValueError("SIDE_FRAME_MARKING_SELECTED_SHEET_MISSING")
     if owner_guard_sink is not None and not callable(owner_guard_sink):
         raise ValueError("PHYSICAL_MARKING_OWNER_GUARD_SINK_INVALID")
@@ -678,12 +684,12 @@ def export_current_receiving_multibay_dxf(
         staged={}
         for namespace,key,filename,render in output_rows:
             path=Path(staging)/filename
-            if filename in selected_side_frame_marking_filenames:
+            if filename in selected_side_frame_marking_files:
                 from .receiving_upper_inner_side_frame_marking import (
                     verify_selected_side_frame_marking_output,
                 )
                 verify_selected_side_frame_marking_output(
-                    saved_snapshot, render, current_side_frame_witness,
+                    saved_snapshot, render, selected_side_frame_marking_files[filename],
                 )
                 # The source-bound receipt and exact scene comparison above
                 # replace the legacy BasePlate-only generic V1 admission for

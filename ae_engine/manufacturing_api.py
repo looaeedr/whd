@@ -3576,6 +3576,11 @@ def plan_selected_side_frame_marking_export(snapshot, flags, *, group_mode=None)
     return plan(snapshot, flags, group_mode=group_mode)
 
 
+def selected_side_frame_marking_export_owners(witness):
+    from .receiving_upper_inner_side_frame_marking import selected_side_frame_marking_export_rows
+    return tuple(row.owner for row in selected_side_frame_marking_export_rows(witness))
+
+
 def plan_receiving_grouped_dxf(layout, mode, *, file_stamp=None):
     """Preview Set/Bay groups; optional Taiwan-minute stamp for output names."""
     from .receiving_dxf_groups import plan_receiving_grouped_dxf as plan

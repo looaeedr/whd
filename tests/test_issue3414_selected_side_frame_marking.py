@@ -559,3 +559,110 @@ def test_selected_right_side_frame_has_owner_bound_main_marking_route(actual_sou
         assert not tuple(protected_dir.glob(".whd-export-*"))
     finally:
         root.destroy()
+
+def test_dot_two_saved_right_frames_keep_both_records_and_both_marks(actual_sources, tmp_path, monkeypatch):
+    from gui import Phase6PrimaryApplication
+    from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
+    errors = _dialogs(monkeypatch)
+    single = deepcopy(actual_sources[0][0])
+    layout, _ = api.resize_receiving_operator_topology_with_removed_ids(single["receiving_layout"], set_index=0, bay_count=2)
+    seed = write_project(tmp_path/"seed.p6fold", {"schema":PROJECT_SCHEMA, "snapshot":{**single,"receiving_layout":layout}})
+    root = tk.Tk()
+    root.geometry("1300x800+0+0")
+    try:
+        host = Phase6PrimaryApplication(root)
+        host.load_phase6_project(seed, open_designer=True)
+        root.update()
+        saved, snapshot = _save_as(host,monkeypatch,tmp_path,"seed-main")
+        host.load_phase6_project(saved,open_designer=True)
+        root.update()
+        owners = tuple(open_receiving_upper_side_frame_owner_receipt(snapshot, KEYS["right"],set_index=0,bay_index=i) for i in (0,1))
+        assert len({o.owner_id for o in owners}) == 2
+        folder=tmp_path/"output"
+        baseline=_main_export(host,root,monkeypatch,folder)
+        assert len(baseline)==14 and not errors, errors
+        prior = _bytes(folder)
+        original_geometry = {name: _raw(path, {"CUTTING", "BEND", "BLIND_HOLE"}) for name, path in baseline.items()}
+        original_ink = {name: _raw(path, {"MARKING"}) for name, path in baseline.items()}
+        marks=[]
+        for i, owner in enumerate(owners):
+            _select_main_bay(host,root,i)
+            editor,state=_open_marking(host,root,KEYS["right"],errors)
+            assert state.manual_marking_draft.owner_id == owner.owner_id
+            point=state.manual_marking_draft.context.render_data.material.representative_point()
+            state.manual_mark_length.set(str(5+3*i))
+            state.manual_mark_angle.set("0")
+            editor._manual_marking_controls[0].invoke()
+            x,y=state.canvas_view.transform.world_to_canvas(Vec2(point.x,point.y))
+            host.last_hole_editor_canvas.event_generate("<Button-1>",x=round(x),y=round(y))
+            root.update()
+            mark,=tuple(row for row in state.live_context.feature_list if api.is_manual_mark(row))
+            _actual_editor_confirm(editor)
+            root.update()
+            assert not editor.winfo_exists() and not errors,errors
+            marks.append(mark)
+        marked, snapshot = _save_as(host,monkeypatch,tmp_path,"two-authored")
+        before=marked.read_bytes()
+        host.load_phase6_project(marked,open_designer=True)
+        root.update()
+        assert not errors, errors
+        for owner,mark in zip(owners,marks):
+            record=api.read_workspace_marking_owner_record(snapshot,owner.owner_id)
+            assert record["features"]==(mark,)
+        _select_main_bay(host,root,1)
+        output=_main_export(host,root,monkeypatch,folder)
+        if errors:
+            assert _bytes(folder)==prior and marked.read_bytes()==before
+            print("BOTH_REAL_MARKS_SAVED_AND_REOPENED; formal Main blocked; all 14 prior files unchanged", errors)
+        assert not errors,errors
+        assert set(output)==set(baseline)
+        targets = {}
+        for owner, mark in zip(owners, marks):
+            token = f"__{owner.bay_id.replace(':', '_')}__inner_door_upper_right_frame.dxf"
+            name, = (n for n in output if token in n)
+            targets[name] = mark
+        assert len(targets) == 2
+        for name, path in output.items():
+            doc = ezdxf.readfile(path)
+            assert doc.header["$INSUNITS"] == 4 and not doc.audit().errors
+            assert _raw(path, {"CUTTING", "BEND", "BLIND_HOLE"}) == original_geometry[name]
+            ink = list(_raw(path, {"MARKING"}))
+            for row in original_ink[name]:
+                ink.remove(row)
+            if name in targets:
+                assert len(ink) == 1
+                expected = tuple((p.x, p.y) for p in targets[name].points)
+                assert expected in [tuple(map(tuple, e.get_points("xy")))
+                                    for e in doc.modelspace().query('LWPOLYLINE[layer=="MARKING"]')]
+            else:
+                assert not ink
+        print("Verified 14 real DXFs: distinct right-frame marks, mm/audit0, all stock geometry unchanged")
+
+        live = current_workspace_marking_source(host.fold_designer_app, host=host)
+        stale = deepcopy(live)
+        stale[api.ROOT_MARKING_STORE_KEY]["records"][owners[1].owner_id]["source_sha256"] = "0" * 64
+        with pytest.raises(ValueError, match="ROOT_MARKING_SOURCE_STALE"):
+            api.plan_selected_side_frame_marking_export(stale, {"door": True})
+        protected = _bytes(folder)
+        moved = []
+        original_replace = os.replace
+
+        def replace_then_drift(src, dst, *args, **kwargs):
+            result = original_replace(src, dst, *args, **kwargs)
+            if Path(dst).parent == folder and Path(src).parent.name.startswith(".whd-export-stage-"):
+                moved.append(Path(dst).name)
+                if len(moved) == len(output):
+                    live_input = deepcopy(host.fold_designer_app._phase6_input_snapshot)
+                    live_input["t"] += 0.5
+                    host.fold_designer_app._phase6_input_snapshot = live_input
+            return result
+
+        with monkeypatch.context() as patch:
+            patch.setattr(os, "replace", replace_then_drift)
+            _main_export(host, root, patch, folder)
+        assert len(moved) == 14 and errors, errors
+        assert _bytes(folder) == protected and marked.read_bytes() == before
+        assert not tuple(folder.glob(".whd-*"))
+        print("Selected stale second owner rejected; live drift after moves rolled back all 14 DXFs")
+    finally:
+        root.destroy()

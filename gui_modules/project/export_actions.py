@@ -333,17 +333,18 @@ def _require_selected_upper_panel_main_owner(
             snapshot, host.workspace_controller.workspace_snapshot(),
             expected_owner=manufacturing_api.resolve_saved_upper_top_frame_marking_owner(snapshot, key),
         )
-    explicit_owner = (selected_side_frame_marking_witness.owner
-                      if selected_side_frame_marking_witness is not None else None)
+    owners = manufacturing_api.selected_side_frame_marking_export_owners(selected_side_frame_marking_witness)
+    explicit_owner = owners[0] if len(owners) == 1 else selected_side_frame_marking_witness
     for key in manufacturing_api.selected_saved_upper_side_frame_marking_keys(
         snapshot, flags,
         selected_side_frame_marking_owner=explicit_owner,
     ):
-        if explicit_owner is not None and key == explicit_owner.part_key:
-            manufacturing_api.require_current_selected_side_frame_marking_owner(
-                snapshot, host.workspace_controller.workspace_snapshot(),
-                explicit_owner,
-            )
+        matched = tuple(owner for owner in owners if owner.part_key == key)
+        if matched:
+            for owner in matched:
+                manufacturing_api.require_current_selected_side_frame_marking_owner(
+                    snapshot, host.workspace_controller.workspace_snapshot(), owner,
+                )
             continue
         manufacturing_api.require_current_saved_upper_side_frame_occupant(
             snapshot, host.workspace_controller.workspace_snapshot(), part_key=key,

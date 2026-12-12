@@ -85,6 +85,11 @@ def selected_saved_upper_side_frame_marking_keys(
         if selected_side_frame_marking_owner is not None
         else selected_left_side_frame_marking_owner
     )
+    if isinstance(explicit_owner, SelectedSideFrameMarkingBatchWitness):
+        if (selected_left_side_frame_marking_owner is not None
+                or plan_selected_side_frame_marking_export(snapshot, flags) != explicit_owner):
+            raise ValueError('SIDE_FRAME_MARKING_EXPORT_WITNESS_STALE')
+        return (KEYS['right'],)
     if explicit_owner is not None:
         if not isinstance(explicit_owner, ReceivingUpperSideFrameOwnerReceipt):
             raise ValueError('SIDE_FRAME_MARKING_SCOPE_UNSUPPORTED')
@@ -142,6 +147,21 @@ class SelectedSideFrameMarkingExportWitness:
     owner: object
     source_sha256: str
     features: tuple
+
+
+@dataclass(frozen=True)
+class SelectedSideFrameMarkingBatchWitness:
+    rows: tuple[SelectedSideFrameMarkingExportWitness, ...]
+
+
+def selected_side_frame_marking_export_rows(witness):
+    if witness is None:
+        return ()
+    if isinstance(witness, SelectedSideFrameMarkingBatchWitness):
+        return witness.rows
+    if isinstance(witness, SelectedSideFrameMarkingExportWitness):
+        return (witness,)
+    raise ValueError('SIDE_FRAME_MARKING_EXPORT_WITNESS_REQUIRED')
 
 
 # Retain the old public type name for existing left-side integrations.
@@ -393,7 +413,11 @@ def plan_selected_side_frame_marking_export(snapshot, flags, *, group_mode=None)
     resolved = tuple(resolved_rows)
     left = tuple(row for row in resolved if row[1].part_key == KEYS['left'])
     right = tuple(row for row in resolved if row[1].part_key == KEYS['right'])
-    if len(left) > 1 or len(right) > 1:
+    two_right_bays = (
+        len(layout['sets'][0]['bays']) == 2 and len(right) == 2 and not left
+        and len({(owner.set_id, owner.bay_id) for _, owner in right}) == 2
+    )
+    if len(left) > 1 or (len(right) > 1 and not two_right_bays):
         raise ValueError('SIDE_FRAME_MARKING_EXPORT_SCOPE_UNSUPPORTED')
     single_bay = len(layout['sets'][0]['bays']) == 1
     selected_rows = tuple(
@@ -409,28 +433,30 @@ def plan_selected_side_frame_marking_export(snapshot, flags, *, group_mode=None)
         selected_rows = left
     elif not selected_rows:
         return None
-    elif len(selected_rows) != 1 or len(side_records) != 1:
-        # The new explicit Set/Bay witness remains one owner only. Never
-        # collapse multiple marked sides or Bays into a guessed destination.
+    elif not two_right_bays and (len(selected_rows) != 1 or len(side_records) != 1):
         raise ValueError('SIDE_FRAME_MARKING_EXPORT_SCOPE_UNSUPPORTED')
-    owner_id, owner = selected_rows[0]
-    record = side_records[owner_id]
-    receipt = _open_selected_side_frame_receipt(snapshot, owner)
-    if record['source_sha256'] != receipt.source_sha256:
-        raise ValueError('ROOT_MARKING_SOURCE_STALE')
-    features = tuple(receipt.validate(record['features']))
-    if not features:
-        raise ValueError('ROOT_MARKING_CONFIRMED_MARKS_REQUIRED')
-    return SelectedSideFrameMarkingExportWitness(
-        owner, receipt.source_sha256, features,
-    )
+    witnesses = []
+    for owner_id, owner in sorted(selected_rows, key=lambda row: row[0]):
+        record = side_records[owner_id]
+        receipt = _open_selected_side_frame_receipt(snapshot, owner)
+        if record['source_sha256'] != receipt.source_sha256:
+            raise ValueError('ROOT_MARKING_SOURCE_STALE')
+        features = tuple(receipt.validate(record['features']))
+        if not features:
+            raise ValueError('ROOT_MARKING_CONFIRMED_MARKS_REQUIRED')
+        witnesses.append(SelectedSideFrameMarkingExportWitness(owner, receipt.source_sha256, features))
+    if two_right_bays:
+        if len(witnesses) != 2:
+            raise ValueError('SIDE_FRAME_MARKING_EXPORT_SCOPE_UNSUPPORTED')
+        return SelectedSideFrameMarkingBatchWitness(tuple(witnesses))
+    return witnesses[0]
 
 
 def plan_selected_left_side_frame_marking_export(snapshot, flags, *, group_mode=None):
     witness = plan_selected_side_frame_marking_export(snapshot, flags, group_mode=group_mode)
-    if witness is not None and witness.owner.part_key != KEYS['left']:
-        return None
-    return witness
+    if isinstance(witness, SelectedSideFrameMarkingExportWitness) and witness.owner.part_key == KEYS['left']:
+        return witness
+    return None
 
 
 def apply_selected_side_frame_marking_export(snapshot, render, witness, *, set_index, bay_index):
