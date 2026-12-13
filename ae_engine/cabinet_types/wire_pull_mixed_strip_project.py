@@ -97,6 +97,12 @@ def withdraw(snapshot, *, expected_snapshot):
 
 def workspace_view(snapshot):
     """Use the common visual geometry; never pass CHECK to the formal resolver."""
+    base, check = validate(snapshot)
+    return _project_workspace(base, check)
+
+
+def _project_workspace(base, check):
+    """Share the assembly projection, preserving the resolved CHECK owner."""
     from dataclasses import replace
 
     from ..assembly_geometry_primitives import triangle_bounds
@@ -110,7 +116,6 @@ def workspace_view(snapshot):
     from .wire_pull_holes import confirm_topology
     from .wire_pull_project import _resolved_geometry, project_wire_pull_opening_controls
 
-    base, check = validate(snapshot)
     proposal, bounds = project_wire_pull_opening_controls(base)
     original = confirm_topology(proposal.spec, proposal, manual=proposal.manual)
     parts = (*original.parts, *check.strips, *check.covers)
@@ -123,7 +128,7 @@ def workspace_view(snapshot):
     envelope = triangle_bounds(tuple(triangle for part in parts for triangle in part.world_triangles))
     assembly = replace(original, parts=parts, joint_graph=graph, outside_bounds=envelope)
     result = ManufacturingResolveResult(
-        _resolved_geometry(assembly), ManufacturingDiagnosticsResult(warnings=(BLOCKER,)),
+        _resolved_geometry(assembly), ManufacturingDiagnosticsResult(warnings=(check.warning_code,)),
         ManufacturingMutationResult(), ManufacturingEffects(), ManufacturingCacheReceipt(),
     )
     return proposal, result, bounds, (*(high-low for low, high in envelope), proposal.spec.thickness)

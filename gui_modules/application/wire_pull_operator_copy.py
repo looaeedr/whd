@@ -17,6 +17,11 @@ def dual_fastener_check_export_text(error: Exception) -> str | None:
     return DUAL_FASTENER_CHECK_GUIDANCE
 
 _STRIP_ERRORS = {
+    'WIRE_PULL_MIXED_L_PRIMARY_CHECK_ONLY': 'L 型主固定條只供檢查，不能輸出正式 DXF。',
+    'WIRE_PULL_MIXED_L_SIDE_REQUIRED': '請選擇左折或右折，再預覽主固定條。',
+    'WIRE_PULL_MIXED_L_PRIMARY_PAIRS_REQUIRED': '請先為四片蓋板各設定主條配對孔，再試配 L 型主條。',
+    'WIRE_PULL_SHARED_OPENING_STRIP_PLACEMENT_CHANGED': '座板與原支段不相合，請檢查座板料長。',
+    'WIRE_PULL_SHARED_STRIP_APERTURE_CLEARANCE_UNPROVEN': '無法確認固定條與箱身的間隙，請檢查折邊料長。',
     'WIRE_PULL_MIXED_U_STRIP_CHECK_ONLY': '混合固定條目前只供檢查，不能輸出正式 DXF。',
     'WIRE_PULL_MIXED_U_STRIP_PROJECT_SOURCE_CHANGED': '固定條的專案來源已變更，請重新開啟專案後再預覽。',
     'WIRE_PULL_SHARED_STRIP_PROJECT_SOURCE_CHANGED': '固定條的專案來源已變更，請重新開啟專案後再預覽。',

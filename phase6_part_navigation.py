@@ -107,6 +107,7 @@ def operator_part_label(
     piece_labels = {
         "head_flat_cover": "封頭外貼平蓋",
         "tail_flat_cover": "封尾外貼平蓋",
+        "left_mixed_l_strip_primary": "左側 L 型主固定條",
         "left_mixed_u_strip_primary": "左側主固定條",
         "left_mixed_u_strip_branch_min": "左側固定條（低段）",
         "left_mixed_u_strip_branch_max": "左側固定條（高段）",

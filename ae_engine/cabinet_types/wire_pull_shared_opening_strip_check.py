@@ -66,7 +66,6 @@ class SharedLeftOpeningStripCheck:
 
 def _folded_strip(face, center, span_min, span_max, fw, t, *, along_u=False, features=(),
                   key='left_shared_opening_u_strip'):
-    length = _number(span_max - span_min, 'strip_span')
     rows = [
         dict(len=_LEG_MATERIAL_MM, angle=-90., phase6_key='left_leg'),
         dict(len=2*fw, angle=-90., core='W', phase6_key='seat'),
@@ -79,25 +78,38 @@ def _folded_strip(face, center, span_min, span_max, fw, t, *, along_u=False, fea
     x = tuple(FoldProfileSegment(_number(row['len'],row['phase6_key']),
                                  row.get('angle'), row.get('core'), row['phase6_key'])
               for row in outside_profile_to_material(rows,t))
+    return _strip_from_profile(face, center, span_min, span_max, fw, t, x,
+                               along_u=along_u, features=features, key=key)
+
+
+def _strip_from_profile(face, center, span_min, span_max, fw, t, x, *, along_u, features, key):
+    length = _number(span_max - span_min, 'strip_span')
     y = (FoldProfileSegment(length, phase6_key='span'),)
     render = with_physical_sheet_features(key, _render(key, x, length), features)
     mapped = _mapped(render, x, y, exact_material=True)
     boundaries, _ = _profile_geometry(x)
-    norms = ((-1,0,0),(0,0,-1),(1,0,0))
+    normals = {'left_leg': (-1,0,0), 'seat': (0,0,-1), 'right_leg': (1,0,0)}
+    norms = tuple(normals[segment.phase6_key] for segment in x)
+    seat = next(i for i, segment in enumerate(x) if segment.phase6_key == 'seat')
     faces = tuple(norms[bisect_right(boundaries,sum(uv[0] for uv in tri.flat)/3.)-1]
                   for tri in mapped)
     local = thicken_orthogonal_inside_surface(tuple(tri.local for tri in mapped),faces,t)
     n = face.outward_normal
+    # A single bend offsets the outside envelope from the seat datum.
+    # Register the measured thick shell between the original branch terminals.
+    if len(x) == 2:
+        low, high = triangle_bounds(local)[0]
+        center -= (low + high) / 2
     midpoint = (span_min+span_max)/2
     if along_u:
         origin = _world(face,midpoint,center)
         u,v = face.v_direction,tuple(-component for component in face.u_direction)
-        seat_origin = _world(face,span_max,center-x[1].length/2)
+        seat_origin = _world(face,span_max,center-x[seat].length/2)
         across_axis, span_axis = 1, 2
     else:
         origin = _world(face,center,midpoint)
         u,v = face.u_direction,face.v_direction
-        seat_origin = _world(face,center-x[1].length/2,span_min)
+        seat_origin = _world(face,center-x[seat].length/2,span_min)
         across_axis, span_axis = 2, 1
     mesh = tuple(tuple(tuple(origin[i] + p[0]*u[i] + p[1]*v[i] - (p[2]+t)*n[i]
                               for i in range(3)) for p in tri) for tri in local)
@@ -107,7 +119,7 @@ def _folded_strip(face, center, span_min, span_max, fw, t, *, along_u=False, fea
             or abs(bounds[span_axis][1]-bounds[span_axis][0]-length)>TOL
             or abs(bounds[0][0]-origin[0])>TOL):
         raise ValueError('WIRE_PULL_SHARED_OPENING_STRIP_PLACEMENT_CHANGED')
-    mount = MountFace(key,'seat',(boundaries[1],0.,boundaries[2],length),
+    mount = MountFace(key,'seat',(boundaries[seat],0.,boundaries[seat+1],length),
                       seat_origin,u,v,n)
     return PhysicalPart(key,render,x,y,mesh,(mount,))
 

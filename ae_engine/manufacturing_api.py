@@ -1289,6 +1289,48 @@ def project_wire_pull_opening_controls(snapshot):
     return project(snapshot)
 
 
+def resolve_wire_pull_left_mixed_l_primary_check(snapshot, *, expected_snapshot, identity, profile):
+    """Detached v25 fit check. Supply ordered FoldProfileSegment material lengths.
+
+    Use left_leg then seat (core W), or seat then right_leg. The first segment
+    owns the inward -90 degree bend. The existing terminal planes must still fit.
+    """
+    from .cabinet_types.wire_pull_mixed_strip_junction_check import resolve_l_primary
+    return resolve_l_primary(snapshot, expected_snapshot=expected_snapshot,
+                             identity=identity, profile=profile)
+
+
+def confirm_wire_pull_operator_l_primary_check(snapshot, *, expected_snapshot, side, seat_mm, leg_mm):
+    """Check authored material lengths on the saved left mixed primary."""
+    from .cabinet_types.wire_pull_l_primary_project import confirm_operator
+    return confirm_operator(snapshot, expected_snapshot=expected_snapshot, side=side,
+                            seat_mm=seat_mm, leg_mm=leg_mm)
+
+
+def project_wire_pull_left_mixed_l_primary_workspace(snapshot):
+    """Rebuild the L CHECK assembly, dimensions and operator inputs for display."""
+    from .cabinet_types.wire_pull_l_primary_project import workspace_view
+    return workspace_view(snapshot)
+
+
+def confirm_wire_pull_left_mixed_l_primary_check(snapshot, *, expected_snapshot, identity, profile):
+    """Return a new CHECK snapshot and its verified view without modifying v25."""
+    from .cabinet_types.wire_pull_l_primary_project import confirm
+    return confirm(snapshot, expected_snapshot=expected_snapshot, identity=identity, profile=profile)
+
+
+def project_wire_pull_left_mixed_l_primary_check_view(snapshot):
+    """Replay the confirmed single-bend substitution against its original layout."""
+    from .cabinet_types.wire_pull_l_primary_project import validate
+    return validate(snapshot)[1]
+
+
+def withdraw_wire_pull_left_mixed_l_primary_check(snapshot, *, expected_snapshot):
+    """Discard only the substitution, restoring the validated v25 configuration."""
+    from .cabinet_types.wire_pull_l_primary_project import withdraw
+    return withdraw(snapshot, expected_snapshot=expected_snapshot)
+
+
 def resolve_wire_pull_left_mixed_u_strip_junction_check(
         snapshot, *, identity, seam_u, seam_v, strip_thickness_mm, priority=None, screw_rows=(), body_screw_rows=()):
     """Resolve four cover seats over three physical U strips (CHECK only)."""
