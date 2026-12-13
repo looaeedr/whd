@@ -735,6 +735,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_l_formal_candidate.py": 1,
     # #3509 flat primary: keep the real Main flow separate from Engine replay.
     "tests/test_issue3509_flat_formal_main.py": 9,
+    # Separate the withdrawal transaction from the previously near-capacity lane 9.
+    "tests/test_issue3509_flat_withdraw_main.py": 15,
     "tests/test_issue3509_flat_primary.py": 2,
 }
 _ACCEPTANCE_OWNERS = _ISSUE2517_ACCEPTANCE_OWNERS | _ADDITIONAL_ACCEPTANCE_OWNERS
