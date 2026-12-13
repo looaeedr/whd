@@ -1384,6 +1384,13 @@ def confirm_wire_pull_left_mixed_u_strip_project_check(
                    priority=priority, screw_rows=screw_rows)
 
 
+def change_wire_pull_left_mixed_u_strip_project_check_priority(
+        snapshot, *, expected_snapshot, priority):
+    """Rebuild a saved unpaired mixed CHECK with a new continuous direction."""
+    from .cabinet_types.wire_pull_mixed_strip_project import change_priority
+    return change_priority(snapshot, expected_snapshot=expected_snapshot, priority=priority)
+
+
 def project_wire_pull_left_mixed_u_strip_project_check_view(snapshot):
     """Replay the confirmed mixed layout from its operator and aperture sources."""
     from .cabinet_types.wire_pull_mixed_strip_project import project_view

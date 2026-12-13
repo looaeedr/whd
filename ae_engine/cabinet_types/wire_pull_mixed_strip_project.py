@@ -86,6 +86,24 @@ def confirm(snapshot, *, expected_snapshot, identity, seam_u, seam_v,
     return updated, view
 
 
+def change_priority(snapshot, *, expected_snapshot, priority):
+    """Rebuild one saved CHECK from its original aperture, never by moving old holes."""
+    _same_source(snapshot, expected_snapshot)
+    if priority is not None and (type(priority) is not str or priority not in ('u', 'v')):
+        raise ValueError(_PREFIX + 'PRIORITY_INVALID')
+    base, current = validate(snapshot)
+    row = _decode(snapshot)[KEY][RECORD]
+    if priority == row['priority']:
+        return deepcopy(snapshot), current
+    if row['screw_rows']:
+        # The same branch keys name different physical material after a
+        # direction change. Do not discard, inherit, or remap any authored pair.
+        raise ValueError(_PREFIX + 'PAIRS_REQUIRE_WITHDRAWAL')
+    return confirm(base, expected_snapshot=base, identity=_IDENTITY,
+                   seam_u=row['seam_u'], seam_v=row['seam_v'],
+                   strip_thickness_mm=row['strip_thickness_mm'], priority=priority)
+
+
 def project_view(snapshot):
     return validate(snapshot)[1]
 
