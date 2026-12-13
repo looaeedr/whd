@@ -591,6 +591,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_left_shared_opening_folded_strip_check.py": 17,
     "tests/test_issue3509_left_mixed_strip_junction.py": 9,
     "tests/test_issue3509_left_mixed_strip_project.py": 9,
+    "tests/test_issue3509_change_direction_main.py": 13,
     "tests/test_issue3509_left_mixed_strip_main.py": 5,
     "tests/test_issue3509_left_shared_opening_strip_project.py": 11,
     "tests/test_issue3509_left_shared_opening_strip_main.py": 14,

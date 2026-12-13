@@ -151,10 +151,11 @@ class WirePullSourceControls:
         row = ttk.Frame(self._strip_frame)
         row.pack(anchor='w')
         self.strip_preview_button = ttk.Button(row, text='預覽固定條', command=self.preview_strip)
+        self.strip_direction_button = ttk.Button(row, text='預覽變更連續方向', command=lambda: self.preview_strip(change_direction=True))
         self.strip_remove_button = ttk.Button(row, text='預覽撤除固定條', command=lambda: self.preview_strip(remove=True))
         self.strip_confirm_button = ttk.Button(row, text='確認固定條變更', command=self.confirm_strip)
         self.strip_cancel_button = ttk.Button(row, text='取消固定條預覽', command=self.cancel_strip)
-        for widget in (self.strip_preview_button, self.strip_remove_button,
+        for widget in (self.strip_preview_button, self.strip_direction_button, self.strip_remove_button,
                        self.strip_confirm_button, self.strip_cancel_button):
             widget.pack(side='left')
         self.rear_opening_fields = {}
@@ -814,7 +815,8 @@ class WirePullSourceControls:
             self._mixed_strip_inputs_frame.pack_forget()
             if not self._strip_screw_frame.winfo_manager():
                 self._strip_screw_frame.pack(anchor='w', before=self._strip_hint)
-        self._mixed_strip_priority_picker.configure(state='readonly' if available else 'disabled')
+        self._mixed_strip_priority_picker.configure(state='readonly' if available or version == 25 else 'disabled')
+        self.strip_direction_button.state(('!disabled',) if version == 25 else ('disabled',))
         for entry in (self._mixed_strip_seam_entry, self._mixed_strip_rows_entry):
             entry.state(('!disabled',) if available else ('disabled',))
 
@@ -855,7 +857,11 @@ class WirePullSourceControls:
 
     def _solve_strip(self, source, inputs, *, identity):
         dimensions = None
-        if inputs is not None and inputs[0] == '平板':
+        if inputs is not None and inputs[0] == '變更方向':
+            candidate, _ = api.change_wire_pull_left_mixed_u_strip_project_check_priority(
+                source, expected_snapshot=self._source_snapshot, priority=inputs[1])
+            proposal, result, _, dimensions = api.project_wire_pull_left_mixed_u_strip_workspace(candidate)
+        elif inputs is not None and inputs[0] == '平板':
             candidate, _ = api.confirm_wire_pull_left_mixed_flat_primary_check(
                 source, expected_snapshot=self._source_snapshot, identity=('box_body', 'left'), seat_mm=inputs[1])
             proposal, result, _, dimensions, _ = api.project_wire_pull_left_mixed_flat_primary_workspace(candidate)
@@ -926,7 +932,7 @@ class WirePullSourceControls:
             if Path(self.controller.project_path or '') != path or sha256(path.read_bytes()).hexdigest() != digest:
                 raise ValueError('WIRE_PULL_MIXED_U_STRIP_PROJECT_SOURCE_CHANGED')
 
-    def preview_strip(self, *, remove=False):
+    def preview_strip(self, *, remove=False, change_direction=False):
         try:
             self._require_current_source()
             if self._dirty or self.controller.has_draft or self._preview is not None:
@@ -938,7 +944,8 @@ class WirePullSourceControls:
                                or self._mesh_selected_face != _LEFT_FACE
                                or self._confirmed_face != _LEFT_FACE):
                 raise ValueError('請先在組合體確認已保存的左側開口面。')
-            inputs = None if remove else self._strip_inputs()
+            inputs = (('變更方向', {'U': 'u', 'V': 'v'}.get(self.mixed_strip_priority.get()))
+                      if change_direction else None if remove else self._strip_inputs())
             identity = self._mesh_selected_face
             guard = (self._mixed_strip_saved_state(source)
                      if source['wire_pull_standard']['version'] in (25, 26, 30, 32) or (inputs and inputs[0] == '混合')
@@ -966,7 +973,9 @@ class WirePullSourceControls:
                 raise ValueError('WIRE_PULL_SHARED_STRIP_PROJECT_SOURCE_CHANGED')
             # The additional CHECK parts intentionally have no production selection identities.
             # After rendering them, keep the already-validated source face pinned for replay.
-            if inputs is not None and (self._strip_inputs() != inputs
+            current_inputs = (('變更方向', {'U': 'u', 'V': 'v'}.get(self.mixed_strip_priority.get()))
+                              if inputs and inputs[0] == '變更方向' else self._strip_inputs() if inputs is not None else None)
+            if inputs is not None and (current_inputs != inputs
                                        or self._mesh_selected_face not in (None, identity)):
                 raise ValueError('固定條輸入或所選面已變更，請重新預覽。')
             self._require_mixed_strip_saved_state()
