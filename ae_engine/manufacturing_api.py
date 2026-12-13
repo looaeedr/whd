@@ -3654,6 +3654,7 @@ def export_current_receiving_multibay_dxf(
     flags, output_dir, overwrite=False, pre_commit_guard=None, require_bay_identity=False,
     selected_left_side_frame_marking_witness=None,
     selected_side_frame_marking_witness=None, owner_guard_sink=None,
+    selected_c_marking_owner=None,
 ):
     """Every physical Set/Bay uses the same staged source witness as grouped DXF.
 
@@ -3665,6 +3666,8 @@ def export_current_receiving_multibay_dxf(
         {"pre_commit_guard": pre_commit_guard}
         if pre_commit_guard is not None else {}
     )
+    if selected_c_marking_owner is not None:
+        options['selected_c_marking_owner'] = selected_c_marking_owner
     if require_bay_identity:
         options["require_bay_identity"] = True
     if selected_left_side_frame_marking_witness is not None and selected_side_frame_marking_witness is not None:
@@ -4458,10 +4461,17 @@ from .operator_quantity_marking_owner import (
     quantity_marking_can_offer_legacy_transfer, validate_unmarked_quantity_sheet_hole_edit,
 )
 
+from .receiving_selected_c_marking import (
+    open_selected_receiving_c_marking_draft, commit_selected_receiving_c_marking_draft,
+    selected_receiving_c_marking_scope, plan_selected_receiving_c_main_export,
+    require_saved_receiving_c_main_export_basis,
+)
+
 # #3414: bounded saved C-divider source binding; no marking/export release.
 from .receiving_saved_c_divider_source import (
     build_saved_receiving_c_divider_request,
     resolve_saved_receiving_c_divider_source,
+    resolve_saved_receiving_c_divider_stock_for_bay,
     require_saved_receiving_c_divider_source,
     resolve_saved_c_marking_owner, needs_current_saved_c_marking_source,
     SAVED_C_PHYSICAL_EXPORT_MODE, supports_saved_c_physical_export_mode,

@@ -202,6 +202,7 @@ def export_current_receiving_multibay_dxf(
     include_saved_nfb_pairs=False, emit_debug=False, require_bay_identity=False,
     selected_left_side_frame_marking_witness=None,
     selected_side_frame_marking_witness=None, owner_guard_sink=None,
+    selected_c_marking_owner=None,
 ):
     """Write once for each CURRENT physical Set/Bay, with no source borrowing.
 
@@ -245,6 +246,19 @@ def export_current_receiving_multibay_dxf(
     if (selected_left_side_frame_marking_witness is not None
             and selected_side_frame_marking_witness is not None):
         raise ValueError("SIDE_FRAME_MARKING_EXPORT_SCOPE_UNSUPPORTED")
+    from .receiving_selected_c_marking import plan_selected_c_marking_output, apply_selected_c_marking_output
+    c_marking = plan_selected_c_marking_output(
+        saved_snapshot, flags, selected_c_marking_owner, group_mode=group_mode,
+        require_bay_identity=require_bay_identity, guard=pre_commit_guard,
+    )
+    c_marking_output = None
+    if c_marking is not None and (
+        selected_left_side_frame_marking_witness is not None or selected_side_frame_marking_witness is not None
+        or include_saved_nfb_pairs or nfb_pair_requests is not None or emit_debug
+    ):
+        raise ValueError("C_DIVIDER_MARKING_SCOPE_UNSUPPORTED")
+    c_snapshot = deepcopy(saved_snapshot) if c_marking is not None else None
+    c_flags = deepcopy(flags) if c_marking is not None else None
     supplied_side_frame_witness = (
         selected_side_frame_marking_witness
         if selected_side_frame_marking_witness is not None
@@ -288,6 +302,14 @@ def export_current_receiving_multibay_dxf(
             pre_commit_guard()
             if saved_snapshot != original_snapshot or source_flags != original_flags:
                 raise ValueError("SCOPED_MARK_SAVED_SOURCE_CHANGED_DURING_OUTPUT")
+
+    if c_marking is not None:
+        original_scoped_guard = scoped_guard
+
+        def scoped_guard():
+            original_scoped_guard()
+            if saved_snapshot != c_snapshot or flags != c_flags:
+                raise ValueError("C_DIVIDER_MARKING_SOURCE_CHANGED")
 
     layout=normalize_receiving_layout(saved_snapshot.get("receiving_layout"))
     # A persisted marking is tied to a confirmed physical BasePlate. A
@@ -386,6 +408,7 @@ def export_current_receiving_multibay_dxf(
         )
         selection=source["_receiving_runtime_selection"]
         actual=physical_bay_geometry_provider(si,bi)
+        bound_bay_geometry = actual
         if require_bay_identity:
             from .manufacturing_export_selection import require_receiving_bound_bay_export_geometry
             actual = require_receiving_bound_bay_export_geometry(actual, layout, set_index=si, bay_index=bi)
@@ -579,6 +602,13 @@ def export_current_receiving_multibay_dxf(
             filename=_resolved_physical_dxf_filename(
                 key,instance_namespace=ns,
             )
+            if (si, bi, key) == c_marking:
+                if c_marking_output is not None:
+                    raise ValueError("C_DIVIDER_MARKING_SCOPE_UNSUPPORTED")
+                render = apply_selected_c_marking_output(
+                    source, selected_c_marking_owner, render, bound_geometry=bound_bay_geometry,
+                )
+                c_marking_output = filename
             if selected_side_frame_row:
                 selected_side_frame_marking_files[filename] = selected_side_frame_row
             if filename in expected_keys:
@@ -647,13 +677,15 @@ def export_current_receiving_multibay_dxf(
                     seg for receipt in uv if receipt.side_piece_id==side
                     for seg in receipt.marking_segments
                 ),owner.scene))
+    if c_marking is not None and c_marking_output is None:
+        raise ValueError("C_DIVIDER_MARKING_SCOPE_UNSUPPORTED")
     if scoped_seen != set(scoped_marks):
         raise ValueError("SCOPED_MARK_SELECTED_PHYSICAL_SHEET_MISSING")
     if selected_side_frame_marking_seen != set(side_frame_by_sheet):
         raise ValueError("SIDE_FRAME_MARKING_SELECTED_SHEET_MISSING")
     if owner_guard_sink is not None and not callable(owner_guard_sink):
         raise ValueError("PHYSICAL_MARKING_OWNER_GUARD_SINK_INVALID")
-    if owner_guard_sink is not None and current_side_frame_witness is None:
+    if owner_guard_sink is not None and current_side_frame_witness is None and c_marking is None:
         raise ValueError("PHYSICAL_MARKING_OWNER_GUARD_WITNESS_REQUIRED")
     if scoped_marks:
         scoped_guard()
@@ -697,6 +729,11 @@ def export_current_receiving_multibay_dxf(
                 # DrawingScene serializer and required saved-DXF readback.
                 from .dxf_serialization import save_scene_dxf
                 save_scene_dxf(path,render.scene)
+            elif filename == c_marking_output:
+                # This exact Bay's already-certified stock and original marks
+                # were independently replayed before adding its saved ink.
+                from .dxf_serialization import save_scene_dxf
+                save_scene_dxf(path, render.scene)
             elif (filename in verified_csv_filenames
                     or filename in verified_formed_filenames):
                 # Generic trial-DXF gate remains enabled everywhere else.
@@ -733,7 +770,15 @@ def export_current_receiving_multibay_dxf(
             # Recheck after every true physical CUTTING/BEND DXF has been
             # independently reopened, immediately before the atomic publish.
             pre_commit_guard()
-        if owner_guard_sink is not None:
+        if owner_guard_sink is not None and c_marking is not None:
+            from .manufacturing_export import verified_dxf_content_digest
+            scoped_guard()
+            verified_bytes = tuple(
+                (path.name, verified_dxf_content_digest(path)) for path in staged.values()
+            )
+            scoped_guard()
+            owner_guard_sink(scoped_guard, verified_bytes)
+        elif owner_guard_sink is not None:
             def assert_side_frame_owner_current():
                 if pre_commit_guard is not None:
                     pre_commit_guard()

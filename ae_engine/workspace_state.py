@@ -429,6 +429,27 @@ class SharedWorkspaceState:
         from .receiving_saved_c_divider_source import resolve_saved_c_marking_owner
         return self._commit_saved_derived_marking(update, read_current=read_current, resolve_owner=resolve_saved_c_marking_owner)
 
+    def commit_saved_selected_c_divider_marking(self, expected_owner, opened, marks, *, read_current):
+        """Use the current bound Bay stock and shared marking ledger atomically."""
+        from .operator_root_marking_store import _root_store
+        from .receiving_selected_c_marking import commit_selected_receiving_c_marking_draft
+
+        if not callable(read_current):
+            raise ValueError("ROOT_MARKING_CURRENT_SOURCE_REQUIRED")
+        expected_store = deepcopy(self._root_marking_store)
+        snapshot, bound_geometry = read_current()
+        if _root_store(snapshot) != expected_store or self._root_marking_store != expected_store:
+            raise ValueError("ROOT_MARKING_WORKSPACE_STALE")
+        accepted = commit_selected_receiving_c_marking_draft(
+            snapshot, expected_owner, opened, marks, bound_geometry=bound_geometry,
+        )
+        if self._root_marking_store != expected_store:
+            raise ValueError("ROOT_MARKING_WORKSPACE_STALE")
+        if accepted == expected_store:
+            return False
+        self._root_marking_store = accepted
+        return True
+
     def commit_saved_upper_panel_marking(self, update, *, read_current):
         from .receiving_upper_inner_panel_owner import resolve_saved_upper_panel_marking_owner
         return self._commit_saved_derived_marking(update, read_current=read_current, resolve_owner=resolve_saved_upper_panel_marking_owner)

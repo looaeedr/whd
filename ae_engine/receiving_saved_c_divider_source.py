@@ -35,6 +35,15 @@ def _saved_field(snapshot, workspace, key):
 
 
 def build_saved_receiving_c_divider_request(snapshot, part_key, *, set_index=0, bay_index=0):
+    """Original bounded single-Bay adapter."""
+    return _build_saved_receiving_c_divider_request(
+        snapshot, part_key, set_index=set_index, bay_index=bay_index,
+    )
+
+
+def _build_saved_receiving_c_divider_request(
+    snapshot, part_key, *, set_index, bay_index, expected_owner=None,
+):
     """Materialize only the verified single-Bay C/box/left/right closure.
 
     All raw sheets use the same existing PartSpec, Family and profile owners
@@ -44,10 +53,10 @@ def build_saved_receiving_c_divider_request(snapshot, part_key, *, set_index=0, 
     from . import manufacturing_api as api
 
     owner = open_receiving_horizontal_divider_owner_receipt(
-        snapshot, part_key, set_index=set_index, bay_index=bay_index,
+        snapshot, part_key, set_index=set_index, bay_index=bay_index, expected=expected_owner,
     )
     layout = normalize_receiving_layout(snapshot['receiving_layout'])
-    if len(layout['sets']) != 1 or len(layout['sets'][0]['bays']) != 1:
+    if len(layout['sets']) != 1 or (expected_owner is None and len(layout['sets'][0]['bays']) != 1):
         raise ValueError('C_DIVIDER_SAVED_DEPENDENCY_SCOPE_UNVERIFIED')
     workspace = snapshot.get('workspace')
     settings = snapshot.get('settings')
@@ -205,8 +214,13 @@ def _source_equivalence(render, thickness):
 
 def resolve_saved_receiving_c_divider_source(snapshot, part_key, *, set_index=0, bay_index=0):
     """Replay current persisted owner with the one canonical resolver."""
+    owner, request = build_saved_receiving_c_divider_request(
+        snapshot, part_key, set_index=set_index, bay_index=bay_index)
+    return _resolve_certified_saved_c(owner, request, part_key)
+
+
+def _resolve_certified_saved_c(owner, request, part_key):
     from . import manufacturing_api as api
-    owner, request = build_saved_receiving_c_divider_request(snapshot, part_key, set_index=set_index, bay_index=bay_index)
     result = api.resolve_manufacturing_request(request)
     render = owner_render_data(result.geometry, part_key)
     if render is None or (render.metadata.get('divider_assembly_relief') or {}).get('candidate_status') != 'CERTIFIED_REGISTRY_VERIFIED':
@@ -223,6 +237,35 @@ def resolve_saved_receiving_c_divider_source(snapshot, part_key, *, set_index=0,
     return owner, ResolvedManufacturingGeometry(tuple(
         p for p in result.geometry.parts if p.part_key == part_key
     ))
+
+
+def resolve_saved_receiving_c_divider_stock_for_bay(
+    snapshot, part_key, *, set_index, bay_index, expected_owner, bound_geometry,
+):
+    """Verify one persisted occupant and its existing certified stock, not its ink edits."""
+    from .manufacturing_export_selection import require_receiving_bound_bay_export_geometry
+    from .receiving_horizontal_divider_owner import ReceivingHorizontalDividerOwnerReceipt
+
+    if not isinstance(expected_owner, ReceivingHorizontalDividerOwnerReceipt):
+        raise ValueError('C_DIVIDER_SAVED_BOUND_OWNER_REQUIRED')
+    owner, request = _build_saved_receiving_c_divider_request(
+        snapshot, part_key, set_index=set_index, bay_index=bay_index, expected_owner=expected_owner,
+    )
+    live = require_receiving_bound_bay_export_geometry(
+        bound_geometry, snapshot['receiving_layout'], set_index=set_index, bay_index=bay_index,
+    )
+    if sum(part.part_key == part_key for part in live.parts) != 1:
+        raise ValueError('C_DIVIDER_SAVED_SOURCE_MISMATCH')
+    owner, replay = _resolve_certified_saved_c(owner, request, part_key)
+    current = owner_render_data(live, part_key)
+    saved = owner_render_data(replay, part_key)
+    if (current is None or saved is None or
+            (current.metadata.get('divider_assembly_relief') or {}).get('candidate_status') != 'CERTIFIED_REGISTRY_VERIFIED'
+            or _source_equivalence(current, snapshot['t']) != _source_equivalence(saved, snapshot['t'])
+            or current.scene != saved.scene
+            or current.metadata.get('joint_markings') != saved.metadata.get('joint_markings')):
+        raise ValueError('C_DIVIDER_SAVED_SOURCE_MISMATCH')
+    return owner, replay
 
 
 def require_saved_receiving_c_divider_source(snapshot, geometry, part_key, *, set_index=0, bay_index=0):
@@ -264,6 +307,16 @@ def saved_c_marking_occupants(snapshot):
     layout = normalize_receiving_layout(snapshot['receiving_layout'])
     return tuple((o['part_key'], o['owner_id']) for group in layout['sets'] for bay in group['bays']
                  if (o := bay.get(OCCUPANCY)) is not None)
+
+
+def require_no_selected_c_marking_in_multibay_output(snapshot, flags):
+    """The current per-Bay writer does not apply saved C ink; never omit it."""
+    if not (flags.get('box_body') or flags.get('door')):
+        return
+    from .operator_root_marking_store import _root_store
+    records = _root_store(snapshot)['records']
+    if any(owner in records for _, owner in saved_c_marking_occupants(snapshot)):
+        raise ValueError('C_DIVIDER_MARKING_SCOPE_UNSUPPORTED')
 
 
 def needs_current_saved_c_marking_source(snapshot):
