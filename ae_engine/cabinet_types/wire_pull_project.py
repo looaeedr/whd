@@ -177,6 +177,9 @@ def _restore_project(snapshot, *, include_rear_fixed_holes=True, return_fixed_ho
     if snapshot['model'] != FAMILY:
         raise ValueError('WIRE_PULL_PROJECT_FAMILY_INVALID')
     raw = snapshot[KEY]
+    if isinstance(raw, dict) and raw.get('version') == 32:
+        from .wire_pull_flat_primary_project import BLOCKER
+        raise ValueError(BLOCKER)
     if isinstance(raw, dict) and raw.get('version') == 30:
         from .wire_pull_l_primary_project import BLOCKER
         raise ValueError(BLOCKER)
@@ -740,6 +743,14 @@ def edit_part_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bo
 
 
 def normalize_wire_pull_project_snapshot(snapshot):
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 33:
+        from .wire_pull_l_formal_project import validate_flat
+        validate_flat(snapshot)
+        return deepcopy(snapshot)
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 32:
+        from .wire_pull_flat_primary_project import validate
+        validate(snapshot)
+        return deepcopy(snapshot)
     if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 31:
         from .wire_pull_l_formal_project import validate
         validate(snapshot)

@@ -60,6 +60,11 @@ class MixedLPrimaryCheck(_MixedJunction):
     warning_code: str = 'WIRE_PULL_MIXED_L_PRIMARY_CHECK_ONLY'
 
 
+@dataclass(frozen=True)
+class MixedFlatPrimaryCheck(_MixedJunction):
+    warning_code: str = 'WIRE_PULL_MIXED_FLAT_PRIMARY_CHECK_ONLY'
+
+
 def _contact(locator, locator_id, subject, subject_id, axis, coord, locator_normal, window):
     locator_region = _terminal_boundary_region(
         locator, locator_id, coord, locator_normal, window, axis=axis,
@@ -274,7 +279,7 @@ def _apply_body_pairs(physical, proposal, host, body, covers, footprints, rows, 
 def resolve_l_primary(snapshot, *, expected_snapshot, identity, profile, body_screw_rows=()):
     """Replace only the primary in a validated U layout. No persisted L identity."""
     from ..contracts import FoldProfileSegment
-    from .wire_pull_mixed_strip_project import RECORD, _same_source, validate
+    from .wire_pull_mixed_strip_project import _same_source
 
     _same_source(snapshot, expected_snapshot)
     if identity != ('box_body', 'left'):
@@ -288,23 +293,42 @@ def resolve_l_primary(snapshot, *, expected_snapshot, identity, profile, body_sc
         raise ValueError('WIRE_PULL_MIXED_L_PROFILE_REQUIRED')
     for seg in profile:
         _number(seg.length, seg.phase6_key)
+    return _replace_primary(snapshot, identity, profile, body_screw_rows, style='l')
+
+
+def resolve_flat_primary(snapshot, *, expected_snapshot, identity, seat_mm, body_screw_rows=()):
+    """Check a caller-specified unbent seat on the original saved terminals."""
+    from ..contracts import FoldProfileSegment
+    from .wire_pull_mixed_strip_project import _same_source
+
+    _same_source(snapshot, expected_snapshot)
+    if identity != ('box_body', 'left'):
+        raise ValueError('WIRE_PULL_MIXED_FLAT_FACE_REQUIRED')
+    profile = (FoldProfileSegment(_number(seat_mm, 'flat_primary_seat_mm'),
+                                  core='W', phase6_key='seat'),)
+    return _replace_primary(snapshot, identity, profile, body_screw_rows, style='flat')
+
+
+def _replace_primary(snapshot, identity, profile, body_screw_rows, *, style):
+    from .wire_pull_mixed_strip_project import RECORD, validate
+
     base, original = validate(snapshot)
     row = snapshot[KEY][RECORD]
     primary_key = original.strips[0].part_key
     rows = row['screw_rows']
     if (any(r['strip_id'] != primary_key for r in rows)
             or {r['cover_id'] for r in rows} != {p.part_key for p in original.covers}):
-        raise ValueError('WIRE_PULL_MIXED_L_PRIMARY_PAIRS_REQUIRED')
+        raise ValueError(f'WIRE_PULL_MIXED_{style.upper()}_PRIMARY_PAIRS_REQUIRED')
     result = _resolve(
         base, identity=identity, seam_u=row['seam_u'], seam_v=row['seam_v'],
         strip_thickness_mm=row['strip_thickness_mm'], priority=row['priority'],
-        screw_rows=[dict(r, strip_id='left_mixed_l_strip_primary') for r in rows],
-        primary_profile=profile, body_screw_rows=body_screw_rows,
+        screw_rows=[dict(r, strip_id=f'left_mixed_{style}_strip_primary') for r in rows],
+        primary_profile=profile, primary_style=style, body_screw_rows=body_screw_rows,
     )
     if (result.span_intervals_uv != original.span_intervals_uv
             or any(new.world_triangles != old.world_triangles
                    for new, old in zip(result.strips[1:], original.strips[1:]))):
-        raise ValueError('WIRE_PULL_MIXED_L_BRANCH_CHANGED')
+        raise ValueError(f'WIRE_PULL_MIXED_{style.upper()}_BRANCH_CHANGED')
     return result
 
 
@@ -316,6 +340,7 @@ def resolve(snapshot, *, identity, seam_u, seam_v, strip_thickness_mm, priority=
 
 
 def _resolve(snapshot, *, primary_profile, identity, seam_u, seam_v, strip_thickness_mm, priority=None,
+             primary_style='l',
             screw_rows=(), body_screw_rows=()):
     if identity != ('box_body', 'left') or snapshot.get(KEY, {}).get('version') != 1:
         raise ValueError(_PREFIX + 'SOURCE_REQUIRED')
@@ -349,7 +374,7 @@ def _resolve(snapshot, *, primary_profile, identity, seam_u, seam_v, strip_thick
     def build_primary(features=()):
         if primary_profile is not None:
             return _strip_from_profile(host, primary_center, *primary_span, fw, t, primary_profile,
-                                       along_u=along_u, features=features, key='left_mixed_l_strip_primary')
+                                       along_u=along_u, features=features, key=f'left_mixed_{primary_style}_strip_primary')
         return _folded_strip(host, primary_center, *primary_span, fw, t, along_u=along_u,
                              features=features, key='left_mixed_u_strip_primary')
 
@@ -433,7 +458,10 @@ def _resolve(snapshot, *, primary_profile, identity, seam_u, seam_v, strip_thick
             _require_separated(part, obstacle)
     for cover in covers:
         _require_separated(cover, body)
-    result_type = MixedUStripJunctionCheck if primary_profile is None else MixedLPrimaryCheck
+    if primary_profile is None:
+        result_type = MixedUStripJunctionCheck
+    else:
+        result_type = {'flat': MixedFlatPrimaryCheck, 'l': MixedLPrimaryCheck}[primary_style]
     return result_type(
         opening, axis, (primary_span, *fragments), strips, covers, seats,
         tuple(host_contacts), tuple(junction_contacts), body, pairs,
