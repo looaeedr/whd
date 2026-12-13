@@ -127,3 +127,38 @@ def test_selected_c_marking_editor_commits_only_current_bay_and_reopens(actual_s
 
     finally:
         root.destroy()
+
+
+def test_selected_c_export_checks_only_ledgers_with_divider_marks():
+    import pytest
+    from ae_engine.operator_manual_marking import MANUAL_MARK_SOURCE
+    from ae_engine.sheetmetal_feature_core import FeatureAnchor, ProfileFeature
+    from ae_engine.sheetmetal_geometry import Vec2
+
+    # The ordinary legacy projection supplies bays/NFB data, not a C layout schema.
+    snapshot = {
+        'cabinet_type': 'receiving',
+        'receiving_layout': {'sets': [{'stable_id': 'setA', 'bays': [{'stable_id': 'bayA'}]}]},
+    }
+    mark = ProfileFeature(
+        (Vec2(0, 0), Vec2(5, 0)), FeatureAnchor.ABSOLUTE_FINISHED_FACE, Vec2(0, 0),
+        layer='MARKING', source_type=MANUAL_MARK_SOURCE,
+    )
+    record = {'source_sha256': 'a' * 64, 'features': (mark,)}
+
+    def route():
+        return api.plan_selected_receiving_c_main_export(
+            snapshot, {'box_body': True}, current_workspace=None, group_mode=None,
+        )
+
+    assert route() is None
+    snapshot[api.ROOT_MARKING_STORE_KEY] = {
+        'schema_version': 1, 'records': {'root-owner:' + 'b' * 32: record},
+    }
+    assert route() is None
+    snapshot[api.ROOT_MARKING_STORE_KEY]['records']['divider-owner:123456789abc4def890123456789abcd'] = record
+    with pytest.raises(ValueError, match='unsupported Receiving layout schema'):
+        route()
+    snapshot[api.ROOT_MARKING_STORE_KEY]['schema_version'] = 0
+    with pytest.raises(ValueError, match='ROOT_MARKING_STORE_SCHEMA_INVALID'):
+        route()

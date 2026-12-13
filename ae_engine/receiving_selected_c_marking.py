@@ -108,6 +108,9 @@ def plan_selected_receiving_c_main_export(snapshot, flags, *, current_workspace,
     if not (flags.get('box_body') or flags.get('door')):
         return None
     records = _root_store(snapshot)['records']
+    # Legacy selected exports do not carry canonical layout without C marks.
+    if not any(owner.startswith('divider-owner:') for owner in records):
+        return None
     owners = tuple((key, owner) for key, owner in saved_c_marking_occupants(snapshot) if owner in records)
     if not owners:
         return None
