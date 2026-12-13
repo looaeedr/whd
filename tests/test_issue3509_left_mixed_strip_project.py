@@ -126,3 +126,49 @@ def test_existing_source_controller_loads_eleven_real_sheets_in_source_order(tmp
         actual = result.geometry.part(part.part_key)
         assert actual.render_data.material.equals_exact(part.render_data.material, 0.)
         assert actual.formed_world_triangles == part.world_triangles
+
+
+def test_saved_mixed_priority_change_rebuilds_only_this_aperture_check(tmp_path):
+    from ae_engine import WirePullBoxSpec
+    from ae_engine.sheetmetal_feature_core import CircleFeature, FeatureAnchor
+    from ae_engine.sheetmetal_geometry import Vec2
+
+    spec = WirePullBoxSpec(637, 411, 223, 3., left_return_material_mm=25.)
+    marking = CircleFeature(2., FeatureAnchor.ABSOLUTE_FINISHED_FACE, Vec2(65., 100.), layer='MARKING')
+    opening = api.set_wire_pull_left_opening(
+        api.propose_wire_pull_holes(spec, manual=(('box_body', (marking,)),)),
+        flat_bounds=(80., 125., 180., 265.))
+    base = api.build_wire_pull_project_snapshot(spec, opening)
+    v25, prior = _confirmed(base, priority='u', screw_rows=())
+    path = write_project(tmp_path / 'prior.p6fold', dict(schema=PROJECT_SCHEMA, snapshot=v25))
+    old = path.read_bytes(), path.stat().st_mtime_ns
+    opened = read_project(path)['snapshot']
+    change = api.change_wire_pull_left_mixed_u_strip_project_check_priority
+    with pytest.raises(ValueError, match='SOURCE_CHANGED'):
+        change(opened, expected_snapshot=base, priority='v')
+    updated, preview = change(opened, expected_snapshot=opened, priority='v')
+    assert preview.primary_axis == 'v' and prior.primary_axis == 'u'
+    assert preview.opening_uv == prior.opening_uv == (80., 125., 180., 265.)
+    assert preview.span_intervals_uv == ((125., 265.), (80., 105.), (155., 180.))
+    assert all(a.world_triangles != b.world_triangles for a, b in zip(prior.strips, preview.strips, strict=True))
+    assert len(preview.cover_seats) == 8 and all(x.area_mm2 > 0 for x in preview.cover_seats)
+    assert len(preview.host_contacts) == 4 and len(preview.junction_contacts) == 2
+    copy = write_project(tmp_path / 'alternate.p6fold', dict(schema=PROJECT_SCHEMA, snapshot=updated))
+    reopened = read_project(copy)['snapshot']
+    replay = api.project_wire_pull_left_mixed_u_strip_project_check_view(reopened)
+    assert replay.cover_seats == preview.cover_seats
+    assert tuple(p.world_triangles for p in replay.strips) == tuple(p.world_triangles for p in preview.strips)
+    assert api.withdraw_wire_pull_left_mixed_u_strip_project_check(reopened, expected_snapshot=reopened) == base
+    with pytest.raises(ValueError, match='MIXED_U_STRIP_CHECK_ONLY'):
+        api.inspect_wire_pull_saved_export(copy)
+    with pytest.raises(ValueError, match='PRIORITY_INVALID'):
+        change(opened, expected_snapshot=opened, priority='unknown')
+    assert (path.read_bytes(), path.stat().st_mtime_ns) == old
+
+    paired, _ = _confirmed(base, priority='u')
+    with pytest.raises(ValueError, match='PAIRS_REQUIRE_WITHDRAWAL'):
+        change(paired, expected_snapshot=paired, priority='v')
+    assert paired[KEY][RECORD]['screw_rows']
+    assert change(paired, expected_snapshot=paired, priority='u')[0] == paired
+    with pytest.raises(ValueError, match='PROJECT_REQUIRED'):
+        change(base, expected_snapshot=base, priority='v')
