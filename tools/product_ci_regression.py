@@ -724,6 +724,11 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_mixed_composed.py": 13,
     "tests/test_issue3509_mixed_formal_source.py": 16,
     "tests/test_issue3509_mixed_mesh_witness.py": 10,
+    # #3509 L primary: run 49037541875 measured 603.19/614.18/736.60 s
+    # on lanes 13/15/9. Keep Main, saved replay and detached checks separate.
+    "tests/test_issue3509_l_primary_main.py": 13,
+    "tests/test_issue3509_l_primary_project.py": 15,
+    "tests/test_issue3509_l_primary.py": 9,
 }
 _ACCEPTANCE_OWNERS = _ISSUE2517_ACCEPTANCE_OWNERS | _ADDITIONAL_ACCEPTANCE_OWNERS
 PYTEST_PATHS += _ISSUE2517_ACCEPTANCE_PATHS + tuple(_ADDITIONAL_ACCEPTANCE_OWNERS)
