@@ -807,9 +807,10 @@ class WirePullSourceControls:
             self._l_row.pack_forget()
         self.strip_preview_button.configure(text='預覽主條' if version == 25 else '預覽固定條')
         self.strip_preview_button.state(('!disabled',) if available or version == 25 else ('disabled',))
-        self.strip_remove_button.state(('!disabled',) if version in (11, 25, 26, 30, 32) else ('disabled',))
+        self.strip_remove_button.state(('!disabled',) if version in (11, 25, 26, 30, 32, 33) else ('disabled',))
         self.strip_remove_button.configure(
-            text='預覽還原 U 型主條' if version in (30, 32) else
+            text='預覽撤回正式確認' if version == 33 else
+                 '預覽還原 U 型主條' if version in (30, 32) else
                  '預覽撤除四蓋與固定條' if version == 26 else '預覽撤除固定條'
         )
         self._strip_axis_picker.configure(state='readonly' if available else 'disabled')
@@ -876,6 +877,10 @@ class WirePullSourceControls:
         elif inputs is not None and inputs[0] == '平板':
             candidate, _ = api.confirm_wire_pull_left_mixed_flat_primary_check(
                 source, expected_snapshot=self._source_snapshot, identity=('box_body', 'left'), seat_mm=inputs[1])
+            proposal, result, _, dimensions, _ = api.project_wire_pull_left_mixed_flat_primary_workspace(candidate)
+        elif inputs is None and source['wire_pull_standard']['version'] == 33:
+            candidate = api.withdraw_wire_pull_left_mixed_flat_manufacturing_source(
+                source, expected_snapshot=self._source_snapshot)
             proposal, result, _, dimensions, _ = api.project_wire_pull_left_mixed_flat_primary_workspace(candidate)
         elif inputs is None and source['wire_pull_standard']['version'] == 32:
             candidate = api.withdraw_wire_pull_left_mixed_flat_primary_check(source, expected_snapshot=self._source_snapshot)
@@ -960,7 +965,7 @@ class WirePullSourceControls:
                       if change_direction else None if remove else self._strip_inputs())
             identity = self._mesh_selected_face
             guard = (self._mixed_strip_saved_state(source)
-                     if source['wire_pull_standard']['version'] in (25, 26, 30, 32) or (inputs and inputs[0] == '混合')
+                     if source['wire_pull_standard']['version'] in (25, 26, 30, 32, 33) or (inputs and inputs[0] == '混合')
                      else None)
             candidate, proposal, result, dimensions = self._solve_strip(source, inputs, identity=identity)
             self._strip_pending = (source, candidate, inputs, identity)
@@ -1001,7 +1006,12 @@ class WirePullSourceControls:
             self.designer._phase6_committed_source_result = result
             self.restore(again)
             self._display(proposal, result, confirmed=True, display_dimensions=dimensions)
-            if any(v in (30, 32) for v in (source['wire_pull_standard']['version'], again['wire_pull_standard']['version'])):
+            if source['wire_pull_standard']['version'] == 33 and inputs is None:
+                pairs = getattr(self.designer, '_wire_pull_mixed_body_pairs_controls', None)
+                if pairs is not None:
+                    pairs.restore(again)
+                self.status.set('已撤回平板主固定條的正式確認；目前只供檢查，不可正式出圖。')
+            elif any(v in (30, 32) for v in (source['wire_pull_standard']['version'], again['wire_pull_standard']['version'])):
                 pairs = getattr(self.designer, '_wire_pull_mixed_body_pairs_controls', None)
                 if pairs is not None:
                     pairs.restore(again)
@@ -1029,6 +1039,8 @@ class WirePullSourceControls:
             version = snapshot['wire_pull_standard']['version']
             if version == 30:
                 dimensions = api.project_wire_pull_left_mixed_l_primary_workspace(snapshot)[3]
+            elif version == 33:
+                dimensions = api.project_wire_pull_left_mixed_flat_manufacturing_workspace(snapshot)[3]
             elif version == 32:
                 dimensions = api.project_wire_pull_left_mixed_flat_primary_workspace(snapshot)[3]
             elif version == 26:
