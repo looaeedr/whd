@@ -254,6 +254,9 @@ def _source_view_result(host, snapshot):
             api.ManufacturingResolveRequest(input_snapshot=snapshot),
         )
         return result, (*check.preview_envelope_dimensions, proposal.spec.thickness)
+    if snapshot.get('wire_pull_standard', {}).get('version') == 35:
+        _, result, _, dimensions = api.project_wire_pull_left_folded_cover_manufacturing_workspace(snapshot)
+        return result, dimensions
     if snapshot.get('wire_pull_standard', {}).get('version') in (8, 34):
         proposal, result, _ = api.project_wire_pull_folded_cover_check_view(snapshot)
     elif snapshot.get('wire_pull_standard', {}).get('version') == 10:
