@@ -732,6 +732,9 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # #3509 L formal: run 49057565144 timed out on lane 15; lane 1 took 609s.
     "tests/test_issue3509_l_formal_main.py": 0,
     "tests/test_issue3509_l_formal_candidate.py": 1,
+    # #3509 flat primary: keep the real Main flow separate from Engine replay.
+    "tests/test_issue3509_flat_formal_main.py": 17,
+    "tests/test_issue3509_flat_primary.py": 14,
 }
 _ACCEPTANCE_OWNERS = _ISSUE2517_ACCEPTANCE_OWNERS | _ADDITIONAL_ACCEPTANCE_OWNERS
 PYTEST_PATHS += _ISSUE2517_ACCEPTANCE_PATHS + tuple(_ADDITIONAL_ACCEPTANCE_OWNERS)

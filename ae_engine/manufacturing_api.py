@@ -1300,6 +1300,41 @@ def resolve_wire_pull_left_mixed_l_primary_check(snapshot, *, expected_snapshot,
                              identity=identity, profile=profile)
 
 
+def resolve_wire_pull_left_mixed_flat_primary_check(
+        snapshot, *, expected_snapshot, identity, seat_mm, body_screw_rows=()):
+    """Check an explicit single flat seat against saved mixed-strip terminals.
+
+    Returns detached physical geometry only; does not confirm or export a project.
+    """
+    from .cabinet_types.wire_pull_mixed_strip_junction_check import resolve_flat_primary
+    return resolve_flat_primary(snapshot, expected_snapshot=expected_snapshot, identity=identity,
+                                seat_mm=seat_mm, body_screw_rows=body_screw_rows)
+
+
+def confirm_wire_pull_left_mixed_flat_primary_check(snapshot, *, expected_snapshot, identity, seat_mm):
+    """Save flat CHECK inputs and identity, not manufactured geometry."""
+    from .cabinet_types.wire_pull_flat_primary_project import confirm
+    return confirm(snapshot, expected_snapshot=expected_snapshot, identity=identity, seat_mm=seat_mm)
+
+
+def project_wire_pull_left_mixed_flat_primary_check_view(snapshot):
+    """Rebuild the flat primary from its saved aperture and terminal source."""
+    from .cabinet_types.wire_pull_flat_primary_project import validate
+    return validate(snapshot)[1]
+
+
+def project_wire_pull_left_mixed_flat_primary_workspace(snapshot):
+    """Project the same revalidated CHECK geometry into the ordinary workspace."""
+    from .cabinet_types.wire_pull_flat_primary_project import workspace_view
+    return workspace_view(snapshot)
+
+
+def withdraw_wire_pull_left_mixed_flat_primary_check(snapshot, *, expected_snapshot):
+    """Restore the exact validated parent, keeping its U configuration intact."""
+    from .cabinet_types.wire_pull_flat_primary_project import withdraw
+    return withdraw(snapshot, expected_snapshot=expected_snapshot)
+
+
 def confirm_wire_pull_operator_l_primary_check(snapshot, *, expected_snapshot, side, seat_mm, leg_mm):
     """Check authored material lengths on the saved left mixed primary."""
     from .cabinet_types.wire_pull_l_primary_project import confirm_operator
@@ -4743,3 +4778,23 @@ def project_wire_pull_left_mixed_l_manufacturing_workspace(snapshot):
     """Project a saved, explicitly confirmed L source into the ordinary workspace."""
     from .cabinet_types.wire_pull_l_formal_project import workspace_view
     return workspace_view(snapshot)
+
+
+def confirm_wire_pull_left_mixed_flat_manufacturing_source(
+        snapshot, *, expected_snapshot, body_screw_rows, manufacturing_confirmed):
+    """Bind the saved flat CHECK and independently qualified authored pairs."""
+    from .cabinet_types.wire_pull_l_formal_project import confirm_flat
+    return confirm_flat(snapshot, expected_snapshot=expected_snapshot, body_screw_rows=body_screw_rows,
+                        manufacturing_confirmed=manufacturing_confirmed)
+
+
+def project_wire_pull_left_mixed_flat_manufacturing_workspace(snapshot):
+    """Replay the confirmed flat source for the ordinary workspace."""
+    from .cabinet_types.wire_pull_l_formal_project import flat_workspace_view
+    return flat_workspace_view(snapshot)
+
+
+def withdraw_wire_pull_left_mixed_flat_manufacturing_source(snapshot, *, expected_snapshot):
+    """Restore the exact flat CHECK without changing its export qualification."""
+    from .cabinet_types.wire_pull_l_formal_project import withdraw_flat
+    return withdraw_flat(snapshot, expected_snapshot=expected_snapshot)

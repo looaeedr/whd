@@ -17,6 +17,7 @@ def dual_fastener_check_export_text(error: Exception) -> str | None:
     return DUAL_FASTENER_CHECK_GUIDANCE
 
 _STRIP_ERRORS = {
+    'WIRE_PULL_MIXED_FLAT_PRIMARY_CHECK_ONLY': '平板主固定條只供檢查，請確認配對孔並另存後再輸出正式 DXF。',
     'WIRE_PULL_MIXED_L_PRIMARY_CHECK_ONLY': 'L 型主固定條只供檢查，不能輸出正式 DXF。',
     'WIRE_PULL_MIXED_L_SIDE_REQUIRED': '請選擇左折或右折，再預覽主固定條。',
     'WIRE_PULL_MIXED_L_PRIMARY_PAIRS_REQUIRED': '請先為四片蓋板各設定主條配對孔，再試配 L 型主條。',

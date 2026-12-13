@@ -48,24 +48,24 @@ class WirePullMixedBodyPairsControls:
         self.rows.set('')
         version = snapshot.get('wire_pull_standard', {}).get('version')
         self.frame.pack_forget()
-        if version in (1, 25, 30, 31):
+        if version in (1, 25, 30, 31, 32, 33):
             self.frame.pack(fill='x', pady=4)
         if version == 25:
             self.status.set('請輸入箱身配對孔，確認後另存專案；孔位由系統驗證。')
             self.entry.state(('!disabled',))
             self.button.state(('!disabled',))
-        elif version == 30:
-            self.status.set('L 型主固定條已存；請輸入四片蓋板的明示箱身配對孔，再確認正式來源。')
+        elif version in (30, 32):
+            self.status.set(('平板' if version == 32 else 'L 型') + '主固定條已存；請輸入四片蓋板的明示箱身配對孔，再確認正式來源。')
             self.entry.state(('!disabled',))
             self.button.state(('!disabled',))
-        elif version == 31:
-            record = snapshot.get('wire_pull_standard', {}).get('left_mixed_l_primary_formal', {})
+        elif version in (31, 33):
+            record = snapshot.get('wire_pull_standard', {}).get('left_mixed_flat_primary_formal' if version == 33 else 'left_mixed_l_primary_formal', {})
             self.rows.set('; '.join(','.join(map(str, (
                 row['group_id'], row['cover_id'].rsplit('_', 1)[-1], row['host_u'], row['host_v'],
                 row['cover_slot_width_mm'], row['cover_slot_length_mm'],
                 row['cover_slot_rotation_deg'], row['strip_diameter_mm'],
             ))) for row in record.get('body_screw_rows', ())))
-            self.status.set('L 型正式配對孔已確認。重新開啟專案時會重算，正式出圖只產生一份合圖 DXF。')
+            self.status.set(('平板' if version == 33 else 'L 型') + '正式配對孔已確認。重新開啟專案時會重算，正式出圖只產生一份合圖 DXF。')
             self.entry.state(('disabled',))
             self.button.state(('disabled',))
         else:
@@ -100,7 +100,7 @@ class WirePullMixedBodyPairsControls:
             controls._require_current_source()
             source = self.controller.committed_snapshot()
             version = source.get('wire_pull_standard', {}).get('version')
-            if version not in (25, 30):
+            if version not in (25, 30, 32):
                 raise ValueError('請先存檔並確認四蓋固定條來源。')
             if controls._dirty or controls._preview is not None or self.controller.has_draft:
                 raise ValueError('請先確認或取消目前變更。')
@@ -111,7 +111,11 @@ class WirePullMixedBodyPairsControls:
             if not messagebox.askyesno('確認配對孔來源', '確認以輸入的箱身配對孔建立出圖來源？', default='no', parent=self.frame):
                 self.status.set('已取消確認，專案未變更。')
                 return False
-            if version == 30:
+            if version == 32:
+                candidate = api.confirm_wire_pull_left_mixed_flat_manufacturing_source(
+                    source, expected_snapshot=source, body_screw_rows=rows, manufacturing_confirmed=True)
+                proposal, result, _, dimensions, _ = api.project_wire_pull_left_mixed_flat_manufacturing_workspace(candidate)
+            elif version == 30:
                 candidate = api.confirm_wire_pull_left_mixed_l_manufacturing_source(
                     source, expected_snapshot=source, body_screw_rows=rows,
                     manufacturing_confirmed=True)
