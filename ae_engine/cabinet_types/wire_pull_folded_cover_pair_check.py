@@ -34,6 +34,17 @@ def propose(project_path, *, expected_source_sha256, identity, group_id, host_fe
     if (type(expected_source_sha256) is not str or len(expected_source_sha256) != 64
             or any(c not in '0123456789abcdef' for c in expected_source_sha256)):
         raise ValueError('WIRE_PULL_SAVED_SOURCE_FINGERPRINT_REQUIRED')
+    path = Path(project_path)
+    digest, snapshot = _read_project_file(path, expected_source_sha256)
+    check = _resolve_snapshot(snapshot, digest, identity=identity, group_id=group_id,
+                              host_feature=host_feature, cover_feature=cover_feature)
+    _read_project_file(path, digest)
+    return check
+
+
+def _resolve_snapshot(snapshot, digest, *, identity, group_id, host_feature, cover_feature,
+                      authorized_joint=None):
+    """Share physical resolution between detached and saved CHECK owners."""
     if identity != ('box_body', 'left') or not isinstance(group_id, str) or not group_id.strip():
         raise ValueError(_PREFIX + 'SOURCE_REQUIRED')
     # This CHECK admits only the existing PR-28 round-and-slot recipe,
@@ -43,11 +54,12 @@ def propose(project_path, *, expected_source_sha256, identity, group_id, host_fe
             or type(cover_feature.rotation_deg) not in (int,float)
             or cover_feature.rotation_deg not in (0,90)):
         raise ValueError(_PREFIX + 'FEATURES_REQUIRED')
-    path = Path(project_path)
-    digest, snapshot = _read_project_file(path, expected_source_sha256)
-    if snapshot.get('wire_pull_standard', {}).get('version') != 8:
+    raw = snapshot.get('wire_pull_standard', {})
+    if type(raw.get('version')) is not int or raw['version'] != 8:
         raise ValueError(_PREFIX + 'SOURCE_REQUIRED')
     base, source = validate(snapshot)
+    if authorized_joint is not None and authorized_joint != source.joint.to_dict():
+        raise ValueError(_PREFIX + 'OVERLAY_JOINT_CHANGED')
     if source.host_identity != identity:
         raise ValueError(_PREFIX + 'SOURCE_REQUIRED')
     proposal, _ = restore_wire_pull_project_snapshot(base)
@@ -92,6 +104,5 @@ def propose(project_path, *, expected_source_sha256, identity, group_id, host_fe
         if (delta <= TOL or not diagnose_world_mesh_triangle_edge_incidence(new).edges_manifold_closed
                 or not isclose(_volume(old) - _volume(new), delta*thick, rel_tol=1e-10, abs_tol=TOL)):
             raise ValueError(_PREFIX + 'THROUGH_MATERIAL_UNVERIFIED')
-    _read_project_file(path, digest)
     geometry = _display_geometry(cut, source, row, new_render, new_cover)
     return FoldedCoverPairCheck(digest, group_id, centers, new_body, new_render, new_cover, geometry)

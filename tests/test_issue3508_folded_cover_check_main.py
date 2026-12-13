@@ -175,8 +175,8 @@ def test_saved_folded_cover_pair_main_view_only_and_drift(tmp_path, monkeypatch)
         assert len(requests) == 1 and all(canvas.find_all() for canvas in controls._folded_pair_canvases)
         assert not view.cutting_mesh_error
         assert c.committed_snapshot() == v8 and d._phase6_committed_source_result is committed
-        assert '不可保存配對' in controls.status.get()
-        assert not controls.confirm_left_pair()
+        assert '不可正式出圖' in controls.status.get()
+        assert controls.left_pair_confirm_button.instate(('!disabled',))
         controls.left_pair_cancel_button.invoke()
         assert controls._folded_pair_pending is None
         assert all(not canvas.find_all() for canvas in controls._folded_pair_canvases)

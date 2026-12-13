@@ -1666,6 +1666,13 @@ def replay_wire_pull_folded_cover_check_source(snapshot):
 def project_wire_pull_folded_cover_check_view(snapshot):
     """Replay the CHECK into a display-only Engine projection."""
     from .cabinet_types.wire_pull_folded_cover_project import project_check_view
+    from .cabinet_types.wire_pull_folded_cover_pair_project import VERSION, validate
+    if snapshot.get('wire_pull_standard', {}).get('version') == VERSION:
+        base, pair = validate(snapshot)
+        proposal, view, bounds = project_check_view(base)
+        view = replace(view, geometry=pair.geometry,
+                       diagnostics=replace(view.diagnostics, warnings=(pair.warning,)))
+        return proposal, view, bounds
     return project_check_view(snapshot)
 
 
@@ -1675,6 +1682,28 @@ def propose_wire_pull_left_folded_cover_fixed_pair_check(
     from .cabinet_types.wire_pull_folded_cover_pair_check import propose
     return propose(project_path, expected_source_sha256=expected_source_sha256, identity=identity,
                    group_id=group_id, host_feature=host_feature, cover_feature=cover_feature)
+
+
+def confirm_wire_pull_left_folded_cover_fixed_pair_check_source(
+        project_path, *, expected_source_sha256, identity, group_id, host_feature,
+        cover_feature, overlay_joint):
+    """Confirm explicit saved-v8 pairing input for CHECK replay only."""
+    from .cabinet_types.wire_pull_folded_cover_pair_project import confirm
+    return confirm(project_path, expected_source_sha256=expected_source_sha256,
+                   identity=identity, group_id=group_id, host_feature=host_feature,
+                   cover_feature=cover_feature, overlay_joint=overlay_joint)
+
+
+def replay_wire_pull_left_folded_cover_fixed_pair_check_source(snapshot):
+    """Recompute the saved pair in the existing CHECK geometry path."""
+    from .cabinet_types.wire_pull_folded_cover_pair_project import validate
+    return validate(snapshot)[1]
+
+
+def withdraw_wire_pull_left_folded_cover_fixed_pair_check_source(snapshot, *, expected_snapshot):
+    """Return the exact source CHECK without its paired holes."""
+    from .cabinet_types.wire_pull_folded_cover_pair_project import withdraw
+    return withdraw(snapshot, expected_snapshot=expected_snapshot)
 
 
 def withdraw_wire_pull_folded_cover_check_source(snapshot):
