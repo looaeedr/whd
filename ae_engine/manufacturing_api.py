@@ -1706,6 +1706,28 @@ def withdraw_wire_pull_left_folded_cover_fixed_pair_check_source(snapshot, *, ex
     return withdraw(snapshot, expected_snapshot=expected_snapshot)
 
 
+def confirm_wire_pull_left_folded_cover_manufacturing_source(
+        project_path, *, expected_source_sha256, identity, group_id,
+        overlay_joint, manufacturing_confirmed):
+    """Authorize one explicitly selected, saved folded-cover pair for composed output."""
+    from .cabinet_types.wire_pull_folded_cover_manufacturing_project import confirm
+    return confirm(project_path, expected_source_sha256=expected_source_sha256, identity=identity,
+                   group_id=group_id, overlay_joint=overlay_joint,
+                   manufacturing_confirmed=manufacturing_confirmed)
+
+
+def project_wire_pull_left_folded_cover_manufacturing_workspace(snapshot):
+    """Display the same source-replayed assembly and bound opening coordinates."""
+    from .cabinet_types.wire_pull_folded_cover_manufacturing_project import project_workspace
+    return project_workspace(snapshot)
+
+
+def withdraw_wire_pull_left_folded_cover_manufacturing_source(snapshot, *, expected_snapshot):
+    """Return the exact v34 CHECK without manufacture confirmation."""
+    from .cabinet_types.wire_pull_folded_cover_manufacturing_project import withdraw
+    return withdraw(snapshot, expected_snapshot=expected_snapshot)
+
+
 def withdraw_wire_pull_folded_cover_check_source(snapshot):
     from .cabinet_types.wire_pull_folded_cover_project import withdraw
     return withdraw(snapshot)

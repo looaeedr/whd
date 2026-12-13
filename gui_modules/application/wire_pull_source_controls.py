@@ -333,6 +333,8 @@ class WirePullSourceControls:
         self.left_pair_cancel_button=ttk.Button(row,text='取消配對變更',command=self.cancel_left_pair)
         for button in (self.left_pair_preview_button,self.left_pair_remove_button,self.left_pair_confirm_button,self.left_pair_cancel_button):
             button.pack(side='left')
+        self.folded_pair_manufacturing_button = ttk.Button(
+            pairs, text='確認折邊蓋正式加工', command=self.confirm_folded_pair_manufacturing)
         self._left_pair_pending=None
         self._folded_pair_pending = None
         self._folded_pair_timer = None
@@ -1140,6 +1142,7 @@ class WirePullSourceControls:
             variable.set('')
         is_fold_check = snapshot.get('wire_pull_standard', {}).get('version') in (8, 34)
         is_saved_fold_pair = snapshot.get('wire_pull_standard', {}).get('version') == 34
+        is_formal_fold_pair = snapshot.get('wire_pull_standard', {}).get('version') == 35
         is_left_pair = snapshot.get('wire_pull_standard', {}).get('version') == 9
         is_corner_check = snapshot.get('wire_pull_standard', {}).get('version') == 10
         is_mixed_strip_check = snapshot.get('wire_pull_standard', {}).get('version') in (25, 26, 30)
@@ -1222,6 +1225,9 @@ class WirePullSourceControls:
             self.proposal, _, self._source_opening_bounds, _ = api.project_wire_pull_opposed_right_seal_manufacturing_workspace(snapshot)
         elif is_opposed_seal:
             self.proposal, _, self._source_opening_bounds, _ = api.project_wire_pull_opposed_right_seal_workspace(snapshot)
+        elif is_formal_fold_pair:
+            self.proposal, _, self._source_opening_bounds, _ = (
+                api.project_wire_pull_left_folded_cover_manufacturing_workspace(snapshot))
         elif is_fold_check:
             self.proposal, _, self._source_opening_bounds = api.project_wire_pull_folded_cover_check_view(snapshot)
         elif is_dual_fastener_check or is_dual_fastener_manufacturing:
@@ -1352,10 +1358,16 @@ class WirePullSourceControls:
         self.left_pair_confirm_button.state(('disabled',) if standard.get('version') == 8 else ('!disabled',))
         if standard.get('version') == 8:
             self.left_pair_remove_button.state(('disabled',))
-        if is_saved_fold_pair:
+        if is_saved_fold_pair or is_formal_fold_pair:
             self.left_pair_preview_button.state(('disabled',))
+        self.left_pair_remove_button.configure(
+            text='預覽撤回正式確認' if is_formal_fold_pair else '預覽撤配對')
+        if is_saved_fold_pair:
+            self.folded_pair_manufacturing_button.pack(anchor='w')
+        else:
+            self.folded_pair_manufacturing_button.pack_forget()
         for widget in (self.fold_add_preview_button, self.fold_remove_preview_button, self.fold_confirm_button):
-            widget.state(('disabled',) if is_saved_fold_pair else ('!disabled',))
+            widget.state(('disabled',) if (is_saved_fold_pair or is_formal_fold_pair) else ('!disabled',))
         if standard.get('version') in (3,4,5,6,9,12,13,15,28,29):
             if not self._left_seal_frame.winfo_manager():
                 self._left_seal_frame.pack(fill='x')
@@ -1370,6 +1382,7 @@ class WirePullSourceControls:
         selected = (tuple(saved_head_tail_identity)
                     if is_head_tail_check and isinstance(saved_head_tail_identity, list)
                     and tuple(saved_head_tail_identity) in self._identities
+                    else _LEFT_FACE if is_saved_fold_pair or is_formal_fold_pair
                     else _RIGHT_FACE if right_bounds is not None
                     else _REAR_FACE if bounds is not None
                     else _HEAD_FACE if head_bounds is not None
@@ -1461,9 +1474,10 @@ class WirePullSourceControls:
                            self.cover_thickness_entry, self.left_cover_thickness_entry, self.right_cover_thickness_entry):
                 widget.state(('disabled',))
             self.status.set(warning)
-        elif is_fold_check:
-            warning = ('已讀回折邊蓋配對孔，僅供檢查，不可正式出圖。' if is_saved_fold_pair else
-                       '折邊蓋 CHECK：僅供檢視，未授權正式 DXF 出圖。')
+        elif is_fold_check or is_formal_fold_pair:
+            warning = ('左折邊蓋已確認正式加工；另存後可輸出單一合圖 DXF。' if is_formal_fold_pair
+                       else '已讀回折邊蓋配對孔，僅供檢查，不可正式出圖。' if is_saved_fold_pair
+                       else '折邊蓋 CHECK：僅供檢視，未授權正式 DXF 出圖。')
             self._check_banner.configure(text=warning)
             self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
             for widget in (*self._raw_widgets, self.preview_button, self.confirm_button, self.cancel_button,
@@ -1758,7 +1772,7 @@ class WirePullSourceControls:
     def _left_pair_preview(self, remove):
         from pathlib import Path
         version = (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version')
-        if version == 34 and not remove:
+        if version in (34, 35) and not remove:
             self.status.set('請先撤除已確認的折邊蓋配對孔。')
             return False
         if (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') == 8:
@@ -1776,7 +1790,7 @@ class WirePullSourceControls:
             inputs=None if remove else self._left_pair_inputs()
             digest=None
             if remove:
-                if version == 34:
+                if version in (34, 35):
                     saved_path, digest, source, epoch = self._head_tail_check_source_state()
                     path = str(saved_path)
                 candidate = self._withdraw_left_pair_candidate(source)
@@ -1805,6 +1819,9 @@ class WirePullSourceControls:
 
     @staticmethod
     def _withdraw_left_pair_candidate(source):
+        if source.get('wire_pull_standard', {}).get('version') == 35:
+            return api.withdraw_wire_pull_left_folded_cover_manufacturing_source(
+                source, expected_snapshot=source)
         if source.get('wire_pull_standard', {}).get('version') == 34:
             return api.withdraw_wire_pull_left_folded_cover_fixed_pair_check_source(
                 source, expected_snapshot=source)
@@ -1825,7 +1842,7 @@ class WirePullSourceControls:
                 raise ValueError('WIRE_PULL_LEFT_PAIR_SOURCE_CHANGED')
             if not remove and self._left_pair_inputs()!=inputs:
                 raise ValueError('配對輸入已變更；請重新預覽。')
-            folded_withdrawal = remove and source['wire_pull_standard']['version'] == 34
+            folded_withdrawal = remove and source['wire_pull_standard']['version'] in (34, 35)
             if folded_withdrawal and (str(Path(self.controller.project_path or '').absolute()) != path
                                       or sha256(Path(path).read_bytes()).hexdigest() != digest):
                 raise ValueError('配對孔來源已變更，請重新預覽。')
@@ -1846,7 +1863,10 @@ class WirePullSourceControls:
             self.designer._phase6_committed_source_result=result
             self.restore(again)
             self._display(proposal,result,confirmed=True)
-            self.status.set('已撤除配對。' if remove else '已確認左蓋配對孔 CHECK；未授權出圖。')
+            if remove and source['wire_pull_standard']['version'] == 35:
+                self.status.set('已撤回正式確認，原配對孔保留為檢查來源。')
+            else:
+                self.status.set('已撤除配對。' if remove else '已確認左蓋配對孔 CHECK；未授權出圖。')
             return True
         except (OSError,ValueError,TypeError,OverflowError,KeyError) as exc:
             self.status.set(str(exc));return False
@@ -1939,6 +1959,46 @@ class WirePullSourceControls:
             self._cancel_folded_pair(stale)
             return False
 
+    def confirm_folded_pair_manufacturing(self):
+        """Use a saved pair, explicit consent, and the existing source guards."""
+        stale = '左折邊蓋來源已變更，請重開專案再確認。'
+        try:
+            path, digest, source, epoch = self._head_tail_check_source_state()
+            if source['wire_pull_standard']['version'] != 34 or self._mesh_selected_face != _LEFT_FACE:
+                self.status.set('請選取並保存左折邊蓋配對孔，再確認正式加工。')
+                return False
+            pending = dict(path=path, source_sha256=digest, snapshot=source, epoch=epoch,
+                           committed_result=self.designer._phase6_committed_source_result)
+            if not messagebox.askyesno(
+                    '確認左折邊蓋正式加工',
+                    '確認此已保存的配對孔用於正式加工？確認後請另存專案，再輸出單一合圖。'
+                    '原檢查專案不會改寫。',
+                    default='no', parent=getattr(self.host, 'root', None)):
+                self.status.set('已取消正式加工確認；原專案未變。')
+                return False
+            if self._mesh_selected_face != _LEFT_FACE or not self._head_tail_check_source_is_current(pending):
+                raise ValueError(stale)
+            pair = api.replay_wire_pull_left_folded_cover_fixed_pair_check_source(source)
+            joint = next(j for j in pair.geometry.joints
+                         if (j.target_part, j.target_region) == _LEFT_FACE)
+            candidate = api.confirm_wire_pull_left_folded_cover_manufacturing_source(
+                path, expected_source_sha256=digest, identity=_LEFT_FACE, group_id=pair.group_id,
+                overlay_joint=joint, manufacturing_confirmed=True)
+            proposal, result, _, dimensions = api.project_wire_pull_left_folded_cover_manufacturing_workspace(candidate)
+            if self._mesh_selected_face != _LEFT_FACE or not self._head_tail_check_source_is_current(pending):
+                raise ValueError(stale)
+            self.controller.confirm_designer(candidate)
+            self.designer._phase6_input_snapshot.clear()
+            self.designer._phase6_input_snapshot.update(deepcopy(candidate))
+            self.designer._phase6_committed_source_result = result
+            self.restore(candidate)
+            self._display(proposal, result, confirmed=True, display_dimensions=dimensions)
+            self.status.set('左折邊蓋已確認正式加工；另存後可輸出單一合圖 DXF。')
+            return True
+        except (OSError, ValueError, TypeError, KeyError, StopIteration):
+            self.status.set(stale)
+            return False
+
     def _watch_folded_pair(self):
         from hashlib import sha256
         from pathlib import Path
@@ -2002,7 +2062,9 @@ class WirePullSourceControls:
             raise ValueError('請明示折料、主料、跨度、厚度及角度。') from None
 
     def _fold_preview_result(self, candidate):
-        if candidate['wire_pull_standard']['version'] in (8, 34):
+        if candidate['wire_pull_standard']['version'] == 35:
+            proposal, result, _, _ = api.project_wire_pull_left_folded_cover_manufacturing_workspace(candidate)
+        elif candidate['wire_pull_standard']['version'] in (8, 34):
             proposal,result,_=api.project_wire_pull_folded_cover_check_view(candidate)
         else:
             proposal,_=api.restore_wire_pull_project_snapshot(candidate)
@@ -2940,7 +3002,7 @@ class WirePullSourceControls:
         if self._corner_preview_active or (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') == 10:
             self.status.set('請先取消預覽或還原原截角。')
             return
-        if (self.controller.committed_snapshot() or {}).get('wire_pull_standard', {}).get('version') in (8, 34):
+        if (self.controller.committed_snapshot() or {}).get('wire_pull_standard', {}).get('version') in (8, 34, 35):
             self.status.set('折邊蓋 CHECK 僅供檢視；請先使用撤蓋交易。')
             return
         if self._cover_transaction():
@@ -2970,7 +3032,7 @@ class WirePullSourceControls:
         snapshot = self.controller.committed_snapshot() or {}
         check = snapshot.get('wire_pull_standard', {})
         check_part = (check.get('folded_cover_check', {}).get('joint', {}).get('subject_part')
-                      if check.get('version') in (8, 34) else None)
+                      if check.get('version') in (8, 34, 35) else None)
         result = result or (self._preview[2] if self._preview is not None
                             else self.designer._phase6_committed_source_result)
         geometry = getattr(result, 'geometry', None)

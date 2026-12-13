@@ -199,6 +199,11 @@ def _restore_project(snapshot, *, include_rear_fixed_holes=True, return_fixed_ho
         raise ValueError(BLOCKER)
     if isinstance(raw,dict) and raw.get('version')==7:
         return _restore_rear_left_project(snapshot, return_fixed_holes=return_fixed_holes)
+    if isinstance(raw, dict) and raw.get('version') == 35:
+        from .wire_pull_folded_cover_manufacturing_project import saved_export_rows
+        proposal, renders, physical, _ = saved_export_rows(snapshot)
+        result = (proposal, renders, physical)
+        return (*result, None) if return_fixed_holes else result
     if isinstance(raw, dict) and raw.get('version') == 34:
         from .wire_pull_folded_cover_pair_project import BLOCKER
         raise ValueError(BLOCKER)
@@ -746,6 +751,10 @@ def edit_part_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bo
 
 
 def normalize_wire_pull_project_snapshot(snapshot):
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 35:
+        from .wire_pull_folded_cover_manufacturing_project import validate
+        validate(snapshot)
+        return deepcopy(snapshot)
     if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 34:
         from .wire_pull_folded_cover_pair_project import validate
         validate(snapshot)
