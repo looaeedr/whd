@@ -92,3 +92,60 @@ def test_folded_cover_spans_only_the_saved_left_aperture(tmp_path):
         api.resolve_wire_pull_left_u_min_folded_cover_check(source((65, 70, 125, 130)), **inputs)
     assert (path.read_bytes(), path.stat().st_mtime_ns) == stamp
     assert (dxf.read_bytes(), dxf.stat().st_mtime_ns) == before
+
+
+def test_saved_folded_cover_detached_fixed_pair_and_rejections(tmp_path):
+    spec = WirePullBoxSpec(637, 411, 223, 3)
+    mark = CircleFeature(2., FeatureAnchor.ABSOLUTE_FINISHED_FACE, Vec2(160, 80), layer='MARKING')
+    proposal = api.set_wire_pull_left_opening(
+        api.propose_wire_pull_holes(spec, manual=(('box_body', (mark,)),)),
+        flat_bounds=(65, 20, 125, 70))
+    source = api.build_wire_pull_project_snapshot(spec, proposal)
+    v8 = api.confirm_wire_pull_operator_folded_cover_check(
+        source, face='left', edge='u_min', axis='X', angle=-90, relation='OVERLAY',
+        fold_length=20, core_length=180, span=100, thickness=4)
+    path = write_project(tmp_path / 'fold.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': v8})
+    raw = path.read_bytes()
+    stamp = path.stat().st_mtime_ns
+    digest = sha256(raw).hexdigest()
+
+    def call(u, v, *, du=0, identity=('box_body', 'left'), source_sha=digest, diameter=5.3):
+        return api.propose_wire_pull_left_folded_cover_fixed_pair_check(
+            path, expected_source_sha256=source_sha, identity=identity, group_id='authored-test',
+            host_feature=CircleFeature(diameter, FeatureAnchor.ABSOLUTE_FINISHED_FACE, Vec2(u, v)),
+            cover_feature=api.build_wire_pull_left_pair_cover_slot_feature(
+                u=u-5+du, v=v, width_mm=9, length_mm=13, rotation_deg=0))
+
+    candidate = call(145, 80)
+    assert candidate.source_sha256 == digest
+    assert candidate.centers_world[0] == candidate.centers_world[1] == (-318.5,-125.5,-14.5)
+    assert candidate.warning == 'WIRE_PULL_FOLDED_COVER_PAIR_CHECK_ONLY'
+    from shapely.geometry import Point
+    assert not candidate.body.render_data.material.covers(Point(145, 80))
+    assert not candidate.cover_render.material.covers(Point(140, 80))
+    assert candidate.cover_render.fold_guides[0].position == 20
+    _, view, _ = api.project_wire_pull_folded_cover_check_view(v8)
+    assert tuple(x.part_key for x in candidate.geometry.parts) == tuple(x.part_key for x in view.geometry.parts)
+    assert candidate.geometry.joints == view.geometry.joints
+    placed_cover = candidate.geometry.part('left-folded-cover')
+    assert placed_cover.render_data is candidate.cover_render
+    assert placed_cover.formed_world_triangles == candidate.cover_world_triangles
+    placed_body = candidate.geometry.part('box_body')
+    assert placed_body.render_data is candidate.body.render_data
+    assert placed_body.formed_world_triangles == candidate.body.world_triangles
+    for name in ('head','tail','lid'):
+        assert candidate.geometry.part(name) == view.geometry.part(name)
+    for coords, kw, why in (
+            ((95,45), {}, 'MATERIAL_OR_MARKING_CONFLICT'),
+            ((145,115), {}, 'CONTACT_INSUFFICIENT'),
+            ((160,80), {}, 'MATERIAL_OR_MARKING_CONFLICT'),
+            ((27,80), {}, 'MATERIAL_OR_MARKING_CONFLICT'),
+            ((145,80), {'du':1}, 'NOT_COAXIAL'),
+            ((145,80), {'identity':('box_body','right')}, 'SOURCE_REQUIRED'),
+            ((145,80), {'diameter':6}, 'FEATURES_REQUIRED'),
+            ((145,80), {'source_sha':'0'*64}, 'SOURCE_CHANGED')):
+        with pytest.raises(ValueError, match=why):
+            call(*coords, **kw)
+    with pytest.raises(ValueError, match='WIRE_PULL_FOLDED_COVER_CHECK_ONLY'):
+        api.inspect_wire_pull_saved_export(path)
+    assert path.read_bytes() == raw and path.stat().st_mtime_ns == stamp

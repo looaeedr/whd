@@ -1662,6 +1662,14 @@ def project_wire_pull_folded_cover_check_view(snapshot):
     return project_check_view(snapshot)
 
 
+def propose_wire_pull_left_folded_cover_fixed_pair_check(
+        project_path, *, expected_source_sha256, identity, group_id, host_feature, cover_feature):
+    """Prove one explicit folded-cover pair, detached from save and export."""
+    from .cabinet_types.wire_pull_folded_cover_pair_check import propose
+    return propose(project_path, expected_source_sha256=expected_source_sha256, identity=identity,
+                   group_id=group_id, host_feature=host_feature, cover_feature=cover_feature)
+
+
 def withdraw_wire_pull_folded_cover_check_source(snapshot):
     from .cabinet_types.wire_pull_folded_cover_project import withdraw
     return withdraw(snapshot)

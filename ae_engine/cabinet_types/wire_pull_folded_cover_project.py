@@ -78,27 +78,36 @@ def withdraw(snapshot):
     return base
 
 
+def _display_geometry(physical, check, row, render, mesh):
+    """Build the same assembly display object for plain and paired CHECK."""
+    from ..contracts import ResolvedManufacturingGeometry, ResolvedManufacturingPart
+    from ..final_scene_box_body_bend_lines import contract_fold_profile_rows
+    from .wire_pull_project import _resolved_geometry
+    scene = _resolved_geometry(physical)
+    profile = tuple(FoldProfileSegment(**p) for p in row['profile'])
+    transverse = (FoldProfileSegment(row['span'], phase6_key='span'),)
+    cover = ResolvedManufacturingPart(
+        part_key=check.joint.subject_part, render_data=render,
+        x_profile=tuple(contract_fold_profile_rows(profile)),
+        y_profile=tuple(contract_fold_profile_rows(transverse)),
+        formed_world_triangles=mesh)
+    return ResolvedManufacturingGeometry(parts=(*scene.parts, cover), joints=(*scene.joints, check.joint))
+
+
 def project_check_view(snapshot):
     """Engine-owned display projection of replayed CHECK, not manufacturing."""
-    from ..contracts import ResolvedManufacturingGeometry, ResolvedManufacturingPart
     from ..manufacturing_contracts import (ManufacturingResolveResult,ManufacturingDiagnosticsResult,
         ManufacturingMutationResult,ManufacturingEffects,ManufacturingCacheReceipt)
-    from ..final_scene_box_body_bend_lines import contract_fold_profile_rows
-    from .wire_pull_project import _resolved_geometry, project_wire_pull_opening_controls
+    from .wire_pull_project import project_wire_pull_opening_controls
     from .wire_pull_holes import confirm_topology
     from .wire_pull_topology import _render
     base,check=validate(snapshot)
     proposal,bounds=project_wire_pull_opening_controls(base)
     physical=confirm_topology(proposal.spec,proposal,manual=proposal.manual)
-    scene=_resolved_geometry(physical)
     row=snapshot[KEY][_KEY]
     profile=tuple(FoldProfileSegment(**p) for p in row['profile'])
-    y=(FoldProfileSegment(row['span'],phase6_key='span'),)
     render=_render(check.joint.subject_part,profile,row['span'])
-    cover=ResolvedManufacturingPart(part_key=check.joint.subject_part,render_data=render,
-        x_profile=tuple(contract_fold_profile_rows(profile)),y_profile=tuple(contract_fold_profile_rows(y)),
-        formed_world_triangles=check.cover_triangles)
-    geometry=ResolvedManufacturingGeometry(parts=(*scene.parts,cover),joints=(*scene.joints,check.joint))
+    geometry=_display_geometry(physical,check,row,render,check.cover_triangles)
     result=ManufacturingResolveResult(geometry,
         ManufacturingDiagnosticsResult(warnings=('WIRE_PULL_FOLDED_COVER_CHECK_ONLY',)),
         ManufacturingMutationResult(),ManufacturingEffects(),ManufacturingCacheReceipt())

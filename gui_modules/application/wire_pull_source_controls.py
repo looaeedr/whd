@@ -302,7 +302,7 @@ class WirePullSourceControls:
         for button in (self.fold_add_preview_button,self.fold_remove_preview_button,self.fold_confirm_button,self.fold_cancel_button):
             button.pack(side='left')
         self._fold_check_pending=None
-        pairs=ttk.LabelFrame(self.frame,text='左平蓋配對孔 CHECK（僅檢視）')
+        pairs=ttk.LabelFrame(self.frame,text='左蓋配對孔檢視')
         pairs.pack(fill='x',pady=(4,0))
         self.left_pair_fields={name:tk.StringVar(self.frame) for name in
             ('group','host_type','host_diameter','host_u','host_v','cover_type','cover_diameter',
@@ -333,6 +333,18 @@ class WirePullSourceControls:
         for button in (self.left_pair_preview_button,self.left_pair_remove_button,self.left_pair_confirm_button,self.left_pair_cancel_button):
             button.pack(side='left')
         self._left_pair_pending=None
+        self._folded_pair_pending = None
+        self._folded_pair_timer = None
+        self._folded_pair_view = ttk.Frame(pairs)
+        self._folded_pair_canvases = []
+        for label in ('箱身左面', '左折蓋'):
+            box = ttk.LabelFrame(self._folded_pair_view, text=label)
+            box.pack(side='left', fill='both', expand=True)
+            canvas = tk.Canvas(box, height=165, width=255, background='#191b22', highlightthickness=0)
+            canvas.pack(fill='both', expand=True)
+            self._folded_pair_canvases.append(canvas)
+        for var in self.left_pair_fields.values():
+            var.trace_add('write', self._folded_pair_input_changed)
         self._left_seal_frame = ttk.LabelFrame(self.frame, text='左蓋封印孔')
         self._left_seal_frame.pack(fill='x')
         self.left_seal_enabled = tk.BooleanVar(self.frame)
@@ -1025,6 +1037,7 @@ class WirePullSourceControls:
             return False
 
     def close(self):
+        self._clear_folded_pair()
         self._clear_independent_detached()
         self._select(None)
         if getattr(self.designer, "_phase6_parameters_unlocked", False):
@@ -1086,6 +1099,7 @@ class WirePullSourceControls:
 
     def restore(self, snapshot, *, dual_fastener_view=None):
         self.dual_fastener_formal_confirm_button.pack_forget()
+        self._clear_folded_pair()
         self._clear_independent_detached()
         # A project replacement invalidates every detached view receipt.  The
         # caller will render the newly loaded committed source after restore.
@@ -1313,6 +1327,9 @@ class WirePullSourceControls:
         self.left_seal_remove_button.state(('!disabled',) if (is_left_seal or is_right_seal or is_rear_seal or is_opposed_seal) else ('disabled',))
         for widget in (self.left_pair_preview_button,self.left_pair_remove_button):
             widget.state(('!disabled',))
+        self.left_pair_confirm_button.state(('disabled',) if standard.get('version') == 8 else ('!disabled',))
+        if standard.get('version') == 8:
+            self.left_pair_remove_button.state(('disabled',))
         if standard.get('version') in (3,4,5,6,9,12,13,15,28,29):
             if not self._left_seal_frame.winfo_manager():
                 self._left_seal_frame.pack(fill='x')
@@ -1712,6 +1729,11 @@ class WirePullSourceControls:
 
     def _left_pair_preview(self, remove):
         from pathlib import Path
+        if (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') == 8:
+            if remove:
+                self.status.set('左折蓋配對孔僅供檢視，沒有已保存配對可撤除。')
+                return False
+            return self._preview_folded_pair()
         try:
             self._require_current_source()
             if self._dirty or self.controller.has_draft or self._preview is not None:
@@ -1781,10 +1803,111 @@ class WirePullSourceControls:
             self.status.set(str(exc));return False
 
     def cancel_left_pair(self):
+        if self._folded_pair_pending is not None:
+            return self._cancel_folded_pair('已取消左折蓋配對孔檢視。')
         result=self.cancel_fold_check()
         if result:
             self.status.set('已取消配對變更。')
         return result
+
+    def _preview_folded_pair(self):
+        from gui_modules.drawing import render_drawing_scene
+        from gui_modules.rendering.transforms import phase6_2d_material_viewport
+
+        if self._folded_pair_pending is not None:
+            self.status.set('請先取消目前配對孔檢視。')
+            return False
+        try:
+            path, digest, source, epoch = self._head_tail_check_source_state()
+            inputs = self._left_pair_inputs()
+            inputs.pop('axis')
+            check = api.propose_wire_pull_left_folded_cover_fixed_pair_check(
+                path, expected_source_sha256=digest, **inputs)
+            committed = self.designer._phase6_committed_source_result
+            staged = (self.proposal, source, committed)
+            pending = dict(path=path, source_sha256=digest, snapshot=source, epoch=epoch,
+                           committed_result=committed, staged=staged)
+            if check.source_sha256 != digest or not self._head_tail_check_source_is_current(pending):
+                raise ValueError('配對孔來源已變更。')
+            self._folded_pair_pending = pending
+            self._preview = staged
+            result = replace(committed, geometry=check.geometry,
+                             diagnostics=replace(committed.diagnostics, warnings=(check.warning,)))
+            self._render_head_tail_flat_cover_candidate(
+                result, self.designer._phase6_committed_source_dimensions,
+                scope='左折蓋配對孔檢視（非加工）')
+            if self.designer.final_scene_view.cutting_mesh_error:
+                raise ValueError('組合體顯示失敗。')
+            self._folded_pair_view.pack(fill='x')
+            for canvas, render in zip(self._folded_pair_canvases,
+                                      (check.body.render_data, check.cover_render)):
+                canvas.update_idletasks()
+                if self._folded_pair_pending is not pending:
+                    return False
+                transform, *_ = phase6_2d_material_viewport(
+                    render.material.bounds, max(1, canvas.winfo_width()), max(1, canvas.winfo_height()),
+                    top_gutter=12, right_gutter=12, bottom_gutter=12, left_gutter=12)
+                render_drawing_scene(canvas, render.scene, transform)
+            self.status.set('左折蓋配對孔僅供檢視，不可保存配對或正式出圖。')
+            self._folded_pair_timer = self.frame.after(250, self._watch_folded_pair)
+            return True
+        except (OSError, ValueError, TypeError, OverflowError, KeyError, RuntimeError) as exc:
+            self._cancel_folded_pair('無法檢視配對孔。')
+            reason = str(exc)
+            self.status.set(reason if not reason.isascii() else
+                            '無法檢視配對孔；請檢查已存來源、孔型、位置及兩片實料。')
+            return False
+
+    def _watch_folded_pair(self):
+        from hashlib import sha256
+        from pathlib import Path
+
+        self._folded_pair_timer = None
+        pending = self._folded_pair_pending
+        if pending is None:
+            return
+        try:
+            self._require_current_source()
+            path = Path(self.controller.project_path or '').absolute()
+            current = (self._preview is pending['staged']
+                       and self.controller.project_load_epoch == pending['epoch']
+                       and self.designer._phase6_committed_source_result is pending['committed_result']
+                       and not self.controller.has_draft and not self._dirty
+                       and path == pending['path']
+                       and sha256(path.read_bytes()).hexdigest() == pending['source_sha256'])
+        except (OSError, ValueError, TypeError):
+            current = False
+        if not current:
+            self._cancel_folded_pair('配對孔來源已變更，舊檢視已取消。')
+        else:
+            self._folded_pair_timer = self.frame.after(250, self._watch_folded_pair)
+
+    def _folded_pair_input_changed(self, *_args):
+        if self._folded_pair_pending is not None:
+            self._cancel_folded_pair('配對輸入已變更，請重新預覽。')
+
+    def _clear_folded_pair(self):
+        pending = self._folded_pair_pending
+        self._folded_pair_pending = None
+        if self._folded_pair_timer is not None:
+            self.frame.after_cancel(self._folded_pair_timer)
+            self._folded_pair_timer = None
+        if pending is None:
+            return False
+        if self._preview is pending['staged']:
+            self._preview = None
+        for canvas in self._folded_pair_canvases:
+            canvas.delete('all')
+        self._folded_pair_view.pack_forget()
+        return True
+
+    def _cancel_folded_pair(self, reason):
+        if not self._clear_folded_pair():
+            return False
+        import fold_designer_bridge as bridge
+        bridge._phase6_render_committed_view(self.designer)
+        self.status.set(reason)
+        return True
 
     def _fold_inputs(self):
         f=self.fold_check_fields
@@ -1856,6 +1979,8 @@ class WirePullSourceControls:
             self.status.set(str(exc));return False
 
     def cancel_fold_check(self):
+        if self._folded_pair_pending is not None:
+            return self._cancel_folded_pair('已取消左折蓋配對孔檢視。')
         source=self.controller.committed_snapshot()
         opposed = (source or {}).get('wire_pull_standard', {}).get('version') in (6,28,29)
         try:
@@ -2898,6 +3023,9 @@ class WirePullSourceControls:
                 bridge._phase6_show_assembly(self.designer)
 
     def preview(self):
+        if self._folded_pair_pending is not None:
+            self.status.set('請先取消左折蓋配對孔檢視。')
+            return False
         if self._independent_detached_pending is not None:
             self.status.set('請先取消三片 CHECK。')
             return False
@@ -3088,6 +3216,8 @@ class WirePullSourceControls:
         )
 
     def cancel(self):
+        if self._folded_pair_pending is not None:
+            return self._cancel_folded_pair('已取消左折蓋配對孔檢視。')
         if self._independent_detached_pending is not None:
             return self._cancel_independent_detached()
         if self._head_tail_check_pending is not None:
@@ -3117,6 +3247,8 @@ class WirePullSourceControls:
             self._bind_active_part_profiles(key, result)
 
     def sync_selection(self):
+        if self._clear_folded_pair():
+            self.status.set('組合體已重新顯示，配對孔檢視已取消。')
         # A committed redraw (visibility/navigation or another source action)
         # must not leave a detached 2D receipt beside the old 3D candidate.
         if self._independent_detached_pending is not None and self._clear_independent_detached():

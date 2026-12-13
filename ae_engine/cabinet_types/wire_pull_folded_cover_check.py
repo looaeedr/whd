@@ -61,18 +61,8 @@ def resolve_left_u_min_fold_check(snapshot, *, host_identity, host_edge, fold_ax
         raise ValueError('WIRE_PULL_FOLD_CHECK_EDGE_SUPPORT_INSUFFICIENT')
     x=tuple(profile);y=(FoldProfileSegment(span,phase6_key='span'),)
     data=_render(joint.subject_part,x,span)
-    mapped=_mapped(data,x,y)
-    cumulative,folded=_profile_geometry(x)
-    normals=tuple((1,0,0) if bisect_right(cumulative,sum(p[0] for p in tri.flat)/3)-1==0
-                  else (0,0,1) for tri in mapped)
-    local=thicken_orthogonal_inside_surface(tuple(tri.local for tri in mapped),normals,thickness)
-    u,v,n=face.u_direction,face.v_direction,face.outward_normal
-    hinge=folded[1][0]
-    def world(q):
-        return tuple(face.world_origin[i]+u[i]*(q[0]-hinge)+v[i]*(q[1]+span/2)+n[i]*q[2] for i in range(3))
-    # host U,V,N is reflected; restore winding.
-    mesh=tuple(tuple(world(q) for q in (a,c,b)) for a,b,c in local)
-    _require_closed(mesh)
+    mesh=_folded_cover_mesh(data,x,y,face,span,thickness)
+    v=face.v_direction
     body=SimpleNamespace(world_triangles=host.world_triangles)
     host_skin,inner=_side_flat_cover_contact_skins(body,SimpleNamespace(world_triangles=mesh),face.world_origin[0],-1)
     # A single saved aperture may interrupt contact, but it must be fully
@@ -109,3 +99,20 @@ def resolve_left_u_min_fold_check(snapshot, *, host_identity, host_edge, fold_ax
         raise ValueError('WIRE_PULL_FOLD_CHECK_SOLID_PENETRATION')
     return FoldedCoverEdgeCheck(tuple(host_identity),host_edge,edge,tuple(v),contact.area,cb,
         triangle_bounds((*existing,*mesh)),mesh,joint)
+
+
+def _folded_cover_mesh(data, x, y, face, span, thickness, *, exact_material=False):
+    """Apply the same witnessed MountFace placement to a folded cover render."""
+    mapped=_mapped(data,x,y,exact_material=exact_material)
+    cumulative,folded=_profile_geometry(x)
+    normals=tuple((1,0,0) if bisect_right(cumulative,sum(p[0] for p in tri.flat)/3)-1==0
+                  else (0,0,1) for tri in mapped)
+    local=thicken_orthogonal_inside_surface(tuple(tri.local for tri in mapped),normals,thickness)
+    u,v,n=face.u_direction,face.v_direction,face.outward_normal
+    hinge=folded[1][0]
+    def world(q):
+        return tuple(face.world_origin[i]+u[i]*(q[0]-hinge)+v[i]*(q[1]+span/2)+n[i]*q[2] for i in range(3))
+    # host U,V,N is reflected; restore winding.
+    mesh=tuple(tuple(world(q) for q in (a,c,b)) for a,b,c in local)
+    _require_closed(mesh)
+    return mesh
