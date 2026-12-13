@@ -1960,12 +1960,14 @@ class WirePullSourceControls:
             return False
 
     def confirm_folded_pair_manufacturing(self):
-        """Use a saved pair, explicit consent, and the existing source guards."""
+        """Confirm the sole saved left folded pair, not a transient mesh selection."""
         stale = '左折邊蓋來源已變更，請重開專案再確認。'
         try:
             path, digest, source, epoch = self._head_tail_check_source_state()
-            if source['wire_pull_standard']['version'] != 34 or self._mesh_selected_face != _LEFT_FACE:
-                self.status.set('請選取並保存左折邊蓋配對孔，再確認正式加工。')
+            # This dedicated action is scoped to the validated v34 record.
+            # Generic face picking intentionally excludes folded-cover scenes.
+            if source['wire_pull_standard']['version'] != 34:
+                self.status.set('請先保存左側折邊蓋配對孔，再確認正式加工。')
                 return False
             pending = dict(path=path, source_sha256=digest, snapshot=source, epoch=epoch,
                            committed_result=self.designer._phase6_committed_source_result)
@@ -1976,16 +1978,15 @@ class WirePullSourceControls:
                     default='no', parent=getattr(self.host, 'root', None)):
                 self.status.set('已取消正式加工確認；原專案未變。')
                 return False
-            if self._mesh_selected_face != _LEFT_FACE or not self._head_tail_check_source_is_current(pending):
+            if not self._head_tail_check_source_is_current(pending):
                 raise ValueError(stale)
             pair = api.replay_wire_pull_left_folded_cover_fixed_pair_check_source(source)
-            joint = next(j for j in pair.geometry.joints
-                         if (j.target_part, j.target_region) == _LEFT_FACE)
+            joint, = pair.geometry.joints_for('left-folded-cover')
             candidate = api.confirm_wire_pull_left_folded_cover_manufacturing_source(
                 path, expected_source_sha256=digest, identity=_LEFT_FACE, group_id=pair.group_id,
                 overlay_joint=joint, manufacturing_confirmed=True)
             proposal, result, _, dimensions = api.project_wire_pull_left_folded_cover_manufacturing_workspace(candidate)
-            if self._mesh_selected_face != _LEFT_FACE or not self._head_tail_check_source_is_current(pending):
+            if not self._head_tail_check_source_is_current(pending):
                 raise ValueError(stale)
             self.controller.confirm_designer(candidate)
             self.designer._phase6_input_snapshot.clear()
@@ -1995,7 +1996,7 @@ class WirePullSourceControls:
             self._display(proposal, result, confirmed=True, display_dimensions=dimensions)
             self.status.set('左折邊蓋已確認正式加工；另存後可輸出單一合圖 DXF。')
             return True
-        except (OSError, ValueError, TypeError, KeyError, StopIteration):
+        except (OSError, ValueError, TypeError, KeyError):
             self.status.set(stale)
             return False
 
