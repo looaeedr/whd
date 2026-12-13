@@ -48,12 +48,30 @@ class WirePullMixedBodyPairsControls:
         self.rows.set('')
         version = snapshot.get('wire_pull_standard', {}).get('version')
         self.frame.pack_forget()
-        if version in (1, 25):
+        if version in (1, 25, 30, 31):
             self.frame.pack(fill='x', pady=4)
         if version == 25:
             self.status.set('請輸入箱身配對孔，確認後另存專案；孔位由系統驗證。')
+            self.entry.state(('!disabled',))
+            self.button.state(('!disabled',))
+        elif version == 30:
+            self.status.set('L 型主固定條已存；請輸入四片蓋板的明示箱身配對孔，再確認正式來源。')
+            self.entry.state(('!disabled',))
+            self.button.state(('!disabled',))
+        elif version == 31:
+            record = snapshot.get('wire_pull_standard', {}).get('left_mixed_l_primary_formal', {})
+            self.rows.set('; '.join(','.join(map(str, (
+                row['group_id'], row['cover_id'].rsplit('_', 1)[-1], row['host_u'], row['host_v'],
+                row['cover_slot_width_mm'], row['cover_slot_length_mm'],
+                row['cover_slot_rotation_deg'], row['strip_diameter_mm'],
+            ))) for row in record.get('body_screw_rows', ())))
+            self.status.set('L 型正式配對孔已確認。重新開啟專案時會重算，正式出圖只產生一份合圖 DXF。')
+            self.entry.state(('disabled',))
+            self.button.state(('disabled',))
         else:
             self.status.set('請先存檔並確認四蓋固定條來源，再輸入箱身配對孔。')
+            self.entry.state(('disabled',))
+            self.button.state(('disabled',))
 
     def close(self):
         if self.frame.winfo_exists():
@@ -81,7 +99,8 @@ class WirePullMixedBodyPairsControls:
         try:
             controls._require_current_source()
             source = self.controller.committed_snapshot()
-            if source.get('wire_pull_standard', {}).get('version') != 25:
+            version = source.get('wire_pull_standard', {}).get('version')
+            if version not in (25, 30):
                 raise ValueError('請先存檔並確認四蓋固定條來源。')
             if controls._dirty or controls._preview is not None or self.controller.has_draft:
                 raise ValueError('請先確認或取消目前變更。')
@@ -92,10 +111,16 @@ class WirePullMixedBodyPairsControls:
             if not messagebox.askyesno('確認配對孔來源', '確認以輸入的箱身配對孔建立出圖來源？', default='no', parent=self.frame):
                 self.status.set('已取消確認，專案未變更。')
                 return False
-            candidate = api.confirm_wire_pull_left_mixed_u_strip_manufacturing_source(
-                source, expected_snapshot=source, identity=('box_body','left'),
-                body_screw_rows=rows, manufacturing_confirmed=True)
-            proposal, result, _, dimensions = api.project_wire_pull_left_mixed_u_strip_manufacturing_workspace(candidate)
+            if version == 30:
+                candidate = api.confirm_wire_pull_left_mixed_l_manufacturing_source(
+                    source, expected_snapshot=source, body_screw_rows=rows,
+                    manufacturing_confirmed=True)
+                proposal, result, _, dimensions, _ = api.project_wire_pull_left_mixed_l_manufacturing_workspace(candidate)
+            else:
+                candidate = api.confirm_wire_pull_left_mixed_u_strip_manufacturing_source(
+                    source, expected_snapshot=source, identity=('box_body','left'),
+                    body_screw_rows=rows, manufacturing_confirmed=True)
+                proposal, result, _, dimensions = api.project_wire_pull_left_mixed_u_strip_manufacturing_workspace(candidate)
             controls._require_current_source()
             if (self.rows.get() != entered or self.controller.project_load_epoch != epoch
                     or self.controller.committed_snapshot() != source
@@ -123,7 +148,8 @@ class WirePullMixedBodyPairsControls:
             self.designer._phase6_committed_source_result = result
             controls.restore(candidate)
             self.restore(candidate)
-            controls.status.set('配對孔來源已確認；請先儲存，再正式出圖。')
+            controls.status.set('L 型主條與箱身配對孔來源已確認；請另存後正式出圖。'
+                                if version == 30 else '配對孔來源已確認；請先儲存，再正式出圖。')
             return True
         except Exception as exc:
             self.status.set(_diagnostic(exc))

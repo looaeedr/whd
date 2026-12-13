@@ -1,0 +1,50 @@
+"""Real saved L source, atomic composed export and compatibility boundaries."""
+from copy import deepcopy
+from hashlib import sha256
+import json
+import ezdxf
+import pytest
+from ae_engine import manufacturing_api as api
+from ae_engine.cabinet_types import wire_pull_l_formal_project as owner
+from ae_engine.cabinet_types.wire_pull_folded_cover_project import _digest
+from ae_engine.manufacturing_render_data import material_polygon_from_final_scene
+from phase6_project_file import PROJECT_SCHEMA, read_project, write_project
+from tests.test_issue3509_l_primary_main import _base
+from tests.test_issue3509_mixed_formal_source import _rows
+
+
+def test_right_saved_export_and_fail_closed(tmp_path):
+    u=_base(); strips,body=_rows()
+    l,view=api.confirm_wire_pull_operator_l_primary_check(u,expected_snapshot=u,side='right',seat_mm=48.,leg_mm=12.)
+    lp=write_project(tmp_path/'l.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':l}); raw=lp.read_bytes()
+    l=read_project(lp)['snapshot']
+    with pytest.raises(ValueError,match='CONFIRMATION_REQUIRED'):
+        api.confirm_wire_pull_left_mixed_l_manufacturing_source(l,expected_snapshot=l,body_screw_rows=body,manufacturing_confirmed=False)
+    with pytest.raises(ValueError,match='SOURCE_CHANGED'):
+        api.confirm_wire_pull_left_mixed_l_manufacturing_source(l,expected_snapshot=u,body_screw_rows=body,manufacturing_confirmed=True)
+    with pytest.raises(ValueError,match='CHECK_ONLY'):
+        api.inspect_wire_pull_saved_export(lp)
+    v=api.confirm_wire_pull_left_mixed_l_manufacturing_source(l,expected_snapshot=l,body_screw_rows=body,manufacturing_confirmed=True)
+    path=write_project(tmp_path/'formal.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':v}); assert read_project(path)['snapshot']==v
+    bad=deepcopy(v); rec=bad['wire_pull_standard'][owner.RECORD]; rec['body_screw_rows'][0]['strip_id']='wrong'; rec['record_sha256']=_digest({k:x for k,x in rec.items() if k!='record_sha256'})
+    with pytest.raises(ValueError): write_project(tmp_path/'bad.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':bad})
+    bad=deepcopy(v); rec=bad['wire_pull_standard'][owner.RECORD]; rec['physical_sha256']='0'*64; rec['record_sha256']=_digest({k:x for k,x in rec.items() if k!='record_sha256'})
+    with pytest.raises(ValueError,match='PHYSICAL_CHANGED'): write_project(tmp_path/'bad2.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':bad})
+    _, renders, physical, rows=owner.saved_export_rows(v)
+    assert len(renders)==11 and [k for k,_ in renders]==[p.part_key for p in physical.parts]
+    for (key,render), part, row in zip(renders,physical.parts,rows,strict=True):
+        assert row[0]==key and row[2] is render is part.render_data
+        assert render.material.equals(material_polygon_from_final_scene(render.scene)) and part.world_triangles
+    digest=sha256(path.read_bytes()).hexdigest(); target=tmp_path/'right.dxf'
+    receipt=api.save_wire_pull_saved_project_composed_dxf(path,target,expected_source_sha256=digest)
+    doc=ezdxf.readfile(target); assert doc.units==4 and not doc.audit().errors
+    assert {s.physical_id for s in receipt.sheets}=={p.part_key for p in physical.parts}
+    old=target.read_bytes(),target.stat().st_mtime_ns
+    calls=[]
+    def drift():
+        calls.append(1)
+        if len(calls)==2: path.write_bytes(path.read_bytes()+b'\n')
+    with pytest.raises(ValueError,match='SOURCE_CHANGED'):
+        api.save_wire_pull_saved_project_composed_dxf(path,target,expected_source_sha256=digest,overwrite=True,pre_commit_guard=drift)
+    assert len(calls)>=2 and (target.read_bytes(),target.stat().st_mtime_ns)==old and lp.read_bytes()==raw
+    print('right 11 panels, audit 0, guard calls',len(calls),'old output preserved')

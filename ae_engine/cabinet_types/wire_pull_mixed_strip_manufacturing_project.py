@@ -17,7 +17,7 @@ _FIELDS = {'form', 'identity', 'confirmed_check_sha256', 'body_screw_rows',
            'physical_sha256', 'record_sha256'}
 
 
-def _layout(strip_rows, body_rows):
+def _layout(strip_rows, body_rows, *, primary_id='left_mixed_u_strip_primary'):
     """Narrow four-corner layout: actual hosts are checked by the solver."""
     if type(strip_rows) is not list or type(body_rows) is not list:
         raise ValueError('WIRE_PULL_MIXED_PAIR_ROWS_REQUIRED')
@@ -33,7 +33,7 @@ def _layout(strip_rows, body_rows):
     for cover in covers:
         group = [r for r in rows if r['cover_id'] == cover]
         if (len(group) != 4 or sum(r['strip_id'] == 'box_body' for r in group) != 3
-                or sum(r['strip_id'] == 'left_mixed_u_strip_primary' for r in group) != 1):
+                or sum(r['strip_id'] == primary_id for r in group) != 1):
             raise ValueError('WIRE_PULL_MIXED_PAIR_CORNERS_REQUIRED')
         for r in group:
             if ((r['cover_slot_width_mm'], r['cover_slot_length_mm'], r['strip_diameter_mm']) != (9., 13., 5.3)
@@ -50,7 +50,7 @@ def _layout(strip_rows, body_rows):
                 or rotations[(us[0],vs[1])] != rotations[(us[1],vs[0])]
                 or rotations[(us[0],vs[0])] == rotations[(us[0],vs[1])]):
             raise ValueError('WIRE_PULL_MIXED_PAIR_ROTATION_INVALID')
-    if any(r['strip_id'] != 'box_body' for r in body_rows) or any(r['strip_id'] != 'left_mixed_u_strip_primary' for r in strip_rows):
+    if any(r['strip_id'] != 'box_body' for r in body_rows) or any(r['strip_id'] != primary_id for r in strip_rows):
         raise ValueError('WIRE_PULL_MIXED_PAIR_HOST_INVALID')
 
 
@@ -169,6 +169,12 @@ def withdraw(snapshot, *, expected_snapshot):
 
 def saved_export_rows(snapshot):
     """Rebuild and qualify the bounded four-cover source for composed export."""
+    check_source, view = validate(snapshot)
+    return _validated_export_rows(check_source, view, snapshot[KEY][RECORD]['body_screw_rows'])
+
+
+def _validated_export_rows(check_source, view, body_rows, *, l_profile=None):
+    """Shared material and axis qualification for the confirmed physical source."""
     from dataclasses import replace
     from math import isclose
     from ..assembly_geometry import diagnose_world_mesh_triangle_edge_incidence
@@ -181,12 +187,12 @@ def saved_export_rows(snapshot):
     from .wire_pull_saved_export import _validate_physical, _validate_process_shapes, _volume
     from .wire_pull_topology import PART_KEYS, TOL
 
-    check_source, view = validate(snapshot)
     base, _ = check.validate(check_source)
     proposal, _, _ = _restore_project(base)
     raw = check_source[KEY][check.RECORD]
-    body_rows = snapshot[KEY][RECORD]['body_screw_rows']
-    all_rows = raw['screw_rows'] + body_rows
+    strip_rows = ([dict(row, strip_id='left_mixed_l_strip_primary') for row in raw['screw_rows']]
+                  if l_profile is not None else raw['screw_rows'])
+    all_rows = strip_rows + body_rows
     # The previously confirmed operator source owns the spacing setting. A
     # four-corner perimeter with a span beyond it needs intermediate pairs.
     pitch = proposal.options.defaults.fixed_pitch
@@ -201,7 +207,12 @@ def saved_export_rows(snapshot):
     initial = confirm_topology(proposal.spec, proposal, manual=proposal.manual)
     _validate_physical(proposal, tuple((p.part_key,p.render_data) for p in initial.parts))
     operands = {k:raw[k] for k in check._OPERANDS if k != 'screw_rows'}
-    baseline = resolve(base, identity=HOST, **operands, screw_rows=(), body_screw_rows=())
+    if l_profile is None:
+        baseline = resolve(base, identity=HOST, **operands, screw_rows=(), body_screw_rows=())
+    else:
+        from .wire_pull_mixed_strip_junction_check import _resolve
+        baseline = _resolve(base, identity=HOST, **operands, primary_profile=l_profile,
+                            screw_rows=(), body_screw_rows=())
     old_parts = (initial.part('box_body'), *(initial.part(k) for k in PART_KEYS[1:]),
                  *baseline.strips, *baseline.covers)
     new_parts = (view.body, *(initial.part(k) for k in PART_KEYS[1:]), *view.strips, *view.covers)
@@ -297,3 +308,19 @@ def workspace_view(snapshot):
     result = ManufacturingResolveResult(_resolved_geometry(assembly), ManufacturingDiagnosticsResult(),
         ManufacturingMutationResult(), ManufacturingEffects(), ManufacturingCacheReceipt())
     return proposal, result, bounds, (*(high-low for low, high in envelope), proposal.spec.thickness)
+
+
+def resolve_l_pairs(snapshot, *, expected_snapshot, body_screw_rows):
+    """Replay a saved v30 and check explicit body pairs without qualifying DXF."""
+    from ..contracts import FoldProfileSegment
+    from . import wire_pull_l_primary_project as lcheck
+    from .wire_pull_mixed_strip_junction_check import resolve_l_primary
+    check._same_source(snapshot, expected_snapshot)
+    source, _ = lcheck.validate(snapshot)
+    row = snapshot[KEY][lcheck.RECORD]
+    profile = tuple(FoldProfileSegment(**segment) for segment in row['profile'])
+    strips = [dict(r, strip_id='left_mixed_l_strip_primary')
+              for r in source[KEY][check.RECORD]['screw_rows']]
+    _layout(strips, body_screw_rows, primary_id='left_mixed_l_strip_primary')
+    return resolve_l_primary(source, expected_snapshot=source, identity=HOST,
+                             profile=profile, body_screw_rows=body_screw_rows)

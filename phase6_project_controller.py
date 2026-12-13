@@ -161,6 +161,9 @@ class Phase6ProjectController:
         elif snapshot.get('wire_pull_standard', {}).get('version') == 30:
             proposal, view, _, _, _ = manufacturing_api.project_wire_pull_left_mixed_l_primary_workspace(snapshot)
             renders = tuple((part.part_key, part.render_data) for part in view.geometry.parts)
+        elif snapshot.get('wire_pull_standard', {}).get('version') == 31:
+            proposal, view, _, _, _ = manufacturing_api.project_wire_pull_left_mixed_l_manufacturing_workspace(snapshot)
+            renders = tuple((part.part_key, part.render_data) for part in view.geometry.parts)
         elif snapshot.get('wire_pull_standard', {}).get('version') == 26:
             proposal, view, _, _ = manufacturing_api.project_wire_pull_left_mixed_u_strip_manufacturing_workspace(snapshot)
             renders = tuple((part.part_key, part.render_data) for part in view.geometry.parts)

@@ -4724,3 +4724,22 @@ def project_wire_pull_left_mixed_u_strip_manufacturing_workspace(snapshot):
     """Project the saved qualified mixed source into the ordinary workspace."""
     from .cabinet_types.wire_pull_mixed_strip_manufacturing_project import workspace_view
     return workspace_view(snapshot)
+
+
+def resolve_wire_pull_left_mixed_l_body_pairs_check(snapshot, *, expected_snapshot, body_screw_rows):
+    """Check explicit pairs on a replayed v30 L primary without granting export."""
+    from .cabinet_types.wire_pull_mixed_strip_manufacturing_project import resolve_l_pairs
+    return resolve_l_pairs(snapshot, expected_snapshot=expected_snapshot, body_screw_rows=body_screw_rows)
+
+
+def confirm_wire_pull_left_mixed_l_manufacturing_source(snapshot, *, expected_snapshot, body_screw_rows, manufacturing_confirmed):
+    """Confirm explicitly paired L manufacturing source; saved writer revalidates it."""
+    from .cabinet_types.wire_pull_l_formal_project import confirm
+    return confirm(snapshot, expected_snapshot=expected_snapshot, body_screw_rows=body_screw_rows,
+                   manufacturing_confirmed=manufacturing_confirmed)
+
+
+def project_wire_pull_left_mixed_l_manufacturing_workspace(snapshot):
+    """Project a saved, explicitly confirmed L source into the ordinary workspace."""
+    from .cabinet_types.wire_pull_l_formal_project import workspace_view
+    return workspace_view(snapshot)

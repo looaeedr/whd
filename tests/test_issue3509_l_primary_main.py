@@ -90,7 +90,8 @@ def test_l_primary_main(tmp_path, monkeypatch):
         before = target.read_bytes()
         c = open_(target)
         assert committed() == saved and c.l_side.get() == '左折'
-        assert not app._wire_pull_mixed_body_pairs_controls.frame.winfo_manager()
+        pairs = app._wire_pull_mixed_body_pairs_controls
+        assert pairs.frame.winfo_manager() and pairs.entry.instate(('!disabled',))
         result = app._phase6_committed_source_result
         assert result.diagnostics.warnings == ('WIRE_PULL_MIXED_L_PRIMARY_CHECK_ONLY',)
         part = api.project_wire_pull_left_mixed_l_primary_check_view(saved).strips[0]
