@@ -675,7 +675,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_rear_flat_cover_main.py": 3,
     "tests/test_issue3508_rear_fixed_pairs_main_gui.py": 4,
     "tests/test_issue3508_rear_fixed_pairs_confirm_main.py": 8,
-    "tests/test_issue3508_rear_fixed_pairs_left_after_main.py": 4,
+    "tests/test_issue3508_rear_fixed_pairs_left_after_main.py": 6,
     "tests/test_issue3414_upper_side_frame_owner.py": 8,
     "tests/test_issue3414_upper_side_frame_marking.py": 10,
     "tests/test_issue3414_upper_side_frame_copy_source.py": 10,
@@ -703,7 +703,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # #3508 v23 saved CHECK and read-only Main reopen, no authoring.
     "tests/test_issue3508_dual_fastener_project.py": 17,
     "tests/test_issue3508_dual_fastener_composed.py": 14,
-    "tests/test_issue3508_dual_fastener_composed_main_native.py": 3,
+    "tests/test_issue3508_dual_fastener_composed_main_native.py": 5,
     "tests/test_issue3508_dual_fastener_main_routing.py": 2,
     "tests/test_issue3508_dual_fastener_main_native.py": 10,
     # #3509 v21/v22: keep the two native Tk paths on separate lanes.
@@ -733,8 +733,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_l_formal_main.py": 0,
     "tests/test_issue3509_l_formal_candidate.py": 1,
     # #3509 flat primary: keep the real Main flow separate from Engine replay.
-    "tests/test_issue3509_flat_formal_main.py": 17,
-    "tests/test_issue3509_flat_primary.py": 14,
+    "tests/test_issue3509_flat_formal_main.py": 9,
+    "tests/test_issue3509_flat_primary.py": 2,
 }
 _ACCEPTANCE_OWNERS = _ISSUE2517_ACCEPTANCE_OWNERS | _ADDITIONAL_ACCEPTANCE_OWNERS
 PYTEST_PATHS += _ISSUE2517_ACCEPTANCE_PATHS + tuple(_ADDITIONAL_ACCEPTANCE_OWNERS)
