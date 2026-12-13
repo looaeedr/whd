@@ -173,7 +173,7 @@ def saved_export_rows(snapshot):
     return _validated_export_rows(check_source, view, snapshot[KEY][RECORD]['body_screw_rows'])
 
 
-def _validated_export_rows(check_source, view, body_rows, *, l_profile=None):
+def _validated_export_rows(check_source, view, body_rows, *, l_profile=None, primary_style='l'):
     """Shared material and axis qualification for the confirmed physical source."""
     from dataclasses import replace
     from math import isclose
@@ -190,7 +190,7 @@ def _validated_export_rows(check_source, view, body_rows, *, l_profile=None):
     base, _ = check.validate(check_source)
     proposal, _, _ = _restore_project(base)
     raw = check_source[KEY][check.RECORD]
-    strip_rows = ([dict(row, strip_id='left_mixed_l_strip_primary') for row in raw['screw_rows']]
+    strip_rows = ([dict(row, strip_id=f'left_mixed_{primary_style}_strip_primary') for row in raw['screw_rows']]
                   if l_profile is not None else raw['screw_rows'])
     all_rows = strip_rows + body_rows
     # The previously confirmed operator source owns the spacing setting. A
@@ -211,7 +211,7 @@ def _validated_export_rows(check_source, view, body_rows, *, l_profile=None):
         baseline = resolve(base, identity=HOST, **operands, screw_rows=(), body_screw_rows=())
     else:
         from .wire_pull_mixed_strip_junction_check import _resolve
-        baseline = _resolve(base, identity=HOST, **operands, primary_profile=l_profile,
+        baseline = _resolve(base, identity=HOST, **operands, primary_profile=l_profile, primary_style=primary_style,
                             screw_rows=(), body_screw_rows=())
     old_parts = (initial.part('box_body'), *(initial.part(k) for k in PART_KEYS[1:]),
                  *baseline.strips, *baseline.covers)

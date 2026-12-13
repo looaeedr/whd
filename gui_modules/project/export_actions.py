@@ -1094,7 +1094,7 @@ def _export_primary_wire_pull_saved_dxf(self, designer, source):
             messagebox.showerror("正式 DXF 出圖來源不可用", dual_guidance, parent=parent)
         elif opposed_seal_source:
             messagebox.showerror("正式 DXF 出圖來源不可用", opposed_seal_error_text(exc), parent=parent)
-        elif version in (30, 31) or exc.args == ("WIRE_PULL_MIXED_U_STRIP_CHECK_ONLY",):
+        elif version in (30, 31, 32, 33) or exc.args == ("WIRE_PULL_MIXED_U_STRIP_CHECK_ONLY",):
             messagebox.showerror("正式 DXF 出圖來源不可用", strip_error_text(exc), parent=parent)
         elif selective_source:
             messagebox.showerror("正式 DXF 出圖來源不可用", withdrawal_error_text(exc), parent=parent)
