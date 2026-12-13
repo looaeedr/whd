@@ -352,6 +352,15 @@ def _require_selected_upper_panel_main_owner(
         )
 
 
+def _selected_receiving_c_main_export(host, snapshot, flags, group_mode):
+    controller = getattr(host, 'workspace_controller', None)
+    reader = getattr(controller, 'workspace_snapshot', None)
+    return manufacturing_api.plan_selected_receiving_c_main_export(
+        snapshot, flags, current_workspace=reader() if callable(reader) else None,
+        group_mode=group_mode,
+    )
+
+
 def _export_selected_resolved_parts(self, folder, flags, *, owner_guard_sink=None, owner_session_guard=None):
     manufacturing_api.require_no_operator_v_miter_gui_check_for_export({
         "v_miter_gui_check_corners": getattr(self, "v_miter_gui_check_corners", {}),
@@ -445,15 +454,16 @@ def _export_selected_resolved_parts(self, folder, flags, *, owner_guard_sink=Non
     # canonical decoded root-marking ledger. When the narrow selected-Bay witness is
     # active, the Engine must revalidate and write against that same canonical
     # snapshot instead of dropping or misreading the persisted owner record.
+    selected_c_owner = _selected_receiving_c_main_export(self, marking_source, flags, group_mode)
     receiving_export_source = (
-        marking_source if selected_side_frame_marking_witness is not None
+        marking_source if selected_side_frame_marking_witness is not None or selected_c_owner is not None
         else receiving_live
     )
     source_plan = manufacturing_api.plan_receiving_multibay_export_source(
         receiving_export_source, flags, group_mode,
     )
     if source_plan.use_multibay:
-        if selected_side_frame_marking_witness is None:
+        if selected_side_frame_marking_witness is None and selected_c_owner is None:
             manufacturing_api.require_existing_normal_owner_marking_route(
                 marking_source, flags, ordinary=False,
             )
@@ -487,16 +497,25 @@ def _export_selected_resolved_parts(self, folder, flags, *, owner_guard_sink=Non
                 include_saved_nfb_pairs=True,
             )
         else:
+            c_ports = {}
+            if selected_c_owner is not None:
+                if owner_guard_sink is None or owner_session_guard is None:
+                    raise ValueError("PHYSICAL_MARKING_OWNER_GUARD_WITNESS_REQUIRED")
+                def verify_c_source():
+                    owner_session_guard()
+                    source_guard()
+                c_ports["selected_c_marking_owner"] = selected_c_owner
             outputs = manufacturing_api.export_current_receiving_multibay_dxf(
                 receiving_export_source,
                 physical_bay_geometry_provider=actual_bay_geometry,
                 require_bay_identity=True, flags=flags, output_dir=folder, overwrite=True,
-                pre_commit_guard=source_guard,
+                pre_commit_guard=verify_c_source if selected_c_owner is not None else source_guard,
                 selected_side_frame_marking_witness=selected_side_frame_marking_witness,
                 owner_guard_sink=(
                     owner_guard_sink
-                    if selected_side_frame_marking_witness is not None else None
+                    if selected_side_frame_marking_witness is not None or selected_c_owner is not None else None
                 ),
+                **c_ports,
             )
         return ([os.path.basename(path) for path in outputs.values()], [])
 
@@ -1378,12 +1397,39 @@ def export_selected_dxf(self):
                 self, marking_source, flags,
                 selected_side_frame_marking_witness=selected_side_frame_marking_witness,
             )
-            if manufacturing_api.require_existing_normal_owner_marking_route(
+            selected_c_owner = _selected_receiving_c_main_export(self, marking_source, flags, group_mode)
+            if selected_c_owner is not None:
+                from hashlib import sha256
+                from pathlib import Path
+
+                current_path = getattr(getattr(self, "project_controller", None), "project_path", None)
+                if not current_path or not callable(final_publish_guard):
+                    raise ValueError("C_DIVIDER_MARKING_SOURCE_CHANGED")
+                from phase6_project_file import read_project
+
+                path = Path(current_path)
+                digest = sha256(path.read_bytes()).digest()
+                saved_source = read_project(path)["snapshot"]
+                manufacturing_api.require_saved_receiving_c_main_export_basis(
+                    saved_source, marking_source, selected_c_owner,
+                )
+                if sha256(path.read_bytes()).digest() != digest:
+                    raise ValueError("C_DIVIDER_MARKING_SOURCE_CHANGED")
+
+                def verify_selected_c_owner():
+                    final_publish_guard()
+                    current = current_workspace_marking_source(designer, host=self)
+                    if (_selected_receiving_c_main_export(self, current, flags, group_mode) != selected_c_owner
+                            or sha256(path.read_bytes()).digest() != digest):
+                        raise ValueError("C_DIVIDER_MARKING_SOURCE_CHANGED")
+
+                owner_session_guard = verify_selected_c_owner
+            elif manufacturing_api.require_existing_normal_owner_marking_route(
                 marking_source, flags, ordinary=True,
                 selected_side_frame_marking_witness=selected_side_frame_marking_witness,
             ):
                 owner_session_guard = final_publish_guard
-        except ValueError as exc:
+        except (OSError, ValueError) as exc:
             messagebox.showerror("DXF", str(exc))
             return
 

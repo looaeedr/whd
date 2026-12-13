@@ -681,6 +681,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3414_upper_side_frame_marking.py": 10,
     "tests/test_issue3414_upper_side_frame_copy_source.py": 10,
     "tests/test_issue3414_selected_side_frame_marking.py": 17,
+    "tests/test_issue3414_selected_c_marking_main.py": 7,
     # #3508 v18 split modules; observed #3602 lane bases leave these loads below 900s:
     # six detached cut nodes (~159s) -> lane 15 (416+159=575s)
     "tests/test_issue3508_head_tail_fastener_detached_cut.py": 15,
