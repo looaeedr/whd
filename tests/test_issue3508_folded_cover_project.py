@@ -55,3 +55,40 @@ def test_fold_check_source_roundtrip_withdraw_and_export_gate(tmp_path):
     with pytest.raises(ValueError,match='WIRE_PULL_FOLDED_COVER_CHECK_ONLY'):
         api.save_wire_pull_saved_project_dxf(path,old,expected_source_sha256=sha256(raw).hexdigest(),overwrite=True)
     assert fingerprint()==before_files
+
+
+def test_folded_cover_spans_only_the_saved_left_aperture(tmp_path):
+    spec = WirePullBoxSpec(637, 411, 223, 3)
+    joint = AssemblyJoint(
+        'check-cover-left', 'check-cover', 'box_body', 'inner', 'left',
+        AssemblyJointRelation.OVERLAY, source=AssemblyJointSource.USER_ADDED, direction='-X')
+    profile = (FoldProfileSegment(20, -90, phase6_key='fold'),
+               FoldProfileSegment(180, None, core='core', phase6_key='core'))
+    inputs = dict(host_identity=('box_body', 'left'), host_edge='u_min', fold_axis='X',
+                  profile=profile, span=100, thickness=4, joint=joint)
+
+    def source(bounds):
+        proposal = api.set_wire_pull_left_opening(api.propose_wire_pull_holes(spec), flat_bounds=bounds)
+        return api.build_wire_pull_project_snapshot(spec, proposal)
+
+    base = source((65, 20, 125, 70))
+    path = write_project(tmp_path / 'source.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': base})
+    stamp = path.read_bytes(), path.stat().st_mtime_ns
+    base = read_project(path)['snapshot']
+    checked = api.resolve_wire_pull_left_u_min_folded_cover_check(base, **inputs)
+    assert checked.contact_area_mm2 == pytest.approx(15000.)
+    candidate = api.confirm_wire_pull_folded_cover_check_source(base, **inputs)
+    dest = write_project(tmp_path / 'checked.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': candidate})
+    reopened = read_project(dest)['snapshot']
+    assert api.replay_wire_pull_folded_cover_check_source(reopened) == checked
+    assert api.withdraw_wire_pull_folded_cover_check_source(reopened) == base
+    dxf = tmp_path / 'existing.dxf'
+    dxf.write_bytes(b'preserve')
+    before = dxf.read_bytes(), dxf.stat().st_mtime_ns
+    with pytest.raises(ValueError, match='WIRE_PULL_FOLDED_COVER_CHECK_ONLY'):
+        api.save_wire_pull_saved_project_composed_dxf(
+            dest, dxf, expected_source_sha256=sha256(dest.read_bytes()).hexdigest(), overwrite=True)
+    with pytest.raises(ValueError, match='OPENING_NOT_COVERED'):
+        api.resolve_wire_pull_left_u_min_folded_cover_check(source((65, 70, 125, 130)), **inputs)
+    assert (path.read_bytes(), path.stat().st_mtime_ns) == stamp
+    assert (dxf.read_bytes(), dxf.stat().st_mtime_ns) == before

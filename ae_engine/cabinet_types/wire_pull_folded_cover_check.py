@@ -3,11 +3,11 @@ from bisect import bisect_right
 from dataclasses import dataclass
 from math import isfinite
 from types import SimpleNamespace
-from shapely.geometry import LineString
+from shapely.geometry import LineString, Polygon
 from ..assembly_geometry_primitives import thicken_orthogonal_inside_surface, triangle_bounds
 from ..assembly_joint import AssemblyJoint, AssemblyJointRelation, ResolvedAssemblyGraph
 from ..contracts import FoldProfileSegment
-from .wire_pull_holes import confirm_topology
+from .wire_pull_holes import _world, confirm_topology, left_opening_bounds
 from .wire_pull_project import restore_wire_pull_project_snapshot, _side_flat_cover_contact_skins
 from .wire_pull_topology import _render, _mapped, _profile_geometry, _require_closed, TOL
 
@@ -75,8 +75,25 @@ def resolve_left_u_min_fold_check(snapshot, *, host_identity, host_edge, fold_ax
     _require_closed(mesh)
     body=SimpleNamespace(world_triangles=host.world_triangles)
     host_skin,inner=_side_flat_cover_contact_skins(body,SimpleNamespace(world_triangles=mesh),face.world_origin[0],-1)
+    # A single saved aperture may interrupt contact, but it must be fully
+    # covered and match the actual missing skin on this exact MountFace.
+    gap = Polygon()
+    bounds = left_opening_bounds(proposal)
+    if bounds is not None:
+        lo_u, lo_v, hi_u, hi_v = bounds
+        aperture_world = tuple(_world(face, u, v) for u, v in (
+            (lo_u, lo_v), (hi_u, lo_v), (hi_u, hi_v), (lo_u, hi_v)))
+        if any(abs(point[0] - face.world_origin[0]) > TOL for point in aperture_world):
+            raise ValueError('WIRE_PULL_FOLD_CHECK_OPENING_SOURCE_INVALID')
+        gap = Polygon([(point[1], point[2]) for point in aperture_world])
+        if not gap.is_valid or gap.area <= TOL:
+            raise ValueError('WIRE_PULL_FOLD_CHECK_OPENING_SOURCE_INVALID')
+        if not inner.buffer(TOL).covers(gap):
+            raise ValueError('WIRE_PULL_FOLD_CHECK_OPENING_NOT_COVERED')
     contact=host_skin.intersection(inner)
-    if inner.is_empty or inner.difference(host_skin).area>TOL or abs(contact.area-profile[1].length*span)>TOL:
+    if (inner.is_empty or not inner.is_valid or not host_skin.is_valid or contact.area <= TOL
+            or inner.difference(host_skin).symmetric_difference(gap).area > TOL
+            or abs(contact.area + gap.area - profile[1].length * span) > TOL):
         raise ValueError('WIRE_PULL_FOLD_CHECK_CONTACT_UNSUPPORTED')
     edge=(face.world_origin,tuple(face.world_origin[i]+v[i]*span for i in range(3)))
     edge_yz=LineString([(p[1],p[2]) for p in edge])
