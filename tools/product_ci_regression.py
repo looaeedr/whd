@@ -729,6 +729,9 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_l_primary_main.py": 13,
     "tests/test_issue3509_l_primary_project.py": 15,
     "tests/test_issue3509_l_primary.py": 9,
+    # #3509 L formal: run 49045396136 measured 622s / 739s on lanes 0 / 15.
+    "tests/test_issue3509_l_formal_main.py": 0,
+    "tests/test_issue3509_l_formal_candidate.py": 15,
 }
 _ACCEPTANCE_OWNERS = _ISSUE2517_ACCEPTANCE_OWNERS | _ADDITIONAL_ACCEPTANCE_OWNERS
 PYTEST_PATHS += _ISSUE2517_ACCEPTANCE_PATHS + tuple(_ADDITIONAL_ACCEPTANCE_OWNERS)

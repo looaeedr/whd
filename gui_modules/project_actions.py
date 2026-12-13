@@ -230,6 +230,9 @@ def _source_view_result(host, snapshot):
     if snapshot.get('wire_pull_standard', {}).get('version') == 30:
         _, result, _, dimensions, _ = api.project_wire_pull_left_mixed_l_primary_workspace(snapshot)
         return result, dimensions
+    if snapshot.get('wire_pull_standard', {}).get('version') == 31:
+        _, result, _, dimensions, _ = api.project_wire_pull_left_mixed_l_manufacturing_workspace(snapshot)
+        return result, dimensions
     if snapshot.get('wire_pull_standard', {}).get('version') == 26:
         _, result, _, dimensions = api.project_wire_pull_left_mixed_u_strip_manufacturing_workspace(snapshot)
         return result, dimensions

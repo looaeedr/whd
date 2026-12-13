@@ -271,7 +271,7 @@ def _apply_body_pairs(physical, proposal, host, body, covers, footprints, rows, 
     return cut_body, tuple(cut_covers), tuple(pairs)
 
 
-def resolve_l_primary(snapshot, *, expected_snapshot, identity, profile):
+def resolve_l_primary(snapshot, *, expected_snapshot, identity, profile, body_screw_rows=()):
     """Replace only the primary in a validated U layout. No persisted L identity."""
     from ..contracts import FoldProfileSegment
     from .wire_pull_mixed_strip_project import RECORD, _same_source, validate
@@ -299,7 +299,7 @@ def resolve_l_primary(snapshot, *, expected_snapshot, identity, profile):
         base, identity=identity, seam_u=row['seam_u'], seam_v=row['seam_v'],
         strip_thickness_mm=row['strip_thickness_mm'], priority=row['priority'],
         screw_rows=[dict(r, strip_id='left_mixed_l_strip_primary') for r in rows],
-        primary_profile=profile,
+        primary_profile=profile, body_screw_rows=body_screw_rows,
     )
     if (result.span_intervals_uv != original.span_intervals_uv
             or any(new.world_triangles != old.world_triangles

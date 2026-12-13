@@ -781,11 +781,11 @@ class WirePullSourceControls:
     def _refresh_strip_controls(self):
         version = (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version')
         available = version == 1 and self._source_opening_bounds[2] is not None
-        if (version in (11, 25, 26, 30) or available) and not self._strip_frame.winfo_manager():
+        if (version in (11, 25, 26, 30, 31) or available) and not self._strip_frame.winfo_manager():
             self._strip_frame.pack(fill='x', before=self.frame.pack_slaves()[0])
-        elif version not in (11, 25, 26, 30) and not available:
+        elif version not in (11, 25, 26, 30, 31) and not available:
             self._strip_frame.pack_forget()
-        if version in (25, 30):
+        if version in (25, 30, 31):
             self._l_row.pack(anchor='w', before=self._strip_hint)
             self.l_picker.configure(state='readonly' if version == 25 else 'disabled')
             for entry in (self.l_seat_entry, self.l_leg_entry):
@@ -1096,6 +1096,7 @@ class WirePullSourceControls:
         is_corner_check = snapshot.get('wire_pull_standard', {}).get('version') == 10
         is_mixed_strip_check = snapshot.get('wire_pull_standard', {}).get('version') in (25, 26, 30)
         is_strip_check = snapshot.get('wire_pull_standard', {}).get('version') in (11, 25, 26, 30)
+        is_l_formal = snapshot.get('wire_pull_standard', {}).get('version') == 31
         is_independent_check = snapshot.get('wire_pull_standard', {}).get('version') in (14, 19, 21, 22, 27)
         self._three_selected_cover = None
         standard=snapshot.get('wire_pull_standard', {})
@@ -1138,6 +1139,13 @@ class WirePullSourceControls:
         if standard.get('version') == 30:
             self.proposal, _, self._source_opening_bounds, _, fields = (
                 api.project_wire_pull_left_mixed_l_primary_workspace(snapshot))
+            side, seat, leg = fields
+            self.l_side.set({'left': '左折', 'right': '右折'}[side])
+            self.l_seat.set(str(seat))
+            self.l_leg.set(str(leg))
+        elif is_l_formal:
+            self.proposal, _, self._source_opening_bounds, _, fields = (
+                api.project_wire_pull_left_mixed_l_manufacturing_workspace(snapshot))
             side, seat, leg = fields
             self.l_side.set({'left': '左折', 'right': '右折'}[side])
             self.l_seat.set(str(seat))
@@ -1346,6 +1354,36 @@ class WirePullSourceControls:
                            self.cover_thickness_entry, self.left_cover_thickness_entry, self.right_cover_thickness_entry):
                 widget.state(('disabled',))
             self.status.set(warning)
+        elif is_l_formal:
+            l_row = standard['left_mixed_u_strip_check']
+            # The saved L form and operator-entered body pairs remain visible
+            # for review; Engine replay is the only geometry authority.
+            self.strip_axis.set('混合')
+            self.strip_fields['seam'].set(str(l_row['seam_u']))
+            self.mixed_strip_seam_v.set(str(l_row['seam_v']))
+            self.strip_fields['thickness'].set(str(l_row['strip_thickness_mm']))
+            self.mixed_strip_priority.set({None: '自動', 'u': 'U', 'v': 'V'}[l_row['priority']])
+            strip_labels = {v:k for k, v in self._MIXED_STRIP_IDS.items()}
+            strip_labels['left_mixed_l_strip_primary'] = '主'
+            strip_labels['box_body'] = '箱身'
+            cover_labels = {v:k for k, v in self._MIXED_COVER_IDS.items()}
+            rows = [dict(row, strip_id='left_mixed_l_strip_primary')
+                    for row in l_row['screw_rows']]
+            rows.extend(standard['left_mixed_l_primary_formal']['body_screw_rows'])
+            fields = ('host_u','host_v','cover_slot_width_mm','cover_slot_length_mm',
+                      'cover_slot_rotation_deg','strip_diameter_mm')
+            self.mixed_strip_rows.set('; '.join(','.join(map(str, (
+                row['group_id'], strip_labels[row['strip_id']], cover_labels[row['cover_id']],
+                *(row[key] for key in fields),
+            ))) for row in rows))
+            self._check_banner.configure(text='L 型主固定條與配對孔已正式確認。重新開啟專案時會重算，正式出圖只產生一份合圖 DXF。')
+            self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
+            for widget in (*self._raw_widgets, self.preview_button, self.confirm_button,
+                           self.cancel_button, self.cover_button, self.left_cover_button,
+                           self.right_cover_button, self.cover_thickness_entry,
+                           self.left_cover_thickness_entry, self.right_cover_thickness_entry):
+                widget.state(('disabled',))
+            self.status.set('L 型主固定條及配對孔已確認；可另存後正式出圖。')
         elif is_independent_check:
             warnings = independent_result.diagnostics.warnings
             if warnings == ('WIRE_PULL_LEFT_INDEPENDENT_COVERS_SAVED_EXPORT_REQUIRES_VALIDATION',):
@@ -2668,7 +2706,7 @@ class WirePullSourceControls:
         if self._independent_pending is not None or (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') == 14:
             self.status.set('需先撤除獨立蓋板，再編輯原板件。')
             return
-        if self._strip_pending is not None or (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') in (11, 25, 30):
+        if self._strip_pending is not None or (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') in (11, 25, 30, 31):
             self.status.set('需先撤除已儲存的固定條，再編輯原板件。')
             return
         if self._corner_preview_active or (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') == 10:
@@ -2714,7 +2752,7 @@ class WirePullSourceControls:
         if self._strip_pending is not None and self._preview is not None:
             strip_version = self._preview[1].get('wire_pull_standard', {}).get('version')
         if key not in ('box_body','head','tail','lid') and key != check_part and (
-                strip_version not in (11, 25, 30) or key not in {p.part_key for p in geometry.parts}):
+                strip_version not in (11, 25, 30, 31) or key not in {p.part_key for p in geometry.parts}):
             return False
         import fold_designer_bridge as bridge
 
@@ -2850,7 +2888,7 @@ class WirePullSourceControls:
                 raise ValueError('請先取消獨立蓋板預覽或撤除蓋板。')
             if self._strip_pending is not None:
                 raise ValueError('請先確認或取消固定條預覽。')
-            if (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') in (11, 25, 30):
+            if (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') in (11, 25, 30, 31):
                 raise ValueError('需先撤除已儲存的固定條，再編輯原板件。')
             if (self._corner_preview_active
                     or (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') == 10):
