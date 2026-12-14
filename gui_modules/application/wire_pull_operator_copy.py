@@ -64,6 +64,37 @@ def strip_error_text(error: Exception) -> str:
     return '固定條操作未完成，請檢查來源及輸入後重試。'
 
 
+_FOLD_CHECK_ERRORS = {
+    'WIRE_PULL_FOLD_CHECK_EXPLICIT_SELECTION_UNSUPPORTED':
+        '目前只支援左面、U 起點邊、沿 X 軸折負 90 度且貼外的折邊蓋，請重新選擇。',
+    'WIRE_PULL_FOLD_CHECK_DIMENSION_INVALID': '折料、主料、跨度及厚度須為有效的正數。',
+    'WIRE_PULL_FOLD_CHECK_OPENING_NOT_COVERED': '折邊蓋未完全覆蓋開口，請檢查折料、主料與跨度。',
+    'WIRE_PULL_FOLD_CHECK_SOLID_PENETRATION': '折邊蓋與箱身有實體干涉，請調整後重新預覽。',
+    'WIRE_PULL_FOLD_CHECK_SOURCE_CHANGED': '專案來源已變更，請重新開啟專案後再預覽。',
+    'WIRE_PULL_SAVED_SOURCE_CHANGED': '專案來源已變更，請重新開啟專案後再預覽。',
+    'WIRE_PULL_PRIMARY_PROJECT_SWITCHED': '目前專案已切換，請在新專案重新預覽。',
+    'WIRE_PULL_PRIMARY_UNSAVED_EDIT': '請先儲存專案，再預覽折邊蓋變更。',
+    'WIRE_PULL_FOLD_CHECK_EDGE_SUPPORT_INSUFFICIENT': '選定邊的可接觸板料不足，請檢查開口與折邊尺寸。',
+    'WIRE_PULL_FOLD_CHECK_BASE_REQUIRED': '目前專案不適用這組折邊蓋變更，請檢查已儲存的來源。',
+}
+_FOLD_CHECK_INSTRUCTIONS = frozenset({
+    '請先確認或取消目前變更。',
+    '請先預覽折邊蓋變更。',
+    '折蓋輸入已變更；請重新預覽。',
+    '請選擇蓋板面、折邊、折軸與接合方式。',
+    '請明示折料、主料、跨度、厚度及角度。',
+})
+
+
+def folded_cover_error_text(error: Exception) -> str:
+    """Show operator guidance without leaking stable technical diagnostics."""
+    detail = str(error)
+    if detail in _FOLD_CHECK_INSTRUCTIONS:
+        return detail
+    _LOG.warning('Wire-pull folded cover operation rejected: %s', detail)
+    return _FOLD_CHECK_ERRORS.get(detail, '無法變更折邊蓋，請檢查開口、接合與尺寸後重新預覽。')
+
+
 def withdrawal_error_text(error: Exception) -> str:
     detail = str(error)
     _LOG.warning('Wire-pull selective cover withdrawal rejected: %s', detail)

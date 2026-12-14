@@ -10,7 +10,8 @@ from tkinter import messagebox, ttk
 
 from ae_engine import manufacturing_api as api
 from gui_modules.application.wire_pull_operator_copy import (
-    DUAL_FASTENER_CHECK_GUIDANCE, opposed_seal_error_text, strip_error_text, withdrawal_error_text,
+    DUAL_FASTENER_CHECK_GUIDANCE, folded_cover_error_text, opposed_seal_error_text,
+    strip_error_text, withdrawal_error_text,
 )
 
 
@@ -26,6 +27,15 @@ _FACE_LABELS = {
     _REAR_FACE: '後面',
     ('box_body', 'left'): '左側',
     ('box_body', 'right'): '右側',
+}
+
+
+# Presentation labels only. The original IDs still go to the Engine.
+_FOLD_CHECK_CHOICES = {
+    'face': {'左面': 'left', '右面': 'right'},
+    'edge': {'U 起點邊': 'u_min', 'V 終點邊': 'v_max'},
+    'axis': {'沿 X 軸': 'X', '沿 Y 軸': 'Y'},
+    'relation': {'貼外': 'OVERLAY', '嵌入': 'INSERT'},
 }
 
 
@@ -281,16 +291,17 @@ class WirePullSourceControls:
         )
         self.restore_fixed_groups_button.pack(fill='x')
         self._fixed_group_rows = ()
-        folded = ttk.LabelFrame(self.frame, text='左面折邊蓋 CHECK（僅檢視）')
+        folded = ttk.LabelFrame(self.frame, text='左面折邊蓋（僅檢視）')
         folded.pack(fill='x', pady=(4,0))
         self.fold_check_fields = {name: tk.StringVar(self.frame) for name in
                                   ('face','edge','axis','angle','relation','fold_length','core_length','span','thickness')}
-        for name,label,choices in (('face','面',('left','right')),('edge','邊',('u_min','v_max')),
-                                   ('axis','軸',('X','Y')),('angle','角度',('-90','90')),
-                                   ('relation','接合',('OVERLAY','INSERT'))):
-            ttk.Label(folded,text=label).pack(side='left')
-            ttk.Combobox(folded,textvariable=self.fold_check_fields[name],values=choices,
-                         state='readonly',width=7).pack(side='left')
+        for name, label in (
+            ('face', '面'), ('edge', '邊'), ('axis', '軸'), ('angle', '角度'), ('relation', '接合'),
+        ):
+            choices = ('-90', '90') if name == 'angle' else tuple(_FOLD_CHECK_CHOICES[name])
+            ttk.Label(folded, text=label).pack(side='left')
+            ttk.Combobox(folded, textvariable=self.fold_check_fields[name], values=choices,
+                         state='readonly', width=7).pack(side='left')
         dims = ttk.Frame(self.frame); dims.pack(fill='x')
         for name,label in (('fold_length','折料'),('core_length','主料'),('span','跨度'),('thickness','厚度')):
             ttk.Label(dims,text=label).pack(side='left')
@@ -2053,12 +2064,15 @@ class WirePullSourceControls:
         return True
 
     def _fold_inputs(self):
-        f=self.fold_check_fields
+        f = self.fold_check_fields
         try:
-            return dict(face=f['face'].get(),edge=f['edge'].get(),axis=f['axis'].get(),
-                angle=float(f['angle'].get()),relation=f['relation'].get(),
-                fold_length=float(f['fold_length'].get()),core_length=float(f['core_length'].get()),
-                span=float(f['span'].get()),thickness=float(f['thickness'].get()))
+            selection = {key: labels[f[key].get()] for key, labels in _FOLD_CHECK_CHOICES.items()}
+        except KeyError:
+            raise ValueError('請選擇蓋板面、折邊、折軸與接合方式。') from None
+        try:
+            return dict(selection, angle=float(f['angle'].get()),
+                fold_length=float(f['fold_length'].get()), core_length=float(f['core_length'].get()),
+                span=float(f['span'].get()), thickness=float(f['thickness'].get()))
         except (ValueError,OverflowError):
             raise ValueError('請明示折料、主料、跨度、厚度及角度。') from None
 
@@ -2086,10 +2100,10 @@ class WirePullSourceControls:
             self._preview=(proposal,candidate,result)
             self._display(proposal,result)
             self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
-            self.status.set('撤蓋預覽；未確認。' if remove else '折邊蓋 CHECK 預覽；未確認，不能出圖。')
+            self.status.set('撤蓋預覽；未確認。' if remove else '折邊蓋預覽，尚未確認，不能出圖。')
             return True
         except (ValueError,TypeError,OverflowError,KeyError) as exc:
-            self.status.set(str(exc));return False
+            self.status.set(folded_cover_error_text(exc));return False
 
     def preview_fold_check(self):
         return self._fold_preview(False)
@@ -2118,10 +2132,10 @@ class WirePullSourceControls:
             self.designer._phase6_committed_source_result=result
             self.restore(again)
             self._display(proposal,result,confirmed=True)
-            self.status.set('已撤除折蓋。' if remove else '已確認折邊蓋 CHECK；未授權出圖。')
+            self.status.set('已撤除折蓋。' if remove else '已確認左折邊蓋，僅供檢查，不能正式出圖。')
             return True
         except (ValueError,TypeError,OverflowError,KeyError) as exc:
-            self.status.set(str(exc));return False
+            self.status.set(folded_cover_error_text(exc));return False
 
     def cancel_fold_check(self):
         if self._folded_pair_pending is not None:
