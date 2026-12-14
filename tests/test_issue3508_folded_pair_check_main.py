@@ -187,6 +187,38 @@ def test_main_confirms_saved_folded_pair_for_one_dxf_and_can_revoke(tmp_path, mo
         doc = ezdxf.readfile(dx)
         assert doc.units == 4 and not doc.audit().errors
         original_dxf = dx.read_bytes(), dx.stat().st_mtime_ns
+        formal_raw = use_path.read_bytes()
+        assert check_raw != formal_raw
+        use_path.write_bytes(check_raw)
+        replacement = use_path.read_bytes(), use_path.stat().st_mtime_ns
+        assert read_project(use_path)['snapshot'] == check
+        assert controller.committed_snapshot() == formal
+        assert not ui.left_pair_remove_button.instate(('disabled',))
+        ui.left_pair_remove_button.invoke()
+        root.update()
+        status = ui.status.get()
+        print(f'V35_WITHDRAW_DRIFT_STATUS={status!r}', flush=True)
+        assert status == '專案來源已變更，請重新開啟專案，再預覽撤回。'
+        assert controller.committed_snapshot() == formal
+        assert ui._left_pair_pending is None and not callbacks
+        assert (use_path.read_bytes(), use_path.stat().st_mtime_ns) == replacement
+        assert (dx.read_bytes(), dx.stat().st_mtime_ns) == original_dxf
+        use_path.write_bytes(formal_raw)
+        ui = open_(use_path)
+        assert controller.committed_snapshot() == formal
+        ui.left_pair_remove_button.invoke()
+        root.update()
+        assert ui._left_pair_pending is not None
+        use_path.write_bytes(check_raw)
+        before_confirm = use_path.read_bytes(), use_path.stat().st_mtime_ns
+        ui.left_pair_confirm_button.invoke()
+        root.update()
+        assert ui.status.get() == '專案來源已變更，請重新開啟專案，再預覽撤回。'
+        assert controller.committed_snapshot() == formal
+        assert (use_path.read_bytes(), use_path.stat().st_mtime_ns) == before_confirm
+        assert (dx.read_bytes(), dx.stat().st_mtime_ns) == original_dxf
+        use_path.write_bytes(formal_raw)
+        ui = open_(use_path)
         ui.left_pair_remove_button.invoke()
         ui.left_pair_confirm_button.invoke()
         root.update()

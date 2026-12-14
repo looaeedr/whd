@@ -10,7 +10,8 @@ from tkinter import messagebox, ttk
 
 from ae_engine import manufacturing_api as api
 from gui_modules.application.wire_pull_operator_copy import (
-    DUAL_FASTENER_CHECK_GUIDANCE, folded_cover_error_text, opposed_seal_error_text,
+    DUAL_FASTENER_CHECK_GUIDANCE, folded_cover_error_text, folded_pair_withdrawal_error_text,
+    opposed_seal_error_text,
     strip_error_text, withdrawal_error_text,
 )
 
@@ -1820,7 +1821,9 @@ class WirePullSourceControls:
             self.status.set('撤配對預覽；未確認。' if remove else '左蓋配對孔 CHECK 預覽；未確認，不能出圖。')
             return True
         except (OSError,ValueError,TypeError,OverflowError,KeyError) as exc:
-            self.status.set(str(exc));return False
+            self.status.set(folded_pair_withdrawal_error_text(exc)
+                            if remove and version in (34, 35) else str(exc))
+            return False
 
     def preview_left_pair(self):
         return self._left_pair_preview(False)
@@ -1843,20 +1846,21 @@ class WirePullSourceControls:
             return self._confirm_folded_pair()
         from pathlib import Path
         from hashlib import sha256
+        folded_withdrawal = False
         try:
             self._require_current_source()
             if self._left_pair_pending is None:
                 raise ValueError('請先預覽配對變更。')
             source,candidate,inputs,remove,epoch,path,digest=self._left_pair_pending
+            folded_withdrawal = remove and source['wire_pull_standard']['version'] in (34, 35)
             if (self.controller.has_draft or self.controller.project_load_epoch!=epoch or self.controller.committed_snapshot()!=source
                     or self._source_snapshot!=source or (not remove and str(Path(self.controller.project_path or '').absolute())!=path)):
                 raise ValueError('WIRE_PULL_LEFT_PAIR_SOURCE_CHANGED')
             if not remove and self._left_pair_inputs()!=inputs:
                 raise ValueError('配對輸入已變更；請重新預覽。')
-            folded_withdrawal = remove and source['wire_pull_standard']['version'] in (34, 35)
             if folded_withdrawal and (str(Path(self.controller.project_path or '').absolute()) != path
                                       or sha256(Path(path).read_bytes()).hexdigest() != digest):
-                raise ValueError('配對孔來源已變更，請重新預覽。')
+                raise ValueError('WIRE_PULL_LEFT_PAIR_SOURCE_CHANGED')
             again=(self._withdraw_left_pair_candidate(source) if remove else
                    api.confirm_wire_pull_left_fixed_pair_source(path,expected_source_sha256=digest,**inputs))
             if again!=candidate:
@@ -1880,7 +1884,9 @@ class WirePullSourceControls:
                 self.status.set('已撤除配對。' if remove else '已確認左蓋配對孔 CHECK；未授權出圖。')
             return True
         except (OSError,ValueError,TypeError,OverflowError,KeyError) as exc:
-            self.status.set(str(exc));return False
+            self.status.set(folded_pair_withdrawal_error_text(exc)
+                            if folded_withdrawal else str(exc))
+            return False
 
     def cancel_left_pair(self):
         if self._folded_pair_pending is not None:
