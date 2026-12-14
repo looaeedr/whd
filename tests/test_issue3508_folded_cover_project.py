@@ -8,6 +8,7 @@ from ae_engine.contracts import FoldProfileSegment
 from ae_engine.sheetmetal_feature_core import CircleFeature,FeatureAnchor
 from ae_engine.sheetmetal_geometry import Vec2
 from phase6_project_file import read_project,write_project,PROJECT_SCHEMA
+from tests.test_issue3508_wire_pull_part_fold_inputs import _operator_rows
 
 
 def test_fold_check_source_roundtrip_withdraw_and_export_gate(tmp_path):
@@ -149,3 +150,60 @@ def test_saved_folded_cover_detached_fixed_pair_and_rejections(tmp_path):
     with pytest.raises(ValueError, match='WIRE_PULL_FOLDED_COVER_CHECK_ONLY'):
         api.inspect_wire_pull_saved_export(path)
     assert path.read_bytes() == raw and path.stat().st_mtime_ns == stamp
+
+
+def test_saved_v8_width_replay_and_refusal(tmp_path):
+    spec=WirePullBoxSpec(710,411,223,4)
+    drill=CircleFeature(4, FeatureAnchor.ABSOLUTE_FINISHED_FACE, Vec2(400,260))
+    mark=replace(drill,layer="MARKING",diameter=2,offset=Vec2(460,280))
+    raw=api.propose_wire_pull_holes(spec,manual=(("box_body",(drill,mark)),))
+    base=api.build_wire_pull_project_snapshot(spec,api.set_wire_pull_left_opening(raw,flat_bounds=(65,20,125,70)))
+    v8=api.confirm_wire_pull_operator_folded_cover_check(base,face="left",edge="u_min",axis="X",angle=-90,relation="OVERLAY",fold_length=27,core_length=180,span=100,thickness=5)
+    def save(name,snapshot):
+        return write_project(tmp_path/(name+".p6fold"),{"schema":PROJECT_SCHEMA,"snapshot":snapshot})
+    def stamp(path): return sha256(path.read_bytes()).hexdigest(),path.stat().st_mtime_ns
+    source=save("old-check",v8)
+    raw_source=save("original",base)
+    old_dir=tmp_path/"prior"; old_dir.mkdir()
+    api.save_wire_pull_saved_project_dxf(raw_source,old_dir,expected_source_sha256=stamp(raw_source)[0])
+    old_dxf=next(iter(old_dir.glob("*.dxf")))
+    preserved=(source,raw_source,*sorted(old_dir.glob("*.dxf")))
+    stamps=tuple(map(stamp,preserved))
+    loaded=read_project(source)["snapshot"]
+    old=deepcopy(loaded)
+    old_geometry=api.replay_wire_pull_folded_cover_check_source(loaded)
+    endcap=api.resolve_standard_cabinet_topology(spec).part("tail").x_profile
+    rows=list(_operator_rows(endcap,spec.thickness))
+    core=next(i for i,row in enumerate(endcap) if row.phase6_key=="endcap_w_core")
+    rows[core]["len"]=str(int(rows[core]["len"])+20)
+    revised=api.edit_wire_pull_part_fold_source(loaded,"tail","X",rows)
+    assert api.resize_wire_pull_folded_cover_check_width(loaded,width=730)==revised
+    assert api.resize_wire_pull_folded_cover_check_width(loaded,width=710)==loaded
+    with pytest.raises(ValueError,match="DIMENSION_INVALID"):
+        api.resize_wire_pull_folded_cover_check_width(loaded,width=float("nan"))
+    out=save("new-check",revised)
+    assert read_project(out)["snapshot"]==revised
+    rbase=api.withdraw_wire_pull_folded_cover_check_source(revised)
+    before,bounds=api.project_wire_pull_opening_controls(base)
+    after,after_bounds=api.project_wire_pull_opening_controls(rbase)
+    assert after.spec==replace(before.spec,width=730)
+    assert after.manual==before.manual and after_bounds==bounds
+    r=api.replay_wire_pull_folded_cover_check_source(revised)
+    assert old_geometry.joint==r.joint and old_geometry.edge_world!=r.edge_world
+    assert r.contact_area_mm2==pytest.approx(old_geometry.contact_area_mm2)
+    assert not r.manufacturing_verified and revised["wire_pull_standard"]["version"]==8
+    with pytest.raises(ValueError,match="CHECK_ONLY"):
+        api.save_wire_pull_saved_project_composed_dxf(out,old_dxf,expected_source_sha256=stamp(out)[0],overwrite=True)
+    for changed in ((65,20,125,60),(65,70,125,130)):
+        with pytest.raises(ValueError,match="WIRE_PULL_FOLD_CHECK_OPENING_EDIT_REQUIRED"):
+            api.edit_wire_pull_part_fold_source(loaded,"tail","X",rows,opening_bounds=(None,None,changed))
+    assert api.edit_wire_pull_part_fold_source(loaded,"tail","X",rows,opening_bounds=bounds)==revised
+    wrong_rows=list(_operator_rows(endcap,spec.thickness))
+    wrong_rows[0]["len"]=str(int(wrong_rows[0]["len"])+5)
+    with pytest.raises(ValueError,match="WIRE_PULL_FOLD_CHECK_WIDTH_EDIT_REQUIRED"):
+        api.edit_wire_pull_part_fold_source(loaded,"tail","X",wrong_rows)
+    tampered=deepcopy(loaded)
+    tampered["wire_pull_standard"]["folded_cover_check"]["face_witness"]["edge_world"][0][0]+=1
+    with pytest.raises(ValueError,match="WIRE_PULL_FOLD_CHECK_FACE_CHANGED"):
+        api.edit_wire_pull_part_fold_source(tampered,"tail","X",rows)
+    assert loaded==old and tuple(map(stamp,preserved))==stamps

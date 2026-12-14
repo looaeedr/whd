@@ -574,6 +574,10 @@ def edit_part_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bo
     from .policy import resolve_standard_cabinet_topology
     from .wire_pull_holes import propose, propose_with_openings
 
+    if snapshot.get(KEY,{}).get('version')==8:
+        from .wire_pull_folded_cover_project import edit_width_source
+        return edit_width_source(snapshot,part_key,axis,operator_rows,opening_bounds=opening_bounds)
+
     if snapshot.get(KEY,{}).get('version')==9:
         _restore_project(snapshot)
         raise ValueError('WIRE_PULL_LEFT_PAIR_PROJECT_EDIT_REQUIRED')
