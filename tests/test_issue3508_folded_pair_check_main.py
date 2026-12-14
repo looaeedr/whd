@@ -223,6 +223,23 @@ def test_main_confirms_saved_folded_pair_for_one_dxf_and_can_revoke(tmp_path, mo
         ui.left_pair_confirm_button.invoke()
         root.update()
         assert controller.committed_snapshot() == check, (ui.status.get(), callbacks)
+        saved_formal = use_path.read_bytes(), use_path.stat().st_mtime_ns
+        assert read_project(use_path)['snapshot'] == formal
+        ui.left_pair_remove_button.invoke()
+        root.update()
+        assert ui._left_pair_pending is None, ui.status.get()
+        assert ui.status.get() == '請先存檔，再預覽撤回配對孔。'
+        assert (use_path.read_bytes(), use_path.stat().st_mtime_ns) == saved_formal
+        use_path.write_bytes(formal_raw + b'\n')
+        changed = use_path.read_bytes(), use_path.stat().st_mtime_ns
+        ui.left_pair_remove_button.invoke()
+        root.update()
+        assert ui._left_pair_pending is None
+        assert ui.status.get() == '專案來源已變更，請重新開啟專案，再預覽撤回。'
+        assert (use_path.read_bytes(), use_path.stat().st_mtime_ns) == changed
+        assert controller.committed_snapshot() == check
+        assert (dx.read_bytes(), dx.stat().st_mtime_ns) == original_dxf
+        use_path.write_bytes(formal_raw)
         withdrawn = tmp_path/'withdrawn-check.p6fold'
         monkeypatch.setattr(filedialog, 'asksaveasfilename', lambda **_k: str(withdrawn))
         designer.project_file_menu.invoke(2)

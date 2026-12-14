@@ -1133,6 +1133,7 @@ class WirePullSourceControls:
             )
 
     def restore(self, snapshot, *, dual_fastener_view=None):
+        self._unsaved_folded_pair_withdrawal = None
         self.dual_fastener_formal_confirm_button.pack_forget()
         self._clear_folded_pair()
         self._clear_independent_detached()
@@ -1821,8 +1822,32 @@ class WirePullSourceControls:
             self.status.set('撤配對預覽；未確認。' if remove else '左蓋配對孔 CHECK 預覽；未確認，不能出圖。')
             return True
         except (OSError,ValueError,TypeError,OverflowError,KeyError) as exc:
-            self.status.set(folded_pair_withdrawal_error_text(exc)
-                            if remove and version in (34, 35) else str(exc))
+            if (remove and version == 34
+                    and str(exc) == 'WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_CHANGED'
+                    and self._folded_pair_withdrawal_needs_save()):
+                self.status.set('請先存檔，再預覽撤回配對孔。')
+            else:
+                self.status.set(folded_pair_withdrawal_error_text(exc)
+                                if remove and version in (34, 35) else str(exc))
+            return False
+
+    def _folded_pair_withdrawal_needs_save(self):
+        from hashlib import sha256
+        from pathlib import Path
+
+        receipt = self._unsaved_folded_pair_withdrawal
+        raw_path = self.controller.project_path
+        if receipt is None or not raw_path:
+            return False
+        path, digest, epoch, expected = receipt
+        current = Path(raw_path).absolute()
+        if (current != path or self.controller.project_load_epoch != epoch
+                or self.controller.committed_snapshot() != expected
+                or self._source_snapshot != expected):
+            return False
+        try:
+            return sha256(current.read_bytes()).hexdigest() == digest
+        except OSError:
             return False
 
     def preview_left_pair(self):
@@ -1879,6 +1904,10 @@ class WirePullSourceControls:
             self.restore(again)
             self._display(proposal,result,confirmed=True)
             if remove and source['wire_pull_standard']['version'] == 35:
+                self._unsaved_folded_pair_withdrawal = (
+                    Path(path).absolute(), digest, self.controller.project_load_epoch,
+                    deepcopy(again),
+                )
                 self.status.set('已撤回正式確認，原配對孔保留為檢查來源。')
             else:
                 self.status.set('已撤除配對。' if remove else '已確認左蓋配對孔 CHECK；未授權出圖。')
