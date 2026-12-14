@@ -95,6 +95,22 @@ def folded_cover_error_text(error: Exception) -> str:
     return _FOLD_CHECK_ERRORS.get(detail, '無法變更折邊蓋，請檢查開口、接合與尺寸後重新預覽。')
 
 
+def folded_pair_withdrawal_error_text(error: Exception) -> str:
+    detail = str(error)
+    if detail in ('請先確認或取消目前變更。', '請先預覽配對變更。'):
+        return detail
+    _LOG.warning('Wire-pull folded pair withdrawal rejected: %s', detail)
+    if detail.endswith(('SOURCE_CHANGED', 'PROJECT_SWITCHED')):
+        return '專案來源已變更，請重新開啟專案，再預覽撤回。'
+    if detail.endswith(('SOURCE_STALE', 'UNSAVED_EDIT')):
+        return '請先確認或取消目前變更，再儲存專案並預覽撤回。'
+    if detail.endswith('SAVED_PROJECT_REQUIRED'):
+        return '請先儲存專案，再預覽撤回。'
+    if isinstance(error, OSError):
+        return '無法讀取專案檔，請檢查檔案位置及存取權限。'
+    return '無法撤回左折邊蓋配對孔，請重新開啟專案後再試。'
+
+
 def withdrawal_error_text(error: Exception) -> str:
     detail = str(error)
     _LOG.warning('Wire-pull selective cover withdrawal rejected: %s', detail)
