@@ -30,7 +30,7 @@ def test_main_fold_preview_rejects_changed_inputs_and_project_switch(tmp_path,mo
             designer.project_file_menu.invoke(0);root.update()
             return designer._wire_pull_source_controls
         control=open_(path)
-        values=dict(face='left',edge='u_min',axis='X',angle='-90',relation='OVERLAY',fold_length='19',core_length='160',span='83',thickness='2.6')
+        values=dict(face='左面',edge='U 起點邊',axis='沿 X 軸',angle='-90',relation='貼外',fold_length='19',core_length='160',span='83',thickness='2.6')
         def fill():
             for key,value in values.items():control.fold_check_fields[key].set(value)
         fill()
