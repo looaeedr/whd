@@ -741,7 +741,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_flat_formal_main.py": 9,
     # Separate the withdrawal transaction from the previously near-capacity lane 9.
     "tests/test_issue3509_flat_withdraw_main.py": 12,
-    "tests/test_issue3509_flat_primary.py": 2,
+    "tests/test_issue3509_flat_primary.py": 10,
     "tests/test_issue3317_tail_native_whd_gui_reload.py": 5,
     "tests/test_issue3317_main_open_presence_sync.py": 7,
     # #3509 seam edit: successful run 49324164515 lanes 11/3 took
