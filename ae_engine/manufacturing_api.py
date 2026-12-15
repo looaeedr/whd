@@ -1391,6 +1391,12 @@ def change_wire_pull_left_mixed_u_strip_project_check_priority(
     return change_priority(snapshot, expected_snapshot=expected_snapshot, priority=priority)
 
 
+def change_wire_pull_left_mixed_u_strip_project_check_seam(snapshot, *, expected_snapshot, axis, position):
+    """Rebuild one explicit seam on a saved, unpaired mixed CHECK source."""
+    from .cabinet_types.wire_pull_mixed_strip_project import change_seam
+    return change_seam(snapshot, expected_snapshot=expected_snapshot, axis=axis, position=position)
+
+
 def project_wire_pull_left_mixed_u_strip_project_check_view(snapshot):
     """Replay the confirmed mixed layout from its operator and aperture sources."""
     from .cabinet_types.wire_pull_mixed_strip_project import project_view

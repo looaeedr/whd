@@ -146,6 +146,19 @@ class WirePullSourceControls:
         self._mixed_strip_rows_entry.pack(fill='x')
         self._strip_axis_picker.bind('<<ComboboxSelected>>', lambda _: self._refresh_strip_controls())
         self._l_row = ttk.Frame(self._strip_frame)
+        self._seam_edit_row = ttk.Frame(self._strip_frame)
+        self.seam_edit_axis = tk.StringVar(self.frame)
+        self.seam_edit_value = tk.StringVar(self.frame)
+        ttk.Label(self._seam_edit_row, text='調整分割座標').pack(side='left')
+        self.seam_edit_picker = ttk.Combobox(self._seam_edit_row, textvariable=self.seam_edit_axis,
+                                             values=('U', 'V'), state='readonly', width=4)
+        self.seam_edit_picker.pack(side='left')
+        self.seam_edit_entry = ttk.Entry(self._seam_edit_row, textvariable=self.seam_edit_value, width=8)
+        self.seam_edit_entry.pack(side='left')
+        ttk.Label(self._seam_edit_row, text='毫米').pack(side='left')
+        self.strip_seam_button = ttk.Button(self._seam_edit_row, text='預覽調整分割',
+                                            command=lambda: self.preview_strip(change_seam=True))
+        self.strip_seam_button.pack(side='left')
         self.l_side = tk.StringVar(self.frame)
         self.l_seat = tk.StringVar(self.frame)
         self.l_leg = tk.StringVar(self.frame)
@@ -808,6 +821,11 @@ class WirePullSourceControls:
     def _refresh_strip_controls(self):
         version = (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version')
         available = version == 1 and self._source_opening_bounds[2] is not None
+        if version == 25:
+            if not self._seam_edit_row.winfo_manager():
+                self._seam_edit_row.pack(anchor='w', before=self._strip_hint)
+        else:
+            self._seam_edit_row.pack_forget()
         if (version in (11, 25, 26, 30, 31, 32, 33) or available) and not self._strip_frame.winfo_manager():
             self._strip_frame.pack(fill='x', before=self.frame.pack_slaves()[0])
         elif version not in (11, 25, 26, 30, 31, 32, 33) and not available:
@@ -884,7 +902,11 @@ class WirePullSourceControls:
 
     def _solve_strip(self, source, inputs, *, identity):
         dimensions = None
-        if inputs is not None and inputs[0] == '變更方向':
+        if inputs is not None and inputs[0] == '調整分割':
+            candidate, _ = api.change_wire_pull_left_mixed_u_strip_project_check_seam(
+                source, expected_snapshot=self._source_snapshot, axis=inputs[1], position=inputs[2])
+            proposal, result, _, dimensions = api.project_wire_pull_left_mixed_u_strip_workspace(candidate)
+        elif inputs is not None and inputs[0] == '變更方向':
             candidate, _ = api.change_wire_pull_left_mixed_u_strip_project_check_priority(
                 source, expected_snapshot=self._source_snapshot, priority=inputs[1])
             proposal, result, _, dimensions = api.project_wire_pull_left_mixed_u_strip_workspace(candidate)
@@ -963,7 +985,7 @@ class WirePullSourceControls:
             if Path(self.controller.project_path or '') != path or sha256(path.read_bytes()).hexdigest() != digest:
                 raise ValueError('WIRE_PULL_MIXED_U_STRIP_PROJECT_SOURCE_CHANGED')
 
-    def preview_strip(self, *, remove=False, change_direction=False):
+    def preview_strip(self, *, remove=False, change_direction=False, change_seam=False):
         try:
             self._require_current_source()
             if self._dirty or self.controller.has_draft or self._preview is not None:
@@ -975,7 +997,8 @@ class WirePullSourceControls:
                                or self._mesh_selected_face != _LEFT_FACE
                                or self._confirmed_face != _LEFT_FACE):
                 raise ValueError('請先在組合體確認已保存的左側開口面。')
-            inputs = (('變更方向', {'U': 'u', 'V': 'v'}.get(self.mixed_strip_priority.get()))
+            inputs = (('調整分割', {'U': 'u', 'V': 'v'}.get(self.seam_edit_axis.get()), float(self.seam_edit_value.get()))
+                      if change_seam else ('變更方向', {'U': 'u', 'V': 'v'}.get(self.mixed_strip_priority.get()))
                       if change_direction else None if remove else self._strip_inputs())
             identity = self._mesh_selected_face
             guard = (self._mixed_strip_saved_state(source)
@@ -1004,7 +1027,8 @@ class WirePullSourceControls:
                 raise ValueError('WIRE_PULL_SHARED_STRIP_PROJECT_SOURCE_CHANGED')
             # The additional CHECK parts intentionally have no production selection identities.
             # After rendering them, keep the already-validated source face pinned for replay.
-            current_inputs = (('變更方向', {'U': 'u', 'V': 'v'}.get(self.mixed_strip_priority.get()))
+            current_inputs = (('調整分割', {'U': 'u', 'V': 'v'}.get(self.seam_edit_axis.get()), float(self.seam_edit_value.get()))
+                              if inputs and inputs[0] == '調整分割' else ('變更方向', {'U': 'u', 'V': 'v'}.get(self.mixed_strip_priority.get()))
                               if inputs and inputs[0] == '變更方向' else self._strip_inputs() if inputs is not None else None)
             if inputs is not None and (current_inputs != inputs
                                        or self._mesh_selected_face not in (None, identity)):
@@ -1199,6 +1223,8 @@ class WirePullSourceControls:
         self._seal_enabled_widget.configure(text='啟用'+seal_side_label+'蓋封印孔')
         self._seal_position_label.configure(text='識別,U,V（毫米），以分號分隔；以'+seal_side_label+'側實體面為基準')
         corner_amount = ''
+        self.seam_edit_axis.set('')
+        self.seam_edit_value.set('')
         self.l_side.set('')
         self.l_seat.set('')
         self.l_leg.set('')

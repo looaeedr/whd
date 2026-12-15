@@ -104,6 +104,27 @@ def change_priority(snapshot, *, expected_snapshot, priority):
                    strip_thickness_mm=row['strip_thickness_mm'], priority=priority)
 
 
+def change_seam(snapshot, *, expected_snapshot, axis, position):
+    """Rebuild one authored seam on the exact saved unpaired CHECK source."""
+    _same_source(snapshot, expected_snapshot)
+    if axis not in ('u', 'v') or type(axis) is not str:
+        raise ValueError(_PREFIX + 'SEAM_AXIS_INVALID')
+    from math import isfinite
+    if type(position) not in (int, float) or not isfinite(position):
+        raise ValueError(_PREFIX + 'SEAM_POSITION_INVALID')
+    base, current = validate(snapshot)
+    row = _decode(snapshot)[KEY][RECORD]
+    key = 'seam_' + axis
+    if position == row[key]:
+        return deepcopy(snapshot), current
+    if row['screw_rows']:
+        raise ValueError(_PREFIX + 'PAIRS_REQUIRE_WITHDRAWAL')
+    return confirm(base, expected_snapshot=base, identity=_IDENTITY,
+                   seam_u=position if axis == 'u' else row['seam_u'],
+                   seam_v=position if axis == 'v' else row['seam_v'],
+                   strip_thickness_mm=row['strip_thickness_mm'], priority=row['priority'])
+
+
 def project_view(snapshot):
     return validate(snapshot)[1]
 
