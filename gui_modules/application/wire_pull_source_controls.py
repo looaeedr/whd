@@ -1075,10 +1075,12 @@ class WirePullSourceControls:
             self.designer._phase6_committed_source_result = self._committed_result
             snapshot = self.controller.committed_snapshot()
             version = snapshot['wire_pull_standard']['version']
+            flat_projection = None
             if version == 30:
                 dimensions = api.project_wire_pull_left_mixed_l_primary_workspace(snapshot)[3]
             elif version == 33:
-                dimensions = api.project_wire_pull_left_mixed_flat_manufacturing_workspace(snapshot)[3]
+                flat_projection = api.project_wire_pull_left_mixed_flat_manufacturing_workspace(snapshot)
+                dimensions = flat_projection[3]
             elif version == 32:
                 dimensions = api.project_wire_pull_left_mixed_flat_primary_workspace(snapshot)[3]
             elif version == 26:
@@ -1087,7 +1089,7 @@ class WirePullSourceControls:
                 dimensions = api.project_wire_pull_left_mixed_u_strip_workspace(snapshot)[3]
             else:
                 dimensions = None
-            self.restore(snapshot)
+            self.restore(snapshot, flat_projection=flat_projection)
             self._display(self.proposal, self._committed_result, confirmed=True, display_dimensions=dimensions)
             self.status.set('已取消固定條預覽。')
             return True
@@ -1156,7 +1158,7 @@ class WirePullSourceControls:
                 % (label, left, right, bottom, top)
             )
 
-    def restore(self, snapshot, *, dual_fastener_view=None):
+    def restore(self, snapshot, *, dual_fastener_view=None, flat_projection=None):
         self._fold_width_pending = None
         self._unsaved_folded_pair_withdrawal = None
         self.dual_fastener_formal_confirm_button.pack_forget()
@@ -1231,7 +1233,8 @@ class WirePullSourceControls:
         if is_flat:
             project = (api.project_wire_pull_left_mixed_flat_manufacturing_workspace
                        if standard.get('version') == 33 else api.project_wire_pull_left_mixed_flat_primary_workspace)
-            self.proposal, _, self._source_opening_bounds, _, seat = project(snapshot)
+            projection = flat_projection if standard.get('version') == 33 and flat_projection is not None else project(snapshot)
+            self.proposal, _, self._source_opening_bounds, _, seat = projection
             self.l_side.set('平板')
             self.l_seat.set(str(seat))
         elif standard.get('version') == 30:

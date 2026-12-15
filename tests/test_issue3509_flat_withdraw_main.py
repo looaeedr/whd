@@ -57,14 +57,33 @@ def test_saved_flat_manufacturing_withdraws_only_to_original_check(tmp_path, mon
         controls = open_project(path)
         assert controller.committed_snapshot() == formal
         initial_dimensions = app._phase6_committed_source_dimensions
+        initial_result = app._phase6_committed_source_result
+        initial_geometry = tuple(
+            (part.part_key, part.formed_world_triangles,
+             part.render_data.material.wkb_hex, part.render_data.scene)
+            for part in initial_result.geometry.parts
+        )
         assert controls.strip_remove_button.instate(('!disabled',))
         controls.strip_remove_button.invoke()
         root.update()
         assert controls._strip_pending and controller.committed_snapshot() == formal
-        controls.strip_cancel_button.invoke()
-        root.update()
+        with monkeypatch.context() as cancel_patch:
+            project = api.project_wire_pull_left_mixed_flat_manufacturing_workspace
+            calls = []
+            def counted_projection(snapshot):
+                calls.append(snapshot)
+                return project(snapshot)
+            cancel_patch.setattr(api, 'project_wire_pull_left_mixed_flat_manufacturing_workspace', counted_projection)
+            controls.strip_cancel_button.invoke()
+            root.update()
+            assert calls == [formal]
         assert controls._strip_pending is None and controller.committed_snapshot() == formal
         assert app._phase6_committed_source_dimensions == initial_dimensions
+        assert tuple(
+            (part.part_key, part.formed_world_triangles,
+             part.render_data.material.wkb_hex, part.render_data.scene)
+            for part in app._phase6_committed_source_result.geometry.parts
+        ) == initial_geometry
         assert path.read_bytes() == original
         controls.strip_remove_button.invoke()
         root.update()
