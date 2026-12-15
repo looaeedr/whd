@@ -1157,6 +1157,7 @@ class WirePullSourceControls:
             )
 
     def restore(self, snapshot, *, dual_fastener_view=None):
+        self._fold_width_pending = None
         self._unsaved_folded_pair_withdrawal = None
         self.dual_fastener_formal_confirm_button.pack_forget()
         self._clear_folded_pair()
@@ -1523,6 +1524,12 @@ class WirePullSourceControls:
                            self.cover_button, self.left_cover_button, self.right_cover_button,
                            self.cover_thickness_entry, self.left_cover_thickness_entry, self.right_cover_thickness_entry):
                 widget.state(('disabled',))
+            if standard.get('version') == 8:
+                for widget in self._raw_widgets:
+                    if isinstance(widget, ttk.Entry) and str(widget.cget('textvariable')) == str(self.fields['width']):
+                        widget.state(('!disabled',))
+                for widget in (self.preview_button, self.confirm_button, self.cancel_button):
+                    widget.state(('!disabled',))
             self.status.set(warning)
         elif is_head_tail_fastener_manufacturing:
             formal_row = standard.get('head_fastener_manufacturing') or standard.get('tail_fastener_manufacturing') or {}
@@ -3242,7 +3249,77 @@ class WirePullSourceControls:
             else:
                 bridge._phase6_show_assembly(self.designer)
 
+    def _fold_width_source(self):
+        from hashlib import sha256
+        from pathlib import Path
+        from phase6_project_file import read_project
+
+        self._require_current_source()
+        source = self.controller.committed_snapshot()
+        if source.get('wire_pull_standard', {}).get('version') != 8 or self.controller.has_draft:
+            raise ValueError('目前不能編輯箱寬。')
+        if not self.controller.project_path:
+            raise ValueError('請先存檔，再變更箱寬。')
+        path = Path(self.controller.project_path).absolute()
+        raw = path.read_bytes()
+        if read_project(path)['snapshot'] != source or path.read_bytes() != raw:
+            raise ValueError('專案來源已變更，請重新開啟專案，再變更箱寬。')
+        return path, sha256(raw).hexdigest(), self.controller.project_load_epoch, source
+
+    def _preview_fold_width(self):
+        try:
+            if (self._dirty_fields - {'width'} or self._pending_part_fold_edit is not None
+                    or self._fold_check_pending is not None or self._folded_pair_pending is not None
+                    or self._left_pair_pending is not None
+                    or (self._preview is not None and self._fold_width_pending is None)):
+                raise ValueError('請先取消其他設定變更，再編輯箱寬。')
+            origin = self._fold_width_source()
+            width = float(self.fields['width'].get())
+            candidate = api.resize_wire_pull_folded_cover_check_width(origin[3], width=width)
+            proposal, result = self._fold_preview_result(candidate)
+            if self._fold_width_source() != origin:
+                raise ValueError('專案來源已變更，請重新開啟專案，再變更箱寬。')
+            self._fold_width_pending = (origin, width, candidate)
+            self._preview = (proposal, candidate, result)
+            self._display(proposal, result)
+            self.status.set('箱寬預覽，尚未確認。折邊蓋仍僅供檢查。')
+            return True
+        except (OSError, ValueError, TypeError, OverflowError, KeyError) as exc:
+            if str(exc).startswith('WIRE_PULL_'):
+                self.status.set('箱寬無法變更；請核對開口、孔位及折邊蓋尺寸。')
+            else:
+                self.status.set(str(exc) if str(exc).endswith('。') else '無法預覽箱寬；請輸入有效尺寸。')
+            return False
+
+    def _confirm_fold_width(self):
+        try:
+            if self._fold_width_pending is None:
+                raise ValueError('請先預覽箱寬。')
+            origin, width, candidate = self._fold_width_pending
+            if self._preview is None or self._preview[1] != candidate:
+                raise ValueError('箱寬預覽已變更，請重新預覽。')
+            if self._fold_width_source() != origin:
+                raise ValueError('專案來源已變更，請重新開啟專案，再變更箱寬。')
+            if float(self.fields['width'].get()) != width or self._dirty_fields - {'width'}:
+                raise ValueError('箱寬設定已變更，請重新預覽。')
+            again = api.resize_wire_pull_folded_cover_check_width(origin[3], width=width)
+            proposal, result = self._fold_preview_result(again)
+            if again != candidate or self._fold_width_source() != origin:
+                raise ValueError('專案來源已變更，請重新開啟專案，再變更箱寬。')
+            self.controller.confirm_designer(again)
+            self.designer._phase6_input_snapshot.clear()
+            self.designer._phase6_input_snapshot.update(deepcopy(again))
+            self.restore(again)
+            self._display(proposal, result, confirmed=True)
+            self.status.set('已確認箱寬。折邊蓋仍僅供檢查，不能正式出圖。')
+            return True
+        except (OSError, ValueError, TypeError, OverflowError, KeyError) as exc:
+            self.status.set(str(exc) if str(exc).endswith('。') else '無法確認箱寬；請重新預覽。')
+            return False
+
     def preview(self):
+        if (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') == 8:
+            return self._preview_fold_width()
         if self._folded_pair_pending is not None:
             self.status.set('請先取消左折蓋配對孔檢視。')
             return False
@@ -3296,6 +3373,8 @@ class WirePullSourceControls:
         return self.preview()
 
     def confirm(self):
+        if (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') == 8:
+            return self._confirm_fold_width()
         if self._independent_detached_pending is not None:
             return self.confirm_independent_covers()
         if self._independent_pending is not None:
@@ -3436,6 +3515,15 @@ class WirePullSourceControls:
         )
 
     def cancel(self):
+        if (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') == 8:
+            if self._fold_check_pending is not None and self._fold_width_pending is None:
+                return self.cancel_fold_check()
+            snapshot = self.controller.committed_snapshot()
+            proposal, result = self._fold_preview_result(snapshot)
+            self.restore(snapshot)
+            self._display(proposal, result, confirmed=True)
+            self.status.set('已取消箱寬變更。')
+            return True
         if self._folded_pair_pending is not None:
             return self._cancel_folded_pair('已取消左折蓋配對孔檢視。')
         if self._independent_detached_pending is not None:
