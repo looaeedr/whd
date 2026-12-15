@@ -99,6 +99,8 @@ def test_primary_true_canvas_target_selected_saved_group_copy_undo_reopen_normal
             editor._manual_marking_place.__code__.co_freevars,
             (cell.cell_contents for cell in editor._manual_marking_place.__closure__),
         ))["s"]
+        assert state.manual_mark_copy_button.winfo_ismapped()
+        assert state.manual_mark_copy_button.cget("text") == "從另存專案複製群組"
         # The native Tk controls and real catalog loader are unchanged.
         monkeypatch.setattr(
             filedialog, "askopenfilename", lambda **kwargs: str(origin),
