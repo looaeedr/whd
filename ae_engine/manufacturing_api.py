@@ -1739,6 +1739,12 @@ def withdraw_wire_pull_folded_cover_check_source(snapshot):
     return withdraw(snapshot)
 
 
+def resize_wire_pull_folded_cover_check_width(snapshot, *, width):
+    """Return a checked v8 candidate from a new absolute box width, without writing."""
+    from .cabinet_types.wire_pull_folded_cover_project import resize_width
+    return resize_width(snapshot,width=width)
+
+
 def edit_wire_pull_part_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bounds=None):
     """Build a P1 candidate from the existing single-part Fold inputs.
 

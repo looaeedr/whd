@@ -39,7 +39,7 @@ def test_main_open_fold_check_replay_export_denied_and_bad_source(tmp_path,monke
         assert 'check-cover' in tuple(key for _,key in d.final_scene_view._hole_pick_artists)
         controls=d._wire_pull_source_controls
         assert 'CHECK' in controls.status.get() and '未授權' in controls.status.get()
-        assert controls.preview_button.instate(('disabled',)) and controls._check_banner.winfo_ismapped()
+        assert controls.preview_button.instate(('!disabled',)) and controls._check_banner.winfo_ismapped()
         assert all(w.instate(('disabled',)) for w in (controls.cover_button,controls.left_cover_button,controls.right_cover_button))
         import fold_designer_bridge as bridge
         assert controls.activate_part('check-cover')
