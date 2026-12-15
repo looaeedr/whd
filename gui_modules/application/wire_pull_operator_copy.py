@@ -17,6 +17,8 @@ def dual_fastener_check_export_text(error: Exception) -> str | None:
     return DUAL_FASTENER_CHECK_GUIDANCE
 
 _STRIP_ERRORS = {
+    'WIRE_PULL_MIXED_U_STRIP_PROJECT_SEAM_AXIS_INVALID': '請選擇要調整的 U 或 V 分割座標。',
+    'WIRE_PULL_MIXED_U_STRIP_PROJECT_SEAM_POSITION_INVALID': '請輸入有效的分割座標。',
     'WIRE_PULL_MIXED_U_STRIP_PROJECT_PAIRS_REQUIRE_WITHDRAWAL': '已有配對孔，無法直接變更方向；請先處理原配對孔。',
     'WIRE_PULL_MIXED_U_STRIP_PROJECT_DIRECTION_REQUIRED': '請明確選擇 U 或 V 連續方向。',
     'WIRE_PULL_MIXED_FLAT_PRIMARY_CHECK_ONLY': '平板主固定條只供檢查，請確認配對孔並另存後再輸出正式 DXF。',

@@ -742,6 +742,10 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # Separate the withdrawal transaction from the previously near-capacity lane 9.
     "tests/test_issue3509_flat_withdraw_main.py": 15,
     "tests/test_issue3509_flat_primary.py": 2,
+    # #3509 seam edit: successful run 49324164515 lanes 11/3 took
+    # 844/909 seconds; local Main/Engine cases took 97/38 seconds.
+    "tests/test_issue3509_mixed_seam_edit_main.py": 11,
+    "tests/test_issue3509_mixed_seam_edit_engine.py": 3,
 }
 _ACCEPTANCE_OWNERS = _ISSUE2517_ACCEPTANCE_OWNERS | _ADDITIONAL_ACCEPTANCE_OWNERS
 PYTEST_PATHS += _ISSUE2517_ACCEPTANCE_PATHS + tuple(_ADDITIONAL_ACCEPTANCE_OWNERS)
