@@ -689,7 +689,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # pytest baselines were 666.61s and 457.29s, both below the 1200s limit.
     "tests/test_issue3508_head_fastener_v18_engine.py": 7,
     # one real Main node (~365s) -> lane 5 (499+365=864s)
-    "tests/test_issue3508_head_fastener_v18_main.py": 17,
+    "tests/test_issue3508_head_fastener_v18_main.py": 6,
     # #3508 tail v18: #3603 measured lanes 10=561s and 11=501s.
     "tests/test_issue3508_tail_fastener_v18_engine.py": 3,
     "tests/test_issue3508_tail_fastener_v18_main.py": 7,
@@ -735,12 +735,12 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_l_formal_main.py": 0,
     "tests/test_issue3509_l_formal_candidate.py": 1,
     # #3508 folded-cover pair CHECK: keep saved-source and live Main on separate lanes.
-    "tests/test_issue3508_folded_pair_check_project.py": 5,
+    "tests/test_issue3508_folded_pair_check_project.py": 2,
     "tests/test_issue3508_folded_pair_check_main.py": 8,
     # #3509 flat primary: keep the real Main flow separate from Engine replay.
     "tests/test_issue3509_flat_formal_main.py": 9,
     # Separate the withdrawal transaction from the previously near-capacity lane 9.
-    "tests/test_issue3509_flat_withdraw_main.py": 15,
+    "tests/test_issue3509_flat_withdraw_main.py": 12,
     "tests/test_issue3509_flat_primary.py": 2,
     # #3509 seam edit: successful run 49324164515 lanes 11/3 took
     # 844/909 seconds; local Main/Engine cases took 97/38 seconds.
