@@ -1659,7 +1659,7 @@ def _has_integral_dwd_fold_owner(part):
     ) and angles[-1] is None
 
 
-def _integral_body_formed_outside_skins(mapped, placed, *, thickness):
+def _integral_body_formed_outside_skins(mapped, placed, *, thickness, x_profile):
     """Physical integral D-W-D Box Body skins from its Fold INSIDE datum.
 
     The source Fold chain is material-length geometry; a real adjacent
@@ -1681,18 +1681,43 @@ def _integral_body_formed_outside_skins(mapped, placed, *, thickness):
     bounds=triangle_bounds(triangles)
     center_x=(bounds[0][0]+bounds[0][1])/2.
     center_z=(bounds[2][0]+bounds[2][1])/2.
-    result=[]
-    for item,mid in zip(items,triangles):
+    # Determine one material-side orientation from the source UV and the W
+    # core's known exterior. Transport that SAME side over the fold chain:
+    # a radial choice at each face reverses material side on the return folds.
+    limits=[0.]
+    for row in tuple(x_profile or ()):
+        limits.append(limits[-1]+float(_segment_value(row,"len",0.)))
+    core=[i for i,row in enumerate(tuple(x_profile or ()))
+          if str(_segment_value(row,"core","") or "")=="W"]
+    if len(core)!=1:
+        raise ValueError("BOX_BODY_INTEGRAL_W_SOURCE_REQUIRED")
+    def source_normal(item, mid):
         n=_triangle_unit_normal(mid)
         if n is None:
             raise ValueError("BOX_BODY_INTEGRAL_DEGENERATE_PHYSICAL_FACE")
-        centroid=tuple(sum(float(p[k]) for p in mid)/3. for k in range(3))
-        radial=n[0]*(centroid[0]-center_x)+n[2]*(centroid[2]-center_z)
-        if abs(radial)<=1e-8:
-            raise ValueError("BOX_BODY_INTEGRAL_OUTSIDE_FACE_DIRECTION_AMBIGUOUS")
-        outward=1. if radial>0. else -1.
+        (ax,ay),(bx,by),(cx,cy)=item.flat
+        area=(bx-ax)*(cy-ay)-(by-ay)*(cx-ax)
+        if area==0:
+            raise ValueError("BOX_BODY_INTEGRAL_DEGENERATE_SOURCE_UV")
+        return tuple(v if area>0 else -v for v in n)
+    index=core[0]
+    anchor=None
+    for item,mid in zip(items,triangles):
+        u=sum(float(p[0]) for p in item.flat)/3.
+        if limits[index]<u<limits[index+1]:
+            n=source_normal(item,mid)
+            centroid=tuple(sum(float(p[k]) for p in mid)/3. for k in range(3))
+            radial=n[0]*(centroid[0]-center_x)+n[2]*(centroid[2]-center_z)
+            if abs(radial)>1e-8:
+                anchor=1. if radial>0. else -1.
+                break
+    if anchor is None:
+        raise ValueError("BOX_BODY_INTEGRAL_OUTSIDE_FACE_DIRECTION_AMBIGUOUS")
+    result=[]
+    for item,mid in zip(items,triangles):
+        n=source_normal(item,mid)
         outer=tuple(
-            tuple(float(p[k])+outward*t*n[k] for k in range(3))
+            tuple(float(p[k])+anchor*t*n[k] for k in range(3))
             for p in mid
         )
         result.extend((
@@ -1788,6 +1813,7 @@ def build_joint_world_geometry(parts, finished_dimensions, sheet_thickness):
                         and _has_integral_dwd_fold_owner(body)):
                     skins=list(_integral_body_formed_outside_skins(
                         mapped,world_mid_piece,thickness=sheet_thickness,
+                        x_profile=body.x_profile,
                     ))
                 else:
                     skins = []
@@ -1821,6 +1847,7 @@ def build_joint_world_geometry(parts, finished_dimensions, sheet_thickness):
             if _has_integral_dwd_fold_owner(body):
                 skins = _integral_body_formed_outside_skins(
                     mapped,body_world_mid,thickness=sheet_thickness,
+                    x_profile=body.x_profile,
                 )
             else:
                 skins = world_skin_with_flat_uv(

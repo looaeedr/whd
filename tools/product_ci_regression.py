@@ -747,6 +747,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_mixed_seam_edit_main.py": 11,
     "tests/test_issue3509_mixed_seam_edit_engine.py": 3,
     "tests/test_issue3414_primary_copy_real_tk.py": 1,
+    # #3317 integral box-body return folds: short Engine-only case.
+    "tests/test_issue3317_integral_source_side.py": 1,
 }
 _ACCEPTANCE_OWNERS = _ISSUE2517_ACCEPTANCE_OWNERS | _ADDITIONAL_ACCEPTANCE_OWNERS
 PYTEST_PATHS += _ISSUE2517_ACCEPTANCE_PATHS + tuple(_ADDITIONAL_ACCEPTANCE_OWNERS)
