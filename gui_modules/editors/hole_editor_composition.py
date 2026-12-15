@@ -345,7 +345,7 @@ def _build_sidebar_workspace_state(s):
         if (d.manufacturing_api.supports_scoped_marking_copy(s.manual_marking_draft)
                 or s.part_key in {d.manufacturing_api.UPPER_PANEL_KEY, "door"}
                 or (s.part_key in {"base_plate", "head", "tail"}
-                    and s.manual_marking_draft.output_capability == "verified_normal")
+                    and getattr(s.manual_marking_draft, "output_capability", None) == "verified_normal")
                 or d.manufacturing_api.supports_saved_upper_side_frame_copy_target(s.manual_marking_draft)
                 or d.manufacturing_api.supports_saved_upper_top_frame_copy_target(s.manual_marking_draft)
                 or d.manufacturing_api.supports_custom_placement_draft(s.manual_marking_draft)):

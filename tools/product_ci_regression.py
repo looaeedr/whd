@@ -746,6 +746,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # 844/909 seconds; local Main/Engine cases took 97/38 seconds.
     "tests/test_issue3509_mixed_seam_edit_main.py": 11,
     "tests/test_issue3509_mixed_seam_edit_engine.py": 3,
+    "tests/test_issue3414_primary_copy_real_tk.py": 1,
 }
 _ACCEPTANCE_OWNERS = _ISSUE2517_ACCEPTANCE_OWNERS | _ADDITIONAL_ACCEPTANCE_OWNERS
 PYTEST_PATHS += _ISSUE2517_ACCEPTANCE_PATHS + tuple(_ADDITIONAL_ACCEPTANCE_OWNERS)
