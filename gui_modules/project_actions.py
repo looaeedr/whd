@@ -135,15 +135,11 @@ def load_phase6_project(self, path, *, open_designer=True):
         # project. Only clear after the new canonical load succeeds.
         _discard_previous_project_designer_caches(previous_designer)
         if not open_designer:
-            # When the existing Main-host helper is used with Primary's root
-            # Designer already open, hydrate that live workspace in place.
-            # Legacy callers with a separate/no Designer retain the historical
-            # main-GUI-only behavior.
-            if not (
-                getattr(self, "_phase6_primary_workspace", False)
-                and previous_designer is not None
-                and getattr(previous_designer, "root", None) is self.root
-            ):
+            # Any still-open Designer must follow the newly loaded project.
+            # Otherwise it retains the old load epoch and its next presence
+            # publication is rejected by the host's stale-source guard.
+            window = getattr(self, "fold_designer_window", None)
+            if previous_designer is None or window is None or not window.winfo_exists():
                 return payload
             designer = previous_designer
         else:
@@ -216,7 +212,7 @@ def load_phase6_project(self, path, *, open_designer=True):
         active = snapshot.get("active_part") or (snapshot.get("workspace") or {}).get("active_part")
         if active in getattr(designer, "available_parts", ()):
             designer.activate_part(active)
-        return designer
+        return designer if open_designer else payload
 
 
 def _source_view_result(host, snapshot):
