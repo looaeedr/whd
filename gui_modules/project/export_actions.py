@@ -11,6 +11,7 @@ state projection. Project persistence remains Phase6ProjectController authority;
 manufacturing geometry/DXF generation remains manufacturing_api authority.
 """
 import hashlib
+import logging
 import os
 import tempfile
 from copy import deepcopy
@@ -1503,7 +1504,13 @@ def export_selected_dxf(self):
                 )
                 skipped_unconfigured_base = bool(exported) and not errors
         if errors:
-            messagebox.showerror("輸出失敗", "\n".join(errors))
+            operator_errors = []
+            for error in errors:
+                if error == "canonical resolved export: RECEIVING_BAY_EXPORT_IDENTITY_MISMATCH":
+                    logging.getLogger(__name__).warning("%s", error)
+                    error = "受電箱選取的板件與欄位不符。請重新開啟專案，確認欄位與板件後再出圖。"
+                operator_errors.append(error)
+            messagebox.showerror("輸出失敗", "\n".join(operator_errors))
             return
         if not exported:
             messagebox.showerror("輸出失敗", "沒有產生任何 DXF 檔案。")

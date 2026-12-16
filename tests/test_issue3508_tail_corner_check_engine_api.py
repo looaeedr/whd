@@ -38,10 +38,10 @@ def test_tail_version_requires_exact_integer_and_preserves_file(tmp_path):
     with pytest.raises(ValueError):
         write_project(path, {'schema': PROJECT_SCHEMA, 'snapshot': broken})
     assert (path.read_bytes(), path.stat().st_mtime_ns) == original
-    raw = path.read_text().replace('"version": 36', '"version": 36.0')
-    assert raw != path.read_text()
+    raw = path.read_text(encoding="utf-8").replace('"version": 36', '"version": 36.0')
+    assert raw != path.read_text(encoding="utf-8")
     bad_path = tmp_path / 'bad.p6fold'
-    bad_path.write_text(raw)
+    bad_path.write_text(raw, encoding="utf-8")
     with pytest.raises(ValueError):
         read_project(bad_path)
 
