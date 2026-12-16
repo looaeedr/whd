@@ -1283,6 +1283,27 @@ def withdraw_wire_pull_head_rear_corner_check(snapshot):
     return withdraw(snapshot)
 
 
+def preview_wire_pull_tail_rear_corner_check(snapshot, *, amount_t):
+    """Show the tail's own rear pair through canonical 2D and 3D Engine output."""
+    from .cabinet_types.wire_pull_project import preview_tail_rear_corner_check
+    return preview_tail_rear_corner_check(snapshot, amount_t=amount_t)
+
+
+def confirm_wire_pull_tail_rear_corner_check(snapshot, *, amount_t):
+    from .cabinet_types.wire_pull_tail_corner_project import confirm
+    return confirm(snapshot, amount_t=amount_t)
+
+
+def project_wire_pull_tail_rear_corner_check_view(snapshot):
+    from .cabinet_types.wire_pull_tail_corner_project import project_view
+    return project_view(snapshot)
+
+
+def withdraw_wire_pull_tail_rear_corner_check(snapshot):
+    from .cabinet_types.wire_pull_tail_corner_project import withdraw
+    return withdraw(snapshot)
+
+
 def project_wire_pull_opening_controls(snapshot):
     """Project confirmed opening controls from the original project source."""
     from .cabinet_types.wire_pull_project import project_wire_pull_opening_controls as project

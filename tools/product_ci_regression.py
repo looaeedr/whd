@@ -661,6 +661,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3511_primary_wire_pull_main_export.py": 11,
     "tests/test_issue3508_primary_part_dimensions_and_angles.py": 13,
     "tests/test_issue3508_head_corner_parameter_main.py": 2,
+    "tests/test_issue3508_tail_corner_check_engine_api.py": 3,
+    "tests/test_issue3508_tail_corner_parameter_main.py": 7,
     "tests/test_issue3508_wire_pull_part_fold_inputs.py": 15,
     "tests/test_issue3508_right_side_opening_main.py": 3,
     "tests/test_issue3414_upper_panel_owner.py": 2,
@@ -740,13 +742,13 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # #3509 flat primary: keep the real Main flow separate from Engine replay.
     "tests/test_issue3509_flat_formal_main.py": 9,
     # Separate the withdrawal transaction from the previously near-capacity lane 9.
-    "tests/test_issue3509_flat_withdraw_main.py": 16,
+    "tests/test_issue3509_flat_withdraw_main.py": 14,
     "tests/test_issue3509_flat_primary.py": 10,
     "tests/test_issue3317_tail_native_whd_gui_reload.py": 5,
     "tests/test_issue3317_main_open_presence_sync.py": 7,
     # #3509 seam edit: successful run 49324164515 lanes 11/3 took
     # 844/909 seconds; local Main/Engine cases took 97/38 seconds.
-    "tests/test_issue3509_mixed_seam_edit_main.py": 11,
+    "tests/test_issue3509_mixed_seam_edit_main.py": 12,
     "tests/test_issue3509_mixed_seam_edit_engine.py": 3,
     "tests/test_issue3414_primary_copy_real_tk.py": 1,
     # #3317 integral box-body return folds: short Engine-only case.

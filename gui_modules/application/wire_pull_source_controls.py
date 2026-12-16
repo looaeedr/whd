@@ -76,6 +76,7 @@ class WirePullSourceControls:
         self.status = tk.StringVar(self.frame)
         self._corner_preview_active = False
         self._head_corner_pending = None
+        self._tail_corner_pending = None
         self._head_corner_frame = ttk.LabelFrame(self.frame, text='封頭後側兩角｜截角尺寸（T 倍數）')
         self.head_corner_amount = tk.StringVar(self.frame)
         ttk.Label(self._head_corner_frame, text='截角類型不變；確認後可保存 CHECK，不可正式出圖。').pack(anchor='w')
@@ -91,6 +92,21 @@ class WirePullSourceControls:
         ttk.Button(corner_row, text='預覽還原原截角',
                    command=lambda: self.preview_head_corner(withdraw=True)).pack(side='left')
         ttk.Button(corner_row, text='取消截角預覽', command=self.cancel_head_corner).pack(side='left')
+        self._tail_corner_frame = ttk.LabelFrame(self.frame, text='封尾後側兩角｜截角尺寸（T 倍數）')
+        self.tail_corner_amount = tk.StringVar(self.frame)
+        ttk.Label(self._tail_corner_frame, text='沿用既有截角種類；確認後可保存 CHECK，不可正式出圖。').pack(anchor='w')
+        tail_corner_row = ttk.Frame(self._tail_corner_frame)
+        tail_corner_row.pack(anchor='w')
+        ttk.Entry(tail_corner_row, textvariable=self.tail_corner_amount, width=9).pack(side='left')
+        self.tail_corner_preview_button = ttk.Button(
+            tail_corner_row, text='預覽截角', command=self.preview_tail_corner)
+        self.tail_corner_preview_button.pack(side='left')
+        self.tail_corner_confirm_button = ttk.Button(
+            tail_corner_row, text='確認截角', command=self.confirm_tail_corner)
+        self.tail_corner_confirm_button.pack(side='left')
+        ttk.Button(tail_corner_row, text='預覽還原原截角',
+                   command=lambda: self.preview_tail_corner(withdraw=True)).pack(side='left')
+        ttk.Button(tail_corner_row, text='取消截角預覽', command=self.cancel_tail_corner).pack(side='left')
         self._strip_pending = None
         self._mixed_strip_guard = None
         self._strip_frame = ttk.LabelFrame(self.frame, text='左側共用開口｜折邊固定條')
@@ -740,6 +756,7 @@ class WirePullSourceControls:
         self.designer.parameter_settings_window.title("3D 參數設定｜拉線箱")
         if hasattr(self, '_head_corner_frame'):
             self._refresh_head_corner_controls()
+            self._refresh_tail_corner_controls()
 
     def _refresh_head_corner_controls(self):
         source = self._source_snapshot or {}
@@ -751,6 +768,41 @@ class WirePullSourceControls:
             self._head_corner_frame.pack(fill='x', before=first)
         elif not eligible:
             self._head_corner_frame.pack_forget()
+
+    def _refresh_tail_corner_controls(self):
+        source = self._source_snapshot or {}
+        eligible = (self.designer.designer_workspace.active_part == 'tail'
+                    and source.get('wire_pull_standard', {}).get('version') in (1, 36)
+                    and self.proposal.spec.tail_form == 'folded')
+        if eligible and not self._tail_corner_frame.winfo_manager():
+            first = self.frame.pack_slaves()[0]
+            self._tail_corner_frame.pack(fill='x', before=first)
+        elif not eligible:
+            self._tail_corner_frame.pack_forget()
+
+    @staticmethod
+    def _tail_corner_error_text(exc):
+        message = str(exc)
+        if message in (
+            '請先選取封尾。',
+            '請先確認或取消目前變更。',
+            '請先對目前封尾重新預覽截角。',
+            '截角尺寸已變更，請先重新預覽。',
+        ):
+            return message
+        if 'CHECK_ADDS_MATERIAL' in message:
+            return '尺寸不能小於目前截角；這個值會補回材料，原專案未修改。'
+        if 'CHECK_PART_REQUIRED' in message:
+            return '請選取有折邊的封尾；平板封尾不適用此項檢查。'
+        if 'CHECK_SOURCE_CHANGED' in message:
+            return '專案來源已變更，請重新預覽封尾截角。'
+        if 'AMOUNT_REQUIRED' in message or 'could not convert string' in message:
+            return '請輸入有效的封尾截角尺寸；原專案未修改。'
+        if 'feature outside feature surface: tail' in message:
+            return '這個尺寸會碰到封尾現有孔或切出板材範圍；原專案未修改。'
+        if 'corner reliefs consume blank height' in message:
+            return '這個截角尺寸超出封尾可用板材範圍；原專案未修改。'
+        return '封尾截角檢查失敗；原專案未修改。'
 
     def preview_head_corner(self, *, withdraw=False):
         try:
@@ -816,6 +868,71 @@ class WirePullSourceControls:
         if self._corner_preview_active:
             self.cancel()
             self.status.set('已取消截角預覽，還原原幾何。')
+
+    def preview_tail_corner(self, *, withdraw=False):
+        try:
+            self._require_current_source()
+            if self.designer.designer_workspace.active_part != 'tail':
+                raise ValueError('請先選取封尾。')
+            if (self._dirty or self.controller.has_draft
+                    or (self._preview is not None and not self._corner_preview_active)):
+                raise ValueError('請先確認或取消目前變更。')
+            snapshot = self.controller.committed_snapshot()
+            amount = None if withdraw else float(self.tail_corner_amount.get())
+            candidate, proposal, result = self._solve_tail_corner(snapshot, amount)
+            self._preview = (proposal, candidate, result)
+            self._tail_corner_pending = (deepcopy(snapshot), amount, candidate)
+            self._corner_preview_active = True
+            self._display(proposal, result, render=False)
+            self._bind_active_part_profiles('tail', result)
+            self._check_banner.configure(text='封尾截角 CHECK：僅預覽，未授權正式 DXF 出圖。')
+            self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
+            self.status.set('封尾截角預覽已更新；未修改已確認的專案。')
+            return True
+        except (ValueError, TypeError, KeyError, OverflowError) as exc:
+            self.status.set(self._tail_corner_error_text(exc))
+            return False
+
+    def _solve_tail_corner(self, snapshot, amount):
+        if amount is not None:
+            return api.confirm_wire_pull_tail_rear_corner_check(snapshot, amount_t=amount)
+        candidate = api.withdraw_wire_pull_tail_rear_corner_check(snapshot)
+        proposal, _ = api.restore_wire_pull_project_snapshot(candidate)
+        result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=candidate))
+        return candidate, proposal, result
+
+    def confirm_tail_corner(self):
+        try:
+            self._require_current_source()
+            if (self._tail_corner_pending is None or self._dirty or self.controller.has_draft
+                    or self.designer.designer_workspace.active_part != 'tail'):
+                raise ValueError('請先對目前封尾重新預覽截角。')
+            source, amount, candidate = self._tail_corner_pending
+            if source != self.controller.committed_snapshot():
+                raise ValueError('WIRE_PULL_TAIL_REAR_CORNER_CHECK_SOURCE_CHANGED')
+            if amount is not None and amount != float(self.tail_corner_amount.get()):
+                raise ValueError('截角尺寸已變更，請先重新預覽。')
+            again, proposal, result = self._solve_tail_corner(source, amount)
+            if again != candidate:
+                raise ValueError('WIRE_PULL_TAIL_REAR_CORNER_CHECK_SOURCE_CHANGED')
+            self.controller.confirm_designer(again)
+            self.designer._phase6_input_snapshot.clear()
+            self.designer._phase6_input_snapshot.update(deepcopy(again))
+            self.designer._phase6_committed_source_result = result
+            self.restore(again)
+            self._display(proposal, result, confirmed=True, render=False)
+            self._bind_active_part_profiles('tail', result)
+            self.status.set('已確認並可存檔；封尾截角 CHECK 未授權正式出圖。' if amount is not None
+                            else '已還原原截角；可儲存原製造來源。')
+            return True
+        except (ValueError, TypeError, KeyError, OverflowError) as exc:
+            self.status.set(self._tail_corner_error_text(exc))
+            return False
+
+    def cancel_tail_corner(self):
+        if self._corner_preview_active:
+            self.cancel()
+            self.status.set('已取消封尾截角預覽，還原原幾何。')
 
 
     def _refresh_strip_controls(self):
@@ -1185,6 +1302,7 @@ class WirePullSourceControls:
         is_formal_fold_pair = snapshot.get('wire_pull_standard', {}).get('version') == 35
         is_left_pair = snapshot.get('wire_pull_standard', {}).get('version') == 9
         is_corner_check = snapshot.get('wire_pull_standard', {}).get('version') == 10
+        is_tail_corner_check = snapshot.get('wire_pull_standard', {}).get('version') == 36
         is_mixed_strip_check = snapshot.get('wire_pull_standard', {}).get('version') in (25, 26, 30)
         is_strip_check = snapshot.get('wire_pull_standard', {}).get('version') in (11, 25, 26, 30)
         is_l_formal = snapshot.get('wire_pull_standard', {}).get('version') == 31
@@ -1253,6 +1371,8 @@ class WirePullSourceControls:
             self.l_leg.set(str(leg))
         elif is_corner_check:
             self.proposal, _, self._source_opening_bounds, corner_amount = api.project_wire_pull_head_rear_corner_check_view(snapshot)
+        elif is_tail_corner_check:
+            self.proposal, _, self._source_opening_bounds, corner_amount = api.project_wire_pull_tail_rear_corner_check_view(snapshot)
         elif is_mixed_strip_check:
             view = (api.project_wire_pull_left_mixed_u_strip_manufacturing_workspace
                     if snapshot['wire_pull_standard']['version'] == 26
@@ -1387,13 +1507,17 @@ class WirePullSourceControls:
         self._fold_check_pending = None
         self._corner_preview_active = False
         self._head_corner_pending = None
+        self._tail_corner_pending = None
         self._strip_pending = None
         self._mixed_strip_guard = None
         self._independent_pending = None
         self._refresh_independent_controls(snapshot)
         self._refresh_strip_controls()
         self.head_corner_amount.set(str(corner_amount))
+        if is_tail_corner_check:
+            self.tail_corner_amount.set(str(corner_amount))
         self._refresh_head_corner_controls()
+        self._refresh_tail_corner_controls()
         self._left_seal_pending=None
         self.left_seal_remove_button.state(('!disabled',) if (is_left_seal or is_right_seal or is_rear_seal or is_opposed_seal) else ('disabled',))
         for widget in (self.left_pair_preview_button,self.left_pair_remove_button):
@@ -1587,6 +1711,14 @@ class WirePullSourceControls:
                            self.cover_thickness_entry, self.left_cover_thickness_entry, self.right_cover_thickness_entry):
                 widget.state(('disabled',))
             self.status.set('已讀回封頭截角 CHECK；可調整尺寸或還原原截角。')
+        elif is_tail_corner_check:
+            self._check_banner.configure(text='封尾截角 CHECK：未授權正式 DXF 出圖。')
+            self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
+            for widget in (*self._raw_widgets, self.preview_button, self.confirm_button, self.cancel_button,
+                           self.cover_button, self.left_cover_button, self.right_cover_button,
+                           self.cover_thickness_entry, self.left_cover_thickness_entry, self.right_cover_thickness_entry):
+                widget.state(('disabled',))
+            self.status.set('已讀回封尾截角 CHECK；可調整尺寸或還原原截角。')
         elif is_opposed_seal_formal:
             for widget in (*self._raw_widgets, self.preview_button, self.confirm_button,
                            self.cancel_button, self.cover_button, self.left_cover_button,
@@ -3085,7 +3217,7 @@ class WirePullSourceControls:
         if self._strip_pending is not None or (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') in (11, 25, 30, 31, 32, 33):
             self.status.set('需先撤除已儲存的固定條，再編輯原板件。')
             return
-        if self._corner_preview_active or (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') == 10:
+        if self._corner_preview_active or (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') in (10, 36):
             self.status.set('請先取消預覽或還原原截角。')
             return
         if (self.controller.committed_snapshot() or {}).get('wire_pull_standard', {}).get('version') in (8, 34, 35):
@@ -3180,6 +3312,7 @@ class WirePullSourceControls:
             if self.fields[name].get() != value:
                 self.fields[name].set(value)
         self._refresh_head_corner_controls()
+        self._refresh_tail_corner_controls()
         bridge._phase6_render_committed_view(app)
         return True
 
@@ -3340,7 +3473,7 @@ class WirePullSourceControls:
             if (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') in (11, 25, 30, 31, 32, 33):
                 raise ValueError('需先撤除已儲存的固定條，再編輯原板件。')
             if (self._corner_preview_active
-                    or (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') == 10):
+                    or (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') in (10, 36)):
                 raise ValueError('請先取消預覽或還原原截角。')
             if self._left_pair_pending is not None:
                 raise ValueError('請先確認或取消配對預覽。')
@@ -3548,6 +3681,8 @@ class WirePullSourceControls:
         snapshot = self.controller.committed_snapshot()
         if snapshot.get('wire_pull_standard', {}).get('version') == 10:
             _, result, _, _ = api.project_wire_pull_head_rear_corner_check_view(snapshot)
+        elif snapshot.get('wire_pull_standard', {}).get('version') == 36:
+            _, result, _, _ = api.project_wire_pull_tail_rear_corner_check_view(snapshot)
         else:
             result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=snapshot))
         self.designer._phase6_committed_source_result = result
