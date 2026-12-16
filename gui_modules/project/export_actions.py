@@ -1127,6 +1127,13 @@ def _export_primary_wire_pull_saved_dxf(self, designer, source):
             messagebox.showerror("正式 DXF 出圖來源不可用", "折邊蓋配對孔僅供檢查，不可正式出圖。", parent=parent)
         elif exc.args == ("WIRE_PULL_TAIL_REAR_CORNER_CHECK_ONLY",):
             messagebox.showerror("正式 DXF 出圖來源不可用", "封尾後側兩角截角 CHECK 僅供檢查，不可正式出圖。", parent=parent)
+        elif (exc.args == ("WIRE_PULL_PRIMARY_UNSAVED_EDIT",)
+              and getattr(controls, "_right_strip_pending", None) is not None):
+            messagebox.showerror(
+                "正式 DXF 出圖來源不可用",
+                "右側雙蓋與固定條仍在預覽，只供檢查，不可正式出圖。請先取消預覽。",
+                parent=parent,
+            )
         elif selective_source:
             messagebox.showerror("正式 DXF 出圖來源不可用", withdrawal_error_text(exc), parent=parent)
         else:

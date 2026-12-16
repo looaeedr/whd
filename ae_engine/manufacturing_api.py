@@ -1443,6 +1443,20 @@ def resolve_wire_pull_right_shared_opening_strip_check(snapshot, *, identity, se
         strip_thickness_mm=strip_thickness_mm, cover_thickness_mm=cover_thickness_mm, screws=screws)
 
 
+def project_wire_pull_right_shared_opening_strip_workspace(snapshot, *, expected_snapshot, identity, seam_u,
+                                                    strip_thickness_mm, cover_thickness_mm, screws=(), screw_rows=None):
+    """Read-only right-side CHECK assembly projection; never a saved/export source."""
+    if screw_rows is not None:
+        if screws:
+            raise ValueError("WIRE_PULL_SHARED_STRIP_SCREWS_REQUIRED")
+        from .cabinet_types.wire_pull_shared_opening_strip_check import StripScrewPlacement
+        screws = tuple(StripScrewPlacement(**row) for row in screw_rows)
+    from .cabinet_types.wire_pull_shared_opening_strip_check import right_shared_opening_strip_workspace
+    return right_shared_opening_strip_workspace(snapshot, expected_snapshot=expected_snapshot,
+        identity=identity, seam_u=seam_u, strip_thickness_mm=strip_thickness_mm,
+        cover_thickness_mm=cover_thickness_mm, screws=screws)
+
+
 def confirm_wire_pull_left_shared_opening_strip_check(
         snapshot, *, expected_snapshot, identity, strip_thickness_mm, cover_thickness_mm, screws,
         seam_u=None, seam_v=None):

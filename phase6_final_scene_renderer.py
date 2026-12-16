@@ -637,7 +637,14 @@ class Phase6FinalSceneRenderer(Phase6FinalSceneRenderHelpersMixin):
                     dimension_heading += str(dimension_scope) + " "
                 dimension_heading += f"W × H × D = {text} mm"
                 warnings = tuple(getattr(render_data, "warnings", ()) or ()) + tuple(owner_warnings)
-                warning_text = "\n警告：" + "；".join(str(getattr(w, "message", w)) for w in warnings) if warnings else ""
+                warning_labels = {
+                    "WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY":
+                        "雙蓋與固定條只供檢查，不可正式出圖。",
+                }
+                warning_messages = [str(getattr(w, "message", w)) for w in warnings]
+                warning_text = "\n警告：" + "；".join(
+                    warning_labels.get(message, message) for message in warning_messages
+                ) if warnings else ""
                 diagnostic = self.last_interference_diagnostic
                 collision_text = ""
                 if bool(getattr(render_data, "show_interference", False)):
