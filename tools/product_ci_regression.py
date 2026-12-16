@@ -589,6 +589,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_independent_cover_saved_export.py": 17,
     "tests/test_issue3509_wire_pull_split_view.py": 14,
     "tests/test_issue3509_left_shared_opening_folded_strip_check.py": 17,
+    "tests/test_issue3509_right_shared_strip_detached.py": 6,
     "tests/test_issue3509_left_mixed_strip_junction.py": 9,
     "tests/test_issue3509_left_mixed_strip_project.py": 9,
     "tests/test_issue3509_change_direction_main.py": 13,
@@ -743,7 +744,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_flat_formal_main.py": 9,
     # Separate the withdrawal transaction from the previously near-capacity lane 9.
     "tests/test_issue3509_flat_withdraw_main.py": 14,
-    "tests/test_issue3509_flat_primary.py": 10,
+    "tests/test_issue3509_flat_primary.py": 6,
     "tests/test_issue3317_tail_native_whd_gui_reload.py": 5,
     "tests/test_issue3317_main_open_presence_sync.py": 7,
     # #3509 seam edit: successful run 49324164515 lanes 11/3 took

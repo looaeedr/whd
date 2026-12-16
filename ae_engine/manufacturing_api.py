@@ -1436,6 +1436,13 @@ def withdraw_wire_pull_left_mixed_u_strip_project_check(snapshot, *, expected_sn
     return withdraw(snapshot, expected_snapshot=expected_snapshot)
 
 
+def resolve_wire_pull_right_shared_opening_strip_check(snapshot, *, identity, seam_u, strip_thickness_mm, cover_thickness_mm, screws=()):
+    """Detached right-side vertical-seam CHECK; no persistence or DXF authority."""
+    from .cabinet_types.wire_pull_shared_opening_strip_check import resolve_right_shared_opening_strip_check
+    return resolve_right_shared_opening_strip_check(snapshot, identity=identity, seam_u=seam_u,
+        strip_thickness_mm=strip_thickness_mm, cover_thickness_mm=cover_thickness_mm, screws=screws)
+
+
 def confirm_wire_pull_left_shared_opening_strip_check(
         snapshot, *, expected_snapshot, identity, strip_thickness_mm, cover_thickness_mm, screws,
         seam_u=None, seam_v=None):
