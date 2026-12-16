@@ -10,6 +10,8 @@ from dataclasses import dataclass
 import math
 from typing import Sequence
 
+from .sheetmetal_part_adapters import calculate_door_finished_size
+
 
 @dataclass(frozen=True)
 class VaultPivotHoleCenter:
@@ -127,9 +129,11 @@ def project_vault_door_pivot_candidate(
         raise ValueError("VAULT_PIVOT_UNSUPPORTED_HARDWARE")
     if hinge_plate_side != "inner":
         raise ValueError("VAULT_PIVOT_INNER_PLATE_REQUIRED")
-    frame_span = fw + 2 * t
-    finished_w = w - 2 * frame_span - gaps[0] - gaps[1]
-    finished_h = h - 2 * frame_span - gaps[2] - gaps[3]
+    # Use the established Engine owner for finished Door W/H; no second
+    # vault-specific manufacturing size formula or GUI-side computation.
+    finished_w, finished_h = calculate_door_finished_size(
+        w=w, h=h, t=t, fw=fw, gap_w=gaps[0], gap_h=gaps[2],
+    )
     core_w = finished_w - 2 * t
     core_h = finished_h - 2 * t
     if core_w <= 0 or core_h <= 0:
