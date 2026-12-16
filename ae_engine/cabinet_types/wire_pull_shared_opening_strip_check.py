@@ -327,6 +327,43 @@ def _resolve_shared_opening_strip_check(snapshot, *, identity, strip_thickness_m
                                         end_contacts=end_contacts,seam_v=seam if along_u else None)
 
 
+def right_shared_opening_strip_workspace(snapshot, *, expected_snapshot, identity, seam_u,
+                                         strip_thickness_mm, cover_thickness_mm, screws=()):
+    """Project a detached right-side CHECK into the ordinary assembly view.
+
+    This result is transient display data, not a Project source or export authority.
+    """
+    from copy import deepcopy
+    from dataclasses import replace
+    from ..assembly_joint import AssemblyJoint, AssemblyJointRelation, AssemblyJointSource, ResolvedAssemblyGraph
+    from ..manufacturing_contracts import (ManufacturingResolveResult, ManufacturingDiagnosticsResult,
+        ManufacturingMutationResult, ManufacturingEffects, ManufacturingCacheReceipt)
+    from .wire_pull_project import project_wire_pull_opening_controls
+
+    if snapshot != expected_snapshot:
+        raise ValueError('WIRE_PULL_SHARED_STRIP_PROJECT_SOURCE_CHANGED')
+    source = deepcopy(snapshot)
+    check = resolve_right_shared_opening_strip_check(source, identity=identity, seam_u=seam_u,
+        strip_thickness_mm=strip_thickness_mm, cover_thickness_mm=cover_thickness_mm, screws=screws)
+    proposal, bounds = project_wire_pull_opening_controls(source)
+    original = confirm_topology(proposal.spec, proposal, manual=proposal.manual)
+    host = next((face for face in original.part('box_body').mounting_faces if face.face_id == 'right'), None)
+    if host is None or host.outward_normal != (1., 0., 0.):
+        raise ValueError('WIRE_PULL_SHARED_OPENING_STRIP_SOURCE_REQUIRED')
+    parts = (*original.parts, *check.covers, check.strip)
+    seats = tuple(AssemblyJoint(cover.part_key+':strip-seat', cover.part_key, check.strip.part_key,
+        'inner', 'seat', AssemblyJointRelation.OVERLAY,
+        source=AssemblyJointSource.FAMILY_GEOMETRY, direction='+X') for cover in check.covers)
+    graph = ResolvedAssemblyGraph(tuple(p.part_key for p in parts), (*original.joints, *seats))
+    assembly = replace(original, parts=parts, joint_graph=graph,
+        outside_bounds=triangle_bounds(tuple(t for p in parts for t in p.world_triangles)))
+    if snapshot != source or snapshot != expected_snapshot:
+        raise ValueError('WIRE_PULL_SHARED_STRIP_PROJECT_SOURCE_CHANGED')
+    return proposal, ManufacturingResolveResult(_resolved_geometry(assembly),
+        ManufacturingDiagnosticsResult(warnings=(check.warning_code,)),
+        ManufacturingMutationResult(), ManufacturingEffects(), ManufacturingCacheReceipt()), bounds
+
+
 def _screw_features(host, strip, covers, contacts, screws):
     if not isinstance(screws,(tuple,list)):
         raise ValueError('WIRE_PULL_SHARED_STRIP_SCREWS_REQUIRED')

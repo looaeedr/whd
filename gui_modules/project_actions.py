@@ -22,6 +22,9 @@ def _validate_live_relief_for_save(host):
 def _block_head_corner_preview_save(host):
     designer = getattr(host, "fold_designer_app", None)
     controls = getattr(designer, "_wire_pull_source_controls", None)
+    if getattr(controls, "_right_strip_pending", None) is not None:
+        messagebox.showerror("存檔失敗", "右側雙蓋與固定條僅供預覽；請先取消預覽。", parent=host.root)
+        return True
     if not getattr(controls, "_corner_preview_active", False):
         return False
     messagebox.showerror("存檔失敗", "截角 CHECK 只供預覽；請先取消預覽。", parent=host.root)
