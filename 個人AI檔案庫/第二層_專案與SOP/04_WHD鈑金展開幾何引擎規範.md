@@ -13,7 +13,7 @@ whd_schema: WHD_DOC_META_V1
 
 **Dimension / datum**：W/H/D/FW 是成形包外、T 是門板厚度、後鈕片厚 2 是**另一片實體**；door front 正面**外皮**須對齊箱體前框外皮，不可拿門板中面冒充齊平。世界 X 右、Y 上、Z 前；頭尾孔位分別從其自身 Engine 成形／放置投影，**不得用兩個展開圖中心距相等或舊 `Z=66` 推定共同樞軸**。用真實上下配對孔解 X/Z 軸線、再解上孔相對軸心偏 1 mm；全體尺寸及 2D flat UV 從當下真 Fold/BEND 計算。
 
-**Source / qualification boundary**：在 `ae_engine.vault_door_pivot_fit` 經 `manufacturing_api` 公開的 headless 候選 API 裡，檢查四向門縫、前框齊平、上孔扣片後餘隙、世界頭尾同軸、外門折邊全圓孔容納、非法來源與實際孔位置偏差；不支援／不一致直接拋具體錯誤。候選回傳 `UNVERIFIED_ASSEMBLY_CANDIDATE`、`manufacturing_authorized=False`，加工資格 Gate 永遠拒絕尚未驗證的候選。正式加工需另證明後鈕片與栓子實際 3D 佔料／接觸、栓軸共線、上下銷長／門開闔不干涉、真 Save→Reload／2D／3D／DXF reopen 一致；**不能用 17 PASS 的數值定向測試把診斷數字升格為認證**。舊原圖孔位可以做候選輸入，**封頭尾孔也可能需要修**，不得凍結既有 DXF 或另造 GUI 製造權威。
+**Source / qualification boundary**：外部輸入的 X/Y/Z tuple **僅是未驗證候選，不是物理來源證明**；超出箱體成形包外（例如 H550 中頭尾 Y=±400）即拒絕；真正 Head/Tail WorldSkin／CUTTING 孔身份必須另行獨立回讀。並且在 `ae_engine.vault_door_pivot_fit` 經 `manufacturing_api` 公開的 headless 候選 API 裡，檢查四向門縫、前框齊平、上孔扣片後餘隙、世界頭尾同軸、外門折邊全圓孔容納、非法來源與實際孔位置偏差；不支援／不一致直接拋具體錯誤。候選回傳 `UNVERIFIED_ASSEMBLY_CANDIDATE`、`manufacturing_authorized=False`，加工資格 Gate 永遠拒絕尚未驗證的候選。正式加工需另證明後鈕片與栓子實際 3D 佔料／接觸、栓軸共線、上下銷長／門開闔不干涉、真 Save→Reload／2D／3D／DXF reopen 一致；**不能用 17 PASS 的數值定向測試把診斷數字升格為認證**。舊原圖孔位可以做候選輸入，**封頭尾孔也可能需要修**，不得凍結既有 DXF 或另造 GUI 製造權威。
 
 詳見 `docs/manufacturing/vault-door-pivot-fit-2mm-6mm-reference.md`（REFERENCE；文字與數值例子只用於查核此 CURRENT 條款）。
 

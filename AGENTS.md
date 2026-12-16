@@ -58,7 +58,7 @@ whd_schema: WHD_DOC_META_V1
 - **已確認機械語意**：外門關閉後正面**外皮**與箱體前框正面外皮齊平；上／下／左／右各留 **3.5 mm**。用 W/H/D/FW 成形包外、真實 Fold/BEND 和 T 算成品門外框／平面，不以展開料外框、中面或原孔位推定門的裝配位置，也不得為了湊孔位移動整片門。
 - **後鈕片不是門板 T**：外門**內側另有 2 mm 後鈕片**，佔掉上門 **Ø8.5**（使用者也允許 Ø8.4）孔徑的一側；配 **Ø6 栓子**，有效孔徑 `8.5−2=6.5`（選 Ø8.4 則6.4），下門孔與封頭／封尾配對孔是 **Ø6.4**。上孔仍為真 Ø8.5 CUTTING，不得改切 Ø6.5。
 - **先對栓軸、不是孔對孔**：世界座標箱體中心原點，X 右／Y 上／Z 前；後鈕片從**內側 −Z**佔上孔時，為將 Ø6 栓子置於剩餘孔寬中央，`Z(上門大孔圓心)=Z(栓軸)−1 mm`，下門孔與封頭／封尾配對孔才應沿栓軸 X/Z 同軸。上孔大圓心與栓軸 **不能直接重合**；原基準封頭尾的 `Z=66` 只是**候選來源數值**，不是通用設計常數或認證加工基準。
-- **Engine 唯一所有權與硬拒絕**：候選只由公開 `ae_engine.manufacturing_api.project_vault_door_pivot_candidate` 計算，接受已解析真 Head/Tail 世界孔位、真實折邊與門尺寸。輸出只可為 `UNVERIFIED_ASSEMBLY_CANDIDATE`、`manufacturing_authorized=False`；頭尾軸不共線、四縫不符、表面不齊平、2 mm 佔孔方向錯、上孔與栓軸誤同心、孔超出材料／直徑不容 Ø6 均須拒絕。 `require_vault_door_pivot_manufacturing_qualification` 對候選一律 fail closed；**禁止把候選座標直接寫回原基準、Project、CUTTING/DXF 或宣稱可加工**。
+- **Engine 唯一所有權與硬拒絕**：候選只由公開 `ae_engine.manufacturing_api.project_vault_door_pivot_candidate` 計算，接受 Head/Tail 世界孔位候選、真實折邊與門尺寸；**tuple 座標不是實體來源證明**，超出 W/H/D 成形包外（如 H550 卻 Y=±400）立即拒絕；即使坐標在包外內也須另由真實 Head/Tail WorldSkin／CUTTING 特徵回查來源。輸出只可為 `UNVERIFIED_ASSEMBLY_CANDIDATE`、`manufacturing_authorized=False`；頭尾軸不共線、四縫不符、表面不齊平、2 mm 佔孔方向錯、上孔與栓軸誤同心、孔超出材料／直徑不容 Ø6 均須拒絕。 `require_vault_door_pivot_manufacturing_qualification` 對候選一律 fail closed；**禁止把候選座標直接寫回原基準、Project、CUTTING/DXF 或宣稱可加工**。
 - **正式放行證據**：另由真正同源 Engine 外門／封頭／封尾／後鈕片／Ø6 栓子成形實體驗上下穿銷、可轉動／不干涉、真四邊 3.5／正面齊平、Save→Reload、2D／3D 與正式 DXF 真寫出重開；未達成仍為未認證候選，不得讓 GUI/CADSplit 另開計算或略過 gate。詳見 AI 庫 04 CURRENT 的同名條款及 `docs/manufacturing/vault-door-pivot-fit-2mm-6mm-reference.md`。與其他 Family、既有無此候選的 DXF 匯出無關。
 
 ## WHD 3D 一律以成形包外尺寸為基準硬閘門 `WHD_3D_OUTSIDE_DIMENSION_HARD_GATE_V1`

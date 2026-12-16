@@ -155,6 +155,12 @@ def project_vault_door_pivot_candidate(
     tail = _world_hole(tail_hole_world, "tail")
     if abs(head.x - tail.x) > 1e-7 or abs(head.z - tail.z) > 1e-7:
         raise ValueError("VAULT_PIVOT_ENDCAP_AXIS_NOT_COAXIAL")
+    # Head/Tail candidate holes must remain within formed-outside W/H/D.
+    # Envelope membership alone does NOT prove a true EndCap source identity.
+    if abs(head.y) > h / 2 + 1e-7 or abs(tail.y) > h / 2 + 1e-7:
+        raise ValueError("VAULT_PIVOT_ENDCAP_HOLE_OUTSIDE_CABINET")
+    if abs(head.z) > d / 2 + 1e-7 or abs(tail.z) > d / 2 + 1e-7:
+        raise ValueError("VAULT_PIVOT_ENDCAP_HOLE_OUTSIDE_CABINET")
     if not (head.y > core_h / 2 and tail.y < -core_h / 2):
         raise ValueError("VAULT_PIVOT_ENDCAP_Y_RELATION_INVALID")
     if not (-core_w / 2 < head.x < core_w / 2):

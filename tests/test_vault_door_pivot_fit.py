@@ -34,6 +34,8 @@ def test_world_and_flat_real_vault_case():
     (dict(gap_right=4),"FOUR_3P5_MM_GAPS_REQUIRED"),
     (dict(hinge_plate_side="outer"),"INNER_PLATE_REQUIRED"),
     (dict(head_hole_world=(210.5,249,65)),"AXIS_NOT_COAXIAL"),
+    (dict(head_hole_world=(210.5,400,66),tail_hole_world=(210.5,-400,66)),"ENDCAP_HOLE_OUTSIDE_CABINET"),
+    (dict(head_hole_world=(210.5,249,100),tail_hole_world=(210.5,-249,100)),"ENDCAP_HOLE_OUTSIDE_CABINET"),
     (dict(upper_hole_diameter=6.4),"UNSUPPORTED_HARDWARE"),
     (dict(hinge_plate_thickness=3),"UNSUPPORTED_HARDWARE"),
     (dict(head_hole_world=None),"WORLD_HOLE_REQUIRED"),
