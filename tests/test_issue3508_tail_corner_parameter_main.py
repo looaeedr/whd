@@ -85,8 +85,11 @@ def test_tail_corner_parameter_unlock_previews_engine_2d_3d_without_committing(t
         designer.project_file_menu.invoke(1)
         designer.project_file_menu.invoke(2)
         designer.output_export_button.invoke()
-        assert sum('請先取消預覽' in str(error) for error in errors) == 2
-        assert any('WIRE_PULL_PRIMARY_UNSAVED_EDIT' in str(error) for error in errors)
+        save_errors = [detail for title, detail in errors if title == '存檔失敗']
+        assert save_errors == ['截角 CHECK 只供預覽；請先取消預覽。'] * 2
+        assert errors[-1] == ('正式 DXF 出圖來源不可用',
+                              '封尾截角仍在預覽，請先取消預覽。已確認的截角也只能存檔，不可正式出圖。')
+        assert all('WIRE_PULL_' not in str(error) for error in errors)
         assert saved.read_bytes() == original
         controls.cancel_tail_corner()
         root.update()

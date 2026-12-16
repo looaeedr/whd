@@ -1109,7 +1109,14 @@ def _export_primary_wire_pull_saved_dxf(self, designer, source):
             raise ValueError(receipt.manufacturing_blocker)
     except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
         dual_guidance = dual_fastener_check_export_text(exc)
-        if dual_guidance is not None:
+        if (exc.args == ("WIRE_PULL_PRIMARY_UNSAVED_EDIT",)
+                and getattr(controls, "_tail_corner_pending", None) is not None):
+            messagebox.showerror(
+                "正式 DXF 出圖來源不可用",
+                "封尾截角仍在預覽，請先取消預覽。已確認的截角也只能存檔，不可正式出圖。",
+                parent=parent,
+            )
+        elif dual_guidance is not None:
             messagebox.showerror("正式 DXF 出圖來源不可用", dual_guidance, parent=parent)
         elif opposed_seal_source:
             messagebox.showerror("正式 DXF 出圖來源不可用", opposed_seal_error_text(exc), parent=parent)
