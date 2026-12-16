@@ -633,7 +633,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3414_saved_c_divider_source.py": 11,
     "tests/test_issue3414_ordinary_endcap_copy_candidate.py": 14,
     "tests/test_issue3414_nfb_endcap_dependencies.py": 14,
-    "tests/test_issue3414_receiving_bay_export_identity.py": 11,
+    "tests/test_issue3414_receiving_bay_export_identity.py": 13,
     "tests/test_endcap_insert_world_height_native.py": 12,
     "tests/test_issue3508_front_rear_live_combined.py": 2,
     "tests/test_issue3508_front_seal_option_main.py": 2,
@@ -688,8 +688,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # two formal Engine nodes (127.56+96.48s) -> lane 7; measured lane 7
     # pytest baselines were 666.61s and 457.29s, both below the 1200s limit.
     "tests/test_issue3508_head_fastener_v18_engine.py": 7,
-    # one real Main node (~365s) -> lane 5 (499+365=864s)
-    "tests/test_issue3508_head_fastener_v18_main.py": 6,
+    # #3653: lane 6 reached 1500s twice. Lane 15 observed max 1010s; node ~247–267s in hosted CI.
+    "tests/test_issue3508_head_fastener_v18_main.py": 15,
     # #3508 tail v18: #3603 measured lanes 10=561s and 11=501s.
     "tests/test_issue3508_tail_fastener_v18_engine.py": 3,
     "tests/test_issue3508_tail_fastener_v18_main.py": 7,
@@ -740,7 +740,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # #3509 flat primary: keep the real Main flow separate from Engine replay.
     "tests/test_issue3509_flat_formal_main.py": 9,
     # Separate the withdrawal transaction from the previously near-capacity lane 9.
-    "tests/test_issue3509_flat_withdraw_main.py": 12,
+    "tests/test_issue3509_flat_withdraw_main.py": 16,
     "tests/test_issue3509_flat_primary.py": 10,
     "tests/test_issue3317_tail_native_whd_gui_reload.py": 5,
     "tests/test_issue3317_main_open_presence_sync.py": 7,
