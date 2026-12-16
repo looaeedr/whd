@@ -662,6 +662,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3511_primary_wire_pull_main_export.py": 11,
     "tests/test_issue3508_primary_part_dimensions_and_angles.py": 13,
     "tests/test_issue3508_head_corner_parameter_main.py": 2,
+    "tests/test_issue3508_tail_corner_check_engine_api.py": 3,
+    "tests/test_issue3508_tail_corner_parameter_main.py": 7,
     "tests/test_issue3508_wire_pull_part_fold_inputs.py": 15,
     "tests/test_issue3508_right_side_opening_main.py": 3,
     "tests/test_issue3414_upper_panel_owner.py": 2,
