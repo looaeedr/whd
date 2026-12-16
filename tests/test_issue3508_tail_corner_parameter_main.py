@@ -1,0 +1,135 @@
+"""The existing parameter unlock previews the Engine's actual folded tail."""
+import os
+import tkinter as tk
+from tkinter import filedialog, messagebox
+
+import pytest
+
+from ae_engine import WirePullBoxSpec, manufacturing_api as api
+from ae_engine.sheetmetal_feature_core import CircleFeature, FeatureAnchor
+from ae_engine.sheetmetal_geometry import Vec2
+from phase6_project_file import PROJECT_SCHEMA, read_project, write_project
+from tests.test_issue3508_primary_part_dimensions_and_angles import _menu_choice
+
+
+def test_tail_corner_known_operator_messages_remain_actionable():
+    from gui_modules.application.wire_pull_source_controls import WirePullSourceControls
+
+    display = WirePullSourceControls._tail_corner_error_text
+    for message in ('請先選取封尾。', '請先確認或取消目前變更。',
+                    '請先對目前封尾重新預覽截角。', '截角尺寸已變更，請先重新預覽。'):
+        assert display(ValueError(message)) == message
+    assert display(ValueError('unrecognized engine failure')) == '封尾截角檢查失敗；原專案未修改。'
+
+
+@pytest.mark.requires_tk_display
+@pytest.mark.skipif(not os.environ.get('DISPLAY'), reason='requires a real Tk display')
+def test_tail_corner_parameter_unlock_previews_engine_2d_3d_without_committing(tmp_path, monkeypatch):
+    import gui
+    import fold_designer_bridge as bridge
+
+    spec = WirePullBoxSpec(637, 411, 223, 3)
+    mark = CircleFeature(2, FeatureAnchor.ABSOLUTE_FINISHED_FACE, Vec2(85, 75), layer='MARKING')
+    proposal = api.propose_wire_pull_holes(spec, manual=(('tail', (mark,)),))
+    snapshot = api.build_wire_pull_project_snapshot(spec, proposal)
+    saved = tmp_path / 'tail-corner.p6fold'
+    write_project(saved, {'schema': PROJECT_SCHEMA, 'snapshot': snapshot})
+    original = saved.read_bytes()
+    errors = []
+    monkeypatch.setattr(messagebox, 'showerror', lambda *args, **kw: errors.append(args))
+    monkeypatch.setattr(filedialog, 'askopenfilename', lambda **kw: str(saved))
+    monkeypatch.setattr(filedialog, 'askdirectory', lambda **kw: pytest.fail('CHECK opened DXF chooser'))
+    monkeypatch.setattr(filedialog, 'asksaveasfilename', lambda **kw: pytest.fail('CHECK opened Save As'))
+    root = tk.Tk()
+    try:
+        app = gui.Phase6PrimaryApplication(root)
+        root.update()
+        designer = app.fold_designer_app
+        designer.project_file_menu.invoke(0)
+        root.update()
+        controls = designer._wire_pull_source_controls
+        _menu_choice(designer.part_choice_menu, '封尾')
+        root.update()
+        baseline = designer._phase6_committed_source_result.geometry
+        before = baseline.part('tail')
+        designer.parameter_lock_button.invoke()
+        root.update()
+        assert controls._tail_corner_frame.winfo_ismapped()
+        assert not controls._head_corner_frame.winfo_ismapped()
+        controls.tail_corner_amount.set('.25')
+        controls.tail_corner_preview_button.invoke()
+        assert '不能小於目前截角' in controls.status.get()
+        assert designer._phase6_committed_source_result.geometry is baseline
+
+        controls.tail_corner_amount.set('.75')
+        controls.tail_corner_preview_button.invoke()
+        root.update()
+        assert '封尾截角預覽已更新' in controls.status.get(), controls.status.get()
+        result = designer._phase6_committed_source_result
+        after = result.geometry.part('tail')
+        assert 'WIRE_PULL_TAIL_REAR_CORNER_CHECK_ONLY' in result.diagnostics.warnings
+        assert before.render_data.material.difference(after.render_data.material).area == pytest.approx(50.625)
+        assert after.formed_world_triangles != before.formed_world_triangles
+        assert after.mounting_faces == before.mounting_faces
+        assert result.geometry.part('box_body').formed_world_triangles == baseline.part('box_body').formed_world_triangles
+        assert result.geometry.part('head').formed_world_triangles == baseline.part('head').formed_world_triangles
+        assert result.geometry.part('lid').formed_world_triangles == baseline.part('lid').formed_world_triangles
+        request = bridge._phase6_final_scene_view_request(designer)
+        assert request.render_data.visible_part_keys == ('tail',)
+        artist = next(artist for artist, key in designer.final_scene_view._hole_pick_artists if key == 'tail')
+        assert designer.final_scene_view._formed_pick_meshes[artist] == after.formed_world_triangles
+        assert designer.final_scene_view.last_cutting_material[0].equals(after.render_data.material)
+        marks = lambda part: tuple(p for p in part.render_data.scene.primitives if p.layer == 'MARKING')
+        assert marks(after) and marks(after) == marks(before)
+        assert app.project_controller.committed_snapshot() == snapshot
+        designer.project_file_menu.invoke(1)
+        designer.project_file_menu.invoke(2)
+        designer.output_export_button.invoke()
+        assert sum('請先取消預覽' in str(error) for error in errors) == 2
+        assert any('WIRE_PULL_PRIMARY_UNSAVED_EDIT' in str(error) for error in errors)
+        assert saved.read_bytes() == original
+        controls.cancel_tail_corner()
+        root.update()
+        restored = designer._phase6_committed_source_result.geometry.part('tail')
+        assert restored.render_data.material.equals(before.render_data.material)
+        assert restored.formed_world_triangles == before.formed_world_triangles
+        assert saved.read_bytes() == original
+
+        controls.tail_corner_amount.set('.75')
+        controls.tail_corner_preview_button.invoke()
+        controls.tail_corner_amount.set('.80')
+        controls.tail_corner_confirm_button.invoke()
+        assert '重新預覽' in controls.status.get()
+        assert app.project_controller.committed_snapshot() == snapshot
+        controls.tail_corner_amount.set('.75')
+        controls.tail_corner_confirm_button.invoke()
+        assert '已確認' in controls.status.get(), controls.status.get()
+        confirmed = app.project_controller.committed_snapshot()
+        assert confirmed['wire_pull_standard']['version'] == 36
+        target = tmp_path / 'corner-check.p6fold'
+        monkeypatch.setattr(filedialog, 'asksaveasfilename', lambda **kw: str(target))
+        designer.project_file_menu.invoke(2)
+        assert read_project(target)['snapshot'] == confirmed
+        assert saved.read_bytes() == original
+        monkeypatch.setattr(filedialog, 'askopenfilename', lambda **kw: str(target))
+        designer.project_file_menu.invoke(0)
+        root.update()
+        _menu_choice(designer.part_choice_menu, '封尾')
+        root.update()
+        controls = designer._wire_pull_source_controls
+        assert controls.tail_corner_amount.get() == '0.75'
+        reopened = designer._phase6_committed_source_result.geometry.part('tail')
+        assert reopened.render_data.material.equals(after.render_data.material)
+        assert reopened.formed_world_triangles == after.formed_world_triangles
+        designer.output_export_button.invoke()
+        assert errors[-1] == ('正式 DXF 出圖來源不可用', '封尾後側兩角截角 CHECK 僅供檢查，不可正式出圖。')
+        with pytest.raises(ValueError, match='WIRE_PULL_TAIL_REAR_CORNER_CHECK_ONLY'):
+            api.inspect_wire_pull_saved_export(target)
+        assert controls.preview_tail_corner(withdraw=True)
+        controls.tail_corner_confirm_button.invoke()
+        assert app.project_controller.committed_snapshot() == snapshot
+        assert saved.read_bytes() == original
+        assert read_project(target)['snapshot'] == confirmed
+        print('真 Main：封尾解鎖、0.25T 拒絕、0.75T 同源 2D/3D、取消、拒漂移、確認、SaveAs/Open、出圖保護、還原')
+    finally:
+        root.destroy()

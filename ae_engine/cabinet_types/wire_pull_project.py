@@ -211,6 +211,8 @@ def _restore_project(snapshot, *, include_rear_fixed_holes=True, return_fixed_ho
         raise ValueError('WIRE_PULL_FOLDED_COVER_CHECK_ONLY')
     if isinstance(raw, dict) and raw.get('version') == 10:
         raise ValueError('WIRE_PULL_HEAD_REAR_CORNER_CHECK_ONLY')
+    if isinstance(raw, dict) and raw.get('version') == 36:
+        raise ValueError('WIRE_PULL_TAIL_REAR_CORNER_CHECK_ONLY')
     if isinstance(raw, dict) and raw.get('version') in (22, 27):
         # Saved composed export uses its dedicated validated owner until the
         # workspace learns to display this source; never project the bare box.
@@ -855,6 +857,10 @@ def normalize_wire_pull_project_snapshot(snapshot):
         from .wire_pull_head_corner_project import project_view
         project_view(snapshot)
         return deepcopy(snapshot)
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 36:
+        from .wire_pull_tail_corner_project import project_view
+        project_view(snapshot)
+        return deepcopy(snapshot)
     if isinstance(snapshot.get(KEY),dict) and snapshot[KEY].get('version') == 9:
         from .wire_pull_left_pair_project import validate
         validate(snapshot)
@@ -951,6 +957,30 @@ def preview_head_rear_corner_check(snapshot, *, amount_t):
     return proposal, ManufacturingResolveResult(
         _resolved_geometry(physical),
         ManufacturingDiagnosticsResult(warnings=("WIRE_PULL_HEAD_REAR_CORNER_CHECK_ONLY",)),
+        ManufacturingMutationResult(), ManufacturingEffects(), ManufacturingCacheReceipt(),
+    )
+
+
+def preview_tail_rear_corner_check(snapshot, *, amount_t):
+    """Replay exact saved v1 features on the detached tail rear pair CHECK."""
+    from ..manufacturing_contracts import (
+        ManufacturingResolveResult, ManufacturingDiagnosticsResult,
+        ManufacturingMutationResult, ManufacturingEffects, ManufacturingCacheReceipt,
+    )
+    from .wire_pull_holes import confirm_topology
+
+    if not isinstance(snapshot, dict) or not isinstance(snapshot.get(KEY), dict) or snapshot[KEY].get("version") != 1:
+        raise ValueError("WIRE_PULL_TAIL_REAR_CORNER_CHECK_SOURCE_REQUIRED")
+    if amount_t is None:
+        raise ValueError("WIRE_PULL_TAIL_REAR_CORNER_AMOUNT_REQUIRED")
+    proposal, _, _ = _restore_project(snapshot)
+    if proposal.spec.tail_form != "folded":
+        raise ValueError("WIRE_PULL_TAIL_REAR_CORNER_CHECK_PART_REQUIRED")
+    physical = confirm_topology(proposal.spec, proposal, manual=proposal.manual,
+                                _tail_rear_amount_check=amount_t)
+    return proposal, ManufacturingResolveResult(
+        _resolved_geometry(physical),
+        ManufacturingDiagnosticsResult(warnings=("WIRE_PULL_TAIL_REAR_CORNER_CHECK_ONLY",)),
         ManufacturingMutationResult(), ManufacturingEffects(), ManufacturingCacheReceipt(),
     )
 
