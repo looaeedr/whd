@@ -689,8 +689,9 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # two formal Engine nodes (127.56+96.48s) -> lane 7; measured lane 7
     # pytest baselines were 666.61s and 457.29s, both below the 1200s limit.
     "tests/test_issue3508_head_fastener_v18_engine.py": 7,
-    # one real Main node (~365s) -> lane 5 (499+365=864s)
-    "tests/test_issue3508_head_fastener_v18_main.py": 6,
+    # #3651 lane 6 timed out on this existing Main node; lane 8 had 672.95s,
+    # plus this node’s 249.64s measured on PR #3650 (1500s shard budget).
+    "tests/test_issue3508_head_fastener_v18_main.py": 8,
     # #3508 tail v18: #3603 measured lanes 10=561s and 11=501s.
     "tests/test_issue3508_tail_fastener_v18_engine.py": 3,
     "tests/test_issue3508_tail_fastener_v18_main.py": 7,
