@@ -302,3 +302,64 @@ def test_saved_relation_forgery_same_legacy_provenance_not_normalized_away(tmp_p
         api.verify_saved_vault_endcap_pivot_world_sources(
             project_path=path,
             expected_source_sha256=sha256(path.read_bytes()).hexdigest())
+
+
+
+@pytest.mark.parametrize("field,value", [
+    ("target_part", "tail"),
+    ("target_region", "rear"),
+    ("subject_region", "bottom"),
+    ("clearance_policy", "EXPLICIT"),
+    ("clearance_intent", "EXPLICIT"),
+    ("solver_constraints", {"clearance_mm": 4.0}),
+    ("joint_id", "head:box_body:top:OVERLAY:forged"),
+])
+def test_saved_joint_full_identity_and_contact_semantics_not_only_relation(tmp_path,field,value):
+    import json
+    from hashlib import sha256
+    _,_,_,path=_saved_true_parts(tmp_path)
+    payload=json.loads(path.read_text(encoding="utf-8"))
+    rows=payload["snapshot"]["assembly_joints"]
+    target=next(row for row in rows
+        if row["subject_part"]=="head" and row["edge"]=="TOP")
+    assert target["relation"]=="OVERLAY"
+    target[field]=value
+    path.write_text(json.dumps(payload,ensure_ascii=False),encoding="utf-8")
+    with pytest.raises(ValueError,match="VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED"):
+        api.verify_saved_vault_endcap_pivot_world_sources(
+            project_path=path,
+            expected_source_sha256=sha256(path.read_bytes()).hexdigest())
+
+
+def test_saved_joint_duplicate_id_and_extra_conflicting_edge_fail(tmp_path):
+    import json
+    from hashlib import sha256
+    for mutation in ("duplicate_id","duplicate_edge"):
+        _,_,_,path=_saved_true_parts(tmp_path)
+        payload=json.loads(path.read_text(encoding="utf-8"))
+        rows=payload["snapshot"]["assembly_joints"]
+        forged=dict(next(row for row in rows if row["subject_part"]=="head" and row["edge"]=="TOP"))
+        if mutation=="duplicate_edge":
+            forged["joint_id"]="head:box_body:top:other"
+        rows.append(forged)
+        path.write_text(json.dumps(payload,ensure_ascii=False),encoding="utf-8")
+        with pytest.raises(ValueError,match="VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED"):
+            api.verify_saved_vault_endcap_pivot_world_sources(
+                project_path=path,
+                expected_source_sha256=sha256(path.read_bytes()).hexdigest())
+
+
+def test_truly_legacy_no_persisted_joint_rows_may_use_engine_defaults(tmp_path):
+    import json
+    from hashlib import sha256
+    _,_,_,path=_saved_true_parts(tmp_path)
+    payload=json.loads(path.read_text(encoding="utf-8"))
+    payload["snapshot"].pop("assembly_joints",None)
+    payload["snapshot"].pop("assembly_joint_schema_version",None)
+    path.write_text(json.dumps(payload,ensure_ascii=False),encoding="utf-8")
+    check=api.verify_saved_vault_endcap_pivot_world_sources(
+        project_path=path,
+        expected_source_sha256=sha256(path.read_bytes()).hexdigest())
+    assert check.status=="VERIFIED_ENDCAP_SOURCE_ONLY"
+    assert check.manufacturing_authorized is False
+    assert check.head.world_center.y==pytest.approx(249,abs=.02)
