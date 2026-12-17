@@ -429,12 +429,23 @@ def _saved_vault_pivot_source(project_path, expected_source_sha256):
     if actual_hash!=expected_source_sha256:
         raise ValueError("VAULT_PIVOT_SAVED_SOURCE_CHANGED")
     try:
-        payload=project_operator_project_for_read(_decode(json.loads(data.decode("utf-8"))))
+        saved_payload=_decode(json.loads(data.decode("utf-8")))
+        raw_saved_snapshot=saved_payload["snapshot"]
+        payload=project_operator_project_for_read(saved_payload)
         snapshot=payload["snapshot"]
     except (TypeError,ValueError,KeyError,UnicodeError) as exc:
         raise ValueError("VAULT_PIVOT_SAVED_PROJECT_INVALID") from exc
     if snapshot.get("model")!="金庫型":
         raise ValueError("VAULT_PIVOT_SAVED_VAULT_FAMILY_REQUIRED")
+    # The project read owner may normalize invalid legacy rows. For this
+    # bounded proof, unsupported *persisted* explicit joints must be rejected
+    # BEFORE that projection could erase the operator's actual override.
+    if not isinstance(raw_saved_snapshot,dict):
+        raise ValueError("VAULT_PIVOT_SAVED_PROJECT_INVALID")
+    for row in tuple(raw_saved_snapshot.get("assembly_joints",()) or ()):
+        if not isinstance(row,dict) or row.get("source") not in (
+            "LEGACY_MIGRATED","INTENT_DERIVED"):
+            raise ValueError("VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED")
     # The saved Joint/CornerType is mechanical source, not a harmless UI label.
     # This candidate currently replays only the legacy default Head/Tail skin
     # and the geometry-identical INSERT_OVERLAY preset. It has no authority to
