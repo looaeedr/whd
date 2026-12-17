@@ -245,3 +245,39 @@ def test_saved_unsupported_manual_corner_rejected(tmp_path):
         api.verify_saved_vault_endcap_pivot_world_sources(
             project_path=path,
             expected_source_sha256=sha256(path.read_bytes()).hexdigest())
+
+
+
+def test_saved_insert_overlay_true_joint_control_remains_same_world_holes(tmp_path):
+    from hashlib import sha256
+    _,_,source,path=_saved_true_parts(tmp_path)
+    intent=api.commit_assembly_intent_state(
+        source,{},{},"INSERT_OVERLAY",
+        available_parts=("box_body","head","tail"),
+        project_legacy_corner=True)
+    committed={**intent.input_snapshot,"corner_state":intent.corner_state}
+    write_project(path,{"schema":PROJECT_SCHEMA,"snapshot":committed})
+    result=api.verify_saved_vault_endcap_pivot_world_sources(
+        project_path=path,
+        expected_source_sha256=sha256(path.read_bytes()).hexdigest())
+    assert result.status=="VERIFIED_ENDCAP_SOURCE_ONLY"
+    assert result.manufacturing_authorized is False
+    assert result.head.world_center.y==pytest.approx(249,abs=.02)
+    assert result.tail.world_center.y==pytest.approx(-249,abs=.02)
+
+
+def test_saved_unsupported_joint_override_cannot_be_silently_sanitized(tmp_path):
+    from hashlib import sha256
+    _,_,_,path=_saved_true_parts(tmp_path)
+    persisted=read_project(path)["snapshot"]
+    rows=deepcopy(persisted["assembly_joints"])
+    changed=dict(rows[0])
+    changed["source"]="USER_ADDED"
+    changed["migration_origin"]="USER_EDGE_OVERRIDE"
+    rows[0]=changed
+    persisted["assembly_joints"]=rows
+    write_project(path,{"schema":PROJECT_SCHEMA,"snapshot":persisted})
+    with pytest.raises(ValueError,match="VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED"):
+        api.verify_saved_vault_endcap_pivot_world_sources(
+            project_path=path,
+            expected_source_sha256=sha256(path.read_bytes()).hexdigest())
