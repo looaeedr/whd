@@ -312,6 +312,17 @@ def _source_world_hole(part, world_skins, saved_circle, side):
         and abs(h.area-math.pi*r*r)/(math.pi*r*r)<0.03]
     if len(matched)!=1:
         raise ValueError("VAULT_PIVOT_ENDCAP_CUTTING_MATERIAL_HOLE_MISMATCH")
+    # Area and centroid cannot certify a Ø6.4 CUTTING hole: a rotated
+    # equal-area ellipse can admit the center yet overlap the Ø6 pin disk.
+    # Inspect every true material rim vertex and each edge midpoint.
+    ring=list(matched[0].exterior.coords)
+    if len(ring)<12:
+        raise ValueError("VAULT_PIVOT_ENDCAP_CUTTING_CONTOUR_NOT_CIRCLE")
+    for a,b in zip(ring,ring[1:]):
+        for px,py in (a,b,((a[0]+b[0])/2,(a[1]+b[1])/2)):
+            if not all(math.isfinite(v) for v in (px,py)) or abs(
+                math.hypot(px-u,py-v)-r)>0.05:
+                raise ValueError("VAULT_PIVOT_ENDCAP_CUTTING_CONTOUR_NOT_CIRCLE")
     # The circular hole center itself is VOID, so its 3D position must be
     # interpolated from real nearby *material* on both physical skins.
     # Four opposite rim witnesses cancel local planar gradient exactly.
