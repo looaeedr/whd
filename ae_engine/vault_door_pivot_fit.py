@@ -446,6 +446,15 @@ def _saved_vault_pivot_source(project_path, expected_source_sha256):
         if not isinstance(row,dict) or row.get("source") not in (
             "LEGACY_MIGRATED","INTENT_DERIVED"):
             raise ValueError("VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED")
+        if row.get("subject_part") in ("head","tail"):
+            # Reject an authored contradiction even when Engine's general
+            # project migration would legally sanitize its unsupported edge.
+            # Pivot proof cannot silently verify a DIFFERENT saved assembly.
+            expected_relation={"TOP":"OVERLAY","BOTTOM":"INSERT",
+                               "LEFT":"INSERT","RIGHT":"INSERT"}
+            edge=str(row.get("edge") or "").upper()
+            if edge not in expected_relation or row.get("relation")!=expected_relation[edge]:
+                raise ValueError("VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED")
     # The saved Joint/CornerType is mechanical source, not a harmless UI label.
     # This candidate currently replays only the legacy default Head/Tail skin
     # and the geometry-identical INSERT_OVERLAY preset. It has no authority to
