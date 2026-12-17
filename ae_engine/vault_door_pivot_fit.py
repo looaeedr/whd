@@ -448,7 +448,8 @@ def _saved_vault_pivot_source(project_path, expected_source_sha256):
     # defaults. Once ANY rows exist, the complete eight physical edges must
     # already be present: never silently fill missing/conflicting records.
     from .assembly_joint import (
-        AssemblyJoint, apply_preset_defaults, migrate_legacy_snapshot_joints,
+        ASSEMBLY_JOINT_SCHEMA_VERSION, AssemblyJoint, apply_preset_defaults,
+        migrate_legacy_snapshot_joints,
     )
     expected_intent=tuple(j.to_dict() for j in apply_preset_defaults(
         "INSERT_OVERLAY", parts=("box_body","head","tail"),
@@ -464,6 +465,15 @@ def _saved_vault_pivot_source(project_path, expected_source_sha256):
     }
     raw_rows=raw_saved_snapshot.get("assembly_joints",())
     if not isinstance(raw_rows,(list,tuple)):
+        raise ValueError("VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED")
+    raw_schema_present = "assembly_joint_schema_version" in raw_saved_snapshot
+    raw_schema = raw_saved_snapshot.get("assembly_joint_schema_version")
+    raw_rows_present = "assembly_joints" in raw_saved_snapshot
+    if raw_schema_present and (
+        type(raw_schema) is not int or raw_schema != ASSEMBLY_JOINT_SCHEMA_VERSION
+    ):
+        raise ValueError("VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED")
+    if not raw_rows and (raw_schema_present or raw_rows_present):
         raise ValueError("VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED")
     if raw_rows:
         if len(raw_rows)!=8:
@@ -484,6 +494,7 @@ def _saved_vault_pivot_source(project_path, expected_source_sha256):
             if (identifier in seen_ids or edge in seen_edges
                 or expected is None
                 or row!=expected
+                or type(row.get("revision")) is not type(expected["revision"])
                 or parsed.to_dict()!=expected):
                 raise ValueError("VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED")
             seen_ids.add(identifier)

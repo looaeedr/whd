@@ -363,3 +363,30 @@ def test_truly_legacy_no_persisted_joint_rows_may_use_engine_defaults(tmp_path):
     assert check.status=="VERIFIED_ENDCAP_SOURCE_ONLY"
     assert check.manufacturing_authorized is False
     assert check.head.world_center.y==pytest.approx(249,abs=.02)
+
+
+@pytest.mark.parametrize("mutation", ["missing_rows", "empty_rows", "bool_revision", "float_revision", "float_schema"])
+def test_saved_joint_graph_preserves_raw_json_input_contract(tmp_path, mutation):
+    import json
+    from hashlib import sha256
+
+    _, _, _, path = _saved_true_parts(tmp_path)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    raw = payload["snapshot"]
+    assert raw["assembly_joint_schema_version"] == 2
+    if mutation == "missing_rows":
+        del raw["assembly_joints"]
+    elif mutation == "empty_rows":
+        raw["assembly_joints"] = []
+    elif mutation == "float_schema":
+        raw["assembly_joint_schema_version"] = 2.0
+    else:
+        joint = next(row for row in raw["assembly_joints"] if row["subject_part"] == "head")
+        assert joint["revision"] == 1
+        joint["revision"] = True if mutation == "bool_revision" else 1.0
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    saved = path.read_bytes()
+    with pytest.raises(ValueError, match="VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED"):
+        api.verify_saved_vault_endcap_pivot_world_sources(
+            project_path=path, expected_source_sha256=sha256(saved).hexdigest())
+    assert path.read_bytes() == saved
