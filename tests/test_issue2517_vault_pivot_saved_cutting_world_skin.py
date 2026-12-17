@@ -34,7 +34,9 @@ def _saved_true_parts(tmp_path):
         build_box_body_profile, profile_to_fold_segments,
     )
     body_fold=build_box_body_profile(reopened)
-    body_spec=BoxBodyPartSpec(width=500,height=546,depth=150,
+    # Operator W/H/D is *overall formed outside*. Engine subtracts the
+    # actual Head/Tail occupation once; never pre-subtract T here.
+    body_spec=BoxBodyPartSpec(width=500,height=550,depth=150,
         thickness=2,frame_width=25,model_name="金庫型",
         fold_profile=profile_to_fold_segments(body_fold))
     body_render=api.build_part_render_data(body_spec,ctx)
