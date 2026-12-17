@@ -442,19 +442,60 @@ def _saved_vault_pivot_source(project_path, expected_source_sha256):
     # BEFORE that projection could erase the operator's actual override.
     if not isinstance(raw_saved_snapshot,dict):
         raise ValueError("VAULT_PIVOT_SAVED_PROJECT_INVALID")
-    for row in tuple(raw_saved_snapshot.get("assembly_joints",()) or ()):
-        if not isinstance(row,dict) or row.get("source") not in (
-            "LEGACY_MIGRATED","INTENT_DERIVED"):
+    # Compare COMPLETE saved rows with the existing AssemblyJoint registry's
+    # canonical default templates; checking relation alone is not sufficient.
+    # For legacy projects with NO saved rows, allow the owner to materialize
+    # defaults. Once ANY rows exist, the complete eight physical edges must
+    # already be present: never silently fill missing/conflicting records.
+    from .assembly_joint import (
+        AssemblyJoint, apply_preset_defaults, migrate_legacy_snapshot_joints,
+    )
+    expected_intent=tuple(j.to_dict() for j in apply_preset_defaults(
+        "INSERT_OVERLAY", parts=("box_body","head","tail"),
+    ))
+    expected_legacy=tuple(migrate_legacy_snapshot_joints(
+        {"assembly_type":"INSERT_OVERLAY"},
+    )["assembly_joints"])
+    expected_by_id={
+        j["joint_id"]:j for j in (*expected_intent,*expected_legacy)
+    }
+    raw_rows=raw_saved_snapshot.get("assembly_joints",())
+    if not isinstance(raw_rows,(list,tuple)):
+        raise ValueError("VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED")
+    if raw_rows:
+        if len(raw_rows)!=8:
             raise ValueError("VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED")
-        if row.get("subject_part") in ("head","tail"):
-            # Reject an authored contradiction even when Engine's general
-            # project migration would legally sanitize its unsupported edge.
-            # Pivot proof cannot silently verify a DIFFERENT saved assembly.
-            expected_relation={"TOP":"OVERLAY","BOTTOM":"INSERT",
-                               "LEFT":"INSERT","RIGHT":"INSERT"}
-            edge=str(row.get("edge") or "").upper()
-            if edge not in expected_relation or row.get("relation")!=expected_relation[edge]:
+        seen_ids=set()
+        seen_edges=set()
+        for row in raw_rows:
+            if not isinstance(row,dict):
                 raise ValueError("VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED")
+            try:
+                parsed=AssemblyJoint.from_dict(row)
+            except (TypeError,ValueError,KeyError,OverflowError) as exc:
+                raise ValueError("VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED") from exc
+            identifier=parsed.joint_id
+            edge=(parsed.subject_part,parsed.edge)
+            if (identifier in seen_ids or edge in seen_edges
+                or identifier not in expected_by_id
+                or row!=expected_by_id[identifier]
+                or parsed.to_dict()!=expected_by_id[identifier]):
+                raise ValueError("VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED")
+            seen_ids.add(identifier)
+            seen_edges.add(edge)
+        if seen_edges!={(part,edge) for part in ("head","tail")
+                       for edge in ("TOP","BOTTOM","LEFT","RIGHT")}:
+            raise ValueError("VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED")
+    # Independent second witness: no read-time migration may silently drop,
+    # replace, or append a physically different Joint to a saved full graph.
+    # A truly absent graph is the only legacy case that may receive defaults.
+    normalized_rows=tuple(snapshot.get("assembly_joints",()) or ())
+    if raw_rows:
+        normalized_by_id={j["joint_id"]:j for j in normalized_rows}
+        if (len(normalized_rows)!=len(raw_rows)
+            or len(normalized_by_id)!=len(raw_rows)
+            or normalized_by_id!={j["joint_id"]:j for j in raw_rows}):
+            raise ValueError("VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED")
     # The saved Joint/CornerType is mechanical source, not a harmless UI label.
     # This candidate currently replays only the legacy default Head/Tail skin
     # and the geometry-identical INSERT_OVERLAY preset. It has no authority to
