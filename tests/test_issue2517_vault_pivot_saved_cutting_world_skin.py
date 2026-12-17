@@ -1,0 +1,132 @@
+"""#2517: actual saved Vault head/tail CUTTING circles map through their OWN WorldSkin."""
+from __future__ import annotations
+
+from dataclasses import replace
+from pathlib import Path
+from copy import deepcopy
+
+import pytest
+
+from ae_engine import manufacturing_api as api
+from ae_engine.assembly_scene_part import AssemblyScenePart
+from ae_engine.contracts import BoxBodyPartSpec, ManufacturingContext
+from ae_engine.sheetmetal_drawing import CirclePrimitive, DrawingScene
+from ae_engine.manufacturing_render_data import PartRenderData
+from phase6_project_file import write_project, read_project, PROJECT_SCHEMA
+
+
+def _saved_true_parts(tmp_path):
+    source=dict(model="金庫型",w=500.0,h=550.0,d=150.0,t=2.0,
+        fw=25.0,yl1=15.0,yr1=15.0,ytop1=16.0,ybottom1=15.0,
+        zl1=15.0,zl2=20.0,zr1=15.0,zr2=20.0)
+    before=deepcopy(source)
+    path=write_project(tmp_path/"vault-pivot-saved.p6fold",
+        {"schema":PROJECT_SCHEMA,"snapshot":source})
+    reopened=read_project(path)["snapshot"]
+    assert reopened==source==before
+    ctx=ManufacturingContext(resource_root=Path(__file__).resolve().parents[1])
+    body_spec=BoxBodyPartSpec(width=500,height=546,depth=150,
+        thickness=2,frame_width=25,model_name="金庫型")
+    body_render=api.build_part_render_data(body_spec,ctx)
+    bb=body_render.material.bounds
+    body=AssemblyScenePart("box_body",body_render,
+        ({"len":bb[2]-bb[0],"core":"W"},),
+        ({"len":bb[3]-bb[1],"core":"H"},),"box_body")
+    parts=[body]
+    saved={}
+    for role in ("head","tail"):
+        profiles=api.build_endcap_xy_fold_profiles(reopened,part_key=role)
+        spec=api.build_endcap_operator_part_spec(reopened,
+            model_name="金庫型",is_tail=(role=="tail"),holes=(),
+            fold_profiles=profiles)
+        render=api.build_part_render_data(spec,ctx)
+        circles=[c for c in render.scene.primitives
+            if isinstance(c,CirclePrimitive) and c.layer=="CUTTING"
+            and c.source_type=="baseline_endcap_hole" and
+            abs(c.radius-3.2)<1e-7]
+        assert len(circles)>=2, (role, [(c.layer,c.source_type,c.radius) for c in circles])
+        mid=(render.material.bounds[0]+render.material.bounds[2])/2
+        right=[c for c in circles if c.center.x>mid]
+        assert len(right)==1
+        saved[role]=right[0]
+        parts.append(AssemblyScenePart(role,render,tuple(profiles["X"]),
+            tuple(profiles["Y"]),"top" if role=="head" else "bottom"))
+    return tuple(parts),saved,source
+
+
+def _source(parts,saved,**kwargs):
+    return api.verify_saved_vault_endcap_pivot_world_sources(parts,
+        finished_dimensions=(500,550,150),sheet_thickness=2,
+        saved_cutting_circles=saved,**kwargs)
+
+
+def test_true_saved_cutting_same_part_world_skin_hole_center(tmp_path):
+    parts,saved,source=_saved_true_parts(tmp_path)
+    result=_source(parts,saved,requested_head_world=(210.5,249,66),
+        requested_tail_world=(210.5,-249,66))
+    assert result.status=="VERIFIED_ENDCAP_SOURCE_ONLY"
+    assert result.manufacturing_authorized is False
+    for role,expected_y in (("head",249),("tail",-249)):
+        witness=getattr(result,role)
+        assert witness.part_key==role
+        assert witness.flat_center[0]==pytest.approx(471.5,abs=0.05)
+        assert witness.flat_center[1]==pytest.approx(10 if role=="head" else 190,abs=0.05)
+        assert witness.world_center.x==pytest.approx(210.5,abs=0.02)
+        assert witness.world_center.y==pytest.approx(expected_y,abs=0.02)
+        assert witness.world_center.z==pytest.approx(66,abs=0.02)
+    assert source["h"]==550
+
+
+@pytest.mark.parametrize("fake",[
+    dict(requested_head_world=(210.5,249,68),requested_tail_world=(210.5,-249,68)),
+    dict(requested_head_world=(210.5,250,66)),
+    dict(requested_tail_world=(-210.5,-249,66)),
+    dict(requested_head_world=(210.5,400,66)),
+])
+def test_in_envelope_fake_axis_and_outside_false_axis_rejected(tmp_path,fake):
+    parts,saved,_=_saved_true_parts(tmp_path)
+    with pytest.raises(ValueError,match="VAULT_PIVOT_ENDCAP_FAKE_WORLD_AXIS"):
+        _source(parts,saved,**fake)
+
+
+def test_wrong_side_and_head_tail_swaps_fail_closed(tmp_path):
+    parts,saved,_=_saved_true_parts(tmp_path)
+    with pytest.raises(ValueError,match="VAULT_PIVOT_ENDCAP_FAKE_WORLD_AXIS"):
+        _source(parts,saved,side="left",requested_head_world=(210.5,249,66))
+    rotated=(parts[0],replace(parts[2],part_key="head",placement="top"),
+             replace(parts[1],part_key="tail",placement="bottom"))
+    with pytest.raises(ValueError,match="VAULT_PIVOT_SAVED_ENDCAP_CUTTING_CHANGED|VAULT_PIVOT_ENDCAP_FAKE_WORLD_AXIS|VAULT_PIVOT_ENDCAP_CUTTING_MATERIAL_HOLE_MISMATCH"):
+        _source(rotated,saved,requested_head_world=(210.5,249,66))
+
+
+def test_source_mutation_after_saved_source_rejected(tmp_path):
+    parts,saved,_=_saved_true_parts(tmp_path)
+    original_head=parts[1]
+    target=saved["head"]
+    scene=DrawingScene()
+    for item in original_head.render_data.scene.primitives:
+        if item is target:
+            scene.add(replace(item,center=replace(item.center,y=item.center.y+1)))
+        else:
+            scene.add(item)
+    changed=replace(original_head.render_data,scene=scene)
+    altered=(parts[0],replace(original_head,render_data=changed),parts[2])
+    with pytest.raises(ValueError,match="VAULT_PIVOT_SAVED_ENDCAP_CUTTING_CHANGED"):
+        _source(altered,saved)
+    assert saved["head"].center.y==pytest.approx(10,abs=0.05)
+
+
+def test_missing_actual_material_hole_and_mismatched_identity_fail(tmp_path):
+    parts,saved,_=_saved_true_parts(tmp_path)
+    head=parts[1]
+    from shapely.geometry import box
+    # A circle in ink without cut material is not a CUTTING hole.
+    bb=head.render_data.material.bounds
+    altered=(parts[0],replace(head,render_data=replace(
+        head.render_data,material=box(*bb))),parts[2])
+    with pytest.raises(ValueError,match="CUTTING_MATERIAL_HOLE_MISMATCH"):
+        _source(altered,saved)
+    wrong=dict(saved)
+    wrong["head"]=saved["tail"]
+    with pytest.raises(ValueError,match="SAVED_ENDCAP_CUTTING_CHANGED"):
+        _source(parts,wrong)
