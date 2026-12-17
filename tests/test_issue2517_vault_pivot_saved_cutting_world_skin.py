@@ -66,7 +66,7 @@ def _saved_true_parts(tmp_path):
     return tuple(parts),saved,source,path
 
 
-def _source(parts,saved,path,path,**kwargs):
+def _source(parts,saved,path,**kwargs):
     from hashlib import sha256
     return api.verify_saved_vault_endcap_pivot_world_sources(parts,
         project_path=path, expected_source_sha256=sha256(path.read_bytes()).hexdigest(),
@@ -110,7 +110,7 @@ def test_wrong_side_and_head_tail_swaps_fail_closed(tmp_path):
         _source(parts,saved,path,side="left",requested_head_world=(210.5,249,66))
     rotated=(parts[0],replace(parts[2],part_key="head",placement="top"),
              replace(parts[1],part_key="tail",placement="bottom"))
-    with pytest.raises(ValueError,match="VAULT_PIVOT_SAVED_ENDCAP_CUTTING_CHANGED|VAULT_PIVOT_ENDCAP_FAKE_WORLD_AXIS|VAULT_PIVOT_ENDCAP_CUTTING_MATERIAL_HOLE_MISMATCH"):
+    with pytest.raises(ValueError,match="VAULT_PIVOT_DETACHED_PART_SOURCE_CHANGED|VAULT_PIVOT_SAVED_ENDCAP_CUTTING_CHANGED|VAULT_PIVOT_ENDCAP_FAKE_WORLD_AXIS|VAULT_PIVOT_ENDCAP_CUTTING_MATERIAL_HOLE_MISMATCH"):
         _source(rotated,saved,path,requested_head_world=(210.5,249,66))
 
 
