@@ -28,12 +28,19 @@ def _saved_true_parts(tmp_path):
     assert source == before
     assert all(reopened[key] == value for key, value in source.items())
     ctx=ManufacturingContext(resource_root=Path(__file__).resolve().parents[1])
+    # BoxBody must retain its canonical D-W-D Fold. Creating a generic
+    # panel with no Fold is rightly rejected by the manufacturing Engine.
+    from ae_engine.box_body_fold_profile import (
+        build_box_body_profile, profile_to_fold_segments,
+    )
+    body_fold=build_box_body_profile(reopened)
     body_spec=BoxBodyPartSpec(width=500,height=546,depth=150,
-        thickness=2,frame_width=25,model_name="金庫型")
+        thickness=2,frame_width=25,model_name="金庫型",
+        fold_profile=profile_to_fold_segments(body_fold))
     body_render=api.build_part_render_data(body_spec,ctx)
     bb=body_render.material.bounds
     body=AssemblyScenePart("box_body",body_render,
-        ({"len":bb[2]-bb[0],"core":"W"},),
+        tuple(body_fold),
         ({"len":bb[3]-bb[1],"core":"H"},),"box_body")
     parts=[body]
     saved={}
