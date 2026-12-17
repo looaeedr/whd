@@ -115,12 +115,17 @@ class WirePullSourceControls:
         row = ttk.Frame(self._right_strip_frame)
         row.pack(anchor='w')
         self.right_strip_fields = {}
+        self._right_strip_input_widgets = []
         for key, label in (('seam', '分割 U 座標（毫米）'), ('strip_t', '固定條厚度（毫米）'), ('cover_t', '蓋板厚度（毫米）')):
             ttk.Label(row, text=label).pack(side='left')
             var = self.right_strip_fields[key] = tk.StringVar(self.frame)
-            ttk.Entry(row, textvariable=var, width=6).pack(side='left')
+            entry = ttk.Entry(row, textvariable=var, width=6)
+            entry.pack(side='left')
+            self._right_strip_input_widgets.append(entry)
         self.right_strip_use_screws = tk.BooleanVar(self.frame, value=False)
-        ttk.Checkbutton(self._right_strip_frame, text='明示兩組配對孔', variable=self.right_strip_use_screws).pack(anchor='w')
+        screw_toggle = ttk.Checkbutton(self._right_strip_frame, text='明示兩組配對孔', variable=self.right_strip_use_screws)
+        screw_toggle.pack(anchor='w')
+        self._right_strip_input_widgets.append(screw_toggle)
         self.right_strip_screw_fields = []
         for i in range(2):
             row = ttk.Frame(self._right_strip_frame)
@@ -130,14 +135,20 @@ class WirePullSourceControls:
             for key, label in (('u', 'U'), ('v', 'V'), ('slot_width', '長孔寬'), ('slot_length', '長孔長'), ('angle', '角度'), ('diameter', '條孔徑')):
                 ttk.Label(row, text=label).pack(side='left')
                 var = fields[key] = tk.StringVar(self.frame)
-                ttk.Entry(row, textvariable=var, width=5).pack(side='left')
+                entry = ttk.Entry(row, textvariable=var, width=5)
+                entry.pack(side='left')
+                self._right_strip_input_widgets.append(entry)
             self.right_strip_screw_fields.append(fields)
-        ttk.Label(self._right_strip_frame, text='僅供 CHECK 預覽，不可確認、存檔或正式出圖。').pack(anchor='w')
+        ttk.Label(self._right_strip_frame, text='僅供檢查，不可正式出圖。').pack(anchor='w')
         row = ttk.Frame(self._right_strip_frame)
         row.pack(anchor='w')
         self.right_strip_preview_button = ttk.Button(row, text='預覽右側雙蓋與固定條', command=self.preview_right_strip)
         self.right_strip_preview_button.pack(side='left')
         ttk.Button(row, text='取消右側預覽', command=self.cancel_right_strip).pack(side='left')
+        self.right_strip_confirm_button = ttk.Button(row, text='確認右側檢查', command=self.confirm_right_strip)
+        self.right_strip_confirm_button.pack(side='left')
+        self.right_strip_withdraw_button = ttk.Button(row, text='撤除右側檢查', command=self.withdraw_right_strip)
+        self.right_strip_withdraw_button.pack(side='left')
         for var in (*self.right_strip_fields.values(), self.right_strip_use_screws, *(v for row in self.right_strip_screw_fields for v in row.values())):
             var.trace_add('write', self._right_strip_changed)
         self._strip_frame = ttk.LabelFrame(self.frame, text='左側共用開口｜折邊固定條')
@@ -968,10 +979,16 @@ class WirePullSourceControls:
 
     def _refresh_right_strip_controls(self):
         source = self._source_snapshot or {}
-        show = (source.get('wire_pull_standard', {}).get('version') in (1, 24)
-                and self._source_opening_bounds[1] is not None
-                and self._mesh_selected_face == _RIGHT_FACE and self._confirmed_face == _RIGHT_FACE
-                and not self._dirty and not self.controller.has_draft)
+        version = source.get('wire_pull_standard', {}).get('version')
+        ready = not self._dirty and not self.controller.has_draft
+        show = ready and (version == 37 or (
+            version in (1, 24) and self._source_opening_bounds[1] is not None
+            and self._mesh_selected_face == _RIGHT_FACE and self._confirmed_face == _RIGHT_FACE))
+        for widget in (*self._right_strip_input_widgets, self.right_strip_preview_button):
+            widget.state(('disabled',) if version == 37 else ('!disabled',))
+        self.right_strip_confirm_button.state(
+            ('!disabled',) if show and version == 24 and self._right_strip_pending is not None else ('disabled',))
+        self.right_strip_withdraw_button.state(('!disabled',) if show and version == 37 else ('disabled',))
         if show and not self._right_strip_frame.winfo_manager():
             self._right_strip_frame.pack(fill='x', before=self.frame.pack_slaves()[0])
         elif not show and self._right_strip_frame.winfo_manager():
@@ -997,6 +1014,69 @@ class WirePullSourceControls:
             return
         self._right_strip_timer = self.frame.after(250, self._watch_right_strip)
 
+    def _right_strip_options(self):
+        rows = []
+        if self.right_strip_use_screws.get():
+            for i, fields in enumerate(self.right_strip_screw_fields):
+                rows.append(dict(group_id=f'right-{i+1}', cover_index=i,
+                    host_u=float(fields['u'].get()), host_v=float(fields['v'].get()),
+                    cover_slot_width_mm=float(fields['slot_width'].get()),
+                    cover_slot_length_mm=float(fields['slot_length'].get()),
+                    cover_slot_rotation_deg=int(fields['angle'].get()), strip_diameter_mm=float(fields['diameter'].get())))
+        return dict(identity=_RIGHT_FACE, seam_u=float(self.right_strip_fields['seam'].get()),
+                    strip_thickness_mm=float(self.right_strip_fields['strip_t'].get()),
+                    cover_thickness_mm=float(self.right_strip_fields['cover_t'].get()), screw_rows=tuple(rows))
+
+    def _commit_right_strip_view(self, snapshot, proposal, result):
+        self.controller.confirm_designer(snapshot)
+        self.designer._phase6_input_snapshot.clear()
+        self.designer._phase6_input_snapshot.update(deepcopy(snapshot))
+        self.designer._phase6_committed_source_result = result
+        self.restore(snapshot)
+        self._display(proposal, result, confirmed=True, keep_selected_opening=True)
+
+    def confirm_right_strip(self):
+        if self._right_strip_pending is None:
+            return False
+        try:
+            self._require_current_source()
+            self._require_mixed_strip_saved_state()
+            source = self.controller.committed_snapshot()
+            if (source['wire_pull_standard']['version'] != 24 or self._dirty or self.controller.has_draft
+                    or self._mesh_selected_face != _RIGHT_FACE or self._confirmed_face != _RIGHT_FACE):
+                raise ValueError('WIRE_PULL_SHARED_STRIP_PROJECT_SOURCE_CHANGED')
+            candidate, (proposal, result, _) = api.confirm_wire_pull_right_shared_strip_check_source(
+                source, expected_snapshot=self._source_snapshot, **self._right_strip_options())
+            if result.geometry != self._right_strip_pending[0].geometry:
+                raise ValueError('WIRE_PULL_SHARED_STRIP_PROJECT_SOURCE_CHANGED')
+            self._require_mixed_strip_saved_state()
+            self._require_current_source()
+            self._commit_right_strip_view(candidate, proposal, result)
+            self.status.set('已確認右側雙蓋與固定條檢查。請儲存專案；不可正式出圖。')
+            return True
+        except (ValueError, TypeError, KeyError, OverflowError, OSError):
+            self.cancel_right_strip()
+            self.status.set('右側來源或輸入已變更，請重新開啟專案，再預覽確認。')
+            return False
+
+    def withdraw_right_strip(self):
+        try:
+            self._require_current_source()
+            source = self.controller.committed_snapshot()
+            if (source['wire_pull_standard']['version'] != 37 or self._dirty
+                    or self.controller.has_draft or self._preview is not None):
+                return False
+            prior = api.withdraw_wire_pull_right_shared_strip_check_source(
+                source, expected_snapshot=self._source_snapshot)
+            proposal, result, _, _ = api.project_wire_pull_dual_endcap_fastener_workspace(prior)
+            self._require_current_source()
+            self._commit_right_strip_view(prior, proposal, result)
+            self.status.set('已撤除右側檢查，保留原本六件。請儲存專案。')
+            return True
+        except (ValueError, TypeError, KeyError, OverflowError, OSError):
+            self.status.set('無法撤除右側檢查，請重新開啟專案。')
+            return False
+
     def preview_right_strip(self):
         try:
             self._require_current_source()
@@ -1009,19 +1089,8 @@ class WirePullSourceControls:
             if not self.controller.project_path:
                 raise ValueError('請先儲存右側開口來源。')
             guard = self._mixed_strip_saved_state(source)
-            rows = []
-            if self.right_strip_use_screws.get():
-                for i, fields in enumerate(self.right_strip_screw_fields):
-                    rows.append(dict(group_id=f'right-{i+1}', cover_index=i,
-                        host_u=float(fields['u'].get()), host_v=float(fields['v'].get()),
-                        cover_slot_width_mm=float(fields['slot_width'].get()),
-                        cover_slot_length_mm=float(fields['slot_length'].get()),
-                        cover_slot_rotation_deg=int(fields['angle'].get()), strip_diameter_mm=float(fields['diameter'].get())))
             proposal, result, _ = api.project_wire_pull_right_shared_opening_strip_workspace(
-                source, expected_snapshot=self._source_snapshot, identity=_RIGHT_FACE,
-                seam_u=float(self.right_strip_fields['seam'].get()),
-                strip_thickness_mm=float(self.right_strip_fields['strip_t'].get()),
-                cover_thickness_mm=float(self.right_strip_fields['cover_t'].get()), screw_rows=tuple(rows))
+                source, expected_snapshot=self._source_snapshot, **self._right_strip_options())
             keys = frozenset(p.part_key for p in result.geometry.parts) - frozenset(p.part_key for p in self._committed_result.geometry.parts)
             if keys != frozenset(('right_shared_opening_cover_a', 'right_shared_opening_cover_b', 'right_shared_opening_u_strip')):
                 raise ValueError('右側預覽板件來源不符。')
@@ -1033,6 +1102,7 @@ class WirePullSourceControls:
             self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
             self.status.set('右側 CHECK 預覽；尚未修改專案。')
             self._right_strip_timer = self.frame.after(250, self._watch_right_strip)
+            self._refresh_right_strip_controls()
             return True
         except (ValueError, TypeError, KeyError, OverflowError, OSError) as exc:
             if self._right_strip_pending is not None:
@@ -1437,6 +1507,7 @@ class WirePullSourceControls:
         is_left_pair = snapshot.get('wire_pull_standard', {}).get('version') == 9
         is_corner_check = snapshot.get('wire_pull_standard', {}).get('version') == 10
         is_tail_corner_check = snapshot.get('wire_pull_standard', {}).get('version') == 36
+        is_right_strip_check = snapshot.get('wire_pull_standard', {}).get('version') == 37
         is_mixed_strip_check = snapshot.get('wire_pull_standard', {}).get('version') in (25, 26, 30)
         is_strip_check = snapshot.get('wire_pull_standard', {}).get('version') in (11, 25, 26, 30)
         is_l_formal = snapshot.get('wire_pull_standard', {}).get('version') == 31
@@ -1507,6 +1578,8 @@ class WirePullSourceControls:
             self.proposal, _, self._source_opening_bounds, corner_amount = api.project_wire_pull_head_rear_corner_check_view(snapshot)
         elif is_tail_corner_check:
             self.proposal, _, self._source_opening_bounds, corner_amount = api.project_wire_pull_tail_rear_corner_check_view(snapshot)
+        elif is_right_strip_check:
+            self.proposal, _, self._source_opening_bounds = api.project_wire_pull_right_shared_strip_check_source(snapshot)
         elif is_mixed_strip_check:
             view = (api.project_wire_pull_left_mixed_u_strip_manufacturing_workspace
                     if snapshot['wire_pull_standard']['version'] == 26
@@ -1698,7 +1771,15 @@ class WirePullSourceControls:
         self._select(self._mesh_selected_face)
         self._refresh_fixed_group_list(self.proposal, snapshot=snapshot)
         self._lock_raw_controls()
-        if is_strip_check:
+        if is_right_strip_check:
+            for widget in (self.preview_button, self.confirm_button, self.cancel_button,
+                           self.cover_button, self.left_cover_button, self.right_cover_button):
+                widget.state(('disabled',))
+            warning = '右側雙蓋與固定條已確認檢查，不可正式出圖。'
+            self._check_banner.configure(text=warning)
+            self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
+            self.status.set(warning)
+        elif is_strip_check:
             if is_mixed_strip_check:
                 record = standard['left_mixed_u_strip_check']
                 self.strip_axis.set('混合')
@@ -3397,8 +3478,10 @@ class WirePullSourceControls:
         strip_version = check.get('version')
         if self._strip_pending is not None and self._preview is not None:
             strip_version = self._preview[1].get('wire_pull_standard', {}).get('version')
-        right_key = (self._right_strip_pending is not None and result is self._right_strip_pending[0]
-                     and key in self._right_strip_pending[1])
+        right_key = ((self._right_strip_pending is not None and result is self._right_strip_pending[0]
+                      and key in self._right_strip_pending[1])
+                     or (strip_version == 37 and key in {
+                         'right_shared_opening_cover_a', 'right_shared_opening_cover_b', 'right_shared_opening_u_strip'}))
         if key not in ('box_body','head','tail','lid') and key != check_part and not right_key and (
                 strip_version not in (11, 25, 30, 31, 32, 33) or key not in {p.part_key for p in geometry.parts}):
             return False
@@ -3831,6 +3914,8 @@ class WirePullSourceControls:
             _, result, _, _ = api.project_wire_pull_head_rear_corner_check_view(snapshot)
         elif snapshot.get('wire_pull_standard', {}).get('version') == 36:
             _, result, _, _ = api.project_wire_pull_tail_rear_corner_check_view(snapshot)
+        elif snapshot.get('wire_pull_standard', {}).get('version') == 37:
+            _, result, _ = api.project_wire_pull_right_shared_strip_check_source(snapshot)
         else:
             result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=snapshot))
         self.designer._phase6_committed_source_result = result

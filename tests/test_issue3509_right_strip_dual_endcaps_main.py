@@ -137,5 +137,50 @@ def test_confirmed_v24_right_check_preview_cancel_and_source_protection(tmp_path
         assert result.geometry.joints[:len(geometry.joints)] == geometry.joints
         assert not callbacks
         print('TRUE_MAIN_NINE_PART_CHECK; CANCEL_TO_SIX; OLD_DXF_SHA_MTIME_INTACT')
+        # Start from the same six real parts, confirm explicitly and use
+        # the user's actual File menu (not direct test reconstruction).
+        controls.right_strip_preview_button.invoke()
+        root.update()
+        assert controls._right_strip_pending is not None, controls.status.get()
+        assert not controls.right_strip_confirm_button.instate(('disabled',))
+        controls.right_strip_confirm_button.invoke()
+        root.update()
+        committed = host.project_controller.committed_snapshot()
+        assert committed['wire_pull_standard']['version'] == 37, (errors, controls.status.get())
+        assert not controls._right_strip_pending
+        assert len(app._phase6_committed_source_result.geometry.parts) == 9
+        saved_path = tmp_path / 'right-confirmed-check.p6fold'
+        monkeypatch.setattr(filedialog, 'asksaveasfilename', lambda **kw: str(saved_path))
+        app.project_file_menu.invoke(2)
+        root.update()
+        assert saved_path.exists(), (errors, controls.status.get())
+        assert read_project(saved_path)['snapshot'] == committed
+        monkeypatch.setattr(filedialog, 'askopenfilename', lambda **kw: str(saved_path))
+        app.project_file_menu.invoke(0)
+        root.update()
+        controls = app._wire_pull_source_controls
+        assert str(host.project_controller.project_path) == str(saved_path), errors
+        assert len(app._phase6_committed_source_result.geometry.parts) == 9
+        assert keys <= {key for _, key in app.final_scene_view._hole_pick_artists}
+        assert '不可正式出圖' in controls._check_banner.cget('text')
+        assert not controls.right_strip_withdraw_button.instate(('disabled',))
+        pickers.clear()
+        app.output_export_button.invoke()
+        assert '右側雙蓋與固定條僅供檢查' in errors[-1], errors
+        assert not pickers and fingerprints() == original_fingerprints
+        assert controls.activate_part('right_shared_opening_u_strip')
+        root.update()
+        assert bridge._phase6_final_scene_view_request(app).render_data.visible_part_keys == ('right_shared_opening_u_strip',)
+        assert app.final_scene_view.last_cutting_material[0].equals(
+            result.geometry.part('right_shared_opening_u_strip').render_data.material)
+        controls.right_strip_withdraw_button.invoke()
+        root.update()
+        assert host.project_controller.committed_snapshot() == snapshot, controls.status.get()
+        assert len(app._phase6_committed_source_result.geometry.parts) == 6
+        assert read_project(saved_path)['snapshot'] == committed
+        assert (path.read_bytes(), path.stat().st_mtime_ns) == before
+        assert fingerprints() == original_fingerprints and not callbacks
+        print('TRUE_MAIN_RIGHT_CHECK_SAVE_OPEN_WITHDRAW; OLD_DXF_SHA_MTIME_INTACT')
+
     finally:
         root.destroy()

@@ -143,7 +143,10 @@ class Phase6ProjectController:
         """
         if snapshot is None:
             snapshot = self._read_project(path)["snapshot"]
-        if snapshot.get('wire_pull_standard', {}).get('version') == 35:
+        if snapshot.get('wire_pull_standard', {}).get('version') == 37:
+            proposal, view, _ = manufacturing_api.project_wire_pull_right_shared_strip_check_source(snapshot)
+            renders = tuple((part.part_key, part.render_data) for part in view.geometry.parts)
+        elif snapshot.get('wire_pull_standard', {}).get('version') == 35:
             proposal, view, _, _ = manufacturing_api.project_wire_pull_left_folded_cover_manufacturing_workspace(snapshot)
             renders = tuple((part.part_key,part.render_data) for part in view.geometry.parts)
         elif snapshot.get('wire_pull_standard', {}).get('version') in (8, 34):

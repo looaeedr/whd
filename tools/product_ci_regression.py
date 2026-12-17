@@ -592,7 +592,10 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_right_shared_strip_detached.py": 6,
     "tests/test_issue3509_right_shared_strip_workspace.py": 6,
     "tests/test_issue3509_right_shared_strip_main.py": 7,
-    "tests/test_issue3509_right_strip_dual_endcaps_main.py": 0,
+    # Save/Open and withdrawal extend the native Main case; place the
+    # whole selector separately from the new Engine-only persistence test.
+    "tests/test_issue3509_right_strip_dual_endcaps_main.py": 8,
+    "tests/test_issue3509_right_strip_saved_source.py": 15,
     "tests/test_issue3509_left_mixed_strip_junction.py": 9,
     "tests/test_issue3509_left_mixed_strip_project.py": 9,
     "tests/test_issue3509_change_direction_main.py": 13,
