@@ -583,7 +583,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_wire_pull_split_openings.py": 5,
     "tests/test_issue3509_independent_cover_fixed_pairs.py": 4,
     "tests/test_issue3509_wire_pull_split_main.py": 10,
-    "tests/test_issue3509_wire_pull_fixed_pairs_main.py": 14,
+    "tests/test_issue3509_wire_pull_fixed_pairs_main.py": 7,
     "tests/test_issue3509_three_cover_check_main.py": 0,
     "tests/test_issue3509_wire_pull_saved_diagnostics_main.py": 10,
     "tests/test_issue3509_independent_cover_saved_export.py": 17,
@@ -594,7 +594,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_change_direction_main.py": 13,
     "tests/test_issue3509_left_mixed_strip_main.py": 5,
     "tests/test_issue3509_left_shared_opening_strip_project.py": 11,
-    "tests/test_issue3509_left_shared_opening_strip_main.py": 14,
+    "tests/test_issue3509_left_shared_opening_strip_main.py": 8,
     "tests/test_issue3508_left_fixed_pair_check.py": 1,
     "tests/test_issue3508_left_cover_seal_pairs_check.py": 12,
     "tests/test_issue3508_left_cover_seal_main.py": 5,
@@ -742,7 +742,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # #3509 flat primary: keep the real Main flow separate from Engine replay.
     "tests/test_issue3509_flat_formal_main.py": 9,
     # Separate the withdrawal transaction from the previously near-capacity lane 9.
-    "tests/test_issue3509_flat_withdraw_main.py": 7,
+    "tests/test_issue3509_flat_withdraw_main.py": 14,
     "tests/test_issue3509_flat_primary.py": 10,
     "tests/test_issue3317_tail_native_whd_gui_reload.py": 5,
     "tests/test_issue3317_main_open_presence_sync.py": 7,
