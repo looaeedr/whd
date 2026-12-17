@@ -435,6 +435,69 @@ def _saved_vault_pivot_source(project_path, expected_source_sha256):
         raise ValueError("VAULT_PIVOT_SAVED_PROJECT_INVALID") from exc
     if snapshot.get("model")!="金庫型":
         raise ValueError("VAULT_PIVOT_SAVED_VAULT_FAMILY_REQUIRED")
+    # The saved Joint/CornerType is mechanical source, not a harmless UI label.
+    # This candidate currently replays only the legacy default Head/Tail skin
+    # and the geometry-identical INSERT_OVERLAY preset. It has no authority to
+    # project INSERT's inward T occupation or WRAP's replaced material.
+    from .assembly_intent import normalize_assembly_intent_id
+    from .assembly_joint import edge_relation_for_part
+    from .assembly_placement import resolve_endcap_occupied_height_offset
+    from .sheetmetal_corner_policy import VAULT_ENDCAP_CORNER_POLICY
+    raw_intent=snapshot.get("assembly_type")
+    workspace=snapshot.get("workspace") or {}
+    if not isinstance(workspace,dict):
+        raise ValueError("VAULT_PIVOT_SAVED_WORKSPACE_UNSUPPORTED")
+    if raw_intent is None:
+        raw_intent=workspace.get("assembly_type")
+    if raw_intent is not None:
+        try:
+            intent=normalize_assembly_intent_id(raw_intent)
+        except (TypeError,ValueError) as exc:
+            raise ValueError("VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED") from exc
+        if intent!="INSERT_OVERLAY":
+            raise ValueError("VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED")
+    else:
+        intent=None
+    # A manual Corner, even with an unchanged silhouette around the hole,
+    # can change the source/occupation elsewhere. Do not silently erase it.
+    corners=snapshot.get("corner_state") or workspace.get("corner_state") or {}
+    if corners:
+        if intent!="INSERT_OVERLAY":
+            raise ValueError("VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED")
+        from .assembly_intent_transactions import commit_assembly_intent_state
+        expected=commit_assembly_intent_state(
+            {},{},{},"INSERT_OVERLAY",
+            available_parts=("box_body","head","tail"),
+            project_legacy_corner=True,
+        ).corner_state
+        if corners!=expected:
+            raise ValueError("VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED")
+    for role in ("head","tail"):
+        # Read the actual saved graph with the existing Engine relation owner.
+        # Do not infer a physical setting from assembly_type alone.
+        for edge,allowed in (("TOP","OVERLAY"),("BOTTOM","INSERT"),
+                             ("LEFT","INSERT"),("RIGHT","INSERT")):
+            relation=edge_relation_for_part(snapshot,role,edge)
+            if getattr(relation,"value",relation)!=allowed:
+                raise ValueError("VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED")
+        policy=VAULT_ENDCAP_CORNER_POLICY
+        if corners:
+            policy=api.corner_policy_from_payload(
+                corners,role,float(snapshot["fw"]),known_family="金庫型")
+            if policy is None:
+                raise ValueError("VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED")
+        from .contracts import EndCapPartSpec
+        # Native outside-occupation owner: supports a zero translation in this
+        # bounded replay. Positive inward occupation needs a different actual
+        # PartSpec/skin/assembly solve, never a hand-coded +/-2 or bbox patch.
+        occupied=resolve_endcap_occupied_height_offset(
+            "top" if role=="head" else "bottom",(0.,0.,0.),
+            EndCapPartSpec(width=float(snapshot["w"]),
+                depth=float(snapshot["d"]),thickness=float(snapshot["t"]),
+                frame_width=float(snapshot["fw"]),model_name="金庫型",
+                is_tail=(role=="tail"),corner_policy=policy))
+        if any(abs(v)>1e-8 for v in occupied):
+            raise ValueError("VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED")
     dimensions={key:_positive(snapshot[key],key) for key in ("w","h","d","t","fw")}
     for key in ("yl1","yr1","ytop1","ybottom1","zl1","zl2","zr1","zr2"):
         dimensions[key]=_positive(snapshot[key],key)
