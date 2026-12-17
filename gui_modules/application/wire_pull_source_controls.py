@@ -968,7 +968,7 @@ class WirePullSourceControls:
 
     def _refresh_right_strip_controls(self):
         source = self._source_snapshot or {}
-        show = (source.get('wire_pull_standard', {}).get('version') == 1
+        show = (source.get('wire_pull_standard', {}).get('version') in (1, 24)
                 and self._source_opening_bounds[1] is not None
                 and self._mesh_selected_face == _RIGHT_FACE and self._confirmed_face == _RIGHT_FACE
                 and not self._dirty and not self.controller.has_draft)
@@ -1002,7 +1002,7 @@ class WirePullSourceControls:
             self._require_current_source()
             source = self.controller.committed_snapshot()
             if (self._dirty or self.controller.has_draft or self._preview is not None
-                    or source.get('wire_pull_standard', {}).get('version') != 1
+                    or source.get('wire_pull_standard', {}).get('version') not in (1, 24)
                     or self._mesh_selected_face != _RIGHT_FACE or self._confirmed_face != _RIGHT_FACE
                     or self._source_opening_bounds[1] is None):
                 raise ValueError('請先選取並確認已存檔的右側單一開口面。')
