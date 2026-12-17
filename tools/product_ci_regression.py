@@ -713,6 +713,10 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_dual_fastener_composed_main_native.py": 5,
     "tests/test_issue3508_dual_fastener_main_routing.py": 2,
     "tests/test_issue3508_dual_fastener_main_native.py": 10,
+    # #3508/#3509: narrow endcap overlay selection regressions.
+    "tests/test_issue3508_dual_fastener_face_reopen_native.py": 8,
+    "tests/test_issue3508_endcap_selection_joint_contact.py": 10,
+    "tests/test_issue3508_v23_selectable_face_contract.py": 4,
     # #3509 v21/v22: keep the two native Tk paths on separate lanes.
     "tests/test_issue3509_three_cover_fixed_pair_native.py": 11,
     "tests/test_issue3509_three_cover_saved_main_native.py": 6,

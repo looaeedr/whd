@@ -83,10 +83,14 @@ def _require_joint(joint, identity, cover_key, face):
 
 
 def _projected_outer_skin(part, face, expected_normal):
+    return _projected_skin(part.world_triangles, face, expected_normal)
+
+
+def _projected_skin(triangles, face, expected_normal):
     axis = 1
     plane = face.world_origin[axis]
     rows = []
-    for tri in part.world_triangles:
+    for tri in triangles:
         if not all(abs(point[axis] - plane) <= TOL for point in tri):
             continue
         a, b, c = tri
@@ -197,6 +201,29 @@ def _legal_contact_witnesses(rows, face, footprint, identity, cover_key):
     if not contacts or abs(contact_area - expected_area) > TOL:
         raise ValueError(_PREFIX + "CONTACT_AREA_UNVERIFIED")
     return tuple(contacts), contact_area
+
+
+def resolved_endcap_overlay_has_contact(host, cover, face):
+    """Verify an actual opposed-skin contact for a replayed selectable cover."""
+    normal = tuple(face.outward_normal)
+    mesh = cover.formed_world_triangles
+    plane = face.world_origin[1]
+    if any(normal[1] * (point[1] - plane) < -TOL for tri in mesh for point in tri):
+        return False
+    host_rows, host_surface = _projected_skin(host.formed_world_triangles, face, normal)
+    cover_rows, cover_surface = _projected_skin(mesh, face, tuple(-n for n in normal))
+    if host_surface.intersection(cover_surface).area <= TOL:
+        return False
+    # Use real triangle footprints, so no witness fills an existing cut hole.
+    for _, cover_triangle in cover_rows:
+        touching = tuple(row for row in host_rows
+                         if row[1].intersection(cover_triangle).area > TOL)
+        if touching:
+            contacts, _ = _legal_contact_witnesses(
+                touching, face, cover_triangle, (host.part_key, face.face_id), cover.part_key,
+            )
+            return bool(contacts)
+    return False
 
 
 def _cover_part(identity, face, footprint, thickness):
