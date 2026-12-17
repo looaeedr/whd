@@ -456,8 +456,11 @@ def _saved_vault_pivot_source(project_path, expected_source_sha256):
     expected_legacy=tuple(migrate_legacy_snapshot_joints(
         {"assembly_type":"INSERT_OVERLAY"},
     )["assembly_joints"])
-    expected_by_id={
-        j["joint_id"]:j for j in (*expected_intent,*expected_legacy)
+    # Both owner templates intentionally share joint_id. Their source and
+    # migration_origin distinguish a new intent from a migrated legacy file.
+    expected_by_identity={
+        (j["joint_id"],j["source"],j["migration_origin"]):j
+        for j in (*expected_intent,*expected_legacy)
     }
     raw_rows=raw_saved_snapshot.get("assembly_joints",())
     if not isinstance(raw_rows,(list,tuple)):
@@ -475,11 +478,13 @@ def _saved_vault_pivot_source(project_path, expected_source_sha256):
             except (TypeError,ValueError,KeyError,OverflowError) as exc:
                 raise ValueError("VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED") from exc
             identifier=parsed.joint_id
+            identity=(identifier,parsed.source.value,parsed.migration_origin)
+            expected=expected_by_identity.get(identity)
             edge=(parsed.subject_part,parsed.edge)
             if (identifier in seen_ids or edge in seen_edges
-                or identifier not in expected_by_id
-                or row!=expected_by_id[identifier]
-                or parsed.to_dict()!=expected_by_id[identifier]):
+                or expected is None
+                or row!=expected
+                or parsed.to_dict()!=expected):
                 raise ValueError("VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED")
             seen_ids.add(identifier)
             seen_edges.add(edge)
