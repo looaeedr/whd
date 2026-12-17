@@ -4914,3 +4914,9 @@ from .vault_door_pivot_fit import (
     project_vault_door_pivot_candidate,
     require_vault_door_pivot_manufacturing_qualification,
 )
+
+# Vault source-bound EndCap pivot witness is CHECK-only and cannot grant DXF.
+from .vault_door_pivot_fit import (
+    VaultEndcapHoleSourceWitness, VaultEndcapPivotSourcePair,
+    verify_saved_vault_endcap_pivot_world_sources,
+)
