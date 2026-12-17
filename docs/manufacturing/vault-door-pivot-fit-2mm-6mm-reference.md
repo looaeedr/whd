@@ -32,6 +32,15 @@ whd_schema: WHD_DOC_META_V1
 - `lower_door_hole_world`：下門 Ø6.4 小孔與栓軸同心。四邊 3.5 對門板的 X/Y 整體位置有約束，**不可為了湊孔改變門板裝配位移**。
 - `effective_upper_diameter`：上孔幾何直徑扣掉鈕片佔用量，**只在已確定的橫截面方向有效**；不得偷把 DXF 上孔切割直徑從 Ø8.5 改寫為 Ø6.5。
 
+
+## 真 CUTTING／WorldSkin 來源綁定（#2517／#3654 增量）
+
+- **只認同片孔源**：公開 `manufacturing_api.verify_saved_vault_endcap_pivot_world_sources` 接收真 `AssemblyScenePart(box_body,head,tail)`，各 Head/Tail 擁有自身 `PartRenderData.scene`、`material`、X/Y Fold、placement；其 `CirclePrimitive` 必須是 `CUTTING`、`source_type=baseline_endcap_hole`、有穩定 `source_id`、Ø6.4，且同一 `material` 必須存在對應**挖空**的內環。只見一個圈，材料沒有穿孔就 FAIL。
+- **Save/Open 實體核對**：`saved_cutting_circles` 是獨立保存／重開來源的原孔身分及 UV、半徑見證；與當下真 FinalScene source id、孔心及半徑不符即拒絕。頭、尾獨立核對，不用另一片的圓或鏡像代替。默認右側；左側只能明示選 `side=left`，不得混借。
+- **世界孔心計算**：原圓心在 Flat UV 中屬被切掉的材料，不能直接拿一張三角形在洞內插值。沿真材料內環外側取四組相反的**實料**見證點，每點同時從該片 `build_joint_world_geometry` 的正、反 `MappedSkinTriangle.flat/world` 投影，再取皮膚中面，四點相對平均得孔的世界中面中心；四點投影不能一致定義平面或離開真材料，就拒絕。不得從舊 `Z=66`、bbox/offset 或送進來的世界 tuple 反算孔源。
+- **假軸 hard gate**：即使候選仍在箱體成形包外內，任意 X/Y/Z 也不是孔。可選 `requested_head_world`、`requested_tail_world` 只作對照，與真 Head/Tail 來源映射中心不符即 `VAULT_PIVOT_ENDCAP_FAKE_WORLD_AXIS`；頭尾置換、左右置換、來源保存後變更、CUTTING 圓與材料孔不符均拒絕。
+- **製造界線不變**：本 API 的結果固定 `status=VERIFIED_ENDCAP_SOURCE_ONLY`、`manufacturing_authorized=False`；真孔來源吻合**不等於**銷行程、後鈕片/Ø6 栓子、門外皮齊平、四縫、開闔完成。銷行程仍須量真三維材料遮擋；不可因單一孔穿透便宣稱 `|Y|273..275` 可穿銷。本批不改原門／封頭尾 DXF、正式製造或 #3317。
+
 ## Current State / RED Evidence（診斷，不是加工母規則）
 
 來源 `looaeedr/whd@c1ff54e0f3ae63cdf502ac7ddae4bd0e7d1eb9f5` 的原始基準圖：門上孔 Ø8.5、門下孔 Ø6.4；封頭尾兩側 Ø6.4，原孔不是已驗的共同同軸保證。現行 Engine 的 `baseline_scene_adapters` 會把基準孔隨板件拉伸，這不會自動把 2 mm 後鈕片的實體佔孔與門縫、前框齊平、成形世界孔軸一起驗過。不能把 `old DXF hole == source of production hinge` 當作成功判準。
