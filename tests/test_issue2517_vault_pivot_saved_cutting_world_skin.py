@@ -281,3 +281,24 @@ def test_saved_unsupported_joint_override_cannot_be_silently_sanitized(tmp_path)
         api.verify_saved_vault_endcap_pivot_world_sources(
             project_path=path,
             expected_source_sha256=sha256(path.read_bytes()).hexdigest())
+
+
+
+def test_saved_relation_forgery_same_legacy_provenance_not_normalized_away(tmp_path):
+    # Start with an actual persisted Engine project, then corrupt only the
+    # saved Joint edge relation. A later Engine read can sanitize this row;
+    # the pivot source verifier must reject the RAW persisted contradiction.
+    import json
+    from hashlib import sha256
+    _,_,_,path=_saved_true_parts(tmp_path)
+    payload=json.loads(path.read_text(encoding="utf-8"))
+    rows=payload["snapshot"]["assembly_joints"]
+    item=next(x for x in rows if x["subject_part"]=="head" and x["edge"]=="TOP")
+    assert item["relation"]=="OVERLAY"
+    assert item["source"]=="LEGACY_MIGRATED"
+    item["relation"]="INSERT"
+    path.write_text(json.dumps(payload,ensure_ascii=False),encoding="utf-8")
+    with pytest.raises(ValueError,match="VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED"):
+        api.verify_saved_vault_endcap_pivot_world_sources(
+            project_path=path,
+            expected_source_sha256=sha256(path.read_bytes()).hexdigest())
