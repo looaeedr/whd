@@ -343,6 +343,14 @@ def right_shared_opening_strip_workspace(snapshot, *, expected_snapshot, identit
     if snapshot != expected_snapshot:
         raise ValueError('WIRE_PULL_SHARED_STRIP_PROJECT_SOURCE_CHANGED')
     source = deepcopy(snapshot)
+    standard = source.get(KEY, {})
+    if type(standard.get('version')) is int and standard['version'] == 24:
+        result = _right_strip_on_confirmed_dual_endcaps(
+            source, identity=identity, seam_u=seam_u, strip_thickness_mm=strip_thickness_mm,
+            cover_thickness_mm=cover_thickness_mm, screws=screws)
+        if snapshot != source or snapshot != expected_snapshot:
+            raise ValueError('WIRE_PULL_SHARED_STRIP_PROJECT_SOURCE_CHANGED')
+        return result
     check = resolve_right_shared_opening_strip_check(source, identity=identity, seam_u=seam_u,
         strip_thickness_mm=strip_thickness_mm, cover_thickness_mm=cover_thickness_mm, screws=screws)
     proposal, bounds = project_wire_pull_opening_controls(source)
@@ -362,6 +370,41 @@ def right_shared_opening_strip_workspace(snapshot, *, expected_snapshot, identit
     return proposal, ManufacturingResolveResult(_resolved_geometry(assembly),
         ManufacturingDiagnosticsResult(warnings=(check.warning_code,)),
         ManufacturingMutationResult(), ManufacturingEffects(), ManufacturingCacheReceipt()), bounds
+
+
+def _right_strip_on_confirmed_dual_endcaps(source, **args):
+    from dataclasses import replace
+    from ..assembly_joint import ResolvedAssemblyGraph
+    from .wire_pull_dual_endcap_fastener_manufacturing_project import (
+        _validated_export_rows, validate,
+    )
+    from .wire_pull_dual_endcap_fastener_project import _base_and_bands
+    from .wire_pull_head_tail_flat_cover_project import _dual_validate
+
+    checked, proposal, before, cut = validate(source)
+    _, _, committed, _ = _validated_export_rows(proposal, before, cut)
+    dual, _, _ = _base_and_bands(checked)
+    original, _, _ = _dual_validate(dual)
+    _, ordinary, bounds = right_shared_opening_strip_workspace(
+        original, expected_snapshot=original, **args)
+    preview = ordinary.geometry
+    if any(committed.part(key) != preview.part(key) for key in ('box_body', 'lid')):
+        raise ValueError('WIRE_PULL_SHARED_STRIP_PROJECT_SOURCE_CHANGED')
+    added = preview.parts[-3:]
+    seats = preview.joints[-2:]
+    # The v1 solver already proves actual host/strip and seat/cover contact.
+    # For the changed endcaps require positively separated envelopes: no
+    # overlap inferred legal from a display result or from v1 endcap meshes.
+    caps = tuple(triangle_bounds(committed.part(key).formed_world_triangles)
+                 for key in ('head', 'tail', 'head_flat_cover', 'tail_flat_cover'))
+    for part in added:
+        extent = triangle_bounds(part.formed_world_triangles)
+        if any(not any(a[1] + TOL < b[0] or b[1] + TOL < a[0]
+                       for a, b in zip(extent, cap)) for cap in caps):
+            raise ValueError('WIRE_PULL_SHARED_OPENING_STRIP_OBSTRUCTED')
+    parts = (*committed.parts, *added)
+    graph = ResolvedAssemblyGraph(tuple(p.part_key for p in parts), (*committed.joints, *seats))
+    return proposal, replace(ordinary, geometry=replace(committed, parts=parts, joints=graph.joints)), bounds
 
 
 def _screw_features(host, strip, covers, contacts, screws):
