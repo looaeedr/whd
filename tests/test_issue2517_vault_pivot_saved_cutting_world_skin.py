@@ -215,3 +215,33 @@ def test_coordinated_render_cutting_and_witness_shift_cannot_impersonate_saved_p
     spoofed_witness["head"]=replace(target,center=replace(target.center,x=cx-4))
     with pytest.raises(ValueError,match="VAULT_PIVOT_"):
         _source(spoofed,spoofed_witness,path)
+
+
+
+@pytest.mark.parametrize("intent",("INSERT","WRAP_OVERLAY"))
+def test_saved_real_assembly_intent_must_not_replay_legacy_endcap_skin(tmp_path,intent):
+    from hashlib import sha256
+    parts,saved,source,path=_saved_true_parts(tmp_path)
+    committed=api.commit_assembly_intent_state(
+        source,{}, {},intent, available_parts=("box_body","head","tail"),
+        project_legacy_corner=True)
+    changed=dict(committed.input_snapshot)
+    changed["corner_state"]=committed.corner_state
+    write_project(path,{"schema":PROJECT_SCHEMA,"snapshot":changed})
+    with pytest.raises(ValueError,match="VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED"):
+        api.verify_saved_vault_endcap_pivot_world_sources(
+            project_path=path,
+            expected_source_sha256=sha256(path.read_bytes()).hexdigest(),
+            finished_dimensions=(500,550,150),sheet_thickness=2)
+
+
+def test_saved_unsupported_manual_corner_rejected(tmp_path):
+    from hashlib import sha256
+    parts,saved,source,path=_saved_true_parts(tmp_path)
+    changed=dict(source)
+    changed["corner_state"]={"head":{"top_left":{"type_id":"INSERT"}}}
+    write_project(path,{"schema":PROJECT_SCHEMA,"snapshot":changed})
+    with pytest.raises(ValueError,match="VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED"):
+        api.verify_saved_vault_endcap_pivot_world_sources(
+            project_path=path,
+            expected_source_sha256=sha256(path.read_bytes()).hexdigest())
