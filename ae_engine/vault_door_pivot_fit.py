@@ -231,3 +231,159 @@ def require_vault_door_pivot_manufacturing_qualification(candidate: VaultDoorPiv
     # Candidate DTO is deliberately always manufacturing_authorized=False.
     # There is no client-side toggle to turn the candidate into authority.
     raise ValueError("VAULT_PIVOT_MANUFACTURING_QUALIFICATION_UNVERIFIED")
+
+@dataclass(frozen=True)
+class VaultEndcapHoleSourceWitness:
+    """Actual CUTTING circle bound to the SAME physical EndCap's WorldSkin."""
+    part_key: str
+    source_id: str
+    flat_center: tuple[float, float]
+    radius: float
+    world_center: VaultPivotHoleCenter
+
+
+@dataclass(frozen=True)
+class VaultEndcapPivotSourcePair:
+    head: VaultEndcapHoleSourceWitness
+    tail: VaultEndcapHoleSourceWitness
+    status: str = "VERIFIED_ENDCAP_SOURCE_ONLY"
+    manufacturing_authorized: bool = False
+
+
+def _world_on_skin(flat_point, skin, *, eps=1e-7):
+    """Interpolate real flat-UV triangle to its own world skin, not by bbox."""
+    u, v = flat_point
+    for triangle in skin:
+        a, b, c = triangle.flat
+        det = (b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1])
+        if abs(det) <= 1e-12:
+            continue
+        w0 = ((b[1]-c[1])*(u-c[0])+(c[0]-b[0])*(v-c[1]))/det
+        w1 = ((c[1]-a[1])*(u-c[0])+(a[0]-c[0])*(v-c[1]))/det
+        w2 = 1.0-w0-w1
+        if min(w0,w1,w2) >= -eps and max(w0,w1,w2) <= 1.0+eps:
+            return tuple(sum(w*float(pt[k]) for w,pt in zip(
+                (w0,w1,w2),triangle.world)) for k in range(3))
+    raise ValueError("VAULT_PIVOT_ENDCAP_CUTTING_RIM_WORLD_SKIN_MISSING")
+
+
+def _source_world_hole(part, world_skins, saved_circle, side):
+    from shapely.geometry import Point, Polygon
+    from .sheetmetal_drawing import CirclePrimitive
+
+    role = str(part.part_key)
+    render = part.render_data
+    circles = tuple(c for c in getattr(render.scene, "primitives", ())
+        if isinstance(c, CirclePrimitive) and c.layer == "CUTTING"
+        and c.source_type == "baseline_endcap_hole"
+        and str(c.source_id or "").startswith("endcap:baseline_hole:")
+        and abs(float(c.radius)-3.2) < 1e-7)
+    material = render.material
+    if not circles or material is None or material.is_empty:
+        raise ValueError("VAULT_PIVOT_ENDCAP_SAVED_CUTTING_SOURCE_MISSING")
+    mid_x = (float(material.bounds[0])+float(material.bounds[2]))/2
+    possible = [c for c in circles if
+        (float(c.center.x)>mid_x if side == "right" else float(c.center.x)<mid_x)]
+    if len(possible) != 1:
+        raise ValueError("VAULT_PIVOT_ENDCAP_SIDE_HOLE_AMBIGUOUS")
+    circle = possible[0]
+    if not isinstance(saved_circle, CirclePrimitive):
+        raise ValueError("VAULT_PIVOT_SAVED_CUTTING_WITNESS_REQUIRED")
+    if (saved_circle.layer != "CUTTING"
+        or saved_circle.source_type != "baseline_endcap_hole"
+        or saved_circle.source_id != circle.source_id
+        or any(abs(a-b)>1e-7 for a,b in (
+            (float(saved_circle.center.x),float(circle.center.x)),
+            (float(saved_circle.center.y),float(circle.center.y)),
+            (float(saved_circle.radius),float(circle.radius))))):
+        raise ValueError("VAULT_PIVOT_SAVED_ENDCAP_CUTTING_CHANGED")
+    u,v,r = float(circle.center.x),float(circle.center.y),float(circle.radius)
+    origin = Point(u,v)
+    # A decorative CUTTING circle is not an actual cut: demand a matching
+    # missing-material inner ring from the SAME part's Final Material.
+    actual_holes = [
+        Polygon(ring) for polygon in (
+            (material,) if material.geom_type == "Polygon"
+            else tuple(getattr(material, "geoms", ())))
+        for ring in getattr(polygon, "interiors", ())
+    ]
+    matched = [h for h in actual_holes if h.covers(origin)
+        and h.centroid.distance(origin)<0.05
+        and abs(h.area-math.pi*r*r)/(math.pi*r*r)<0.03]
+    if len(matched)!=1:
+        raise ValueError("VAULT_PIVOT_ENDCAP_CUTTING_MATERIAL_HOLE_MISMATCH")
+    # The circular hole center itself is VOID, so its 3D position must be
+    # interpolated from real nearby *material* on both physical skins.
+    # Four opposite rim witnesses cancel local planar gradient exactly.
+    skins = tuple(world_skins)
+    if not skins or {int(x.side) for x in skins} != {-1,1}:
+        raise ValueError("VAULT_PIVOT_ENDCAP_SAME_PART_WORLD_SKIN_REQUIRED")
+    witness_points=[]
+    for du,dv in ((1,0),(-1,0),(0,1),(0,-1)):
+        sample=(u+du*(r+0.35), v+dv*(r+0.35))
+        if not material.covers(Point(*sample)):
+            raise ValueError("VAULT_PIVOT_ENDCAP_CUTTING_RIM_NOT_IN_MATERIAL")
+        mapped=[]
+        for skin_side in (-1,1):
+            p=_world_on_skin(sample,(x for x in skins if int(x.side)==skin_side))
+            mapped.append(p)
+        witness_points.append(tuple((a+b)/2 for a,b in zip(*mapped)))
+    if any(math.dist(tuple((a+b)/2 for a,b in zip(
+        witness_points[0],witness_points[1])),
+        tuple((a+b)/2 for a,b in zip(witness_points[2],witness_points[3])))>0.02
+        for _ in (0,)):
+        raise ValueError("VAULT_PIVOT_ENDCAP_HOLE_FOLD_PLANE_INCONSISTENT")
+    center=tuple(sum(pt[i] for pt in witness_points)/4 for i in range(3))
+    return VaultEndcapHoleSourceWitness(
+        role,str(circle.source_id),(u,v),r,VaultPivotHoleCenter(*center))
+
+
+def verify_saved_vault_endcap_pivot_world_sources(
+    parts, *, finished_dimensions, sheet_thickness, saved_cutting_circles,
+    side="right", requested_head_world=None, requested_tail_world=None,
+) -> VaultEndcapPivotSourcePair:
+    """Recompute actual Head/Tail WorldSkin and bind their saved CUTTING holes.
+
+    The input is one resolved Engine assembly (body, head, tail). No world
+    coordinates supplied by a caller can replace the source-projected holes.
+    saved_cutting_circles are the independently retained CUTTING primitives
+    from a saved/opened source, keyed by physical role. This remains a
+    source-only CHECK: pin travel, door mounting, plate and machining blocked.
+    """
+    from collections.abc import Mapping
+    from .assembly_geometry import build_joint_world_geometry
+    from .assembly_scene_part import AssemblyScenePart
+
+    if side not in ("right","left"):
+        raise ValueError("VAULT_PIVOT_ENDCAP_SIDE_INVALID")
+    by_key={}
+    for p in tuple(parts or ()):
+        if not isinstance(p,AssemblyScenePart) or p.part_key in by_key:
+            raise ValueError("VAULT_PIVOT_ENDCAP_ASSEMBLY_IDENTITY_INVALID")
+        by_key[p.part_key]=p
+    if set(by_key)!={"box_body","head","tail"}:
+        raise ValueError("VAULT_PIVOT_ENDCAP_TRUE_ASSEMBLY_REQUIRED")
+    if str(by_key["head"].placement).lower() not in ("top","head") or (
+        str(by_key["tail"].placement).lower() not in ("bottom","tail")):
+        raise ValueError("VAULT_PIVOT_ENDCAP_PART_PLACEMENT_MISMATCH")
+    if not isinstance(saved_cutting_circles,Mapping) or set(saved_cutting_circles)!={"head","tail"}:
+        raise ValueError("VAULT_PIVOT_SAVED_CUTTING_WITNESS_REQUIRED")
+    dims=tuple(_positive(x,"finished_dimension") for x in finished_dimensions)
+    if len(dims)!=3:
+        raise ValueError("VAULT_PIVOT_FINISHED_DIMENSIONS_REQUIRED")
+    thickness=_positive(sheet_thickness,"sheet_thickness")
+    world=build_joint_world_geometry(tuple(by_key[k] for k in
+        ("box_body","head","tail")),dims,thickness)
+    out={}
+    for role in ("head","tail"):
+        skins=world["mapped_skin_triangles_by_part"].get(role,())
+        out[role]=_source_world_hole(by_key[role],skins,
+            saved_cutting_circles[role],side)
+        requested=requested_head_world if role=="head" else requested_tail_world
+        if requested is not None:
+            actual=_world_hole(requested,role)
+            expected=out[role].world_center
+            if math.dist((actual.x,actual.y,actual.z),
+                (expected.x,expected.y,expected.z))>0.02:
+                raise ValueError("VAULT_PIVOT_ENDCAP_FAKE_WORLD_AXIS")
+    return VaultEndcapPivotSourcePair(out["head"],out["tail"])
