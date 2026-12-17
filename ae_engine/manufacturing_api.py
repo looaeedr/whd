@@ -1457,6 +1457,27 @@ def project_wire_pull_right_shared_opening_strip_workspace(snapshot, *, expected
         cover_thickness_mm=cover_thickness_mm, screws=screws)
 
 
+def confirm_wire_pull_right_shared_strip_check_source(
+        snapshot, *, expected_snapshot, identity, seam_u, strip_thickness_mm, cover_thickness_mm, screw_rows):
+    """Persist explicitly confirmed right-side CHECK inputs, not manufacturing authority."""
+    from .cabinet_types.wire_pull_right_shared_strip_project import confirm
+    return confirm(snapshot, expected_snapshot=expected_snapshot, identity=identity, seam_u=seam_u,
+                   strip_thickness_mm=strip_thickness_mm, cover_thickness_mm=cover_thickness_mm,
+                   screw_rows=screw_rows)
+
+
+def project_wire_pull_right_shared_strip_check_source(snapshot):
+    """Rebuild the saved CHECK display from the original source without storing meshes."""
+    from .cabinet_types.wire_pull_right_shared_strip_project import validate
+    return validate(snapshot)[1]
+
+
+def withdraw_wire_pull_right_shared_strip_check_source(snapshot, *, expected_snapshot):
+    """Restore the exact confirmed dual-endcap snapshot."""
+    from .cabinet_types.wire_pull_right_shared_strip_project import withdraw
+    return withdraw(snapshot, expected_snapshot=expected_snapshot)
+
+
 def confirm_wire_pull_left_shared_opening_strip_check(
         snapshot, *, expected_snapshot, identity, strip_thickness_mm, cover_thickness_mm, screws,
         seam_u=None, seam_v=None):

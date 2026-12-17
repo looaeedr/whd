@@ -1,0 +1,99 @@
+"""Save confirmed right-side CHECK inputs on the verified dual-endcap source."""
+from copy import deepcopy
+from dataclasses import asdict
+from math import isfinite
+
+from .wire_pull_dual_endcap_fastener_manufacturing_project import VERSION as BASE_VERSION
+from .wire_pull_folded_cover_project import _digest
+from .wire_pull_project import KEY, _strict_record
+from .wire_pull_shared_opening_strip_check import StripScrewPlacement, right_shared_opening_strip_workspace
+
+VERSION = 37
+RECORD = 'right_shared_strip_check'
+HOST = ('box_body', 'right')
+CHECK_ONLY = 'WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY'
+INVALID = 'WIRE_PULL_RIGHT_STRIP_CHECK_SOURCE_REQUIRED'
+CHANGED = 'WIRE_PULL_SHARED_STRIP_PROJECT_SOURCE_CHANGED'
+_FIELDS = ('base_sha256', 'identity', 'seam_u', 'strip_thickness_mm',
+           'cover_thickness_mm', 'screws', 'record_sha256')
+_SCREW_FIELDS = tuple(StripScrewPlacement.__dataclass_fields__)
+
+
+def _record_field(value, name):
+    if type(value) not in (int, float) or not isfinite(value):
+        raise ValueError(f'{INVALID}: {name}')
+    return float(value)
+
+
+def _screw_rows(rows):
+    if not isinstance(rows, (list, tuple)):
+        raise ValueError(INVALID)
+    clean = []
+    for row in rows:
+        row = _strict_record(row, _SCREW_FIELDS)
+        if (type(row['group_id']) is not str or not row['group_id']
+                or type(row['cover_index']) is not int
+                or type(row['cover_slot_rotation_deg']) is not int):
+            raise ValueError(INVALID)
+        clean.append(StripScrewPlacement(
+            row['group_id'], row['cover_index'], _record_field(row['host_u'], 'host_u'),
+            _record_field(row['host_v'], 'host_v'),
+            _record_field(row['cover_slot_width_mm'], 'cover_slot_width_mm'),
+            _record_field(row['cover_slot_length_mm'], 'cover_slot_length_mm'),
+            row['cover_slot_rotation_deg'], _record_field(row['strip_diameter_mm'], 'strip_diameter_mm'),
+        ))
+    return tuple(clean)
+
+
+def _resolve(base, row):
+    return right_shared_opening_strip_workspace(
+        base, expected_snapshot=base, identity=HOST,
+        seam_u=_record_field(row['seam_u'], 'seam_u'),
+        strip_thickness_mm=_record_field(row['strip_thickness_mm'], 'strip_thickness_mm'),
+        cover_thickness_mm=_record_field(row['cover_thickness_mm'], 'cover_thickness_mm'),
+        screws=_screw_rows(row['screws']),
+    )
+
+
+def validate(snapshot):
+    source = deepcopy(_strict_record(snapshot, ('model', KEY)))
+    raw = source[KEY]
+    if type(raw) is not dict or type(raw.get('version')) is not int or raw['version'] != VERSION:
+        raise ValueError(INVALID)
+    row = _strict_record(raw.pop(RECORD, None), _FIELDS)
+    raw['version'] = BASE_VERSION
+    if (row['identity'] != list(HOST) or type(row['screws']) is not list
+            or row['base_sha256'] != _digest(source)
+            or row['record_sha256'] != _digest({k: v for k, v in row.items() if k != 'record_sha256'})):
+        raise ValueError(CHANGED)
+    return source, _resolve(source, row)
+
+
+def confirm(snapshot, *, expected_snapshot, identity, seam_u, strip_thickness_mm,
+            cover_thickness_mm, screw_rows):
+    if snapshot != expected_snapshot:
+        raise ValueError(CHANGED)
+    if identity != HOST:
+        raise ValueError(INVALID)
+    base = deepcopy(_strict_record(snapshot, ('model', KEY)))
+    raw = base[KEY]
+    if type(raw) is not dict or type(raw.get('version')) is not int or raw['version'] != BASE_VERSION:
+        raise ValueError(INVALID)
+    row = {
+        'base_sha256': _digest(base), 'identity': list(HOST),
+        'seam_u': _record_field(seam_u, 'seam_u'),
+        'strip_thickness_mm': _record_field(strip_thickness_mm, 'strip_thickness_mm'),
+        'cover_thickness_mm': _record_field(cover_thickness_mm, 'cover_thickness_mm'),
+        'screws': [asdict(s) for s in _screw_rows(screw_rows)],
+    }
+    view = _resolve(base, row)
+    if snapshot != expected_snapshot or snapshot != base:
+        raise ValueError(CHANGED)
+    raw.update(version=VERSION, **{RECORD: {**row, 'record_sha256': _digest(row)}})
+    return base, view
+
+
+def withdraw(snapshot, *, expected_snapshot):
+    if snapshot != expected_snapshot:
+        raise ValueError(CHANGED)
+    return validate(snapshot)[0]

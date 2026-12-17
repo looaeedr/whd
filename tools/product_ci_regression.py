@@ -592,7 +592,10 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_right_shared_strip_detached.py": 6,
     "tests/test_issue3509_right_shared_strip_workspace.py": 6,
     "tests/test_issue3509_right_shared_strip_main.py": 7,
-    "tests/test_issue3509_right_strip_dual_endcaps_main.py": 0,
+    # Save/Open and withdrawal extend the native Main case; place the
+    # whole selector separately from the new Engine-only persistence test.
+    "tests/test_issue3509_right_strip_dual_endcaps_main.py": 8,
+    "tests/test_issue3509_right_strip_saved_source.py": 15,
     "tests/test_issue3509_left_mixed_strip_junction.py": 9,
     "tests/test_issue3509_left_mixed_strip_project.py": 9,
     "tests/test_issue3509_change_direction_main.py": 13,
@@ -616,7 +619,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_left_fixed_pair_formal_main.py": 11,
     "tests/test_issue3508_fw_opening_defaults.py": 11,
     "tests/test_issue3508_fixed_screw_thresholds.py": 2,
-    "tests/test_issue3508_left_fixed_pair_drift_main.py": 4,
+    "tests/test_issue3508_left_fixed_pair_drift_main.py": 16,
     "tests/test_issue3508_folded_cover_edge_check.py": 2,
     "tests/test_issue3508_folded_cover_project.py": 2,
     "tests/test_issue3508_folded_cover_check_main.py": 14,
@@ -679,7 +682,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_overlay_fw_width_invariant.py": 8,
     "tests/test_issue3508_head_opening_main.py": 17,
     "tests/test_issue3508_tail_opening_main.py": 17,
-    "tests/test_issue3508_rear_flat_cover_main.py": 3,
+    "tests/test_issue3508_rear_flat_cover_main.py": 9,
     "tests/test_issue3508_rear_fixed_pairs_main_gui.py": 4,
     "tests/test_issue3508_rear_fixed_pairs_confirm_main.py": 8,
     "tests/test_issue3508_rear_fixed_pairs_left_after_main.py": 1,
@@ -711,7 +714,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # #3508 v23 saved CHECK and read-only Main reopen, no authoring.
     "tests/test_issue3508_dual_fastener_project.py": 17,
     "tests/test_issue3508_dual_fastener_composed.py": 14,
-    "tests/test_issue3508_dual_fastener_composed_main_native.py": 5,
+    "tests/test_issue3508_dual_fastener_composed_main_native.py": 12,
     "tests/test_issue3508_dual_fastener_main_routing.py": 2,
     "tests/test_issue3508_dual_fastener_main_native.py": 10,
     # #3508/#3509: narrow endcap overlay selection regressions.
@@ -732,7 +735,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # at 590/514/556/673/708 seconds. Separate the native Main paths;
     # local saved-source Main was 372s, input Main 115s before switch coverage.
     "tests/test_issue3509_mixed_saved_v26_main.py": 7,
-    "tests/test_issue3509_mixed_body_pairs_main.py": 5,
+    "tests/test_issue3509_mixed_body_pairs_main.py": 1,
     "tests/test_issue3509_mixed_composed.py": 13,
     "tests/test_issue3509_mixed_formal_source.py": 16,
     "tests/test_issue3509_mixed_mesh_witness.py": 10,
@@ -748,8 +751,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_folded_pair_check_project.py": 2,
     "tests/test_issue3508_folded_pair_check_main.py": 5,
     # #3509 flat primary: keep the real Main flow separate from Engine replay.
-    "tests/test_issue3509_flat_formal_main.py": 9,
-    # Separate the withdrawal transaction from the previously near-capacity lane 9.
+    "tests/test_issue3509_flat_formal_main.py": 0,
+    # Keep the withdrawal transaction separate from the formal Main suite.
     "tests/test_issue3509_flat_withdraw_main.py": 14,
     "tests/test_issue3509_flat_primary.py": 6,
     "tests/test_issue3317_tail_native_whd_gui_reload.py": 5,
