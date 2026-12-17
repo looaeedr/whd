@@ -53,6 +53,8 @@ whd_schema: WHD_DOC_META_V1
 **資料提供者：** GUI 收操作／Project；CADSplit 收原 DXF／CSV／尺寸／孔位／來源關聯與已確認設定。**唯一製造者：** WHD Engine 公開 API＋Family／Policy／Topology。**同源輸出：** 2D／3D／DXF 依 Engine canonical 結果，GUI／CADSplit 只呈現或操作輸出，不能自製幾何。以上是 AI 庫 04 CURRENT 強制規則；未實測雙來源等價 Request、DXF reopen、失敗隔離，不得宣稱 CADSplit 全面打通。
 
 
+**真孔來源再硬化（#3654）**：製造候選不得把無身分的世界座標當 Head/Tail 孔源。公開 `verify_saved_vault_endcap_pivot_world_sources` 強制同一 `AssemblyScenePart` 的 CUTTING 基準孔身分、保存/重開見證、實際 Final Material 穿孔及 `build_joint_world_geometry` 正反 WorldSkin 四點 UV 投影；頭尾、左右、保存後孔源漂移、包外內偽世界軸均拒絕。回傳 `VERIFIED_ENDCAP_SOURCE_ONLY` 且 `manufacturing_authorized=False`；不代表實體銷行程、後鈕片、門縫或正式 DXF 放行。詳見同專案 REFERENCE。
+
 ## 金庫型外門 2 mm 後鈕片／Ø6 栓軸／四邊門縫硬閘門 `VAULT_DOOR_PIVOT_FIT_HARD_GATE_V1`
 
 - **已確認機械語意**：外門關閉後正面**外皮**與箱體前框正面外皮齊平；上／下／左／右各留 **3.5 mm**。用 W/H/D/FW 成形包外、真實 Fold/BEND 和 T 算成品門外框／平面，不以展開料外框、中面或原孔位推定門的裝配位置，也不得為了湊孔位移動整片門。
