@@ -682,7 +682,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_overlay_fw_width_invariant.py": 8,
     "tests/test_issue3508_head_opening_main.py": 17,
     "tests/test_issue3508_tail_opening_main.py": 17,
-    "tests/test_issue3508_rear_flat_cover_main.py": 3,
+    "tests/test_issue3508_rear_flat_cover_main.py": 9,
     "tests/test_issue3508_rear_fixed_pairs_main_gui.py": 4,
     "tests/test_issue3508_rear_fixed_pairs_confirm_main.py": 8,
     "tests/test_issue3508_rear_fixed_pairs_left_after_main.py": 1,
