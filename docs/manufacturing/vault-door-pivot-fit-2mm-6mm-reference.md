@@ -33,6 +33,10 @@ whd_schema: WHD_DOC_META_V1
 - `effective_upper_diameter`：上孔幾何直徑扣掉鈕片佔用量，**只在已確定的橫截面方向有效**；不得偷把 DXF 上孔切割直徑從 Ø8.5 改寫為 Ø6.5。
 
 
+## 已存裝配來源限定（2026-12-18）
+
+本版 `verify_saved_vault_endcap_pivot_world_sources` 不驗未知組法。先用 `project_path`／`expected_source_sha256` 重新讀取專案並由現有 Engine 組件重建真板件，傳入的 DTO 僅能與已存來源比對。讀已保存的 `AssemblyIntent`、Joint provenance、CornerType，並走 `edge_relation_for_part`、`corner_policy_from_payload` 和 `resolve_endcap_occupied_height_offset`。**已驗範圍為 legacy 預設與 source 一致的 INSERT_OVERLAY**；真 **INSERT** 會有 T=2 的 inward offset，不能繼續用舊 skin 的 Y±249 代表正確實孔；真 **WRAP_OVERLAY** 會改變 CUTTING／材料實體，也不能當舊真孔。自訂 Corner／保存 Joint 覆寫亦全部 fail closed，不用固定 ±2 mm 修點、不要把被 normalization 擦掉的原始 Joint 視為沒有編輯。對未支援組法回 `VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED`，加工資格維持 false。
+
 ## 真 CUTTING／WorldSkin 來源綁定（#2517／#3654 增量）
 
 - **只認同片孔源**：公開 `manufacturing_api.verify_saved_vault_endcap_pivot_world_sources` 接收真 `AssemblyScenePart(box_body,head,tail)`，各 Head/Tail 擁有自身 `PartRenderData.scene`、`material`、X/Y Fold、placement；其 `CirclePrimitive` 必須是 `CUTTING`、`source_type=baseline_endcap_hole`、有穩定 `source_id`、Ø6.4，且同一 `material` 必須存在對應**挖空**的內環。只見一個圈，材料沒有穿孔就 FAIL。

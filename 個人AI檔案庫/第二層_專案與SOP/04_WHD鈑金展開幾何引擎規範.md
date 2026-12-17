@@ -9,6 +9,9 @@ whd_schema: WHD_DOC_META_V1
 
 **#3654 真 CUTTING＋同片 WorldSkin 源閘門**：公開 `manufacturing_api.verify_saved_vault_endcap_pivot_world_sources` 由同一真 Engine `AssemblyScenePart(box_body/head/tail)` 的已保存 `CUTTING` Ø6.4 基準圓身分、UV/半徑、真 `FinalMaterial` 內孔和 `build_joint_world_geometry` 同片雙皮 `MappedSkinTriangle` 回算世界中心；洞內無材料，必須取洞外真材料四點 UV 見證。外部 tuple 只作對照，不能授權頭尾／左右替換、同包外假軸、保存後來源變動或「有墨圈無穿孔」。源吻合仍為 `VERIFIED_ENDCAP_SOURCE_ONLY`、`manufacturing_authorized=False`，不能推定栓子全行程或門片／鈕片無干涉；原門與頭尾 DXF 不變。
 
+
+**#3654 已存 AssemblyIntent／Joint／CornerType occupancy 來源硬閘門（本次退修）**：唯一信任根是有預期 SHA-256 的真 \`.p6fold\` Save/Open；舊 API caller 提供的 \`AssemblyScenePart\`／板厚／CUTTING／WorldSkin／世界 tuple 都只可比對，不是保存源。本候選可驗的是「未編輯的 legacy 預設」及與真 Engine 對照一致的 **INSERT_OVERLAY**；已存 **INSERT** 須使用 native \`resolve_endcap_occupied_height_offset\` 產生的向內 T 佔用，現有 legacy WorldSkin 少了該來源投影，必須拒絕 \`VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED\`；**WRAP_OVERLAY** 的真料形狀與舊候選不同、孔可能只是畫圈，亦同樣拒絕；自訂／手工 Corner、未證實的保存 Joint 覆寫不得藉讀檔自動 normalization 掩蓋。先讀存檔原 Joint provenance，再用既有 \`edge_relation_for_part\`、\`corner_policy_from_payload\`、\`resolve_endcap_occupied_height_offset\` 核對；不得新增固定 ±2 mm 或 bbox 例外。INSERT_OVERLAY 的採用只代表真孔來源投影，不代表銷長／開闔／加工授權。原合法 DXF、門與封頭尾不動，\`manufacturing_authorized=False\`。
+
 ## [CURRENT] 金庫型外門樞軸／內側後鈕片裝配 `VAULT_DOOR_PIVOT_FIT_HARD_GATE_V1`（2026-12-16）
 
 **Confirmed Product Rules（使用者明示）：** 門關閉時外門正面外皮與箱體前框正面**齊平**；上下左右**各 3.5 mm**。外門內側另有**2 mm 後鈕片**；門上孔 **Ø8.5**（允許 Ø8.4）、門下孔 **Ø6.4**、封頭尾配對孔 **Ø6.4**、栓子 **Ø6**。上孔不能只與其他孔圓心重合：內側片從 −Z 側侵入大孔直徑 2 mm，剩餘有效孔寬 6.5 mm（Ø8.4 時 6.4），把 Ø6 栓軸置中後，**大孔中心在栓軸 −Z 方向 1 mm**；其餘 Ø6.4 孔與栓軸在世界 X/Z 同軸。橫向、前後偏心不應平移整片門，不得把 Ø8.5 CUTTING 改成 Ø6.5。
