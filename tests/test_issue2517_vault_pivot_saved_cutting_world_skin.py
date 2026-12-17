@@ -63,20 +63,22 @@ def _saved_true_parts(tmp_path):
         saved[role]=right[0]
         parts.append(AssemblyScenePart(role,render,tuple(profiles["X"]),
             tuple(profiles["Y"]),"top" if role=="head" else "bottom"))
-    return tuple(parts),saved,source
+    return tuple(parts),saved,source,path
 
 
-def _source(parts,saved,**kwargs):
+def _source(parts,saved,path,path,**kwargs):
+    from hashlib import sha256
     return api.verify_saved_vault_endcap_pivot_world_sources(parts,
+        project_path=path, expected_source_sha256=sha256(path.read_bytes()).hexdigest(),
         finished_dimensions=(500,550,150),sheet_thickness=2,
         saved_cutting_circles=saved,**kwargs)
 
 
 def test_true_saved_cutting_same_part_world_skin_hole_center(tmp_path):
-    parts,saved,source=_saved_true_parts(tmp_path)
+    parts,saved,source,path=_saved_true_parts(tmp_path)
     # First inspect the true WorldSkin-derived centers rather than asserting
     # the old candidate before seeing the native assembly transform.
-    result=_source(parts,saved)
+    result=_source(parts,saved,path)
     assert result.status=="VERIFIED_ENDCAP_SOURCE_ONLY"
     assert result.manufacturing_authorized is False
     for role,expected_y in (("head",249),("tail",-249)):
@@ -97,23 +99,23 @@ def test_true_saved_cutting_same_part_world_skin_hole_center(tmp_path):
     dict(requested_head_world=(210.5,400,66)),
 ])
 def test_in_envelope_fake_axis_and_outside_false_axis_rejected(tmp_path,fake):
-    parts,saved,_=_saved_true_parts(tmp_path)
+    parts,saved,_,path=_saved_true_parts(tmp_path)
     with pytest.raises(ValueError,match="VAULT_PIVOT_ENDCAP_FAKE_WORLD_AXIS"):
-        _source(parts,saved,**fake)
+        _source(parts,saved,path,**fake)
 
 
 def test_wrong_side_and_head_tail_swaps_fail_closed(tmp_path):
-    parts,saved,_=_saved_true_parts(tmp_path)
+    parts,saved,_,path=_saved_true_parts(tmp_path)
     with pytest.raises(ValueError,match="VAULT_PIVOT_ENDCAP_FAKE_WORLD_AXIS|VAULT_PIVOT_SAVED_ENDCAP_CUTTING_CHANGED"):
-        _source(parts,saved,side="left",requested_head_world=(210.5,249,66))
+        _source(parts,saved,path,side="left",requested_head_world=(210.5,249,66))
     rotated=(parts[0],replace(parts[2],part_key="head",placement="top"),
              replace(parts[1],part_key="tail",placement="bottom"))
     with pytest.raises(ValueError,match="VAULT_PIVOT_SAVED_ENDCAP_CUTTING_CHANGED|VAULT_PIVOT_ENDCAP_FAKE_WORLD_AXIS|VAULT_PIVOT_ENDCAP_CUTTING_MATERIAL_HOLE_MISMATCH"):
-        _source(rotated,saved,requested_head_world=(210.5,249,66))
+        _source(rotated,saved,path,requested_head_world=(210.5,249,66))
 
 
 def test_source_mutation_after_saved_source_rejected(tmp_path):
-    parts,saved,_=_saved_true_parts(tmp_path)
+    parts,saved,_,path=_saved_true_parts(tmp_path)
     original_head=parts[1]
     target=saved["head"]
     scene=DrawingScene()
@@ -125,12 +127,12 @@ def test_source_mutation_after_saved_source_rejected(tmp_path):
     changed=replace(original_head.render_data,scene=scene)
     altered=(parts[0],replace(original_head,render_data=changed),parts[2])
     with pytest.raises(ValueError,match="VAULT_PIVOT_SAVED_ENDCAP_CUTTING_CHANGED"):
-        _source(altered,saved)
+        _source(altered,saved,path)
     assert saved["head"].center.y==pytest.approx(10,abs=0.05)
 
 
 def test_missing_actual_material_hole_and_mismatched_identity_fail(tmp_path):
-    parts,saved,_=_saved_true_parts(tmp_path)
+    parts,saved,_,path=_saved_true_parts(tmp_path)
     head=parts[1]
     from shapely.geometry import box
     # A circle in ink without cut material is not a CUTTING hole.
@@ -138,35 +140,38 @@ def test_missing_actual_material_hole_and_mismatched_identity_fail(tmp_path):
     altered=(parts[0],replace(head,render_data=replace(
         head.render_data,material=box(*bb))),parts[2])
     with pytest.raises(ValueError,match="CUTTING_MATERIAL_HOLE_MISMATCH"):
-        _source(altered,saved)
+        _source(altered,saved,path)
     wrong=dict(saved)
     wrong["head"]=saved["tail"]
     with pytest.raises(ValueError,match="SAVED_ENDCAP_CUTTING_CHANGED"):
-        _source(parts,wrong)
+        _source(parts,wrong,path)
 
 
 # Dot RED reproductions against exact 587383cee before product remediation.
 def test_saved_t2_cannot_be_reverified_with_detached_t1(tmp_path):
-    parts,saved,_=_saved_true_parts(tmp_path)
+    parts,saved,_,path=_saved_true_parts(tmp_path)
     with pytest.raises(ValueError,match="VAULT_PIVOT_"):
+        from hashlib import sha256
         api.verify_saved_vault_endcap_pivot_world_sources(
-            parts,finished_dimensions=(500,550,150),sheet_thickness=1,
+            parts,project_path=path,
+            expected_source_sha256=sha256(path.read_bytes()).hexdigest(),
+            finished_dimensions=(500,550,150),sheet_thickness=1,
             saved_cutting_circles=saved)
 
 
 def test_saved_cutting_nan_witness_coordinate_must_fail(tmp_path):
-    parts,saved,_=_saved_true_parts(tmp_path)
+    parts,saved,_,path=_saved_true_parts(tmp_path)
     corrupt=dict(saved)
     original=corrupt["head"]
     corrupt["head"]=replace(original,center=replace(original.center,x=float("nan")))
     with pytest.raises(ValueError,match="VAULT_PIVOT_"):
-        _source(parts,corrupt)
+        _source(parts,corrupt,path)
 
 
 def test_same_area_ellipse_is_not_actual_round_cutting_hole(tmp_path):
     from shapely.geometry import Polygon,Point
     from shapely.affinity import scale,rotate
-    parts,saved,_=_saved_true_parts(tmp_path)
+    parts,saved,_,path=_saved_true_parts(tmp_path)
     head=parts[1]
     m=head.render_data.material
     cx,cy=saved["head"].center.x,saved["head"].center.y
@@ -183,13 +188,13 @@ def test_same_area_ellipse_is_not_actual_round_cutting_hole(tmp_path):
     altered=(parts[0],replace(head,render_data=replace(
         head.render_data,material=Polygon(m.exterior.coords,holes))),parts[2])
     with pytest.raises(ValueError,match="VAULT_PIVOT_"):
-        _source(altered,saved)
+        _source(altered,saved,path)
 
 
 def test_coordinated_render_cutting_and_witness_shift_cannot_impersonate_saved_project(tmp_path):
     from shapely.geometry import Polygon,Point
     from shapely.affinity import translate
-    parts,saved,_=_saved_true_parts(tmp_path)
+    parts,saved,_,path=_saved_true_parts(tmp_path)
     head=parts[1]
     target=saved["head"]
     cx,cy=target.center.x,target.center.y
@@ -209,4 +214,4 @@ def test_coordinated_render_cutting_and_witness_shift_cannot_impersonate_saved_p
     spoofed_witness=dict(saved)
     spoofed_witness["head"]=replace(target,center=replace(target.center,x=cx-4))
     with pytest.raises(ValueError,match="VAULT_PIVOT_"):
-        _source(spoofed,spoofed_witness)
+        _source(spoofed,spoofed_witness,path)
