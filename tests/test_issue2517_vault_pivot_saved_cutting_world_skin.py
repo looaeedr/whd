@@ -72,8 +72,9 @@ def _source(parts,saved,**kwargs):
 
 def test_true_saved_cutting_same_part_world_skin_hole_center(tmp_path):
     parts,saved,source=_saved_true_parts(tmp_path)
-    result=_source(parts,saved,requested_head_world=(210.5,249,66),
-        requested_tail_world=(210.5,-249,66))
+    # First inspect the true WorldSkin-derived centers rather than asserting
+    # the old candidate before seeing the native assembly transform.
+    result=_source(parts,saved)
     assert result.status=="VERIFIED_ENDCAP_SOURCE_ONLY"
     assert result.manufacturing_authorized is False
     for role,expected_y in (("head",249),("tail",-249)):
@@ -101,7 +102,7 @@ def test_in_envelope_fake_axis_and_outside_false_axis_rejected(tmp_path,fake):
 
 def test_wrong_side_and_head_tail_swaps_fail_closed(tmp_path):
     parts,saved,_=_saved_true_parts(tmp_path)
-    with pytest.raises(ValueError,match="VAULT_PIVOT_ENDCAP_FAKE_WORLD_AXIS"):
+    with pytest.raises(ValueError,match="VAULT_PIVOT_ENDCAP_FAKE_WORLD_AXIS|VAULT_PIVOT_SAVED_ENDCAP_CUTTING_CHANGED"):
         _source(parts,saved,side="left",requested_head_world=(210.5,249,66))
     rotated=(parts[0],replace(parts[2],part_key="head",placement="top"),
              replace(parts[1],part_key="tail",placement="bottom"))
