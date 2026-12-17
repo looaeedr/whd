@@ -338,7 +338,7 @@ def _source_world_hole(part, world_skins, saved_circle, side):
         role,str(circle.source_id),(u,v),r,VaultPivotHoleCenter(*center))
 
 
-def verify_saved_vault_endcap_pivot_world_sources(
+def _verify_detached_vault_endcap_pivot_world_sources(
     parts, *, finished_dimensions, sheet_thickness, saved_cutting_circles,
     side="right", requested_head_world=None, requested_tail_world=None,
 ) -> VaultEndcapPivotSourcePair:
@@ -387,3 +387,163 @@ def verify_saved_vault_endcap_pivot_world_sources(
                 (expected.x,expected.y,expected.z))>0.02:
                 raise ValueError("VAULT_PIVOT_ENDCAP_FAKE_WORLD_AXIS")
     return VaultEndcapPivotSourcePair(out["head"],out["tail"])
+
+
+
+def _saved_vault_pivot_source(project_path, expected_source_sha256):
+    """Reload the immutable SOURCE BYTES, then replay the existing Engine owners.
+
+    A caller DTO/mesh/circle is never evidence of an authoritative saved hole.
+    This diagnostic is intentionally scoped to the unchanged legacy Vault
+    Head/Tail baseline. Unrecognized authored Fold/Feature sources fail shut.
+    """
+    import hashlib
+    import json
+    from pathlib import Path
+    from .project_feature_codec import _decode
+    from .operator_project_persistence import project_operator_project_for_read
+    from .box_body_fold_profile import build_box_body_profile, profile_to_fold_segments
+    from .assembly_scene_part import AssemblyScenePart
+    from .contracts import BoxBodyPartSpec, ManufacturingContext
+    from . import manufacturing_api as api
+
+    if not isinstance(expected_source_sha256,str) or len(expected_source_sha256)!=64 or any(
+        ch not in "0123456789abcdef" for ch in expected_source_sha256):
+        raise ValueError("VAULT_PIVOT_EXPECTED_SAVED_SOURCE_SHA256_REQUIRED")
+    path=Path(project_path)
+    if path.suffix.lower()!=".p6fold" or not path.is_file():
+        raise ValueError("VAULT_PIVOT_SAVED_PROJECT_REQUIRED")
+    data=path.read_bytes()
+    actual_hash=hashlib.sha256(data).hexdigest()
+    if actual_hash!=expected_source_sha256:
+        raise ValueError("VAULT_PIVOT_SAVED_SOURCE_CHANGED")
+    try:
+        payload=project_operator_project_for_read(_decode(json.loads(data.decode("utf-8"))))
+        snapshot=payload["snapshot"]
+    except (TypeError,ValueError,KeyError,UnicodeError) as exc:
+        raise ValueError("VAULT_PIVOT_SAVED_PROJECT_INVALID") from exc
+    if snapshot.get("model")!="金庫型":
+        raise ValueError("VAULT_PIVOT_SAVED_VAULT_FAMILY_REQUIRED")
+    dimensions={key:_positive(snapshot[key],key) for key in ("w","h","d","t","fw")}
+    for key in ("yl1","yr1","ytop1","ybottom1","zl1","zl2","zr1","zr2"):
+        dimensions[key]=_positive(snapshot[key],key)
+    # This proof covers the original legacy baseline holes, not a new authored
+    # relief/Fold/Corner/Feature product. Never silently replace saved intent
+    # with calculated defaults; the result is a source CHECK, not manufacturing.
+    auth_keys=("part_profiles","box_body_profile","part_features","part_face_features")
+    workspace=snapshot.get("workspace") or {}
+    if not isinstance(workspace,dict):
+        raise ValueError("VAULT_PIVOT_SAVED_WORKSPACE_UNSUPPORTED")
+    for key in auth_keys:
+        item=workspace.get(key,snapshot.get(key))
+        if item and (key in ("part_profiles","box_body_profile","part_face_features")
+                     or (key=="part_features" and any(item.get(role) for role in ("head","tail")))):
+            raise ValueError("VAULT_PIVOT_AUTHORED_SOURCE_UNSUPPORTED")
+    ctx=ManufacturingContext(resource_root=Path(__file__).resolve().parents[1])
+    body_profile=build_box_body_profile(snapshot)
+    body_spec=BoxBodyPartSpec(
+        width=dimensions["w"],height=dimensions["h"],depth=dimensions["d"],
+        thickness=dimensions["t"],frame_width=dimensions["fw"],model_name="金庫型",
+        fold_profile=profile_to_fold_segments(body_profile),
+    )
+    body_render=api.build_part_render_data(body_spec,ctx)
+    bb=body_render.material.bounds
+    parts=[AssemblyScenePart("box_body",body_render,tuple(body_profile),
+        ({"len":bb[3]-bb[1],"core":"H"},),"box_body")]
+    for role in ("head","tail"):
+        profiles=api.build_endcap_xy_fold_profiles(snapshot,part_key=role)
+        spec=api.build_endcap_operator_part_spec(
+            snapshot,model_name="金庫型",is_tail=(role=="tail"),
+            holes=(),fold_profiles=profiles)
+        render=api.build_part_render_data(spec,ctx)
+        parts.append(AssemblyScenePart(
+            role,render,tuple(profiles["X"]),tuple(profiles["Y"]),
+            "top" if role=="head" else "bottom"))
+    return tuple(parts),dimensions,actual_hash
+
+
+def _source_circle_for_role(part,side):
+    """Circle from the re-opened original CUTTING source, not caller ink."""
+    from .sheetmetal_drawing import CirclePrimitive
+    render=part.render_data
+    mid=(render.material.bounds[0]+render.material.bounds[2])/2
+    circles=[c for c in render.scene.primitives
+        if isinstance(c,CirclePrimitive) and c.layer=="CUTTING"
+        and c.source_type=="baseline_endcap_hole"
+        and str(c.source_id or "").startswith("endcap:baseline_hole:")
+        and abs(float(c.radius)-3.2)<1e-7
+        and (float(c.center.x)>mid if side=="right" else float(c.center.x)<mid)]
+    if len(circles)!=1:
+        raise ValueError("VAULT_PIVOT_SAVED_CUTTING_SOURCE_MISSING")
+    return circles[0]
+
+
+def _compare_untrusted_vault_dto(parts,cutting,source_parts):
+    """Strict one-way comparison; no caller value becomes source truth."""
+    from .sheetmetal_drawing import CirclePrimitive
+    if parts is not None:
+        sent=tuple(parts)
+        if len(sent)!=3 or any(not hasattr(p,"part_key") for p in sent):
+            raise ValueError("VAULT_PIVOT_DETACHED_PART_SOURCE_CHANGED")
+        for actual,original in zip(sent,source_parts):
+            if (actual.part_key!=original.part_key
+                or actual.placement!=original.placement
+                or tuple(actual.x_profile)!=tuple(original.x_profile)
+                or tuple(actual.y_profile)!=tuple(original.y_profile)
+                or actual.offset!=original.offset):
+                raise ValueError("VAULT_PIVOT_DETACHED_PART_SOURCE_CHANGED")
+            a,b=actual.render_data,original.render_data
+            if tuple(a.scene.primitives)!=tuple(b.scene.primitives):
+                raise ValueError("VAULT_PIVOT_SAVED_ENDCAP_CUTTING_CHANGED")
+            if not a.material.equals_exact(b.material,1e-8):
+                raise ValueError("VAULT_PIVOT_ENDCAP_CUTTING_MATERIAL_HOLE_MISMATCH")
+    if cutting is not None:
+        if not isinstance(cutting,dict) or set(cutting)!={"head","tail"}:
+            raise ValueError("VAULT_PIVOT_SAVED_CUTTING_WITNESS_REQUIRED")
+        for part in source_parts[1:]:
+            role=part.part_key
+            w=cutting[role]
+            if not isinstance(w,CirclePrimitive):
+                raise ValueError("VAULT_PIVOT_SAVED_CUTTING_WITNESS_REQUIRED")
+            nums=(w.center.x,w.center.y,w.radius)
+            if any(isinstance(v,bool) or not math.isfinite(float(v)) for v in nums):
+                raise ValueError("VAULT_PIVOT_SAVED_ENDCAP_CUTTING_NONFINITE")
+            sources=tuple(c for c in part.render_data.scene.primitives
+                if isinstance(c,CirclePrimitive) and c.source_id==w.source_id
+                and c.source_type=="baseline_endcap_hole" and c.layer=="CUTTING")
+            if len(sources)!=1 or sources[0]!=w:
+                raise ValueError("VAULT_PIVOT_SAVED_ENDCAP_CUTTING_CHANGED")
+
+
+def verify_saved_vault_endcap_pivot_world_sources(
+    parts=None, *, project_path=None, expected_source_sha256=None,
+    finished_dimensions=None, sheet_thickness=None, saved_cutting_circles=None,
+    side="right", requested_head_world=None,requested_tail_world=None,
+) -> VaultEndcapPivotSourcePair:
+    """Saved SHA-bound Engine replay. Detached DTOs may only be cross-checked.
+
+    Required trusted root: exact saved .p6fold bytes plus caller-pinned SHA256.
+    Any direct DTO-only legacy call is rejected; there is no implicit fallback.
+    """
+    if project_path is None or expected_source_sha256 is None:
+        raise ValueError("VAULT_PIVOT_SAVED_PROJECT_FINGERPRINT_REQUIRED")
+    reloaded,dim,_=_saved_vault_pivot_source(project_path,expected_source_sha256)
+    if sheet_thickness is not None:
+        t=_positive(sheet_thickness,"sheet_thickness")
+        if abs(t-dim["t"])>1e-8:
+            raise ValueError("VAULT_PIVOT_SAVED_THICKNESS_MISMATCH")
+    if finished_dimensions is not None:
+        if not isinstance(finished_dimensions,(tuple,list)) or len(finished_dimensions)!=3:
+            raise ValueError("VAULT_PIVOT_FINISHED_DIMENSIONS_REQUIRED")
+        vals=tuple(_positive(x,"finished_dimension") for x in finished_dimensions)
+        if any(abs(a-b)>1e-8 for a,b in zip(vals,(dim["w"],dim["h"],dim["d"]))):
+            raise ValueError("VAULT_PIVOT_SAVED_OUTSIDE_DIMENSIONS_MISMATCH")
+    _compare_untrusted_vault_dto(parts,saved_cutting_circles,reloaded)
+    return _verify_detached_vault_endcap_pivot_world_sources(
+        reloaded,finished_dimensions=(dim["w"],dim["h"],dim["d"]),
+        sheet_thickness=dim["t"],
+        saved_cutting_circles={p.part_key:_source_circle_for_role(p,side)
+                              for p in reloaded[1:]},
+        side=side,requested_head_world=requested_head_world,
+        requested_tail_world=requested_tail_world,
+    )
