@@ -257,6 +257,19 @@ def test_saved_insert_overlay_true_joint_control_remains_same_world_holes(tmp_pa
         project_legacy_corner=True)
     committed={**intent.input_snapshot,"corner_state":intent.corner_state}
     write_project(path,{"schema":PROJECT_SCHEMA,"snapshot":committed})
+    # Diagnostic: compare real persisted bytes against both Engine templates
+    # before calling the source guard; mismatch details are test-only output.
+    import json
+    from ae_engine.assembly_joint import apply_preset_defaults, migrate_legacy_snapshot_joints
+    raw=json.loads(path.read_text(encoding="utf-8"))["snapshot"]["assembly_joints"]
+    intent_rows=[j.to_dict() for j in apply_preset_defaults(
+        "INSERT_OVERLAY",parts=("box_body","head","tail"))]
+    legacy_rows=migrate_legacy_snapshot_joints({"assembly_type":"INSERT_OVERLAY"})["assembly_joints"]
+    by_id={j["joint_id"]:j for j in (*intent_rows,*legacy_rows)}
+    mismatch=[(j["joint_id"], {k:(v,by_id.get(j["joint_id"],{}).get(k))
+        for k,v in j.items() if by_id.get(j["joint_id"],{}).get(k)!=v})
+        for j in raw if j!=by_id.get(j["joint_id"])]
+    assert not mismatch, repr(mismatch)
     result=api.verify_saved_vault_endcap_pivot_world_sources(
         project_path=path,
         expected_source_sha256=sha256(path.read_bytes()).hexdigest())
