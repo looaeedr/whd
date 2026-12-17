@@ -23,7 +23,10 @@ def _saved_true_parts(tmp_path):
     path=write_project(tmp_path/"vault-pivot-saved.p6fold",
         {"schema":PROJECT_SCHEMA,"snapshot":source})
     reopened=read_project(path)["snapshot"]
-    assert reopened==source==before
+    # Project Save/Open legitimately hydrates additional authority fields
+    # (Assembly Joint / Quantity). Only exact source fields are immutable.
+    assert source == before
+    assert all(reopened[key] == value for key, value in source.items())
     ctx=ManufacturingContext(resource_root=Path(__file__).resolve().parents[1])
     body_spec=BoxBodyPartSpec(width=500,height=546,depth=150,
         thickness=2,frame_width=25,model_name="金庫型")
