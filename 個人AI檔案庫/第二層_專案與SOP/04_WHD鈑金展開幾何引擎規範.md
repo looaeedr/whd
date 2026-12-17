@@ -7,6 +7,8 @@ whd_schema: WHD_DOC_META_V1
 # 🔩 04. WHD 鈑金展開幾何引擎規範（ae_engine）
 
 
+**#3654 真 CUTTING＋同片 WorldSkin 源閘門**：公開 `manufacturing_api.verify_saved_vault_endcap_pivot_world_sources` 由同一真 Engine `AssemblyScenePart(box_body/head/tail)` 的已保存 `CUTTING` Ø6.4 基準圓身分、UV/半徑、真 `FinalMaterial` 內孔和 `build_joint_world_geometry` 同片雙皮 `MappedSkinTriangle` 回算世界中心；洞內無材料，必須取洞外真材料四點 UV 見證。外部 tuple 只作對照，不能授權頭尾／左右替換、同包外假軸、保存後來源變動或「有墨圈無穿孔」。源吻合仍為 `VERIFIED_ENDCAP_SOURCE_ONLY`、`manufacturing_authorized=False`，不能推定栓子全行程或門片／鈕片無干涉；原門與頭尾 DXF 不變。
+
 ## [CURRENT] 金庫型外門樞軸／內側後鈕片裝配 `VAULT_DOOR_PIVOT_FIT_HARD_GATE_V1`（2026-12-16）
 
 **Confirmed Product Rules（使用者明示）：** 門關閉時外門正面外皮與箱體前框正面**齊平**；上下左右**各 3.5 mm**。外門內側另有**2 mm 後鈕片**；門上孔 **Ø8.5**（允許 Ø8.4）、門下孔 **Ø6.4**、封頭尾配對孔 **Ø6.4**、栓子 **Ø6**。上孔不能只與其他孔圓心重合：內側片從 −Z 側侵入大孔直徑 2 mm，剩餘有效孔寬 6.5 mm（Ø8.4 時 6.4），把 Ø6 栓軸置中後，**大孔中心在栓軸 −Z 方向 1 mm**；其餘 Ø6.4 孔與栓軸在世界 X/Z 同軸。橫向、前後偏心不應平移整片門，不得把 Ø8.5 CUTTING 改成 Ø6.5。
