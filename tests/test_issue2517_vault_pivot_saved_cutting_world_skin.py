@@ -143,3 +143,70 @@ def test_missing_actual_material_hole_and_mismatched_identity_fail(tmp_path):
     wrong["head"]=saved["tail"]
     with pytest.raises(ValueError,match="SAVED_ENDCAP_CUTTING_CHANGED"):
         _source(parts,wrong)
+
+
+# Dot RED reproductions against exact 587383cee before product remediation.
+def test_saved_t2_cannot_be_reverified_with_detached_t1(tmp_path):
+    parts,saved,_=_saved_true_parts(tmp_path)
+    with pytest.raises(ValueError,match="VAULT_PIVOT_"):
+        api.verify_saved_vault_endcap_pivot_world_sources(
+            parts,finished_dimensions=(500,550,150),sheet_thickness=1,
+            saved_cutting_circles=saved)
+
+
+def test_saved_cutting_nan_witness_coordinate_must_fail(tmp_path):
+    parts,saved,_=_saved_true_parts(tmp_path)
+    corrupt=dict(saved)
+    original=corrupt["head"]
+    corrupt["head"]=replace(original,center=replace(original.center,x=float("nan")))
+    with pytest.raises(ValueError,match="VAULT_PIVOT_"):
+        _source(parts,corrupt)
+
+
+def test_same_area_ellipse_is_not_actual_round_cutting_hole(tmp_path):
+    from shapely.geometry import Polygon,Point
+    from shapely.affinity import scale,rotate
+    parts,saved,_=_saved_true_parts(tmp_path)
+    head=parts[1]
+    m=head.render_data.material
+    cx,cy=saved["head"].center.x,saved["head"].center.y
+    holes=[]
+    replaced=0
+    for ring in m.interiors:
+        poly=Polygon(ring)
+        if poly.covers(Point(cx,cy)):
+            poly=rotate(scale(poly,xfact=1.165,yfact=1/1.165,origin=(cx,cy)),
+                        45,origin=(cx,cy))
+            replaced+=1
+        holes.append(poly.exterior.coords[:])
+    assert replaced==1
+    altered=(parts[0],replace(head,render_data=replace(
+        head.render_data,material=Polygon(m.exterior.coords,holes))),parts[2])
+    with pytest.raises(ValueError,match="VAULT_PIVOT_"):
+        _source(altered,saved)
+
+
+def test_coordinated_render_cutting_and_witness_shift_cannot_impersonate_saved_project(tmp_path):
+    from shapely.geometry import Polygon,Point
+    from shapely.affinity import translate
+    parts,saved,_=_saved_true_parts(tmp_path)
+    head=parts[1]
+    target=saved["head"]
+    cx,cy=target.center.x,target.center.y
+    scene=DrawingScene()
+    for item in head.render_data.scene.primitives:
+        scene.add(replace(item,center=replace(item.center,x=item.center.x-4))
+                  if item is target else item)
+    old=head.render_data.material
+    holes=[]
+    for ring in old.interiors:
+        p=Polygon(ring)
+        holes.append(translate(p,xoff=-4).exterior.coords[:]
+                     if p.covers(Point(cx,cy)) else p.exterior.coords[:])
+    spoofed=(parts[0],replace(head,render_data=replace(
+        head.render_data,scene=scene,
+        material=Polygon(old.exterior.coords,holes))),parts[2])
+    spoofed_witness=dict(saved)
+    spoofed_witness["head"]=replace(target,center=replace(target.center,x=cx-4))
+    with pytest.raises(ValueError,match="VAULT_PIVOT_"):
+        _source(spoofed,spoofed_witness)
