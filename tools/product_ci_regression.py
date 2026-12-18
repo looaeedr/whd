@@ -594,14 +594,14 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_right_shared_strip_main.py": 7,
     # Save/Open and withdrawal extend the native Main case; place the
     # whole selector separately from the new Engine-only persistence test.
-    "tests/test_issue3509_right_strip_dual_endcaps_main.py": 8,
+    "tests/test_issue3509_right_strip_dual_endcaps_main.py": 2,
     "tests/test_issue3509_right_strip_saved_source.py": 15,
     "tests/test_issue3509_left_mixed_strip_junction.py": 9,
     "tests/test_issue3509_left_mixed_strip_project.py": 9,
     "tests/test_issue3509_change_direction_main.py": 13,
     "tests/test_issue3509_left_mixed_strip_main.py": 5,
     "tests/test_issue3509_left_shared_opening_strip_project.py": 11,
-    "tests/test_issue3509_left_shared_opening_strip_main.py": 14,
+    "tests/test_issue3509_left_shared_opening_strip_main.py": 11,
     "tests/test_issue3508_left_fixed_pair_check.py": 1,
     "tests/test_issue3508_left_cover_seal_pairs_check.py": 12,
     "tests/test_issue3508_left_cover_seal_main.py": 2,
@@ -609,7 +609,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_right_cover_seal_pairs.py": 17,
     "tests/test_issue3508_opposed_right_seal_check.py": 11,
     "tests/test_issue3508_opposed_right_seal_saved_check.py": 6,
-    "tests/test_issue3508_opposed_right_seal_main.py": 17,
+    "tests/test_issue3508_opposed_right_seal_main.py": 10,
     "tests/test_issue3508_opposed_right_seal_composed.py": 13,
     "tests/test_issue3508_opposed_right_seal_composed_main.py": 16,
     "tests/test_issue3508_right_cover_seal_main.py": 4,
@@ -647,12 +647,12 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # #3508: left flat-cover Main/Engine acceptance and malformed-joint guards.
     "tests/test_issue3508_left_flat_cover_main.py": 13,
     "tests/test_issue3508_right_cover_projection.py": 9,
-    "tests/test_issue3508_opposed_side_covers.py": 9,
+    "tests/test_issue3508_opposed_side_covers.py": 1,
     "tests/test_issue3508_opposed_side_covers_openings.py": 4,
     "tests/test_issue3508_opposed_side_covers_main.py": 15,
     "tests/test_issue3508_rear_left_project.py": 2,
     "tests/test_issue3508_rear_left_export.py": 2,
-    "tests/test_issue3508_rear_left_main.py": 2,
+    "tests/test_issue3508_rear_left_main.py": 4,
     "tests/test_issue3508_right_flat_cover_main.py": 11,
     "tests/test_issue3508_rear_marking_corner.py": 4,
     "tests/test_issue3508_rear_opening.py": 6,
@@ -698,7 +698,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # pytest baselines were 666.61s and 457.29s, both below the 1200s limit.
     "tests/test_issue3508_head_fastener_v18_engine.py": 7,
     # #3653: lane 6 reached 1500s twice. Lane 15 observed max 1010s; node ~247–267s in hosted CI.
-    "tests/test_issue3508_head_fastener_v18_main.py": 15,
+    "tests/test_issue3508_head_fastener_v18_main.py": 17,
     # #3508 tail v18: #3603 measured lanes 10=561s and 11=501s.
     "tests/test_issue3508_tail_fastener_v18_engine.py": 3,
     "tests/test_issue3508_tail_fastener_v18_main.py": 7,
@@ -727,7 +727,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_three_cover_fixed_pair_project.py": 14,
     "tests/test_issue3509_three_cover_formal_composed.py": 9,
     "tests/test_issue3509_three_cover_selective_preview.py": 15,
-    "tests/test_issue3509_three_cover_selective_main.py": 12,
+    "tests/test_issue3509_three_cover_selective_main.py": 9,
     "tests/test_issue3509_three_cover_main_reopen_routing.py": 10,
     "tests/test_issue3509_three_cover_fixed_pair_controls.py": 6,
     "tests/test_issue3509_three_cover_formal_controls.py": 8,
@@ -751,7 +751,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_folded_pair_check_project.py": 2,
     "tests/test_issue3508_folded_pair_check_main.py": 5,
     # #3509 flat primary: keep the real Main flow separate from Engine replay.
-    "tests/test_issue3509_flat_formal_main.py": 0,
+    "tests/test_issue3509_flat_formal_main.py": 4,
     # Keep the withdrawal transaction separate from the formal Main suite.
     "tests/test_issue3509_flat_withdraw_main.py": 14,
     "tests/test_issue3509_flat_primary.py": 6,

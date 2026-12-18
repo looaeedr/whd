@@ -20,9 +20,15 @@ _SCREW_FIELDS = tuple(StripScrewPlacement.__dataclass_fields__)
 
 
 def _record_field(value, name):
-    if type(value) not in (int, float) or not isfinite(value):
+    if type(value) not in (int, float):
         raise ValueError(f'{INVALID}: {name}')
-    return float(value)
+    try:
+        numeric = float(value)
+    except OverflowError as exc:
+        raise ValueError(f'{INVALID}: {name}') from exc
+    if not isfinite(numeric):
+        raise ValueError(f'{INVALID}: {name}')
+    return numeric
 
 
 def _screw_rows(rows):
@@ -63,8 +69,13 @@ def validate(snapshot):
     row = _strict_record(raw.pop(RECORD, None), _FIELDS)
     raw['version'] = BASE_VERSION
     if (row['identity'] != list(HOST) or type(row['screws']) is not list
-            or row['base_sha256'] != _digest(source)
-            or row['record_sha256'] != _digest({k: v for k, v in row.items() if k != 'record_sha256'})):
+            or row['base_sha256'] != _digest(source)):
+        raise ValueError(CHANGED)
+    try:
+        digest = _digest({k: v for k, v in row.items() if k != 'record_sha256'})
+    except OverflowError as exc:
+        raise ValueError(INVALID) from exc
+    if row['record_sha256'] != digest:
         raise ValueError(CHANGED)
     return source, _resolve(source, row)
 

@@ -90,3 +90,32 @@ def test_right_strip_saved_source_and_export_gate(tmp_path):
     bad_path.write_text(json.dumps(raw), encoding='utf8')
     with pytest.raises(ValueError, match='WIRE_PULL_RIGHT_STRIP_CHECK_SOURCE_REQUIRED'):
         read_project(bad_path)
+
+    # The source owner must reject numbers outside the finite float domain on
+    # both live confirmation and persisted replays, without rewriting outputs.
+    error = 'WIRE_PULL_RIGHT_STRIP_CHECK_SOURCE_REQUIRED'
+    for field in ('seam_u', 'host_u', 'host_v', 'cover_slot_width_mm'):
+        invalid_options = deepcopy(options)
+        invalid_raw = json.loads(check_path.read_text(encoding='utf8'))
+        saved_row = invalid_raw['snapshot']['wire_pull_standard']['right_shared_strip_check']
+        if field == 'seam_u':
+            live_row, persisted_row = invalid_options, saved_row
+        else:
+            live_row, persisted_row = invalid_options['screw_rows'][0], saved_row['screws'][0]
+        live_row[field] = persisted_row[field] = 10**400
+        with pytest.raises(ValueError, match=error):
+            confirm(snapshot, expected_snapshot=snapshot, **invalid_options)
+        bad_path.write_text(json.dumps(invalid_raw), encoding='utf8')
+        bad_bytes = bad_path.read_bytes()
+        with pytest.raises(ValueError, match=error):
+            read_project(bad_path)
+        with pytest.raises(ValueError, match=error):
+            write_project(check_path, {'schema': PROJECT_SCHEMA, 'snapshot': invalid_raw['snapshot']})
+        with pytest.raises(ValueError, match=error):
+            api.inspect_wire_pull_saved_export(bad_path, expected_snapshot=opened)
+        with pytest.raises(ValueError, match=error):
+            api.save_wire_pull_saved_project_composed_dxf(
+                bad_path, out, overwrite=True, expected_source_sha256=sha256(bad_bytes).hexdigest())
+        assert bad_path.read_bytes() == bad_bytes
+    assert (check_path.read_bytes(), check_path.stat().st_mtime_ns) == frozen
+    assert fingerprints() == original_fingerprints
