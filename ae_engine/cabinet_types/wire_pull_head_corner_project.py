@@ -16,7 +16,8 @@ CHECK_ONLY = "WIRE_PULL_HEAD_REAR_CORNER_CHECK_ONLY"
 def _base(snapshot):
     _strict_record(snapshot, ("model", KEY))
     raw = deepcopy(snapshot[KEY])
-    if not isinstance(raw, dict) or raw.get("version") != VERSION:
+    if (not isinstance(raw, dict) or type(raw.get("version")) is not int
+            or raw.get("version") != VERSION):
         raise ValueError("WIRE_PULL_HEAD_REAR_CORNER_CHECK_SOURCE_REQUIRED")
     row = _strict_record(raw.pop(_RECORD, None), ("amount_t", "base_sha256"))
     raw["version"] = 1
