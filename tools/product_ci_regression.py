@@ -594,7 +594,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_right_shared_strip_main.py": 7,
     # Save/Open and withdrawal extend the native Main case; place the
     # whole selector separately from the new Engine-only persistence test.
-    "tests/test_issue3509_right_strip_dual_endcaps_main.py": 8,
+    "tests/test_issue3509_right_strip_dual_endcaps_main.py": 2,
     "tests/test_issue3509_right_strip_saved_source.py": 15,
     "tests/test_issue3509_left_mixed_strip_junction.py": 9,
     "tests/test_issue3509_left_mixed_strip_project.py": 9,
@@ -698,7 +698,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # pytest baselines were 666.61s and 457.29s, both below the 1200s limit.
     "tests/test_issue3508_head_fastener_v18_engine.py": 7,
     # #3653: lane 6 reached 1500s twice. Lane 15 observed max 1010s; node ~247–267s in hosted CI.
-    "tests/test_issue3508_head_fastener_v18_main.py": 15,
+    "tests/test_issue3508_head_fastener_v18_main.py": 17,
     # #3508 tail v18: #3603 measured lanes 10=561s and 11=501s.
     "tests/test_issue3508_tail_fastener_v18_engine.py": 3,
     "tests/test_issue3508_tail_fastener_v18_main.py": 7,
@@ -727,7 +727,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_three_cover_fixed_pair_project.py": 14,
     "tests/test_issue3509_three_cover_formal_composed.py": 9,
     "tests/test_issue3509_three_cover_selective_preview.py": 15,
-    "tests/test_issue3509_three_cover_selective_main.py": 12,
+    "tests/test_issue3509_three_cover_selective_main.py": 9,
     "tests/test_issue3509_three_cover_main_reopen_routing.py": 10,
     "tests/test_issue3509_three_cover_fixed_pair_controls.py": 6,
     "tests/test_issue3509_three_cover_formal_controls.py": 8,
