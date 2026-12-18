@@ -609,7 +609,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_right_cover_seal_pairs.py": 17,
     "tests/test_issue3508_opposed_right_seal_check.py": 11,
     "tests/test_issue3508_opposed_right_seal_saved_check.py": 6,
-    "tests/test_issue3508_opposed_right_seal_main.py": 17,
+    "tests/test_issue3508_opposed_right_seal_main.py": 10,
     "tests/test_issue3508_opposed_right_seal_composed.py": 13,
     "tests/test_issue3508_opposed_right_seal_composed_main.py": 16,
     "tests/test_issue3508_right_cover_seal_main.py": 4,
@@ -647,7 +647,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # #3508: left flat-cover Main/Engine acceptance and malformed-joint guards.
     "tests/test_issue3508_left_flat_cover_main.py": 13,
     "tests/test_issue3508_right_cover_projection.py": 9,
-    "tests/test_issue3508_opposed_side_covers.py": 9,
+    "tests/test_issue3508_opposed_side_covers.py": 1,
     "tests/test_issue3508_opposed_side_covers_openings.py": 4,
     "tests/test_issue3508_opposed_side_covers_main.py": 15,
     "tests/test_issue3508_rear_left_project.py": 2,
@@ -751,7 +751,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_folded_pair_check_project.py": 2,
     "tests/test_issue3508_folded_pair_check_main.py": 5,
     # #3509 flat primary: keep the real Main flow separate from Engine replay.
-    "tests/test_issue3509_flat_formal_main.py": 0,
+    "tests/test_issue3509_flat_formal_main.py": 4,
     # Keep the withdrawal transaction separate from the formal Main suite.
     "tests/test_issue3509_flat_withdraw_main.py": 14,
     "tests/test_issue3509_flat_primary.py": 6,
