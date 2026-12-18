@@ -148,3 +148,35 @@ def test_saved_head_corner_check_rejects_drift_and_atomic_writer_preserves_origi
         api.save_wire_pull_saved_project_dxf(check, output, overwrite=True,
             expected_source_sha256=sha256(check.read_bytes()).hexdigest())
     assert {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in output.glob('*.dxf')} == original_outputs
+
+
+def test_saved_head_corner_check_requires_exact_integer_version(tmp_path):
+    from copy import deepcopy
+    import json
+
+    spec = WirePullBoxSpec(637, 411, 223, 3)
+    base = api.build_wire_pull_project_snapshot(spec, api.propose_wire_pull_holes(spec))
+    confirmed, _, _ = api.confirm_wire_pull_head_rear_corner_check(base, amount_t=.75)
+    path = tmp_path / "good.p6fold"
+    write_project(path, {"schema": PROJECT_SCHEMA, "snapshot": confirmed})
+    original = path.read_bytes(), path.stat().st_mtime_ns
+    assert read_project(path)["snapshot"] == confirmed
+
+    malformed = deepcopy(confirmed)
+    malformed["wire_pull_standard"]["version"] = 10.0
+    payload = json.loads(original[0])
+    payload["snapshot"]["wire_pull_standard"]["version"] = 10.0
+    bad_path = tmp_path / "bad.p6fold"
+    bad_path.write_text(json.dumps(payload), encoding="utf-8")
+    bad_original = bad_path.read_bytes(), bad_path.stat().st_mtime_ns
+    for operation in (
+        lambda: api.project_wire_pull_head_rear_corner_check_view(malformed),
+        lambda: api.confirm_wire_pull_head_rear_corner_check(malformed, amount_t=.75),
+        lambda: api.withdraw_wire_pull_head_rear_corner_check(malformed),
+        lambda: read_project(bad_path),
+        lambda: write_project(path, {"schema": PROJECT_SCHEMA, "snapshot": malformed}),
+    ):
+        with pytest.raises(ValueError, match="WIRE_PULL_HEAD_REAR_CORNER_CHECK_SOURCE_REQUIRED"):
+            operation()
+    assert (path.read_bytes(), path.stat().st_mtime_ns) == original
+    assert (bad_path.read_bytes(), bad_path.stat().st_mtime_ns) == bad_original
