@@ -519,3 +519,15 @@ WHD GUI 不計算製造板材，也不為金庫型重造第二個引擎。單箱
 ---
 
 **文件維護原則：** 本文件是**現行權威的單一閱讀入口／整合參考**，不是另一份製造規格。收錄於 WHD repository 後仍保留 `REFERENCE` 角色和 `whd_canonical` 指向 04；「Family 優先擴充、重用適用的共用 Engine API、CADSplit 常態全自動取得可信製造輸入、舊版按自身能力照用而每筆結果可追溯、正式 DXF 應有明確幾何驗收」的規範需在實作時對齊既有 CURRENT AI 庫 04／相關測試，不建立第二份 CURRENT。**v5.1 本次僅加入 REFERENCE 文件；未修改 Engine、CADSplit GUI 或 CI，亦不聲稱已完成全自動出圖、金庫型／受電箱實際功能修復或 Windows 現場驗收。**
+
+
+### 拉線箱右側雙蓋 CHECK 的板厚來源
+
+`confirm_wire_pull_right_shared_strip_check_source` 與
+`project_wire_pull_right_shared_opening_strip_workspace` 接受二選一：舊參數
+`cover_thickness_mm` 為兩片共同厚度；`cover_thickness_by_id_mm` 必須以
+`right_shared_opening_cover_a` 與 `right_shared_opening_cover_b` 各自提供有限正數，
+不可混用兩種形式。確認 API 的 v37 CHECK 記錄保留所用形式並綁定來源摘要；
+既有單值記錄不轉換，新記錄缺少或多出身分、來源漂移均拒絕。
+舊版只認單值的嚴格讀者會拒絕新形式，不得以共同厚度代替。
+此來源只供檢查，既有正式 DXF gate 不變。

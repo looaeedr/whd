@@ -1444,26 +1444,31 @@ def resolve_wire_pull_right_shared_opening_strip_check(snapshot, *, identity, se
 
 
 def project_wire_pull_right_shared_opening_strip_workspace(snapshot, *, expected_snapshot, identity, seam_u,
-                                                    strip_thickness_mm, cover_thickness_mm, screws=(), screw_rows=None):
+                                                    strip_thickness_mm, cover_thickness_mm=None, cover_thickness_by_id_mm=None, screws=(), screw_rows=None):
     """Read-only right-side CHECK assembly projection; never a saved/export source."""
     if screw_rows is not None:
         if screws:
             raise ValueError("WIRE_PULL_SHARED_STRIP_SCREWS_REQUIRED")
         from .cabinet_types.wire_pull_shared_opening_strip_check import StripScrewPlacement
         screws = tuple(StripScrewPlacement(**row) for row in screw_rows)
+    from .cabinet_types.wire_pull_right_shared_strip_project import _individual_thicknesses
+    if (cover_thickness_mm is None) == (cover_thickness_by_id_mm is None):
+        raise ValueError("WIRE_PULL_RIGHT_STRIP_CHECK_SOURCE_REQUIRED")
+    cover_thickness = (_individual_thicknesses(cover_thickness_by_id_mm)
+                       if cover_thickness_by_id_mm is not None else cover_thickness_mm)
     from .cabinet_types.wire_pull_shared_opening_strip_check import right_shared_opening_strip_workspace
     return right_shared_opening_strip_workspace(snapshot, expected_snapshot=expected_snapshot,
         identity=identity, seam_u=seam_u, strip_thickness_mm=strip_thickness_mm,
-        cover_thickness_mm=cover_thickness_mm, screws=screws)
+        cover_thickness_mm=cover_thickness, screws=screws)
 
 
 def confirm_wire_pull_right_shared_strip_check_source(
-        snapshot, *, expected_snapshot, identity, seam_u, strip_thickness_mm, cover_thickness_mm, screw_rows):
+        snapshot, *, expected_snapshot, identity, seam_u, strip_thickness_mm, cover_thickness_mm=None, cover_thickness_by_id_mm=None, screw_rows):
     """Persist explicitly confirmed right-side CHECK inputs, not manufacturing authority."""
     from .cabinet_types.wire_pull_right_shared_strip_project import confirm
     return confirm(snapshot, expected_snapshot=expected_snapshot, identity=identity, seam_u=seam_u,
                    strip_thickness_mm=strip_thickness_mm, cover_thickness_mm=cover_thickness_mm,
-                   screw_rows=screw_rows)
+                   cover_thickness_by_id_mm=cover_thickness_by_id_mm, screw_rows=screw_rows)
 
 
 def project_wire_pull_right_shared_strip_check_source(snapshot):

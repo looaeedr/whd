@@ -17,6 +17,17 @@ CHANGED = 'WIRE_PULL_SHARED_STRIP_PROJECT_SOURCE_CHANGED'
 _FIELDS = ('base_sha256', 'identity', 'seam_u', 'strip_thickness_mm',
            'cover_thickness_mm', 'screws', 'record_sha256')
 _SCREW_FIELDS = tuple(StripScrewPlacement.__dataclass_fields__)
+_INDIVIDUAL_FIELDS = tuple('cover_thickness_by_id_mm' if key == 'cover_thickness_mm' else key for key in _FIELDS)
+_COVER_IDS = ('right_shared_opening_cover_a', 'right_shared_opening_cover_b')
+
+
+def _individual_thicknesses(value):
+    value = _strict_record(value, _COVER_IDS)
+    result = {key: _record_field(value[key], key) for key in _COVER_IDS}
+    if any(v <= 0 for v in result.values()):
+        raise ValueError(INVALID)
+    return result
+
 
 
 def _record_field(value, name):
@@ -56,7 +67,9 @@ def _resolve(base, row):
         base, expected_snapshot=base, identity=HOST,
         seam_u=_record_field(row['seam_u'], 'seam_u'),
         strip_thickness_mm=_record_field(row['strip_thickness_mm'], 'strip_thickness_mm'),
-        cover_thickness_mm=_record_field(row['cover_thickness_mm'], 'cover_thickness_mm'),
+        cover_thickness_mm=(_individual_thicknesses(row['cover_thickness_by_id_mm'])
+                            if 'cover_thickness_by_id_mm' in row else
+                            _record_field(row['cover_thickness_mm'], 'cover_thickness_mm')),
         screws=_screw_rows(row['screws']),
     )
 
@@ -66,7 +79,9 @@ def validate(snapshot):
     raw = source[KEY]
     if type(raw) is not dict or type(raw.get('version')) is not int or raw['version'] != VERSION:
         raise ValueError(INVALID)
-    row = _strict_record(raw.pop(RECORD, None), _FIELDS)
+    record = raw.pop(RECORD, None)
+    fields = _INDIVIDUAL_FIELDS if isinstance(record, dict) and 'cover_thickness_by_id_mm' in record else _FIELDS
+    row = _strict_record(record, fields)
     raw['version'] = BASE_VERSION
     if (row['identity'] != list(HOST) or type(row['screws']) is not list
             or row['base_sha256'] != _digest(source)):
@@ -81,7 +96,7 @@ def validate(snapshot):
 
 
 def confirm(snapshot, *, expected_snapshot, identity, seam_u, strip_thickness_mm,
-            cover_thickness_mm, screw_rows):
+            cover_thickness_mm=None, cover_thickness_by_id_mm=None, screw_rows):
     if snapshot != expected_snapshot:
         raise ValueError(CHANGED)
     if identity != HOST:
@@ -90,11 +105,16 @@ def confirm(snapshot, *, expected_snapshot, identity, seam_u, strip_thickness_mm
     raw = base[KEY]
     if type(raw) is not dict or type(raw.get('version')) is not int or raw['version'] != BASE_VERSION:
         raise ValueError(INVALID)
+    if (cover_thickness_mm is None) == (cover_thickness_by_id_mm is None):
+        raise ValueError(INVALID)
+    thickness = ({'cover_thickness_mm': _record_field(cover_thickness_mm, 'cover_thickness_mm')}
+                 if cover_thickness_by_id_mm is None else
+                 {'cover_thickness_by_id_mm': _individual_thicknesses(cover_thickness_by_id_mm)})
     row = {
         'base_sha256': _digest(base), 'identity': list(HOST),
         'seam_u': _record_field(seam_u, 'seam_u'),
         'strip_thickness_mm': _record_field(strip_thickness_mm, 'strip_thickness_mm'),
-        'cover_thickness_mm': _record_field(cover_thickness_mm, 'cover_thickness_mm'),
+        **thickness,
         'screws': [asdict(s) for s in _screw_rows(screw_rows)],
     }
     view = _resolve(base, row)

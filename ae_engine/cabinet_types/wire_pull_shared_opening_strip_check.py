@@ -251,7 +251,14 @@ def _resolve_shared_opening_strip_check(snapshot, *, identity, strip_thickness_m
     outer = (project_left_flat_cover_nominal_dimensions if side == 'left' else project_right_flat_cover_nominal_dimensions)(_resolved_geometry(physical), identity)
     fw = _number(getattr(spec, side+'_return_material_mm'), side+'_return_material')
     strip_t = _number(strip_thickness_mm,'strip_thickness')
-    cover_t = _number(cover_thickness_mm,'cover_thickness')
+    if side == 'right' and isinstance(cover_thickness_mm, dict):
+        expected_ids = ('right_shared_opening_cover_a', 'right_shared_opening_cover_b')
+        if set(cover_thickness_mm) != set(expected_ids):
+            raise ValueError('WIRE_PULL_RIGHT_STRIP_COVER_THICKNESS_ID_INVALID')
+        cover_ts = tuple(_number(cover_thickness_mm[key], 'cover_thickness') for key in expected_ids)
+    else:
+        cover_t = _number(cover_thickness_mm, 'cover_thickness')
+        cover_ts = (cover_t, cover_t)
     seam = _number(seam_v if along_u else seam_u,'left_shared_seam')
     u0,v0,u1,v1 = cut
     limit_min,limit_max = (v0,v1) if along_u else (u0,u1)
@@ -275,8 +282,8 @@ def _resolve_shared_opening_strip_check(snapshot, *, identity, strip_thickness_m
             (offset+GAP_MM/2,p0+GAP_MM,o1-GAP_MM,p1-GAP_MM),
         )
     cover_keys = (side+'_shared_opening_cover_a',side+'_shared_opening_cover_b')
-    covers = tuple(_cover(host,key,spec,footprint,cover_t)
-                   for key,footprint in zip(cover_keys,cover_boxes))
+    covers = tuple(_cover(host,key,spec,footprint,t)
+                   for key,footprint,t in zip(cover_keys,cover_boxes,cover_ts))
     expected_span = triangle_bounds(strip.world_triangles)
     for key in ('head','tail','lid'):
         b = triangle_bounds(physical.part(key).world_triangles)
@@ -306,11 +313,11 @@ def _resolve_shared_opening_strip_check(snapshot, *, identity, strip_thickness_m
     features,pairs=_screw_features(host,strip,covers,contacts,screws)
     if pairs:
         cut_strip=_folded_strip(host,seam,span_min,span_max,fw,strip_t,along_u=along_u,features=features[0],key=strip.part_key)
-        cut_covers=tuple(_cover(host,key,spec,footprint,cover_t,features=features[i+1])
-                         for i,(key,footprint) in enumerate(zip(cover_keys,cover_boxes)))
+        cut_covers=tuple(_cover(host,key,spec,footprint,t,features=features[i+1])
+                         for i,(key,footprint,t) in enumerate(zip(cover_keys,cover_boxes,cover_ts)))
         _require_through_cuts(strip,cut_strip,strip_t,features[0])
         for i,(base,cut_sheet) in enumerate(zip(covers,cut_covers)):
-            _require_through_cuts(base,cut_sheet,cover_t,features[i+1])
+            _require_through_cuts(base,cut_sheet,cover_ts[i],features[i+1])
             new_seat,new_inner=_side_flat_cover_contact_skins(cut_strip,cut_sheet,plane,normal_x)
             retained_contact=new_seat.intersection(new_inner).area
             cover_loss=base.render_data.material.area-cut_sheet.render_data.material.area
