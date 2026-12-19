@@ -52,6 +52,20 @@ whd_schema: WHD_DOC_META_V1
 
 **資料提供者：** GUI 收操作／Project；CADSplit 收原 DXF／CSV／尺寸／孔位／來源關聯與已確認設定。**唯一製造者：** WHD Engine 公開 API＋Family／Policy／Topology。**同源輸出：** 2D／3D／DXF 依 Engine canonical 結果，GUI／CADSplit 只呈現或操作輸出，不能自製幾何。以上是 AI 庫 04 CURRENT 強制規則；未實測雙來源等價 Request、DXF reopen、失敗隔離，不得宣稱 CADSplit 全面打通。
 
+
+**真孔來源再硬化（#3654）**：製造候選不得把無身分的世界座標當 Head/Tail 孔源。公開 `verify_saved_vault_endcap_pivot_world_sources` 強制同一 `AssemblyScenePart` 的 CUTTING 基準孔身分、保存/重開見證、實際 Final Material 穿孔及 `build_joint_world_geometry` 正反 WorldSkin 四點 UV 投影；頭尾、左右、保存後孔源漂移、包外內偽世界軸均拒絕。回傳 `VERIFIED_ENDCAP_SOURCE_ONLY` 且 `manufacturing_authorized=False`；不代表實體銷行程、後鈕片、門縫或正式 DXF 放行。詳見同專案 REFERENCE。
+
+
+**#3654 已存 AssemblyIntent／Joint／CornerType occupancy 來源硬閘門（本次退修）**：唯一信任根是有預期 SHA-256 的真 \`.p6fold\` Save/Open；舊 API caller 提供的 \`AssemblyScenePart\`／板厚／CUTTING／WorldSkin／世界 tuple 都只可比對，不是保存源。本候選可驗的是「未編輯的 legacy 預設」及與真 Engine 對照一致的 **INSERT_OVERLAY**；已存 **INSERT** 須使用 native \`resolve_endcap_occupied_height_offset\` 產生的向內 T 佔用，現有 legacy WorldSkin 少了該來源投影，必須拒絕 \`VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED\`；**WRAP_OVERLAY** 的真料形狀與舊候選不同、孔可能只是畫圈，亦同樣拒絕；自訂／手工 Corner、未證實的保存 Joint 覆寫不得藉讀檔自動 normalization 掩蓋。先讀存檔原 Joint provenance，再用既有 \`edge_relation_for_part\`、\`corner_policy_from_payload\`、\`resolve_endcap_occupied_height_offset\` 核對；不得新增固定 ±2 mm 或 bbox 例外。INSERT_OVERLAY 的採用只代表真孔來源投影，不代表銷長／開闔／加工授權。原合法 DXF、門與封頭尾不動，\`manufacturing_authorized=False\`。
+
+## 金庫型外門 2 mm 後鈕片／Ø6 栓軸／四邊門縫硬閘門 `VAULT_DOOR_PIVOT_FIT_HARD_GATE_V1`
+
+- **已確認機械語意**：外門關閉後正面**外皮**與箱體前框正面外皮齊平；上／下／左／右各留 **3.5 mm**。用 W/H/D/FW 成形包外、真實 Fold/BEND 和 T 算成品門外框／平面，不以展開料外框、中面或原孔位推定門的裝配位置，也不得為了湊孔位移動整片門。
+- **後鈕片不是門板 T**：外門**內側另有 2 mm 後鈕片**，佔掉上門 **Ø8.5**（使用者也允許 Ø8.4）孔徑的一側；配 **Ø6 栓子**，有效孔徑 `8.5−2=6.5`（選 Ø8.4 則6.4），下門孔與封頭／封尾配對孔是 **Ø6.4**。上孔仍為真 Ø8.5 CUTTING，不得改切 Ø6.5。
+- **先對栓軸、不是孔對孔**：世界座標箱體中心原點，X 右／Y 上／Z 前；後鈕片從**內側 −Z**佔上孔時，為將 Ø6 栓子置於剩餘孔寬中央，`Z(上門大孔圓心)=Z(栓軸)−1 mm`，下門孔與封頭／封尾配對孔才應沿栓軸 X/Z 同軸。上孔大圓心與栓軸 **不能直接重合**；原基準封頭尾的 `Z=66` 只是**候選來源數值**，不是通用設計常數或認證加工基準。
+- **Engine 唯一所有權與硬拒絕**：候選只由公開 `ae_engine.manufacturing_api.project_vault_door_pivot_candidate` 計算，接受 Head/Tail 世界孔位候選、真實折邊與門尺寸；**tuple 座標不是實體來源證明**，超出 W/H/D 成形包外（如 H550 卻 Y=±400）立即拒絕；即使坐標在包外內也須另由真實 Head/Tail WorldSkin／CUTTING 特徵回查來源。輸出只可為 `UNVERIFIED_ASSEMBLY_CANDIDATE`、`manufacturing_authorized=False`；頭尾軸不共線、四縫不符、表面不齊平、2 mm 佔孔方向錯、上孔與栓軸誤同心、孔超出材料／直徑不容 Ø6 均須拒絕。 `require_vault_door_pivot_manufacturing_qualification` 對候選一律 fail closed；**禁止把候選座標直接寫回原基準、Project、CUTTING/DXF 或宣稱可加工**。
+- **正式放行證據**：另由真正同源 Engine 外門／封頭／封尾／後鈕片／Ø6 栓子成形實體驗上下穿銷、可轉動／不干涉、真四邊 3.5／正面齊平、Save→Reload、2D／3D 與正式 DXF 真寫出重開；未達成仍為未認證候選，不得讓 GUI/CADSplit 另開計算或略過 gate。詳見 AI 庫 04 CURRENT 的同名條款及 `docs/manufacturing/vault-door-pivot-fit-2mm-6mm-reference.md`。與其他 Family、既有無此候選的 DXF 匯出無關。
+
 ## WHD 3D 一律以成形包外尺寸為基準硬閘門 `WHD_3D_OUTSIDE_DIMENSION_HARD_GATE_V1`
 
 - **所有 3D 處理都必須使用「包外」尺寸基準**：適用全部 Family／實體板件及獨立單片、折後 3D、第一折／第二折、組合定位、接合面／干涉／碰撞、尺寸顯示與 3D 幾何驗收。所謂「包外」是**折彎成形後由外側實體表面量測的尺寸**，不是展開料長、板厚中性面、折線中心距，也**不是** `WRAP` 外側包覆或 `OVERLAY` 貼外；不可因本閘門自動啟用或改變任何 Joint／Corner 模式。

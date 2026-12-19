@@ -4949,3 +4949,16 @@ def withdraw_wire_pull_left_mixed_flat_manufacturing_source(snapshot, *, expecte
     """Restore the exact flat CHECK without changing its export qualification."""
     from .cabinet_types.wire_pull_l_formal_project import withdraw_flat
     return withdraw_flat(snapshot, expected_snapshot=expected_snapshot)
+
+# Vault pivot-fit is candidate-only until physical assembly and DXF are qualified.
+from .vault_door_pivot_fit import (
+    VaultPivotHoleCenter, VaultDoorPivotCandidate,
+    project_vault_door_pivot_candidate,
+    require_vault_door_pivot_manufacturing_qualification,
+)
+
+# Vault source-bound EndCap pivot witness is CHECK-only and cannot grant DXF.
+from .vault_door_pivot_fit import (
+    VaultEndcapHoleSourceWitness, VaultEndcapPivotSourcePair,
+    verify_saved_vault_endcap_pivot_world_sources,
+)
