@@ -709,7 +709,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # #3509 three-cover: run 48125903186 job wall times were 515s,
     # 522s and 593s for lanes 16, 3 and 2. Main measured 84s locally;
     # the source replay and physical selection files measured about 19s together.
-    "tests/test_issue3509_three_cover_main_transaction.py": 16,
+    # #3662 run 50509541667: existing Main exhausted lane 16 twice; retain the whole file.
+    "tests/test_issue3509_three_cover_main_transaction.py": 0,
     "tests/test_issue3509_three_cover_pick.py": 3,
     "tests/test_issue3509_three_cover_persistence.py": 2,
     "tests/test_issue3509_three_cover_reattach.py": 10,
