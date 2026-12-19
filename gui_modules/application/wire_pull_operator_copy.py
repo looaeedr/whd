@@ -17,6 +17,10 @@ def dual_fastener_check_export_text(error: Exception) -> str | None:
     return DUAL_FASTENER_CHECK_GUIDANCE
 
 _STRIP_ERRORS = {
+    'WIRE_PULL_SHARED_OPENING_STRIP_SOURCE_REQUIRED': '請先選取已存檔的右側開口面。',
+    'WIRE_PULL_SHARED_OPENING_STRIP_COMMON_CUT_REQUIRED': '右側必須有單一已存檔開口。',
+    'WIRE_PULL_SHARED_OPENING_STRIP_TOO_NARROW': '分割位置或開口太窄，請調整後重試。',
+    'WIRE_PULL_SHARED_OPENING_STRIP_OBSTRUCTED': '固定條與其他板件干涉，請調整輸入。',
     'WIRE_PULL_MIXED_U_STRIP_PROJECT_SEAM_AXIS_INVALID': '請選擇要調整的 U 或 V 分割座標。',
     'WIRE_PULL_MIXED_U_STRIP_PROJECT_SEAM_POSITION_INVALID': '請輸入有效的分割座標。',
     'WIRE_PULL_MIXED_U_STRIP_PROJECT_PAIRS_REQUIRE_WITHDRAWAL': '已有配對孔，無法直接變更方向；請先處理原配對孔。',
@@ -37,6 +41,9 @@ _STRIP_ERRORS = {
 }
 _AUTHORED_STRIP_INSTRUCTIONS = frozenset({
     '請先選擇分割方向。',
+    '請先選取並確認已存檔的右側單一開口面。',
+    '請先儲存右側開口來源。',
+    '右側預覽板件來源不符。',
     '請先儲存左側開口來源，再使用混合固定條。',
     '請先確認或取消目前變更。',
     '請先在組合體確認已保存的左側開口面。',

@@ -30,7 +30,7 @@ def test_world_and_flat_real_vault_case():
     with pytest.raises(ValueError,match="QUALIFICATION_UNVERIFIED"):
         require_vault_door_pivot_manufacturing_qualification(c)
 
-@pytest.mark.parametrize('changes,code',[ 
+@pytest.mark.parametrize('changes,code',[
     (dict(gap_right=4),"FOUR_3P5_MM_GAPS_REQUIRED"),
     (dict(hinge_plate_side="outer"),"INNER_PLATE_REQUIRED"),
     (dict(head_hole_world=(210.5,249,65)),"AXIS_NOT_COAXIAL"),

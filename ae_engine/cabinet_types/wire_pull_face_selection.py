@@ -79,7 +79,7 @@ def _right_overlay_face(geometry):
 
 
 def _head_tail_overlay_face(geometry, side):
-    """Return the logical host face for a canonical replayed endcap CHECK cover."""
+    """Return the logical host face for a canonical replayed endcap overlay."""
     from ..assembly_joint import AssemblyJointRelation, AssemblyJointSource
     if side not in ("head", "tail"):
         return None
@@ -111,14 +111,21 @@ def _head_tail_overlay_face(geometry, side):
             or not isinstance(metadata, Mapping)
             or metadata.get("stable_id") != cover_key
             or metadata.get("standard_cabinet_family") != "拉線箱"
-            or metadata.get("check_only") is not True
             or metadata.get("source_part") != side
             or metadata.get("source_face") != "outer"):
         return None
+    is_check = metadata.get("check_only") is True
+    is_paired_cut = (metadata.get("check_only") is None
+                     and metadata.get("detached_cut_candidate") is True
+                     and metadata.get("detached_cut_owner") == "WIRE_PULL_HEAD_TAIL_FASTENER_BAND")
+    if not (is_check or is_paired_cut):
+        return None
     try:
         from ..assembly_geometry import diagnose_world_mesh_triangle_edge_incidence
-        if not diagnose_world_mesh_triangle_edge_incidence(
-                cover.formed_world_triangles).edges_manifold_closed:
+        from .wire_pull_head_tail_flat_cover_check import resolved_endcap_overlay_has_contact
+        if (not diagnose_world_mesh_triangle_edge_incidence(
+                cover.formed_world_triangles).edges_manifold_closed
+                or not resolved_endcap_overlay_has_contact(host, cover, faces[0])):
             return None
     except (TypeError, ValueError, OverflowError):
         return None
@@ -126,7 +133,7 @@ def _head_tail_overlay_face(geometry, side):
 
 
 def _head_tail_overlay_outer_triangle(geometry, side, triangle):
-    """Recognize an actual outward skin triangle of a replayed CHECK overlay."""
+    """Recognize an actual outward skin triangle of a replayed endcap overlay."""
     if _head_tail_overlay_face(geometry, side) is None:
         return False
     part = geometry.part(side + "_flat_cover")

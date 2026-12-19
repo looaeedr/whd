@@ -22,6 +22,9 @@ def _validate_live_relief_for_save(host):
 def _block_head_corner_preview_save(host):
     designer = getattr(host, "fold_designer_app", None)
     controls = getattr(designer, "_wire_pull_source_controls", None)
+    if getattr(controls, "_right_strip_pending", None) is not None:
+        messagebox.showerror("存檔失敗", "右側雙蓋與固定條僅供預覽；請先取消預覽。", parent=host.root)
+        return True
     if not getattr(controls, "_corner_preview_active", False):
         return False
     messagebox.showerror("存檔失敗", "截角 CHECK 只供預覽；請先取消預覽。", parent=host.root)
@@ -257,6 +260,8 @@ def _source_view_result(host, snapshot):
         proposal, result, _ = api.project_wire_pull_folded_cover_check_view(snapshot)
     elif snapshot.get('wire_pull_standard', {}).get('version') == 10:
         proposal, result, _, _ = api.project_wire_pull_head_rear_corner_check_view(snapshot)
+    elif snapshot.get('wire_pull_standard', {}).get('version') == 37:
+        proposal, result, _ = api.project_wire_pull_right_shared_strip_check_source(snapshot)
     elif snapshot.get('wire_pull_standard', {}).get('version') == 36:
         proposal, result, _, _ = api.project_wire_pull_tail_rear_corner_check_view(snapshot)
     elif snapshot.get('wire_pull_standard', {}).get('version') == 11:

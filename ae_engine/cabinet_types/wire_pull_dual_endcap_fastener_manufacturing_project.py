@@ -59,9 +59,13 @@ def withdraw(snapshot, *, expected_snapshot):
 
 def saved_export_rows(snapshot):
     """Replay and qualify source-bound six physical rows through the common gate."""
+    _, proposal, before, cut = validate(snapshot)
+    return _validated_export_rows(proposal, before, cut)
+
+
+def _validated_export_rows(proposal, before, cut):
     from .wire_pull_saved_export import _validate_attached_cover_rows
 
-    _, proposal, before, cut = validate(snapshot)
     physical = cut.geometry
     renders = tuple((p.part_key, p.render_data) for p in physical.parts)
     keys = ('box_body', 'head', 'tail', 'lid', 'head_flat_cover', 'tail_flat_cover')

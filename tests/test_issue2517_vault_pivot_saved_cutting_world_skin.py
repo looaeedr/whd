@@ -390,3 +390,100 @@ def test_saved_joint_graph_preserves_raw_json_input_contract(tmp_path, mutation)
         api.verify_saved_vault_endcap_pivot_world_sources(
             project_path=path, expected_source_sha256=sha256(saved).hexdigest())
     assert path.read_bytes() == saved
+
+
+def test_saved_vault_pivot_rejects_conflicting_quantity_mirrors(tmp_path):
+    """A valid legacy projection must not hide an explicit authored source."""
+    import json
+    from ae_engine.sheetmetal_features import CircleFeature, FeatureAnchor
+    from ae_engine.sheetmetal_geometry import Vec2
+
+    parts, circles, _, base = _saved_true_parts(tmp_path)
+    baseline = json.loads(base.read_bytes())
+    canonical = baseline["snapshot"]["quantity"]
+    authored_snapshot = read_project(base)["snapshot"]
+    authored_snapshot.pop("quantity")
+    authored_snapshot["part_features"] = {"head": [
+        CircleFeature(18.0, FeatureAnchor.ABSOLUTE_FINISHED_FACE, Vec2(390.0, 150.0))
+    ], "tail": []}
+    authored_path = write_project(tmp_path / "authored-quantity.p6fold", {
+        "schema": PROJECT_SCHEMA, "snapshot": authored_snapshot,
+    })
+    authored = json.loads(authored_path.read_bytes())["snapshot"]["quantity"]
+    assert read_project(authored_path)["snapshot"]["part_features"]["head"][0].diameter == 18.0
+
+    conflict = "VAULT_PIVOT_SAVED_QUANTITY_SOURCE_CONFLICT"
+    cases = (
+        ("root-clean-nested-authored", canonical, authored, conflict),
+        ("root-authored-nested-clean", authored, canonical, conflict),
+        ("equivalent-mirrors", canonical, canonical, None),
+        ("nested-only-clean", None, canonical, None),
+        ("nested-only-authored", None, authored, "VAULT_PIVOT_AUTHORED_SOURCE_UNSUPPORTED"),
+        ("nest-invalid", canonical, {}, "VAULT_PIVOT_SAVED_QUANTITY_SOURCE_INVALID"),
+    )
+    for name, outer, nested, error in cases:
+        doc = deepcopy(baseline)
+        doc["snapshot"].update(quantity=outer, workspace={"quantity": nested})
+        path = tmp_path / (name + ".p6fold")
+        path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+        before = path.read_bytes(), path.stat().st_mtime_ns
+        if error is None:
+            result = _source(parts, circles, path)
+            assert result.status == "VERIFIED_ENDCAP_SOURCE_ONLY"
+            assert result.manufacturing_authorized is False
+        else:
+            with pytest.raises(ValueError, match=f"^{error}$"):
+                _source(parts, circles, path)
+        assert (path.read_bytes(), path.stat().st_mtime_ns) == before
+
+
+def test_saved_vault_pivot_rejects_authored_holes_in_either_raw_layer(tmp_path):
+    import json
+    from ae_engine.sheetmetal_features import CircleFeature, FeatureAnchor
+    from ae_engine.sheetmetal_geometry import Vec2
+
+    parts, circles, _, base = _saved_true_parts(tmp_path)
+    baseline = json.loads(base.read_bytes())
+    holes = api.encode_project_value({"head": [
+        CircleFeature(18.0, FeatureAnchor.ABSOLUTE_FINISHED_FACE, Vec2(390.0, 150.0))
+    ]})
+    for name, root, nested in (
+        ("root-authored", holes, {}),
+        ("nested-authored", {}, holes),
+        ("nested-null", holes, None),
+    ):
+        doc = deepcopy(baseline)
+        doc["snapshot"].update(part_features=root, workspace={"part_features": nested})
+        path = tmp_path / (name + ".p6fold")
+        path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+        before = path.read_bytes(), path.stat().st_mtime_ns
+        with pytest.raises(ValueError, match="^VAULT_PIVOT_AUTHORED_SOURCE_UNSUPPORTED$"):
+            _source(parts, circles, path)
+        assert (path.read_bytes(), path.stat().st_mtime_ns) == before
+
+
+def test_saved_vault_pivot_rejects_conflicting_endcap_fw_mirrors(tmp_path):
+    parts, circles, source, _ = _saved_true_parts(tmp_path)
+
+    def state(fw):
+        return {"mode": "INDEPENDENT", "head": {"follow_box": False, "value": fw},
+                "tail": {"follow_box": True, "value": 25}}
+
+    for name, root, nested, should_reject in (
+        ("different-fw", state(25), state(31), True),
+        ("empty-primary-hides-fw", {}, state(31), True),
+        ("equivalent-fw", state(25), state(25), False),
+        ("legacy-single-fw", None, state(25), False),
+    ):
+        snapshot = dict(source, endcap_fw=root, workspace={"endcap_fw": nested})
+        path = write_project(tmp_path / (name + ".p6fold"),
+                             {"schema": PROJECT_SCHEMA, "snapshot": snapshot})
+        before = path.read_bytes(), path.stat().st_mtime_ns
+        if should_reject:
+            with pytest.raises(ValueError, match="^VAULT_PIVOT_SAVED_ENDCAP_FW_SOURCE_CONFLICT$"):
+                _source(parts, circles, path)
+        else:
+            result = _source(parts, circles, path)
+            assert result.status == "VERIFIED_ENDCAP_SOURCE_ONLY"
+            assert result.manufacturing_authorized is False
+        assert (path.read_bytes(), path.stat().st_mtime_ns) == before

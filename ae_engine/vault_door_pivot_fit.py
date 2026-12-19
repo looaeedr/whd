@@ -401,6 +401,49 @@ def _verify_detached_vault_endcap_pivot_world_sources(
 
 
 
+def _require_supported_raw_vault_sources(snapshot):
+    """Reject unsupported authored sources before legacy normalization selects a copy."""
+    from .endcap_factory_fold import normalize_endcap_fw_state
+    from .receiving_quantity_versions import QuantityModel
+
+    if not isinstance(snapshot,dict):
+        raise ValueError("VAULT_PIVOT_SAVED_PROJECT_INVALID")
+    workspace=snapshot.get("workspace")
+    if workspace is None:
+        workspace={}
+    if not isinstance(workspace,dict):
+        raise ValueError("VAULT_PIVOT_SAVED_WORKSPACE_UNSUPPORTED")
+    for layer in (snapshot,workspace):
+        if any(layer.get(key) for key in ("part_profiles","box_body_profile","part_face_features")):
+            raise ValueError("VAULT_PIVOT_AUTHORED_SOURCE_UNSUPPORTED")
+        features=layer.get("part_features")
+        if features is not None and (
+            not isinstance(features,dict) or any(features.get(role) for role in ("head","tail"))
+        ):
+            raise ValueError("VAULT_PIVOT_AUTHORED_SOURCE_UNSUPPORTED")
+
+    outer_fw,inner_fw=snapshot.get("endcap_fw"),workspace.get("endcap_fw")
+    if outer_fw is not None and inner_fw is not None:
+        if not isinstance(outer_fw,dict) or not isinstance(inner_fw,dict):
+            raise ValueError("VAULT_PIVOT_SAVED_ENDCAP_FW_SOURCE_INVALID")
+        body_fw=_positive(snapshot["fw"],"fw")
+        if normalize_endcap_fw_state({"fw":body_fw,"endcap_fw":outer_fw})!=normalize_endcap_fw_state(
+            {"fw":body_fw,"endcap_fw":inner_fw}
+        ):
+            raise ValueError("VAULT_PIVOT_SAVED_ENDCAP_FW_SOURCE_CONFLICT")
+
+    root,nested=snapshot.get("quantity"),workspace.get("quantity")
+    if root is None or nested is None:
+        return  # The canonical reader still validates the sole legacy source.
+    try:
+        root_state=QuantityModel.from_payload(root).snapshot()
+        nested_state=QuantityModel.from_payload(nested).snapshot()
+    except (TypeError,ValueError,KeyError,OverflowError) as exc:
+        raise ValueError("VAULT_PIVOT_SAVED_QUANTITY_SOURCE_INVALID") from exc
+    if root_state!=nested_state:
+        raise ValueError("VAULT_PIVOT_SAVED_QUANTITY_SOURCE_CONFLICT")
+
+
 def _saved_vault_pivot_source(project_path, expected_source_sha256):
     """Reload the immutable SOURCE BYTES, then replay the existing Engine owners.
 
@@ -431,6 +474,10 @@ def _saved_vault_pivot_source(project_path, expected_source_sha256):
     try:
         saved_payload=_decode(json.loads(data.decode("utf-8")))
         raw_saved_snapshot=saved_payload["snapshot"]
+    except (TypeError,ValueError,KeyError,UnicodeError) as exc:
+        raise ValueError("VAULT_PIVOT_SAVED_PROJECT_INVALID") from exc
+    _require_supported_raw_vault_sources(raw_saved_snapshot)
+    try:
         payload=project_operator_project_for_read(saved_payload)
         snapshot=payload["snapshot"]
     except (TypeError,ValueError,KeyError,UnicodeError) as exc:

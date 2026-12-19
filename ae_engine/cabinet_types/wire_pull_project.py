@@ -213,6 +213,9 @@ def _restore_project(snapshot, *, include_rear_fixed_holes=True, return_fixed_ho
         raise ValueError('WIRE_PULL_HEAD_REAR_CORNER_CHECK_ONLY')
     if isinstance(raw, dict) and raw.get('version') == 36:
         raise ValueError('WIRE_PULL_TAIL_REAR_CORNER_CHECK_ONLY')
+    if isinstance(raw, dict) and raw.get('version') == 37:
+        from .wire_pull_right_shared_strip_project import CHECK_ONLY
+        raise ValueError(CHECK_ONLY)
     if isinstance(raw, dict) and raw.get('version') in (22, 27):
         # Saved composed export uses its dedicated validated owner until the
         # workspace learns to display this source; never project the bare box.
@@ -757,6 +760,10 @@ def edit_part_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bo
 
 
 def normalize_wire_pull_project_snapshot(snapshot):
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 37:
+        from .wire_pull_right_shared_strip_project import validate
+        validate(snapshot)
+        return deepcopy(snapshot)
     if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 35:
         from .wire_pull_folded_cover_manufacturing_project import validate
         validate(snapshot)
