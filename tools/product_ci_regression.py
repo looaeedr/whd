@@ -617,7 +617,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_opposed_right_seal_composed.py": 13,
     "tests/test_issue3508_opposed_right_seal_composed_main.py": 16,
     "tests/test_issue3508_right_cover_seal_main.py": 4,
-    "tests/test_issue3508_rear_cover_seal_project.py": 8,
+    "tests/test_issue3508_rear_cover_seal_project.py": 3,
     "tests/test_issue3508_rear_cover_seal_main.py": 6,
     "tests/test_issue3508_left_fixed_pair_main.py": 3,
     "tests/test_issue3508_left_fixed_pair_formal_main.py": 11,
@@ -680,7 +680,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3414_upper_panel_marking.py": 4,
     "tests/test_issue3414_upper_panel_copy_source.py": 10,
     "tests/test_issue3414_top_frame_owner.py": 8,
-    "tests/test_issue3414_top_frame_marking.py": 10,
+    "tests/test_issue3414_top_frame_marking.py": 0,
     # #2517: modified legacy corner regression and native OVERLAY comparison.
     "tests/test_corner_ui_integration.py": 4,
     "tests/test_overlay_fw_width_invariant.py": 8,
