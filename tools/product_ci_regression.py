@@ -596,7 +596,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_right_shared_strip_main.py": 7,
     # Save/Open and withdrawal extend the native Main case; place the
     # whole selector separately from the new Engine-only persistence test.
-    "tests/test_issue3509_right_strip_dual_endcaps_main.py": 2,
+    "tests/test_issue3509_right_strip_dual_endcaps_main.py": 0,
     "tests/test_issue3509_right_strip_saved_source.py": 15,
     "tests/test_issue3509_right_individual_thickness.py": 6,
     "tests/test_issue3509_right_individual_thickness_main.py": 8,
@@ -620,7 +620,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_rear_cover_seal_project.py": 2,
     "tests/test_issue3508_rear_cover_seal_main.py": 6,
     "tests/test_issue3508_left_fixed_pair_main.py": 3,
-    "tests/test_issue3508_left_fixed_pair_formal_main.py": 11,
+    "tests/test_issue3508_left_fixed_pair_formal_main.py": 3,
     "tests/test_issue3508_fw_opening_defaults.py": 11,
     "tests/test_issue3508_fixed_screw_thresholds.py": 2,
     "tests/test_issue3508_left_fixed_pair_drift_main.py": 16,
@@ -656,7 +656,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_opposed_side_covers_main.py": 15,
     "tests/test_issue3508_rear_left_project.py": 2,
     "tests/test_issue3508_rear_left_export.py": 2,
-    "tests/test_issue3508_rear_left_main.py": 4,
+    "tests/test_issue3508_rear_left_main.py": 0,
     "tests/test_issue3508_right_flat_cover_main.py": 11,
     "tests/test_issue3508_rear_marking_corner.py": 4,
     "tests/test_issue3508_rear_opening.py": 6,
