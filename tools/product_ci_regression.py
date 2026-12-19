@@ -596,8 +596,10 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_right_shared_strip_main.py": 7,
     # Save/Open and withdrawal extend the native Main case; place the
     # whole selector separately from the new Engine-only persistence test.
-    "tests/test_issue3509_right_strip_dual_endcaps_main.py": 2,
+    "tests/test_issue3509_right_strip_dual_endcaps_main.py": 0,
     "tests/test_issue3509_right_strip_saved_source.py": 15,
+    "tests/test_issue3509_right_individual_thickness.py": 6,
+    "tests/test_issue3509_right_individual_thickness_main.py": 8,
     "tests/test_issue3509_left_mixed_strip_junction.py": 9,
     "tests/test_issue3509_left_mixed_strip_project.py": 9,
     "tests/test_issue3509_change_direction_main.py": 13,
@@ -615,10 +617,10 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_opposed_right_seal_composed.py": 13,
     "tests/test_issue3508_opposed_right_seal_composed_main.py": 16,
     "tests/test_issue3508_right_cover_seal_main.py": 4,
-    "tests/test_issue3508_rear_cover_seal_project.py": 8,
+    "tests/test_issue3508_rear_cover_seal_project.py": 2,
     "tests/test_issue3508_rear_cover_seal_main.py": 6,
     "tests/test_issue3508_left_fixed_pair_main.py": 3,
-    "tests/test_issue3508_left_fixed_pair_formal_main.py": 11,
+    "tests/test_issue3508_left_fixed_pair_formal_main.py": 3,
     "tests/test_issue3508_fw_opening_defaults.py": 11,
     "tests/test_issue3508_fixed_screw_thresholds.py": 2,
     "tests/test_issue3508_left_fixed_pair_drift_main.py": 16,
@@ -654,7 +656,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_opposed_side_covers_main.py": 15,
     "tests/test_issue3508_rear_left_project.py": 2,
     "tests/test_issue3508_rear_left_export.py": 2,
-    "tests/test_issue3508_rear_left_main.py": 4,
+    "tests/test_issue3508_rear_left_main.py": 0,
     "tests/test_issue3508_right_flat_cover_main.py": 11,
     "tests/test_issue3508_rear_marking_corner.py": 4,
     "tests/test_issue3508_rear_opening.py": 6,
@@ -678,7 +680,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3414_upper_panel_marking.py": 4,
     "tests/test_issue3414_upper_panel_copy_source.py": 10,
     "tests/test_issue3414_top_frame_owner.py": 8,
-    "tests/test_issue3414_top_frame_marking.py": 10,
+    "tests/test_issue3414_top_frame_marking.py": 0,
     # #2517: modified legacy corner regression and native OVERLAY comparison.
     "tests/test_corner_ui_integration.py": 4,
     "tests/test_overlay_fw_width_invariant.py": 8,
@@ -707,7 +709,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # #3509 three-cover: run 48125903186 job wall times were 515s,
     # 522s and 593s for lanes 16, 3 and 2. Main measured 84s locally;
     # the source replay and physical selection files measured about 19s together.
-    "tests/test_issue3509_three_cover_main_transaction.py": 16,
+    # #3662 run 50509541667: existing Main exhausted lane 16 twice; retain the whole file.
+    "tests/test_issue3509_three_cover_main_transaction.py": 0,
     "tests/test_issue3509_three_cover_pick.py": 3,
     "tests/test_issue3509_three_cover_persistence.py": 2,
     "tests/test_issue3509_three_cover_reattach.py": 10,

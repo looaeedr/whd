@@ -116,7 +116,7 @@ class WirePullSourceControls:
         row.pack(anchor='w')
         self.right_strip_fields = {}
         self._right_strip_input_widgets = []
-        for key, label in (('seam', '分割 U 座標（毫米）'), ('strip_t', '固定條厚度（毫米）'), ('cover_t', '蓋板厚度（毫米）')):
+        for key, label in (('seam', '分割 U 座標（毫米）'), ('strip_t', '固定條厚度（毫米）'), ('cover_t', '蓋板一厚度（毫米）'), ('cover_t_b', '蓋板二厚度（毫米，空白同一）')):
             ttk.Label(row, text=label).pack(side='left')
             var = self.right_strip_fields[key] = tk.StringVar(self.frame)
             entry = ttk.Entry(row, textvariable=var, width=6)
@@ -995,6 +995,8 @@ class WirePullSourceControls:
             self._right_strip_frame.pack_forget()
 
     def _right_strip_changed(self, *_args):
+        if getattr(self, "_right_strip_restoring", False):
+            return
         if self._right_strip_pending is not None:
             self.cancel_right_strip()
             self.status.set('右側輸入已變更；預覽已取消。')
@@ -1023,9 +1025,15 @@ class WirePullSourceControls:
                     cover_slot_width_mm=float(fields['slot_width'].get()),
                     cover_slot_length_mm=float(fields['slot_length'].get()),
                     cover_slot_rotation_deg=int(fields['angle'].get()), strip_diameter_mm=float(fields['diameter'].get())))
+        first = float(self.right_strip_fields['cover_t'].get())
+        second_text = self.right_strip_fields['cover_t_b'].get().strip()
+        thickness = ({'cover_thickness_by_id_mm': {
+            'right_shared_opening_cover_a': first,
+            'right_shared_opening_cover_b': float(second_text),
+        }} if second_text else {'cover_thickness_mm': first})
         return dict(identity=_RIGHT_FACE, seam_u=float(self.right_strip_fields['seam'].get()),
                     strip_thickness_mm=float(self.right_strip_fields['strip_t'].get()),
-                    cover_thickness_mm=float(self.right_strip_fields['cover_t'].get()), screw_rows=tuple(rows))
+                    **thickness, screw_rows=tuple(rows))
 
     def _commit_right_strip_view(self, snapshot, proposal, result):
         self.controller.confirm_designer(snapshot)
@@ -1580,6 +1588,18 @@ class WirePullSourceControls:
             self.proposal, _, self._source_opening_bounds, corner_amount = api.project_wire_pull_tail_rear_corner_check_view(snapshot)
         elif is_right_strip_check:
             self.proposal, _, self._source_opening_bounds = api.project_wire_pull_right_shared_strip_check_source(snapshot)
+            record = standard['right_shared_strip_check']
+            individual = record.get('cover_thickness_by_id_mm')
+            self._right_strip_restoring = True
+            try:
+                if individual is None:
+                    self.right_strip_fields['cover_t'].set(str(record['cover_thickness_mm']))
+                    self.right_strip_fields['cover_t_b'].set('')
+                else:
+                    self.right_strip_fields['cover_t'].set(str(individual['right_shared_opening_cover_a']))
+                    self.right_strip_fields['cover_t_b'].set(str(individual['right_shared_opening_cover_b']))
+            finally:
+                self._right_strip_restoring = False
         elif is_mixed_strip_check:
             view = (api.project_wire_pull_left_mixed_u_strip_manufacturing_workspace
                     if snapshot['wire_pull_standard']['version'] == 26
