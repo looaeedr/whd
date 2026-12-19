@@ -151,6 +151,8 @@ class WirePullSourceControls:
         self.right_strip_withdraw_button.pack(side='left')
         for var in (*self.right_strip_fields.values(), self.right_strip_use_screws, *(v for row in self.right_strip_screw_fields for v in row.values())):
             var.trace_add('write', self._right_strip_changed)
+        from gui_modules.application.wire_pull_right_full_pairs_controls import RightFullPairsControls
+        self._right_full_pairs = RightFullPairsControls(self)
         self._strip_frame = ttk.LabelFrame(self.frame, text='左側共用開口｜折邊固定條')
         self._strip_input_row = ttk.Frame(self._strip_frame)
         self._strip_input_row.pack(anchor='w')
@@ -978,6 +980,7 @@ class WirePullSourceControls:
 
 
     def _refresh_right_strip_controls(self):
+        self._right_full_pairs.refresh()
         source = self._source_snapshot or {}
         version = source.get('wire_pull_standard', {}).get('version')
         ready = not self._dirty and not self.controller.has_draft
@@ -1119,6 +1122,8 @@ class WirePullSourceControls:
             return False
 
     def cancel_right_strip(self):
+        if self._right_full_pairs.pending is not None:
+            return self._right_full_pairs.cancel()
         if self._right_strip_pending is None:
             return False
         if self._right_strip_timer is not None:
@@ -1488,6 +1493,7 @@ class WirePullSourceControls:
             )
 
     def restore(self, snapshot, *, dual_fastener_view=None, flat_projection=None):
+        self._right_full_pairs.clear_on_open()
         self._fold_width_pending = None
         self._unsaved_folded_pair_withdrawal = None
         self.dual_fastener_formal_confirm_button.pack_forget()
@@ -1516,6 +1522,7 @@ class WirePullSourceControls:
         is_corner_check = snapshot.get('wire_pull_standard', {}).get('version') == 10
         is_tail_corner_check = snapshot.get('wire_pull_standard', {}).get('version') == 36
         is_right_strip_check = snapshot.get('wire_pull_standard', {}).get('version') == 37
+        is_right_strip_formal = snapshot.get('wire_pull_standard', {}).get('version') == 39
         is_mixed_strip_check = snapshot.get('wire_pull_standard', {}).get('version') in (25, 26, 30)
         is_strip_check = snapshot.get('wire_pull_standard', {}).get('version') in (11, 25, 26, 30)
         is_l_formal = snapshot.get('wire_pull_standard', {}).get('version') == 31
@@ -1586,6 +1593,8 @@ class WirePullSourceControls:
             self.proposal, _, self._source_opening_bounds, corner_amount = api.project_wire_pull_head_rear_corner_check_view(snapshot)
         elif is_tail_corner_check:
             self.proposal, _, self._source_opening_bounds, corner_amount = api.project_wire_pull_tail_rear_corner_check_view(snapshot)
+        elif is_right_strip_formal:
+            self.proposal, _, self._source_opening_bounds = api.project_wire_pull_right_full_pairs_workspace(snapshot)
         elif is_right_strip_check:
             self.proposal, _, self._source_opening_bounds = api.project_wire_pull_right_shared_strip_check_source(snapshot)
             record = standard['right_shared_strip_check']

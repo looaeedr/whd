@@ -1462,6 +1462,51 @@ def project_wire_pull_right_shared_opening_strip_workspace(snapshot, *, expected
         cover_thickness_mm=cover_thickness, screws=screws)
 
 
+def confirm_wire_pull_right_shared_corners_check_source(snapshot, *, expected_snapshot, bounds_by_cover, max_pitch_mm):
+    """Confirm explicit replayable CHECK inputs; this is not manufacturing authority."""
+    from .cabinet_types.wire_pull_right_shared_corners_project import confirm
+    return confirm(snapshot, expected_snapshot=expected_snapshot, bounds_by_cover=bounds_by_cover, max_pitch_mm=max_pitch_mm)
+
+
+def project_wire_pull_right_shared_corners_check_source(snapshot):
+    """Revalidate and project a saved right-cover CHECK source."""
+    from .cabinet_types.wire_pull_right_shared_corners_project import validate
+    return validate(snapshot)[1]
+
+
+def withdraw_wire_pull_right_shared_corners_check_source(snapshot, *, expected_snapshot):
+    from .cabinet_types.wire_pull_right_shared_corners_project import withdraw
+    return withdraw(snapshot, expected_snapshot=expected_snapshot)
+
+
+def preview_wire_pull_right_full_pairs_workspace(snapshot, *, expected_snapshot, bounds_by_cover, max_pitch_mm, extra_screw_rows):
+    from .cabinet_types.wire_pull_right_full_pairs_formal import preview_workspace
+    return preview_workspace(snapshot, expected_snapshot=expected_snapshot, bounds_by_cover=bounds_by_cover, max_pitch_mm=max_pitch_mm, extra_screw_rows=extra_screw_rows)
+
+
+def project_wire_pull_right_full_pairs_workspace(snapshot):
+    from .cabinet_types.wire_pull_right_full_pairs_formal import project_workspace
+    return project_workspace(snapshot)
+
+
+def confirm_wire_pull_right_full_pairs_manufacturing_source(snapshot, *, expected_snapshot, bounds_by_cover, max_pitch_mm, extra_screw_rows, manufacturing_confirmed):
+    from .cabinet_types.wire_pull_right_full_pairs_formal import confirm
+    return confirm(snapshot, expected_snapshot=expected_snapshot, bounds_by_cover=bounds_by_cover, max_pitch_mm=max_pitch_mm, extra_screw_rows=extra_screw_rows, manufacturing_confirmed=manufacturing_confirmed)
+
+
+def resolve_wire_pull_right_shared_full_pairs_check(snapshot, *, expected_snapshot, bounds_by_cover, max_pitch_mm, extra_screw_rows):
+    """Check explicitly supplied supplemental pairs and the full cover pattern."""
+    from .cabinet_types.wire_pull_right_shared_full_pairs_check import resolve
+    return resolve(snapshot, expected_snapshot=expected_snapshot, bounds_by_cover=bounds_by_cover,
+                   max_pitch_mm=max_pitch_mm, extra_screw_rows=extra_screw_rows)
+
+
+def resolve_wire_pull_right_shared_corners_check(snapshot, *, expected_snapshot, bounds_by_cover, max_pitch_mm):
+    """Check explicit right-cover corner sources against real material; no export authority."""
+    from .cabinet_types.wire_pull_right_shared_corners_check import resolve
+    return resolve(snapshot, expected_snapshot=expected_snapshot, bounds_by_cover=bounds_by_cover, max_pitch_mm=max_pitch_mm)
+
+
 def confirm_wire_pull_right_shared_strip_check_source(
         snapshot, *, expected_snapshot, identity, seam_u, strip_thickness_mm, cover_thickness_mm=None, cover_thickness_by_id_mm=None, screw_rows):
     """Persist explicitly confirmed right-side CHECK inputs, not manufacturing authority."""
