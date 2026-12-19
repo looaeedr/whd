@@ -737,7 +737,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # at 590/514/556/673/708 seconds. Separate the native Main paths;
     # local saved-source Main was 372s, input Main 115s before switch coverage.
     "tests/test_issue3509_mixed_saved_v26_main.py": 7,
-    "tests/test_issue3509_mixed_body_pairs_main.py": 1,
+    # #3654: run 50494499465 timed out in lane 1; lane 5 took 806.54s.
+    "tests/test_issue3509_mixed_body_pairs_main.py": 5,
     "tests/test_issue3509_mixed_composed.py": 13,
     "tests/test_issue3509_mixed_formal_source.py": 16,
     "tests/test_issue3509_mixed_mesh_witness.py": 10,

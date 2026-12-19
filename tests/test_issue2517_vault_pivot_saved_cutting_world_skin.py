@@ -487,3 +487,37 @@ def test_saved_vault_pivot_rejects_conflicting_endcap_fw_mirrors(tmp_path):
             assert result.status == "VERIFIED_ENDCAP_SOURCE_ONLY"
             assert result.manufacturing_authorized is False
         assert (path.read_bytes(), path.stat().st_mtime_ns) == before
+
+
+@pytest.mark.parametrize("nested,error", (
+    ({"assembly_type": "INSERT"}, "VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED"),
+    ({"assembly_type": "WRAP_OVERLAY"}, "VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED"),
+    ({"corner_state": {"head": {"top_left": {"type_id": "INSERT"}}}},
+     "VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED"),
+    ({"assembly_type": "INSERT_OVERLAY"}, None),
+))
+def test_saved_vault_pivot_rechecks_raw_workspace_assembly_source(tmp_path, nested, error):
+    import json
+
+    parts, circles, source, _ = _saved_true_parts(tmp_path)
+    intent = api.commit_assembly_intent_state(
+        source, {}, {}, "INSERT_OVERLAY",
+        available_parts=("box_body", "head", "tail"), project_legacy_corner=True,
+    )
+    original = write_project(tmp_path / "assembly-root.p6fold", {
+        "schema": PROJECT_SCHEMA,
+        "snapshot": {**intent.input_snapshot, "corner_state": intent.corner_state},
+    })
+    payload = json.loads(original.read_bytes())
+    payload["snapshot"].setdefault("workspace", {}).update(nested)
+    path = tmp_path / "assembly-workspace.p6fold"
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    before = path.read_bytes(), path.stat().st_mtime_ns
+    if error is None:
+        checked = _source(parts, circles, path)
+        assert checked.status == "VERIFIED_ENDCAP_SOURCE_ONLY"
+        assert checked.manufacturing_authorized is False
+    else:
+        with pytest.raises(ValueError, match=f"^{error}$"):
+            _source(parts, circles, path)
+    assert (path.read_bytes(), path.stat().st_mtime_ns) == before

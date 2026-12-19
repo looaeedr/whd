@@ -401,6 +401,36 @@ def _verify_detached_vault_endcap_pivot_world_sources(
 
 
 
+def _supported_saved_vault_intent(value):
+    from .assembly_intent import normalize_assembly_intent_id
+
+    if value is None:
+        return None
+    try:
+        intent=normalize_assembly_intent_id(value)
+    except (TypeError,ValueError) as exc:
+        raise ValueError("VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED") from exc
+    if intent!="INSERT_OVERLAY":
+        raise ValueError("VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED")
+    return intent
+
+
+def _require_baseline_vault_corners(corners,intent):
+    if corners is None or isinstance(corners,dict) and not corners:
+        return
+    if not isinstance(corners,dict) or intent!="INSERT_OVERLAY":
+        raise ValueError("VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED")
+    from .assembly_intent_transactions import commit_assembly_intent_state
+
+    expected=commit_assembly_intent_state(
+        {},{},{},"INSERT_OVERLAY",
+        available_parts=("box_body","head","tail"),
+        project_legacy_corner=True,
+    ).corner_state
+    if corners!=expected:
+        raise ValueError("VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED")
+
+
 def _require_supported_raw_vault_sources(snapshot):
     """Reject unsupported authored sources before legacy normalization selects a copy."""
     from .endcap_factory_fold import normalize_endcap_fw_state
@@ -413,7 +443,12 @@ def _require_supported_raw_vault_sources(snapshot):
         workspace={}
     if not isinstance(workspace,dict):
         raise ValueError("VAULT_PIVOT_SAVED_WORKSPACE_UNSUPPORTED")
+    # Each explicit layer is source evidence; neither can hide an unsupported
+    # assembly or manual corner behind the other layer's valid preset.
+    root_intent=_supported_saved_vault_intent(snapshot.get("assembly_type"))
+    nested_intent=_supported_saved_vault_intent(workspace.get("assembly_type"))
     for layer in (snapshot,workspace):
+        _require_baseline_vault_corners(layer.get("corner_state"),root_intent or nested_intent)
         if any(layer.get(key) for key in ("part_profiles","box_body_profile","part_face_features")):
             raise ValueError("VAULT_PIVOT_AUTHORED_SOURCE_UNSUPPORTED")
         features=layer.get("part_features")
@@ -559,11 +594,8 @@ def _saved_vault_pivot_source(project_path, expected_source_sha256):
             or len(normalized_by_id)!=len(raw_rows)
             or normalized_by_id!={j["joint_id"]:j for j in raw_rows}):
             raise ValueError("VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED")
-    # The saved Joint/CornerType is mechanical source, not a harmless UI label.
-    # This candidate currently replays only the legacy default Head/Tail skin
-    # and the geometry-identical INSERT_OVERLAY preset. It has no authority to
-    # project INSERT's inward T occupation or WRAP's replaced material.
-    from .assembly_intent import normalize_assembly_intent_id
+    # Recheck normalized assembly state as well; use the same canonical rule
+    # rather than trusting that a migration preserved the accepted preset.
     from .assembly_joint import edge_relation_for_part
     from .assembly_placement import resolve_endcap_occupied_height_offset
     from .sheetmetal_corner_policy import VAULT_ENDCAP_CORNER_POLICY
@@ -573,29 +605,9 @@ def _saved_vault_pivot_source(project_path, expected_source_sha256):
         raise ValueError("VAULT_PIVOT_SAVED_WORKSPACE_UNSUPPORTED")
     if raw_intent is None:
         raw_intent=workspace.get("assembly_type")
-    if raw_intent is not None:
-        try:
-            intent=normalize_assembly_intent_id(raw_intent)
-        except (TypeError,ValueError) as exc:
-            raise ValueError("VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED") from exc
-        if intent!="INSERT_OVERLAY":
-            raise ValueError("VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED")
-    else:
-        intent=None
-    # A manual Corner, even with an unchanged silhouette around the hole,
-    # can change the source/occupation elsewhere. Do not silently erase it.
+    intent=_supported_saved_vault_intent(raw_intent)
     corners=snapshot.get("corner_state") or workspace.get("corner_state") or {}
-    if corners:
-        if intent!="INSERT_OVERLAY":
-            raise ValueError("VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED")
-        from .assembly_intent_transactions import commit_assembly_intent_state
-        expected=commit_assembly_intent_state(
-            {},{},{},"INSERT_OVERLAY",
-            available_parts=("box_body","head","tail"),
-            project_legacy_corner=True,
-        ).corner_state
-        if corners!=expected:
-            raise ValueError("VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED")
+    _require_baseline_vault_corners(corners,intent)
     for role in ("head","tail"):
         # Read the actual saved graph with the existing Engine relation owner.
         # Do not infer a physical setting from assembly_type alone.
