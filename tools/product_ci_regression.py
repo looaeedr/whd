@@ -598,6 +598,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # whole selector separately from the new Engine-only persistence test.
     "tests/test_issue3509_right_strip_dual_endcaps_main.py": 2,
     "tests/test_issue3509_right_strip_saved_source.py": 15,
+    "tests/test_issue3509_right_individual_thickness.py": 6,
+    "tests/test_issue3509_right_individual_thickness_main.py": 8,
     "tests/test_issue3509_left_mixed_strip_junction.py": 9,
     "tests/test_issue3509_left_mixed_strip_project.py": 9,
     "tests/test_issue3509_change_direction_main.py": 13,
