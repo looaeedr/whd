@@ -624,7 +624,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_left_fixed_pair_formal_main.py": 3,
     "tests/test_issue3508_fw_opening_defaults.py": 11,
     "tests/test_issue3508_fixed_screw_thresholds.py": 2,
-    "tests/test_issue3508_left_fixed_pair_drift_main.py": 1,
+    "tests/test_issue3508_left_fixed_pair_drift_main.py": 2,
     "tests/test_issue3508_folded_cover_edge_check.py": 2,
     "tests/test_issue3508_folded_cover_project.py": 2,
     "tests/test_issue3508_folded_cover_check_main.py": 14,
@@ -703,7 +703,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # pytest baselines were 666.61s and 457.29s, both below the 1200s limit.
     "tests/test_issue3508_head_fastener_v18_engine.py": 7,
     # #3653: lane 6 reached 1500s twice. Lane 15 observed max 1010s; node ~247–267s in hosted CI.
-    "tests/test_issue3508_head_fastener_v18_main.py": 17,
+    "tests/test_issue3508_head_fastener_v18_main.py": 11,
     # #3508 tail v18: #3603 measured lanes 10=561s and 11=501s.
     "tests/test_issue3508_tail_fastener_v18_engine.py": 3,
     "tests/test_issue3508_tail_fastener_v18_main.py": 3,
