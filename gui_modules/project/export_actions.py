@@ -1391,16 +1391,24 @@ def export_selected_dxf(self):
         final_publish_guard = None
 
     if isinstance(source_snapshot, Mapping):
+        # The Main Receiving dropdown keeps its value even while disabled
+        # for Vault. It is not an operator grouping request for a Vault trial.
+        trial_group_mode = group_mode
+        if (
+            group_mode in ("PER_SET", "ALL", "END_VS_MIDDLE")
+            and manufacturing_api.resolve_live_cabinet_family(source_snapshot) == "金庫型"
+        ):
+            trial_group_mode = None
         try:
             first_article = manufacturing_api.requires_tail_v_first_article_confirmation(
-                source_snapshot, flags, draw_stock=draw_stock, group_mode=group_mode,
+                source_snapshot, flags, draw_stock=draw_stock, group_mode=trial_group_mode,
             )
         except ValueError as exc:
             messagebox.showerror("V 首件無法輸出", str(exc))
             return
         if first_article:
             return _export_confirmed_tail_v_first_article(
-                designer, flags, draw_stock, group_mode, final_publish_guard,
+                designer, flags, draw_stock, trial_group_mode, final_publish_guard,
             )
 
     owner_transport = []

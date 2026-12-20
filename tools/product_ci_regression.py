@@ -596,8 +596,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_right_shared_strip_main.py": 7,
     # Save/Open and withdrawal extend the native Main case; place the
     # whole selector separately from the new Engine-only persistence test.
-    "tests/test_issue3509_right_strip_dual_endcaps_main.py": 0,
-    "tests/test_issue3509_right_strip_saved_source.py": 15,
+    "tests/test_issue3509_right_strip_dual_endcaps_main.py": 4,
+    "tests/test_issue3509_right_strip_saved_source.py": 5,
     "tests/test_issue3509_right_individual_thickness.py": 7,
     "tests/test_issue3509_right_full_pairs_formal.py": 9,
     "tests/test_issue3509_right_individual_thickness_main.py": 8,
@@ -687,7 +687,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_overlay_fw_width_invariant.py": 8,
     "tests/test_issue3508_head_opening_main.py": 17,
     "tests/test_issue3508_tail_opening_main.py": 17,
-    "tests/test_issue3508_rear_flat_cover_main.py": 13,
+    "tests/test_issue3508_rear_flat_cover_main.py": 2,
     "tests/test_issue3508_rear_fixed_pairs_main_gui.py": 4,
     "tests/test_issue3508_rear_fixed_pairs_confirm_main.py": 8,
     "tests/test_issue3508_rear_fixed_pairs_left_after_main.py": 1,
@@ -698,7 +698,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3414_selected_c_marking_main.py": 7,
     # #3508 v18 split modules; observed #3602 lane bases leave these loads below 900s:
     # six detached cut nodes (~159s) -> lane 15 (416+159=575s)
-    "tests/test_issue3508_head_tail_fastener_detached_cut.py": 15,
+    "tests/test_issue3508_head_tail_fastener_detached_cut.py": 17,
     # two formal Engine nodes (127.56+96.48s) -> lane 7; measured lane 7
     # pytest baselines were 666.61s and 457.29s, both below the 1200s limit.
     "tests/test_issue3508_head_fastener_v18_engine.py": 7,
@@ -758,7 +758,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_folded_pair_check_project.py": 2,
     "tests/test_issue3508_folded_pair_check_main.py": 5,
     # #3509 flat primary: keep the real Main flow separate from Engine replay.
-    "tests/test_issue3509_flat_formal_main.py": 4,
+    # PR #3666 run 50638483263: lane 4 timed out twice; lane 15 had spare capacity.
+    "tests/test_issue3509_flat_formal_main.py": 15,
     # Keep the withdrawal transaction separate from the formal Main suite.
     "tests/test_issue3509_flat_withdraw_main.py": 14,
     "tests/test_issue3509_flat_primary.py": 6,

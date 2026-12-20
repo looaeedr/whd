@@ -168,3 +168,22 @@ def _decode(value):
     return {str(k): _decode(v) for k, v in value.items()}
 
 
+
+def restore_quantity_feature_from_manufacturing_transport(value):
+    """Decode only allowlisted Hole Editor features frozen by Engine requests."""
+    if isinstance(value, (CircleFeature, RectFeature, ProfileFeature)):
+        return value
+    if not isinstance(value, dict):
+        return value
+    names = {
+        "ae_engine.sheetmetal_feature_core.CircleFeature": "CircleFeature",
+        "ae_engine.sheetmetal_feature_core.RectFeature": "RectFeature",
+        "ae_engine.sheetmetal_feature_core.ProfileFeature": "ProfileFeature",
+    }
+    kind = value.get("__dataclass_type__")
+    if not isinstance(kind, str) or kind not in names:
+        return value
+    payload = {k: v for k, v in value.items() if k != "__dataclass_type__"}
+    if "__phase6_type__" in payload:
+        raise ValueError("QUANTITY_FEATURE_TRANSPORT_TYPE_CONFLICT")
+    return _decode_feature(names[kind], payload)
