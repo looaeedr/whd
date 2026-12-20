@@ -562,9 +562,7 @@ class Phase6FinalSceneRenderer(Phase6FinalSceneRenderHelpersMixin):
                 bool(getattr(render_data, "show_interference", False))
                 and request.finished_dimensions
                 and any(
-                    str(p.part_key) == "box_body"
-                    and tuple(getattr(p.render_data, "pieces", ()) or ())
-                    for p in assembly_parts
+                    str(p.part_key) == "box_body" for p in assembly_parts
                 )
             ):
                 # A renderer instance persists across 3D redraws: reuse a verified
