@@ -442,6 +442,8 @@ def corner_data_info_text_for_key(
     render_data,
 ):
     required = lambda name: self._required(namespace, name)
+    if (getattr(render_data, "metadata", None) or {}).get("tail_lower_v_2d_only") is True:
+        return "封尾 V 型｜2D 展開預覽（不含折後驗證，不可作加工圖）"
     request = self.corner_data_info_request_for_key(
         namespace, part_key, render_data
     )
@@ -463,7 +465,14 @@ def corner_data_unfold_projection_for_key(
         source = getattr(app, "_phase6_committed_source_result", None)
         if source is not None:
             return source.geometry.part(selected).render_data
-        if required("_phase6_is_box_body_physical_piece_key")(selected):
+        snapshot = getattr(app, "_phase6_input_snapshot", {}) or {}
+        v_settings = manufacturing_api.project_operator_tail_lower_v_settings(
+            snapshot, context=selected,
+        )
+        if v_settings is not None and v_settings["choice"] == "v90":
+            from phase6_manufacturing_adapter import resolve_saved_tail_v_2d_for_app
+            render = resolve_saved_tail_v_2d_for_app(app)
+        elif required("_phase6_is_box_body_physical_piece_key")(selected):
             render = required("_phase6_box_body_piece_render_data")(app, selected)
         else:
             render = required("_phase6_render_data_for_blank")(app, selected)

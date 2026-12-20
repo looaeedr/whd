@@ -696,6 +696,22 @@ def resolve_for_app(app: Any) -> Any:
     )
 
 
+def resolve_saved_tail_v_2d_for_app(app: Any) -> Any:
+    """Read the same physical sources without publishing a manufacturing result."""
+    render_provider = getattr(app, "_scene_query_callback", None)
+    spec_provider = getattr(app, "_part_spec_query_callback", None)
+    if not callable(render_provider) or not callable(spec_provider):
+        raise ValueError("封尾 V 型展開缺少原板來源")
+    request = build_manufacturing_request(
+        app,
+        scene_payload_builder=lambda key: build_scene_payload_for_app(app, key),
+        render_data_provider=render_provider,
+        part_spec_provider=spec_provider,
+        finished_dimensions_provider=lambda key=None: operator_finished_dimensions_for_app(app, key),
+    )
+    return manufacturing_api.resolve_saved_operator_tail_v_2d_preview(request)
+
+
 def resolve_manufacturing_for_app(
     app: Any,
     *,

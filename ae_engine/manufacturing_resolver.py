@@ -98,6 +98,16 @@ def _replay_endcap_render(part_input, solution):
 @mesh_build_scope()
 def resolve(request):
     """Resolve one canonical manufacturing result from immutable domain input."""
+    return _resolve(request)
+
+
+@mesh_build_scope()
+def resolve_saved_operator_tail_v_2d_preview(request):
+    """Resolve saved V CUTTING from the same request, returning only display data."""
+    return _resolve(request, tail_v_2d_only=True)
+
+
+def _resolve(request, *, tail_v_2d_only=False):
     if not isinstance(request, ManufacturingResolveRequest):
         raise TypeError("request must be ManufacturingResolveRequest")
 
@@ -108,6 +118,14 @@ def resolve(request):
     if not isinstance(snapshot, dict) or not isinstance(settings, dict):
         raise TypeError("manufacturing request snapshot/settings must thaw to mappings")
     from .cabinet_types.wire_pull_project import is_wire_pull_project_snapshot
+    if tail_v_2d_only:
+        from .operator_tail_lower_v import (
+            TAIL_LOWER_V_SNAPSHOT_KEY, normalize_operator_tail_lower_v_choice,
+        )
+        if (is_wire_pull_project_snapshot(snapshot) or _cabinet_family(request) != "金庫型"
+                or "tail" not in available
+                or normalize_operator_tail_lower_v_choice(snapshot.get(TAIL_LOWER_V_SNAPSHOT_KEY)) != "v90"):
+            raise ValueError("TAIL_V_2D_ACTIVE_SOURCE_REQUIRED")
     if is_wire_pull_project_snapshot(snapshot):
         from .cabinet_types.wire_pull_project import resolve_committed_manufacturing
         return resolve_committed_manufacturing(request, snapshot)
@@ -330,6 +348,7 @@ def resolve(request):
         TAIL_LOWER_V_SNAPSHOT_KEY, TAIL_LOWER_V_FIRST_BENDS_KEY,
         normalize_operator_tail_lower_v_choice,
         project_operator_tail_lower_v_preview_render,
+        project_operator_tail_lower_v_2d_render,
     )
     choice=normalize_operator_tail_lower_v_choice(snapshot.get(TAIL_LOWER_V_SNAPSHOT_KEY))
     # A saved Tail operation is dormant when Tail is not in this request's
@@ -350,6 +369,11 @@ def resolve(request):
             # EndCap/USER_ADDED clearances. Their physical CUTTING delta
             # must be replayed into BOTH the V scene and T shell; using
             # only source.render_data silently discards resolved geometry.
+            if tail_v_2d_only:
+                return project_operator_tail_lower_v_2d_render(
+                    source.part_spec, source.render_data, choice=choice,
+                    resolved_render_data=part.render_data,
+                )
             preview=project_operator_tail_lower_v_preview_render(
                 source.part_spec,source.render_data,choice=choice,
                 resolved_render_data=part.render_data,
@@ -357,6 +381,8 @@ def resolve(request):
             )
             projected.append(replace(part,render_data=preview))
         parts=projected
+    if tail_v_2d_only:
+        raise ValueError("TAIL_V_2D_ACTIVE_SOURCE_REQUIRED")
     resolved_parts = materialize_resolved_manufacturing_parts(parts)
     traces, joint_registry_diagnostics = resolve_manufacturing_relief_evidence(
         resolved_parts, solutions, joints,

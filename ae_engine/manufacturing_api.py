@@ -629,6 +629,7 @@ from .operator_tail_lower_v_first_bends import (
 from .operator_tail_lower_v import (
     TAIL_LOWER_V_SNAPSHOT_KEY, normalize_operator_tail_lower_v_choice,
     project_operator_tail_lower_v_settings, commit_operator_tail_lower_v_choice,
+    project_operator_tail_lower_v_2d_render,
     project_operator_tail_lower_v_preview_render, tail_lower_v_preview_mesh,
     tail_lower_v_first_stage_mesh,
     reject_tail_lower_v_preview_for_dxf,
@@ -3963,6 +3964,7 @@ from .manufacturing_contracts import (
 # Imported last to keep existing policy and Family functions initialized.
 from .assembly_scene_part import AssemblyScenePart
 from .manufacturing_resolver import resolve as resolve_manufacturing_request
+from .manufacturing_resolver import resolve_saved_operator_tail_v_2d_preview
 
 # #2517: only Engine selects current Receiving NFB physical BasePlate 2D source.
 from .operator_base_plate_2d import (

@@ -217,7 +217,28 @@ def test_actual_whd_main_gui_lower_v_preserves_existing_rect_clearance_roundtrip
         assert selected.get() == "V 型"
         assert designer._phase6_input_snapshot[api.TAIL_LOWER_V_SNAPSHOT_KEY] == "v90"
         with_v = _real_resolved_tail(designer)
+        flat_source = api.project_operator_tail_lower_v_2d_render(
+            live_spec, live_raw, choice="v90", resolved_render_data=original,
+        )
+        assert tuple(p for p in with_v.scene.primitives if p.layer != "BEND") == tuple(
+            p for p in flat_source.scene.primitives if p.layer != "BEND"
+        )
+        assert flat_source.fold_guides == live_raw.fold_guides
+        assert with_v.material.symmetric_difference(flat_source.material).area < 1e-7
+        assert flat_source.metadata["tail_lower_v_2d_only"] is True
         _assert_same_holes(original, with_v)
+        from ae_engine import v_miter_tail_full_t_no_ba as solid
+        with monkeypatch.context() as patch:
+            def unavailable(*args, **kwargs):
+                raise AssertionError("CORNER_DATA_MUST_NOT_COMPUTE_FOLDED_MESH")
+
+            patch.setattr(solid, "project_tail_v90_full_t_no_ba", unavailable)
+            patch.setattr(designer, "_phase6_resolve_manufacturing_geometry", unavailable)
+            from fold_designer_bridge import _phase6_corner_data_unfold_projection_for_key
+            projection = _phase6_corner_data_unfold_projection_for_key(designer, "tail")
+            assert projection.render_data.metadata["tail_lower_v_2d_only"] is True
+            assert projection.render_data.scene.primitives == flat_source.scene.primitives
+            _assert_same_holes(original, projection.render_data)
         # The Vault fixed 4x4 square uses the original sheet left/bottom
         # datum from Advanced Settings, not the stretched 48mm fold station.
         from ae_engine import ae
@@ -341,6 +362,26 @@ def test_actual_whd_main_gui_lower_v_preserves_existing_rect_clearance_roundtrip
                 api.tail_lower_v_first_stage_mesh(with_v)
             )
         _assert_same_holes(with_v, reloaded_v)
+        from ae_engine.sheetmetal_drawing import PolylinePrimitive
+        def exact_cut_points(scene):
+            return [
+                tuple((round(p.x, 7), round(p.y, 7)) for p in primitive.points)
+                for primitive in scene.primitives
+                if isinstance(primitive, PolylinePrimitive)
+                and primitive.semantic_id == "OUTER_BOUNDARY"
+                and primitive.layer == "CUTTING"
+            ]
+        before_cut = exact_cut_points(flat_source.scene)
+        after_cut = exact_cut_points(reloaded_v.scene)
+        assert len(before_cut) == len(after_cut) == 1
+        assert set(before_cut[0]) == set(after_cut[0])
+        assert reloaded_v.material.symmetric_difference(flat_source.material).area < 1e-7
+        pts = set(after_cut[0])
+        x1 = round(flat_source.material.bounds[2], 7)
+        assert {(0., 33.), (15., 48.), (0., 63.),
+                (x1, 33.), (x1-15., 48.), (x1, 63.)} <= pts
+        print("WHD_NATIVE_V_REOPEN_2D",len(after_cut[0]),len(_material_holes(reloaded_v)),
+              flat_source.material.bounds,root.tk.call("info","patchlevel"),flush=True)
         reopened_page = reopened.settings_panel.render_context("tail")
         reopened_controls = reopened_page["extension_state"]
         assert reopened_controls[
