@@ -260,6 +260,8 @@ def _source_view_result(host, snapshot):
         proposal, result, _ = api.project_wire_pull_folded_cover_check_view(snapshot)
     elif snapshot.get('wire_pull_standard', {}).get('version') == 10:
         proposal, result, _, _ = api.project_wire_pull_head_rear_corner_check_view(snapshot)
+    elif snapshot.get('wire_pull_standard', {}).get('version') == 39:
+        proposal, result, _ = api.project_wire_pull_right_full_pairs_workspace(snapshot)
     elif snapshot.get('wire_pull_standard', {}).get('version') == 37:
         proposal, result, _ = api.project_wire_pull_right_shared_strip_check_source(snapshot)
     elif snapshot.get('wire_pull_standard', {}).get('version') == 36:

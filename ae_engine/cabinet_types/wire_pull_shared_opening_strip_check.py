@@ -379,7 +379,7 @@ def right_shared_opening_strip_workspace(snapshot, *, expected_snapshot, identit
         ManufacturingMutationResult(), ManufacturingEffects(), ManufacturingCacheReceipt()), bounds
 
 
-def _right_strip_on_confirmed_dual_endcaps(source, **args):
+def _right_strip_on_confirmed_dual_endcaps(source, *, _return_base_rows=False, **args):
     from dataclasses import replace
     from ..assembly_joint import ResolvedAssemblyGraph
     from .wire_pull_dual_endcap_fastener_manufacturing_project import (
@@ -389,7 +389,7 @@ def _right_strip_on_confirmed_dual_endcaps(source, **args):
     from .wire_pull_head_tail_flat_cover_project import _dual_validate
 
     checked, proposal, before, cut = validate(source)
-    _, _, committed, _ = _validated_export_rows(proposal, before, cut)
+    _, _, committed, base_rows = _validated_export_rows(proposal, before, cut)
     dual, _, _ = _base_and_bands(checked)
     original, _, _ = _dual_validate(dual)
     _, ordinary, bounds = right_shared_opening_strip_workspace(
@@ -411,7 +411,8 @@ def _right_strip_on_confirmed_dual_endcaps(source, **args):
             raise ValueError('WIRE_PULL_SHARED_OPENING_STRIP_OBSTRUCTED')
     parts = (*committed.parts, *added)
     graph = ResolvedAssemblyGraph(tuple(p.part_key for p in parts), (*committed.joints, *seats))
-    return proposal, replace(ordinary, geometry=replace(committed, parts=parts, joints=graph.joints)), bounds
+    result = (proposal, replace(ordinary, geometry=replace(committed, parts=parts, joints=graph.joints)), bounds)
+    return (*result, base_rows) if _return_base_rows else result
 
 
 def _screw_features(host, strip, covers, contacts, screws):
