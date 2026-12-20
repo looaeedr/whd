@@ -233,3 +233,97 @@ def test_immutable_gui_request_reuses_one_engine_part_inventory_with_live_worksp
     assert request.canonical_part_keys == ("box_body", "head")
     assert tuple(part.part_key for part in request.parts) == request.canonical_part_keys
     assert request.source_fingerprint == manufacturing_request_fingerprint(request)
+
+
+# #3414 selected Receiving export: request scope and required sources.
+_ISSUE3414_EXPORT_SCOPE_PARTS = ("box_body", "head", "tail", "door", "base_plate", "box_body:divider:upper")
+
+
+def _issue3414_export_scope_snapshot():
+    return {
+        "model": "受電箱", "active_mode": "set_bay",
+        "existing_parts": list(_ISSUE3414_EXPORT_SCOPE_PARTS), "assembly_joint_schema_version": 2,
+        "assembly_joints": [], "nfb_config_submitted": False,
+    }
+
+
+def test_unselected_non_nfb_base_is_not_a_request_input():
+    source = _issue3414_export_scope_snapshot()
+    original = deepcopy(source)
+    assert manufacturing_api.canonical_manufacturing_request_part_keys(
+        source, _ISSUE3414_EXPORT_SCOPE_PARTS, selected_export_flags={"box_body": True, "base_plate": False}
+    ) == tuple(key for key in _ISSUE3414_EXPORT_SCOPE_PARTS if key != "base_plate")
+    assert source == original
+    # Independently sourced fixing-plate previews do not, on their own,
+    # require the root BasePlate render in an unsubmitted Bay.
+    with_fixings = _ISSUE3414_EXPORT_SCOPE_PARTS + ("base_plate:fixing_plate:left", "base_plate:fixing_plate:right")
+    assert manufacturing_api.canonical_manufacturing_request_part_keys(
+        source, with_fixings, selected_export_flags={"box_body": True}
+    ) == tuple(key for key in with_fixings if key != "base_plate")
+
+
+def test_selected_base_submitted_nfb_and_existing_base_joint_remain_dependencies():
+    source = _issue3414_export_scope_snapshot()
+    for flags in ({"box_body": True, "base_plate": True}, {"base_plate": "true"}):
+        assert manufacturing_api.canonical_manufacturing_request_part_keys(source, _ISSUE3414_EXPORT_SCOPE_PARTS, selected_export_flags=flags) == _ISSUE3414_EXPORT_SCOPE_PARTS
+    for submitted in (True, "invalid"):
+        nfb = {**source, "nfb_config_submitted": submitted}
+        assert manufacturing_api.canonical_manufacturing_request_part_keys(nfb, _ISSUE3414_EXPORT_SCOPE_PARTS, selected_export_flags={"box_body": True}) == _ISSUE3414_EXPORT_SCOPE_PARTS
+    for subject, target in (("base_plate", "box_body"), ("box_body", "base_plate")):
+        joint = {"joint_id": "explicit", "subject_part": subject, "target_part": target,
+                 "relation": "INSERT", "source": "USER_ADDED"}
+        dependent = {**source, "assembly_joints": [joint]}
+        assert manufacturing_api.canonical_manufacturing_request_part_keys(dependent, _ISSUE3414_EXPORT_SCOPE_PARTS, selected_export_flags={"box_body": True}) == _ISSUE3414_EXPORT_SCOPE_PARTS
+
+
+def test_scope_preserves_invalid_joint_rejection_and_does_not_change_other_families():
+    source = _issue3414_export_scope_snapshot()
+    bad = {**source, "assembly_joints": [{"joint_id": "bad", "subject_part": "box_body",
+             "target_part": "base_plate", "relation": "UNKNOWN", "source": "USER_ADDED"}]}
+    with pytest.raises(ValueError):
+        manufacturing_api.canonical_manufacturing_request_part_keys(bad, _ISSUE3414_EXPORT_SCOPE_PARTS, selected_export_flags={"box_body": True})
+    assert manufacturing_api.canonical_manufacturing_request_part_keys(
+        {**source, "model": "金庫型"}, _ISSUE3414_EXPORT_SCOPE_PARTS, selected_export_flags={"box_body": True}
+    ) == _ISSUE3414_EXPORT_SCOPE_PARTS
+    with pytest.raises((TypeError, ValueError)):
+        manufacturing_api.canonical_manufacturing_request_part_keys(source, _ISSUE3414_EXPORT_SCOPE_PARTS, selected_export_flags={"base_plate": "invalid"})
+
+
+def test_base_child_or_pad_source_keeps_existing_validation_path():
+    source = _issue3414_export_scope_snapshot()
+    for child in ("base_plate:nfb_layer:0", "base_plate_c1_r1", "nfb_pad:1"):
+        result = manufacturing_api.canonical_manufacturing_request_part_keys(
+            source, _ISSUE3414_EXPORT_SCOPE_PARTS + (child,), selected_export_flags={"box_body": True},
+        )
+        assert "base_plate" in result
+
+
+def test_scoped_request_does_not_render_unselected_base_or_mutate_saved_features():
+    from phase6_manufacturing_adapter import build_manufacturing_request
+    from tests.test_issue356_manufacturing_adapter import _fake_app
+
+    app = _fake_app()
+    app.designer_workspace.available_parts.append("base_plate")
+    app._phase6_input_snapshot["part_features"] = {"base_plate": [{"saved": "untouched"}]}
+    original = deepcopy(app._phase6_input_snapshot)
+    seen = []
+
+    def render(key, payload):
+        seen.append(key)
+        if key == "base_plate":
+            raise ValueError("INVALID_SELECTED_BASE_SOURCE")
+        return None
+
+    request = build_manufacturing_request(
+        app, render_data_provider=render,
+        selected_export_flags={"box_body": True, "base_plate": False},
+    )
+    assert "base_plate" not in request.canonical_part_keys
+    assert "base_plate" not in seen
+    assert app._phase6_input_snapshot == original
+    with pytest.raises(ValueError, match="INVALID_SELECTED_BASE_SOURCE"):
+        build_manufacturing_request(
+            app, render_data_provider=render,
+            selected_export_flags={"box_body": True, "base_plate": True},
+        )
+    assert app._phase6_input_snapshot == original

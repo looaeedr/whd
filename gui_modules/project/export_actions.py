@@ -476,11 +476,12 @@ def _export_selected_resolved_parts(self, folder, flags, *, owner_guard_sink=Non
             if preview_layout is not None:
                 current = composition.receiving_bay_preview_request(
                     vars(receiving_bridge), set_index, bay_index,
-                    preview_layout=preview_layout,
+                    preview_layout=preview_layout, selected_export_flags=flags,
                 )
             else:
                 current = composition.receiving_bay_preview_request(
                     vars(receiving_bridge), set_index, bay_index,
+                    selected_export_flags=flags,
                 )
             return manufacturing_api.resolve_receiving_bound_bay_export_geometry(
                 current, source_plan.layout,
