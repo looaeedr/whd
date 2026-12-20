@@ -657,11 +657,13 @@ def _retain_committed_receiving_bay_preview(cache, key, receipt):
     return receipt
 
 
-def receiving_bay_preview_request(self, namespace, set_index, bay_index, *, preview_layout=None):
+def receiving_bay_preview_request(self, namespace, set_index, bay_index, *, preview_layout=None, selected_export_flags=None):
     """用獨立 request 重建指定連；不更動 live app 或 manufacturing cache。"""
     from types import SimpleNamespace
     from copy import deepcopy
-    from phase6_manufacturing_adapter import build_manufacturing_request, build_scene_payload_for_app
+    from phase6_manufacturing_adapter import (
+        SelectedReceivingBayExportSceneSource, build_manufacturing_request, build_scene_payload_for_app,
+    )
     from phase6_manufacturing_service import resolve
     from phase6_designer_workspace import Phase6DesignerWorkspace
     app = self.app
@@ -714,13 +716,13 @@ def receiving_bay_preview_request(self, namespace, set_index, bay_index, *, prev
     cache_key = (set_index, bay_index)
     virtual_cache = getattr(self, "_receiving_bay_virtual_preview_cache", {})
     virtual_key = (set_index, bay_index, fingerprint)
-    if preview_layout is not None and virtual_key in virtual_cache:
+    if selected_export_flags is None and preview_layout is not None and virtual_key in virtual_cache:
         return virtual_cache[virtual_key]
     cache_witness = manufacturing_api.project_receiving_bay_preview_cache_source_witness(
         snapshot["receiving_layout"], set_index=set_index, bay_index=bay_index,
     )
     prefix = cache_witness.source_prefix
-    if preview_layout is None and cache_key in cache and cache[cache_key][0] == fingerprint:
+    if selected_export_flags is None and preview_layout is None and cache_key in cache and cache[cache_key][0] == fingerprint:
         hit = _retain_committed_receiving_bay_preview(
             cache, cache_key, cache[cache_key],
         )
@@ -824,8 +826,14 @@ def receiving_bay_preview_request(self, namespace, set_index, bay_index, *, prev
             self, key, source_payload, render,
         )
 
+    def scene_reader(key):
+        return build_scene_payload_for_app(proxy, key)
+
+    scene_source = scene_reader if selected_export_flags is None else SelectedReceivingBayExportSceneSource(
+        scene_reader, deepcopy(selected_export_flags),
+    )
     request = build_manufacturing_request(
-        proxy, scene_payload_builder=lambda key: build_scene_payload_for_app(proxy, key),
+        proxy, scene_payload_builder=scene_source,
         render_data_provider=render_bay_part,
         part_spec_provider=lambda key, payload: app._part_spec_query_callback(key, feature_payload(key, payload)),
         finished_dimensions_provider=dimensions,
@@ -861,6 +869,9 @@ def receiving_bay_preview_request(self, namespace, set_index, bay_index, *, prev
             str(snapshot["receiving_layout"]["sets"][set_index]["bays"][bay_index]["stable_id"]),
         ),
     )
+    if selected_export_flags is not None:
+        # A scoped export request must never become a full-preview cache entry.
+        return result
     if preview_layout is None:
         _retain_committed_receiving_bay_preview(
             cache, cache_key, (fingerprint, result, bay_offset, prefix),

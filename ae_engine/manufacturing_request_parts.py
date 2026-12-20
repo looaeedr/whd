@@ -70,8 +70,10 @@ def plan_operator_manufacturing_part_source(part_key, *, has_saved_profiles=True
     )
 
 
-def canonical_manufacturing_request_part_keys(snapshot, available_parts):
-    """Resolve source-backed RAW canonical inputs, preserving legacy order."""
+def canonical_manufacturing_request_part_keys(
+    snapshot, available_parts, *, selected_export_flags=None,
+):
+    """Resolve source-backed RAW inputs; optionally scope a Receiving export."""
     values = tuple(available_parts or ())
     # A selected logical Door may be represented by a saved multi-door grid.
     # Keep that physical source at the Engine request boundary so ordinary
@@ -132,13 +134,49 @@ def canonical_manufacturing_request_part_keys(snapshot, available_parts):
                 if not str(item).startswith("base_plate:fixing_plate:")
             ) + tuple(item.part_id for item in verified)
 
-    return tuple(
+    canonical = tuple(
         str(key) for key in values
         if str(key or "")
         and not is_box_body_physical_piece_key(key)
         and not str(key).startswith("base_plate:nfb_layer:")
         and not str(key).startswith("nfb_pad:")
     )
+    if selected_export_flags is None:
+        return canonical
+
+    # Only exclude a demonstrably independent, unselected root BasePlate.
+    # Keep all other sources, including shared divider/frame Joint inputs.
+    # Committed NFB, tier/base children and PAD retain full validation. The
+    # independent fixing-plate source alone does not require root BasePlate
+    # rendering in an unsubmitted Bay. This is not export admission.
+    from .manufacturing_export_selection import (
+        normalize_operator_selected_export_flags, resolved_export_intention_key,
+    )
+    flags = normalize_operator_selected_export_flags(selected_export_flags)
+    submitted = snapshot.get("nfb_config_submitted") if isinstance(snapshot, Mapping) else None
+    if (not isinstance(snapshot, Mapping)
+            or canonical_family_name(snapshot) != "受電箱"
+            or "base_plate" not in canonical
+            or flags.get("base_plate", False)
+            or (submitted is not None and submitted is not False)):
+        return canonical
+    if any(
+        str(key) != "base_plate" and (
+            resolved_export_intention_key(key) == "base_plate"
+            or plan_operator_manufacturing_part_source(key).render_source == "nfb_pad"
+        )
+        for key in values
+    ):
+        return canonical
+
+    # Resolve the same full graph as the manufacturing resolver *before*
+    # omitting anything: an existing Joint to the base makes it necessary.
+    from .assembly_joint import resolve_manufacturing_joint_graph
+    graph = resolve_manufacturing_joint_graph(snapshot, canonical)
+    if any("base_plate" in (joint.subject_part, joint.target_part)
+           for joint in graph.joints):
+        return canonical
+    return tuple(key for key in canonical if key != "base_plate")
 
 
 def selected_endcap_marking_request_part_keys(snapshot, available_parts, selected_part):

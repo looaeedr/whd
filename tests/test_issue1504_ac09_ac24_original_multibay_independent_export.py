@@ -109,8 +109,9 @@ def test_ac09_original_gui_selected_head_uses_isolated_current_bay_preview(tmp_p
     host=_native_callback_host(monkeypatch,snapshot,[])
     calls=[]
     class SourcePhysicalComposition:
-        def receiving_bay_preview_request(self,namespace,si,bi,*,preview_layout=None):
+        def receiving_bay_preview_request(self,namespace,si,bi,*,preview_layout=None,selected_export_flags=None):
             assert namespace is bridge.__dict__
+            assert selected_export_flags["head"] and not selected_export_flags["base_plate"]
             assert preview_layout is not None
             bay=preview_layout["sets"][si]["bays"][bi]
             assert bay["nfb_config_submitted"] is False
@@ -159,12 +160,13 @@ def test_ac24_original_gui_nfb_dependent_selection_does_not_mask_current_bay(tmp
     visited=[]
     source_composition=bridge._phase6_composition(host.fold_designer_app)
     class MustUseActualNfb:
-        def receiving_bay_preview_request(self,namespace,si,bi,*,preview_layout=None):
+        def receiving_bay_preview_request(self,namespace,si,bi,*,preview_layout=None,selected_export_flags=None):
             visited.append((si,bi,preview_layout))
+            assert selected_export_flags["base_plate"]
             assert preview_layout is None
             if bi==1:
                 raise ValueError("CURRENT_CSV_NFB_SOURCE_INVALID")
-            return source_composition.receiving_bay_preview_request(namespace,si,bi)
+            return source_composition.receiving_bay_preview_request(namespace,si,bi,selected_export_flags=selected_export_flags)
     monkeypatch.setattr(bridge,"_phase6_composition",lambda _:MustUseActualNfb())
     with pytest.raises(ValueError,match="CURRENT_CSV_NFB_SOURCE_INVALID|FINALSCENE"):
         actions._export_selected_resolved_parts(

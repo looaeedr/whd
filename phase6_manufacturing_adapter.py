@@ -473,6 +473,17 @@ class SelectedEndcapMarkingSceneSource:
         return self.read_scene(part_key)
 
 
+@dataclass(frozen=True)
+class SelectedReceivingBayExportSceneSource:
+    """Detached scene reader and operator selections for one Receiving Bay."""
+
+    read_scene: Callable[[str], Mapping]
+    selected_export_flags: Mapping
+
+    def __call__(self, part_key: str) -> Mapping:
+        return self.read_scene(part_key)
+
+
 def build_manufacturing_request(
     app: Any,
     *,
@@ -517,12 +528,19 @@ def build_manufacturing_request(
     # Resolve operator physical-part inventory once via the Engine. Re-reading
     # live Workspace after building the part DTOs could publish a self-
     # contradictory immutable Request if selection changes during callbacks.
-    canonical_part_keys = _canonical_part_keys(app)
     if isinstance(scene_payload_builder, SelectedEndcapMarkingSceneSource):
         canonical_part_keys = manufacturing_api.selected_endcap_marking_request_part_keys(
             snapshot, tuple(getattr(workspace, "available_parts", ()) or ()),
             scene_payload_builder.part_key,
         )
+    elif isinstance(scene_payload_builder, SelectedReceivingBayExportSceneSource):
+        canonical_part_keys = manufacturing_api.canonical_manufacturing_request_part_keys(
+            getattr(app, "_phase6_input_snapshot", None),
+            tuple(getattr(workspace, "available_parts", ()) or ()),
+            selected_export_flags=scene_payload_builder.selected_export_flags,
+        )
+    else:
+        canonical_part_keys = _canonical_part_keys(app)
     part_inputs: list[ManufacturingPartInput] = []
     scene_values_by_part = {}
     for key in canonical_part_keys:

@@ -103,8 +103,9 @@ def test_multibay_gui_actual_head_export_valid_roundtrip_and_bad_xyz_atomic_reje
     corrupt = {"offset": "valid"}
 
     class CurrentPhysicalBay:
-        def receiving_bay_preview_request(self, namespace, si, bi, *, preview_layout=None):
+        def receiving_bay_preview_request(self, namespace, si, bi, *, preview_layout=None, selected_export_flags=None):
             assert namespace is bridge.__dict__
+            assert selected_export_flags == flags
             assert preview_layout is not None
             current = {
                 **snapshot, "receiving_layout": preview_layout,

@@ -42,16 +42,6 @@ def _run_gui_group(monkeypatch, source, output, *, mode, with_nfb=False,
     output.mkdir()
     callbacks = []
     host = _native_callback_host(monkeypatch, source, callbacks)
-    # The original callback now passes an Engine-planned preview_layout for
-    # independent selected Head-only operations. This fixture's genuine
-    # physical provider already resolves the SAME confirmed per-Bay source;
-    # accept the current GUI callback signature without inventing geometry.
-    import fold_designer_bridge as bridge
-    composition = bridge._phase6_composition(host.fold_designer_app)
-    actual_preview = composition.receiving_bay_preview_request
-    def preview(namespace, si, bi, *, preview_layout=None):
-        return actual_preview(namespace, si, bi)
-    composition.receiving_bay_preview_request = preview
     host.baseline_var = SimpleNamespace(get=lambda: "受電箱")
     current_mode = [mode]
     host.receiving_dxf_group_mode_var = SimpleNamespace(
