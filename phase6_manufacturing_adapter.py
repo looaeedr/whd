@@ -418,15 +418,12 @@ def _finished_dimensions_for_part(app: Any, part_key: str, provider=None) -> Any
         return provider()
 
 
-def _canonical_part_keys(app: Any, *, selected_export_flags=None) -> tuple[str, ...]:
+def _canonical_part_keys(app: Any) -> tuple[str, ...]:
     """Only adapt operator selection to canonical Engine RAW PartSpec IDs."""
     workspace = getattr(app, "designer_workspace", None)
-    source = getattr(app, "_phase6_input_snapshot", None)
-    available = tuple(getattr(workspace, "available_parts", ()) or ())
-    if selected_export_flags is None:
-        return manufacturing_api.canonical_manufacturing_request_part_keys(source, available)
     return manufacturing_api.canonical_manufacturing_request_part_keys(
-        source, available, selected_export_flags=selected_export_flags,
+        getattr(app, "_phase6_input_snapshot", None),
+        tuple(getattr(workspace, "available_parts", ()) or ()),
     )
 
 
@@ -476,6 +473,17 @@ class SelectedEndcapMarkingSceneSource:
         return self.read_scene(part_key)
 
 
+@dataclass(frozen=True)
+class SelectedReceivingBayExportSceneSource:
+    """Detached scene reader and operator selections for one Receiving Bay."""
+
+    read_scene: Callable[[str], Mapping]
+    selected_export_flags: Mapping
+
+    def __call__(self, part_key: str) -> Mapping:
+        return self.read_scene(part_key)
+
+
 def build_manufacturing_request(
     app: Any,
     *,
@@ -484,7 +492,6 @@ def build_manufacturing_request(
     part_spec_provider=None,
     finished_dimensions_provider=None,
     cache_key_fingerprint="",
-    selected_export_flags=None,
 ) -> ManufacturingResolveRequest:
     """Build one immutable manufacturing request from current app/workspace state.
 
@@ -521,16 +528,19 @@ def build_manufacturing_request(
     # Resolve operator physical-part inventory once via the Engine. Re-reading
     # live Workspace after building the part DTOs could publish a self-
     # contradictory immutable Request if selection changes during callbacks.
-    canonical_part_keys = _canonical_part_keys(
-        app, selected_export_flags=selected_export_flags,
-    ) if selected_export_flags is not None else _canonical_part_keys(app)
     if isinstance(scene_payload_builder, SelectedEndcapMarkingSceneSource):
-        if selected_export_flags is not None:
-            raise ValueError("MANUFACTURING_REQUEST_SCOPE_CONFLICT")
         canonical_part_keys = manufacturing_api.selected_endcap_marking_request_part_keys(
             snapshot, tuple(getattr(workspace, "available_parts", ()) or ()),
             scene_payload_builder.part_key,
         )
+    elif isinstance(scene_payload_builder, SelectedReceivingBayExportSceneSource):
+        canonical_part_keys = manufacturing_api.canonical_manufacturing_request_part_keys(
+            getattr(app, "_phase6_input_snapshot", None),
+            tuple(getattr(workspace, "available_parts", ()) or ()),
+            selected_export_flags=scene_payload_builder.selected_export_flags,
+        )
+    else:
+        canonical_part_keys = _canonical_part_keys(app)
     part_inputs: list[ManufacturingPartInput] = []
     scene_values_by_part = {}
     for key in canonical_part_keys:

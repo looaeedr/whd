@@ -299,7 +299,9 @@ def test_base_child_or_pad_source_keeps_existing_validation_path():
 
 
 def test_scoped_request_does_not_render_unselected_base_or_mutate_saved_features():
-    from phase6_manufacturing_adapter import build_manufacturing_request
+    from phase6_manufacturing_adapter import (
+        SelectedReceivingBayExportSceneSource, build_manufacturing_request,
+    )
     from tests.test_issue356_manufacturing_adapter import _fake_app
 
     app = _fake_app()
@@ -316,7 +318,9 @@ def test_scoped_request_does_not_render_unselected_base_or_mutate_saved_features
 
     request = build_manufacturing_request(
         app, render_data_provider=render,
-        selected_export_flags={"box_body": True, "base_plate": False},
+        scene_payload_builder=SelectedReceivingBayExportSceneSource(
+            app._phase6_scene_query_payload_for_part, {"box_body": True, "base_plate": False},
+        ),
     )
     assert "base_plate" not in request.canonical_part_keys
     assert "base_plate" not in seen
@@ -324,6 +328,8 @@ def test_scoped_request_does_not_render_unselected_base_or_mutate_saved_features
     with pytest.raises(ValueError, match="INVALID_SELECTED_BASE_SOURCE"):
         build_manufacturing_request(
             app, render_data_provider=render,
-            selected_export_flags={"box_body": True, "base_plate": True},
+            scene_payload_builder=SelectedReceivingBayExportSceneSource(
+                app._phase6_scene_query_payload_for_part, {"box_body": True, "base_plate": True},
+            ),
         )
     assert app._phase6_input_snapshot == original

@@ -661,7 +661,9 @@ def receiving_bay_preview_request(self, namespace, set_index, bay_index, *, prev
     """用獨立 request 重建指定連；不更動 live app 或 manufacturing cache。"""
     from types import SimpleNamespace
     from copy import deepcopy
-    from phase6_manufacturing_adapter import build_manufacturing_request, build_scene_payload_for_app
+    from phase6_manufacturing_adapter import (
+        SelectedReceivingBayExportSceneSource, build_manufacturing_request, build_scene_payload_for_app,
+    )
     from phase6_manufacturing_service import resolve
     from phase6_designer_workspace import Phase6DesignerWorkspace
     app = self.app
@@ -824,12 +826,17 @@ def receiving_bay_preview_request(self, namespace, set_index, bay_index, *, prev
             self, key, source_payload, render,
         )
 
+    def scene_reader(key):
+        return build_scene_payload_for_app(proxy, key)
+
+    scene_source = scene_reader if selected_export_flags is None else SelectedReceivingBayExportSceneSource(
+        scene_reader, deepcopy(selected_export_flags),
+    )
     request = build_manufacturing_request(
-        proxy, scene_payload_builder=lambda key: build_scene_payload_for_app(proxy, key),
+        proxy, scene_payload_builder=scene_source,
         render_data_provider=render_bay_part,
         part_spec_provider=lambda key, payload: app._part_spec_query_callback(key, feature_payload(key, payload)),
         finished_dimensions_provider=dimensions,
-        selected_export_flags=selected_export_flags,
     )
     try:
         resolved = resolve(request).geometry
