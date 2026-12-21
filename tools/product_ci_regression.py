@@ -687,8 +687,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_overlay_fw_width_invariant.py": 8,
     "tests/test_issue3508_head_opening_main.py": 17,
     "tests/test_issue3508_tail_opening_main.py": 17,
-    "tests/test_issue3508_rear_flat_cover_main.py": 2,
-    "tests/test_issue3508_rear_fixed_pairs_main_gui.py": 4,
+    "tests/test_issue3508_rear_flat_cover_main.py": 8,
+    "tests/test_issue3508_rear_fixed_pairs_main_gui.py": 6,
     "tests/test_issue3508_rear_fixed_pairs_confirm_main.py": 8,
     "tests/test_issue3508_rear_fixed_pairs_left_after_main.py": 1,
     "tests/test_issue3414_upper_side_frame_owner.py": 8,
@@ -705,8 +705,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # #3653: lane 6 reached 1500s twice. Lane 15 observed max 1010s; node ~247–267s in hosted CI.
     "tests/test_issue3508_head_fastener_v18_main.py": 11,
     # #3508 tail v18: #3603 measured lanes 10=561s and 11=501s.
-    "tests/test_issue3508_tail_fastener_v18_engine.py": 3,
-    "tests/test_issue3508_tail_fastener_v18_main.py": 3,
+    "tests/test_issue3508_tail_fastener_v18_engine.py": 11,
+    "tests/test_issue3508_tail_fastener_v18_main.py": 0,
     # #3509 three-cover: run 48125903186 job wall times were 515s,
     # 522s and 593s for lanes 16, 3 and 2. Main measured 84s locally;
     # the source replay and physical selection files measured about 19s together.
@@ -753,16 +753,16 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_l_primary.py": 9,
     # #3509 L formal: run 49057565144 timed out on lane 15; lane 1 took 609s.
     "tests/test_issue3509_l_formal_main.py": 0,
-    "tests/test_issue3509_l_formal_candidate.py": 17,
+    "tests/test_issue3509_l_formal_candidate.py": 4,
     # #3508 folded-cover pair CHECK: keep saved-source and live Main on separate lanes.
-    "tests/test_issue3508_folded_pair_check_project.py": 2,
+    "tests/test_issue3508_folded_pair_check_project.py": 5,
     "tests/test_issue3508_folded_pair_check_main.py": 5,
     # #3509 flat primary: keep the real Main flow separate from Engine replay.
     # PR #3666 run 50638483263: lane 4 timed out twice; lane 15 had spare capacity.
     "tests/test_issue3509_flat_formal_main.py": 15,
     # Keep the withdrawal transaction separate from the formal Main suite.
     "tests/test_issue3509_flat_withdraw_main.py": 14,
-    "tests/test_issue3509_flat_primary.py": 6,
+    "tests/test_issue3509_flat_primary.py": 16,
     "tests/test_issue3317_tail_native_whd_gui_reload.py": 5,
     "tests/test_issue3317_main_open_presence_sync.py": 7,
     # #3509 seam edit: successful run 49324164515 lanes 11/3 took
@@ -772,6 +772,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3414_primary_copy_real_tk.py": 1,
     # #3317 integral box-body return folds: short Engine-only case.
     "tests/test_issue3317_integral_source_side.py": 1,
+    # Saved sharp-V 2D preview and finite BEND regression; no native Tk.
+    "tests/test_issue3317_tail_gui_lower_v.py": 1,
 }
 _ACCEPTANCE_OWNERS = _ISSUE2517_ACCEPTANCE_OWNERS | _ADDITIONAL_ACCEPTANCE_OWNERS
 PYTEST_PATHS += _ISSUE2517_ACCEPTANCE_PATHS + tuple(_ADDITIONAL_ACCEPTANCE_OWNERS)

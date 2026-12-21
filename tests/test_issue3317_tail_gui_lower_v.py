@@ -314,3 +314,133 @@ def test_explicit_48_mm_lower_fold_factory_source_remains_separate_positive():
     assert preview.metadata["tail_lower_v_preview_only"] is True
     with pytest.raises(ValueError, match="禁止加工|尚未核准"):
         api.reject_tail_lower_v_preview_for_dxf(preview)
+
+
+def test_saved_tail_v_2d_cutting_is_independent_of_fold_mesh(tmp_path, monkeypatch):
+    """The verified flat scene is available before the optional 3D calculation."""
+    spec, original = _real_source()
+    full = api.project_operator_tail_lower_v_preview_render(spec, original, choice="v90")
+    before = tuple(original.scene.primitives)
+    from ae_engine import v_miter_tail_full_t_no_ba
+
+    def unexpected_mesh(*args, **kwargs):
+        raise AssertionError("2D cutting unexpectedly asked for a fold mesh")
+
+    monkeypatch.setattr(v_miter_tail_full_t_no_ba, "project_tail_v90_full_t_no_ba", unexpected_mesh)
+    flat = api.project_operator_tail_lower_v_2d_render(spec, original, choice="v90")
+    assert tuple(original.scene.primitives) == before
+    assert tuple(p for p in flat.scene.primitives if p.layer != "BEND") == tuple(
+        p for p in full.scene.primitives if p.layer != "BEND"
+    )
+    assert flat.material.symmetric_difference(full.material).area < 1e-7
+    assert len(flat.material.interiors) == len(full.material.interiors) > 0
+    assert flat.fold_guides == original.fold_guides
+    assert flat.fold_guides != full.fold_guides  # Legacy illustrated 3D still extends BEND.
+    assert flat.metadata["tail_lower_v_preview_only"] is True
+    assert not flat.metadata.get("tail_lower_v_full_t_mesh")
+    outline = next(p for p in flat.scene.primitives if getattr(p, "semantic_id", "") == "OUTER_BOUNDARY")
+    points = {(round(p.x, 6), round(p.y, 6)) for p in outline.points}
+    right = flat.material.bounds[2]
+    assert {(0., 33.), (15., 48.), (0., 63.),
+            (right, 33.), (right - 15., 48.), (right, 63.)} <= points
+    with pytest.raises(ValueError, match="2D_SOURCE_HAS_NO_FOLDED_MESH"):
+        api.tail_lower_v_preview_mesh(flat)
+    with pytest.raises(ValueError, match="尚未核准"):
+        api.save_part_render_data_dxf(flat, tmp_path / "not-approved.dxf")
+    assert not (tmp_path / "not-approved.dxf").exists()
+    with pytest.raises(ValueError, match="原樣"):
+        api.project_operator_tail_lower_v_2d_render(spec, original, choice="original")
+
+
+def test_saved_resolver_2d_tail_returns_cutting_but_not_manufacturing(tmp_path, monkeypatch):
+    from ae_engine.manufacturing_contracts import ManufacturingPartInput, ManufacturingResolveRequest
+    import ae_engine.v_miter_tail_full_t_no_ba as solid
+
+    spec, render = _real_source()
+    source = {"model":"金庫型", "w":500., "h":600., "d":150., "t":2., "fw":25.,
+              "yl1":15., "yr1":15., "ytop1":16., "ybottom1":48.}
+    source = api.commit_operator_tail_lower_v_choice(source, "v90", tail_scene_values=source)
+    path = project.write_project(tmp_path/"tail.p6fold", {"schema":project.PROJECT_SCHEMA,"snapshot":source})
+    saved = project.read_project(path)["snapshot"]
+    request = ManufacturingResolveRequest(
+        input_snapshot=saved, settings={"t":2.}, cabinet_model="金庫型",
+        canonical_part_keys=("tail",), operator_finished_dimensions=(500.,600.,150.),
+        parts=(ManufacturingPartInput(part_key="tail", part_spec=spec, render_data=render,
+                                     committed_render_data=render),),
+    )
+    expected = api.resolve_manufacturing_request(request).geometry.part("tail").render_data
+
+    def unavailable(*args, **kwargs):
+        raise GeometryError("INJECTED_FOLD_MESH_FAILURE")
+
+    monkeypatch.setattr(solid, "project_tail_v90_full_t_no_ba", unavailable)
+    with pytest.raises(GeometryError, match="INJECTED_FOLD_MESH_FAILURE"):
+        api.resolve_manufacturing_request(request)
+    flat = api.resolve_saved_operator_tail_v_2d_preview(request)
+    assert tuple(p for p in flat.scene.primitives if p.layer != "BEND") == tuple(
+        p for p in expected.scene.primitives if p.layer != "BEND"
+    )
+    assert flat.fold_guides == render.fold_guides
+    assert flat.material.equals(expected.material)
+    assert flat.metadata["tail_lower_v_2d_only"] is True
+    with pytest.raises(GeometryError, match="V_MITER_LOWER_2D_SOURCE_HAS_NO_FOLDED_MESH"):
+        api.tail_lower_v_preview_mesh(flat)
+    with pytest.raises(ValueError, match="尚未核准"):
+        api.reject_tail_lower_v_preview_for_dxf(flat)
+    target = tmp_path/"existing.dxf"
+    target.write_bytes(b"existing output")
+    before = (target.read_bytes(), target.stat().st_mtime_ns)
+    with pytest.raises(ValueError, match="尚未核准"):
+        api.save_part_render_data_dxf(flat, target, overwrite=True)
+    assert (target.read_bytes(), target.stat().st_mtime_ns) == before
+    with pytest.raises(ValueError, match="TAIL_V_2D_ACTIVE_SOURCE_REQUIRED"):
+        api.resolve_saved_operator_tail_v_2d_preview(replace(request, input_snapshot={**saved, TAIL_LOWER_V_SNAPSHOT_KEY:"original"}))
+
+
+def test_corner_data_routes_saved_v_to_2d_request_only(tmp_path, monkeypatch):
+    from types import SimpleNamespace as NS
+    from ae_engine.manufacturing_contracts import ManufacturingPartInput, ManufacturingResolveRequest
+    from ae_engine import v_miter_tail_full_t_no_ba as solid
+    from gui_modules.application.fold_designer_composition_assembly_corner import (
+        corner_data_unfold_projection_for_key,
+    )
+    from phase6_corner_data_view_adapter import Phase6CornerDataViewAdapter
+    import phase6_manufacturing_adapter as adapter
+
+    spec, stock = _real_source()
+    source = {"model":"金庫型", "w":500., "h":600., "d":150., "t":2., "fw":25.,
+              "yl1":15., "yr1":15., "ytop1":16., "ybottom1":48.}
+    source = api.commit_operator_tail_lower_v_choice(source, "v90", tail_scene_values=source)
+    saved_path = project.write_project(tmp_path/"corner-tail.p6fold",
+        {"schema":project.PROJECT_SCHEMA, "snapshot":source})
+    saved = project.read_project(saved_path)["snapshot"]
+    req = ManufacturingResolveRequest(
+        input_snapshot=saved, settings={"t":2.}, cabinet_model="金庫型",
+        canonical_part_keys=("tail",), operator_finished_dimensions=(500.,600.,150.),
+        parts=(ManufacturingPartInput(part_key="tail", part_spec=spec, render_data=stock,
+                                     committed_render_data=stock),),
+    )
+    expected = api.resolve_manufacturing_request(req).geometry.part("tail").render_data
+    def unavailable(*args, **kwargs):
+        raise AssertionError("CORNER_DATA_MUST_NOT_COMPUTE_FOLDED_MESH")
+    monkeypatch.setattr(solid, "project_tail_v90_full_t_no_ba", unavailable)
+    monkeypatch.setattr(adapter, "build_manufacturing_request", lambda *a, **k: req)
+    app = NS(_phase6_input_snapshot=saved, _scene_query_callback=lambda *a: stock,
+             _part_spec_query_callback=lambda *a: (spec, None),
+             _phase6_resolve_manufacturing_geometry=unavailable)
+    ports = {"_phase6_is_box_body_physical_piece_key": lambda selected: False,
+             "_phase6_render_data_for_blank": unavailable,
+             "Phase6CornerDataUnfoldProjection": NS}
+    composition = NS(app=app, _required=lambda ns,name: ns[name],
+                     corner_data_view=lambda: Phase6CornerDataViewAdapter(),
+                     corner_data_part_keys=lambda: ("head", "tail"))
+    got = corner_data_unfold_projection_for_key(composition, ports, "tail")
+    assert got.part_key == "tail"
+    assert got.render_data.metadata["tail_lower_v_2d_only"] is True
+    assert tuple(p for p in got.render_data.scene.primitives if p.layer != "BEND") == tuple(
+        p for p in expected.scene.primitives if p.layer != "BEND"
+    )
+    assert got.render_data.fold_guides == stock.fold_guides
+    assert got.render_data.material.equals(expected.material)
+    with pytest.raises(AssertionError, match="CORNER_DATA_MUST_NOT_COMPUTE_FOLDED_MESH"):
+        corner_data_unfold_projection_for_key(composition, ports, "head")

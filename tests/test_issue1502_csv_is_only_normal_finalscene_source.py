@@ -161,7 +161,13 @@ def test_resolver_has_normal_source_seam_not_a_new_operator_export_button():
     assert "manufacturing_api.resolve_manufacturing_request(request)" in (
         inspect.getsource(phase6_manufacturing_service.resolve)
     )
-    resolver = inspect.getsource(manufacturing_api.resolve_manufacturing_request)
+    from ae_engine import manufacturing_resolver
+    entry = manufacturing_api.resolve_manufacturing_request
+    assert entry is manufacturing_resolver.resolve
+    assert "return _resolve(request)" in inspect.getsource(entry)
+    # The public entry delegates with the normal manufacturing mode; the
+    # shared Engine body (not either entry wrapper) owns NFB source ordering.
+    resolver = inspect.getsource(manufacturing_resolver._resolve)
     engine = inspect.getsource(manufacturing_api.resolve_receiving_nfb_assembly_parts)
     window = inspect.getsource(receiving_multi_settings_window)
     # The ordinary resolver must consume the public Engine manufacturing path,
