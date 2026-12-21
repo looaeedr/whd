@@ -688,7 +688,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_head_opening_main.py": 17,
     "tests/test_issue3508_tail_opening_main.py": 17,
     "tests/test_issue3508_rear_flat_cover_main.py": 8,
-    "tests/test_issue3508_rear_fixed_pairs_main_gui.py": 4,
+    "tests/test_issue3508_rear_fixed_pairs_main_gui.py": 6,
     "tests/test_issue3508_rear_fixed_pairs_confirm_main.py": 8,
     "tests/test_issue3508_rear_fixed_pairs_left_after_main.py": 1,
     "tests/test_issue3414_upper_side_frame_owner.py": 8,
@@ -755,7 +755,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_l_formal_main.py": 0,
     "tests/test_issue3509_l_formal_candidate.py": 4,
     # #3508 folded-cover pair CHECK: keep saved-source and live Main on separate lanes.
-    "tests/test_issue3508_folded_pair_check_project.py": 2,
+    "tests/test_issue3508_folded_pair_check_project.py": 5,
     "tests/test_issue3508_folded_pair_check_main.py": 12,
     # #3509 flat primary: keep the real Main flow separate from Engine replay.
     # PR #3666 run 50638483263: lane 4 timed out twice; lane 15 had spare capacity.
