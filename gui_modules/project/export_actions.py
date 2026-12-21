@@ -1122,7 +1122,7 @@ def _export_primary_wire_pull_saved_dxf(self, designer, source):
             messagebox.showerror("正式 DXF 出圖來源不可用", dual_guidance, parent=parent)
         elif opposed_seal_source:
             messagebox.showerror("正式 DXF 出圖來源不可用", opposed_seal_error_text(exc), parent=parent)
-        elif version in (30, 31, 32, 33) or exc.args == ("WIRE_PULL_MIXED_U_STRIP_CHECK_ONLY",):
+        elif version in (26, 30, 31, 32, 33) or exc.args == ("WIRE_PULL_MIXED_U_STRIP_CHECK_ONLY",):
             messagebox.showerror("正式 DXF 出圖來源不可用", strip_error_text(exc), parent=parent)
         elif exc.args == ("WIRE_PULL_FOLDED_COVER_PAIR_CHECK_ONLY",):
             messagebox.showerror("正式 DXF 出圖來源不可用", "折邊蓋配對孔僅供檢查，不可正式出圖。", parent=parent)
@@ -1205,6 +1205,7 @@ def _export_primary_wire_pull_saved_dxf(self, designer, source):
             outputs = save(True)
     except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
         detail = (opposed_seal_error_text(exc) if opposed_seal_source else
+                  strip_error_text(exc) if version == 26 else
                   withdrawal_error_text(exc) if selective_source else str(exc))
         messagebox.showerror("正式 DXF 出圖失敗", detail, parent=parent)
         return None
