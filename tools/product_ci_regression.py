@@ -743,12 +743,12 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_mixed_saved_v26_main.py": 7,
     # #3654: run 50494499465 timed out in lane 1; lane 5 took 806.54s.
     "tests/test_issue3509_mixed_body_pairs_main.py": 5,
-    "tests/test_issue3509_mixed_composed.py": 13,
+    "tests/test_issue3509_mixed_composed.py": 6,
     "tests/test_issue3509_mixed_formal_source.py": 16,
     "tests/test_issue3509_mixed_mesh_witness.py": 10,
     # #3509 L primary: run 49037541875 measured 603.19/614.18/736.60 s
     # on lanes 13/15/9. Keep Main, saved replay and detached checks separate.
-    "tests/test_issue3509_l_primary_main.py": 13,
+    "tests/test_issue3509_l_primary_main.py": 4,
     "tests/test_issue3509_l_primary_project.py": 15,
     "tests/test_issue3509_l_primary.py": 9,
     # #3509 L formal: run 49057565144 timed out on lane 15; lane 1 took 609s.
