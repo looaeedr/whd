@@ -756,7 +756,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_l_formal_candidate.py": 4,
     # #3508 folded-cover pair CHECK: keep saved-source and live Main on separate lanes.
     "tests/test_issue3508_folded_pair_check_project.py": 5,
-    "tests/test_issue3508_folded_pair_check_main.py": 12,
+    "tests/test_issue3508_folded_pair_check_main.py": 5,
     # #3509 flat primary: keep the real Main flow separate from Engine replay.
     # PR #3666 run 50638483263: lane 4 timed out twice; lane 15 had spare capacity.
     "tests/test_issue3509_flat_formal_main.py": 15,
