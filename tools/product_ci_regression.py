@@ -653,7 +653,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_left_flat_cover_main.py": 13,
     "tests/test_issue3508_right_cover_projection.py": 17,
     "tests/test_issue3508_opposed_side_covers.py": 1,
-    "tests/test_issue3508_opposed_side_covers_openings.py": 4,
+    "tests/test_issue3508_opposed_side_covers_openings.py": 17,
     "tests/test_issue3508_opposed_side_covers_main.py": 15,
     "tests/test_issue3508_rear_left_project.py": 2,
     "tests/test_issue3508_rear_left_export.py": 2,
@@ -688,7 +688,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_head_opening_main.py": 17,
     "tests/test_issue3508_tail_opening_main.py": 17,
     "tests/test_issue3508_rear_flat_cover_main.py": 8,
-    "tests/test_issue3508_rear_fixed_pairs_main_gui.py": 6,
+    "tests/test_issue3508_rear_fixed_pairs_main_gui.py": 10,
     "tests/test_issue3508_rear_fixed_pairs_confirm_main.py": 8,
     "tests/test_issue3508_rear_fixed_pairs_left_after_main.py": 1,
     "tests/test_issue3414_upper_side_frame_owner.py": 8,
@@ -706,7 +706,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_head_fastener_v18_main.py": 11,
     # #3508 tail v18: #3603 measured lanes 10=561s and 11=501s.
     "tests/test_issue3508_tail_fastener_v18_engine.py": 11,
-    "tests/test_issue3508_tail_fastener_v18_main.py": 0,
+    "tests/test_issue3508_tail_fastener_v18_main.py": 13,
     # #3509 three-cover: run 48125903186 job wall times were 515s,
     # 522s and 593s for lanes 16, 3 and 2. Main measured 84s locally;
     # the source replay and physical selection files measured about 19s together.
