@@ -48,7 +48,10 @@ def test_immutable_manufacturing_request_uses_same_saved_live_family_precedence(
 def test_real_resolver_routes_relief_and_receiving_marking_through_same_family():
     # The existing Engine-owned orchestration must consume the one canonical
     # Family answer at BOTH manufacturing decisions, never re-infer from a GUI.
-    source = inspect.getsource(resolve_manufacturing_request)
+    from ae_engine import manufacturing_api, manufacturing_resolver
+    assert manufacturing_api.resolve_manufacturing_request is resolve_manufacturing_request
+    assert "return _resolve(request)" in inspect.getsource(resolve_manufacturing_request)
+    source = inspect.getsource(manufacturing_resolver._resolve)
     assert "cabinet_family=_cabinet_family(request)" in source
     assert 'if _cabinet_family(request) == "受電箱":' in source
 
