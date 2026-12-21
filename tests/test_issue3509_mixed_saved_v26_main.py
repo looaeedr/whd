@@ -110,3 +110,65 @@ def test_saved_v26_main_open_save_cancel_reopen_and_composed_export(tmp_path, mo
         assert not errors and not callbacks
     finally:
         root.destroy()
+
+
+def test_saved_v26_pitch_rejection_is_localized_before_chooser(tmp_path, monkeypatch, caplog):
+    from dataclasses import replace
+
+    from ae_engine import WirePullBoxSpec
+    from gui import Phase6PrimaryApplication
+
+    spec = WirePullBoxSpec(637, 411, 223, 3., left_return_material_mm=25.)
+    defaults = api.wire_pull_default_hole_options()
+    options = replace(defaults, defaults=replace(defaults.defaults, fixed_pitch=50.),
+                      fixed=False, seal=False, anchor=False)
+    proposal = api.propose_wire_pull_holes(spec, options)
+    proposal = api.set_wire_pull_left_opening(proposal, flat_bounds=(80., 125., 180., 265.))
+    base = api.build_wire_pull_project_snapshot(spec, proposal)
+    initial = Path(write_project(tmp_path / 'initial.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': base}))
+    old = Path(next(iter(api.save_wire_pull_saved_project_dxf(
+        initial, tmp_path / 'old', expected_source_sha256=sha256(initial.read_bytes()).hexdigest(),
+    ).values())))
+    assert not ezdxf.readfile(old).audit().errors
+    previous = old.read_bytes(), old.stat().st_mtime_ns
+    strip, body = _rows()
+    checked, _ = api.confirm_wire_pull_left_mixed_u_strip_project_check(
+        base, expected_snapshot=base, identity=('box_body', 'left'), seam_u=130., seam_v=195.,
+        strip_thickness_mm=2., screw_rows=strip,
+    )
+    v26 = api.confirm_wire_pull_left_mixed_u_strip_manufacturing_source(
+        checked, expected_snapshot=checked, identity=('box_body', 'left'),
+        body_screw_rows=body, manufacturing_confirmed=True,
+    )
+    source = Path(write_project(tmp_path / 'over-pitch.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': v26}))
+    source_bytes = source.read_bytes(), source.stat().st_mtime_ns
+    errors, dialogs, callbacks = [], [], []
+    root = tk.Tk()
+    root.withdraw()
+    root.report_callback_exception = lambda *args: callbacks.append(args)
+    monkeypatch.setattr(filedialog, 'askopenfilename', lambda **kwargs: str(source))
+    monkeypatch.setattr(filedialog, 'asksaveasfilename', lambda **kwargs: dialogs.append(kwargs) or str(old))
+    monkeypatch.setattr(filedialog, 'askdirectory', lambda **kwargs: dialogs.append(kwargs) or str(old.parent))
+    monkeypatch.setattr(messagebox, 'showerror', lambda *args, **kwargs: errors.append(args))
+    monkeypatch.setattr(messagebox, 'showinfo', lambda *args, **kwargs: None)
+    monkeypatch.setattr(messagebox, 'showwarning', lambda *args, **kwargs: None)
+    for name in ('askyesno', 'askyesnocancel', 'askokcancel'):
+        monkeypatch.setattr(messagebox, name, lambda *args, **kwargs: False)
+    try:
+        host = Phase6PrimaryApplication(root)
+        root.update()
+        app = host.fold_designer_app
+        app.project_file_menu.invoke(0)
+        root.update()
+        assert not errors and not callbacks and host.project_controller.committed_snapshot() == v26
+        assert len(app._phase6_committed_source_result.geometry.parts) == 11
+        app.output_export_button.invoke()
+        root.update()
+        assert not dialogs and not callbacks
+        assert len(errors) == 1
+        assert (old.read_bytes(), old.stat().st_mtime_ns) == previous
+        assert (source.read_bytes(), source.stat().st_mtime_ns) == source_bytes
+        assert '孔距' in errors[0][1] and 'WIRE_PULL_' not in errors[0][1], errors
+        assert 'WIRE_PULL_MIXED_FORMAL_PITCH_EXCEEDED' in caplog.text
+    finally:
+        root.destroy()
