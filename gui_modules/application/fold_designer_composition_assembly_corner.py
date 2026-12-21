@@ -470,8 +470,26 @@ def corner_data_unfold_projection_for_key(
             snapshot, context=selected,
         )
         if v_settings is not None and v_settings["choice"] == "v90":
-            from phase6_manufacturing_adapter import resolve_saved_tail_v_2d_for_app
-            render = resolve_saved_tail_v_2d_for_app(app)
+            from phase6_manufacturing_adapter import (
+                build_manufacturing_request,
+                build_scene_payload_for_app,
+                operator_finished_dimensions_for_app,
+            )
+
+            render_data_provider = getattr(app, "_scene_query_callback", None)
+            part_spec_provider = getattr(app, "_part_spec_query_callback", None)
+            if not callable(render_data_provider) or not callable(part_spec_provider):
+                raise ValueError("封尾 V 型展開缺少原板來源")
+            request = build_manufacturing_request(
+                app,
+                scene_payload_builder=lambda key: build_scene_payload_for_app(app, key),
+                render_data_provider=render_data_provider,
+                part_spec_provider=part_spec_provider,
+                finished_dimensions_provider=lambda key=None: operator_finished_dimensions_for_app(
+                    app, key,
+                ),
+            )
+            render = manufacturing_api.resolve_saved_operator_tail_v_2d_preview(request)
         elif required("_phase6_is_box_body_physical_piece_key")(selected):
             render = required("_phase6_box_body_piece_render_data")(app, selected)
         else:
