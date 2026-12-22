@@ -702,8 +702,9 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # two formal Engine nodes (127.56+96.48s) -> lane 7; measured lane 7
     # pytest baselines were 666.61s and 457.29s, both below the 1200s limit.
     "tests/test_issue3508_head_fastener_v18_engine.py": 7,
-    # #3653: lane 6 reached 1500s twice. Lane 15 observed max 1010s; node ~247–267s in hosted CI.
-    "tests/test_issue3508_head_fastener_v18_main.py": 11,
+    # #3669: last Main node hit lane 11 timeout twice in run 50921537736.
+    # Lane 15 measured 1058.73s; this node took 191.10s in run 50748809362.
+    "tests/test_issue3508_head_fastener_v18_main.py": 15,
     # #3508 tail v18: #3603 measured lanes 10=561s and 11=501s.
     "tests/test_issue3508_tail_fastener_v18_engine.py": 11,
     "tests/test_issue3508_tail_fastener_v18_main.py": 13,
