@@ -1,3 +1,7 @@
+# Real R5 saved test inputs: preserve original bytes/SHA on all platforms.
+tests/fixtures/issue3414_r5_single_bay_top_frame.p6fold -text -diff
+tests/fixtures/issue3414_r5_two_bay_top_frame.p6fold -text -diff
+
 # Preserve the byte-exact saved source evidence across platforms.
 tests/fixtures/issue3509_right_full_pairs_v39.p6fold -text -diff
 tests/fixtures/issue3509_right_full_pairs_v39.dxf -text -diff

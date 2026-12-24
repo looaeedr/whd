@@ -192,17 +192,42 @@ def resolve_saved_upper_top_frame_stock(snapshot, part_key, *, expected_owner):
     The factory D-frame holes are part of this stock, not editable Features.
     No custom attachment, NFB or additional feature authority is granted here.
     """
-    from . import manufacturing_api as api
     if not isinstance(expected_owner, ReceivingUpperTopFrameOwnerReceipt):
         raise ValueError('RECEIVING_TOP_FRAME_OWNER_RECEIPT_REQUIRED')
     owner = open_receiving_upper_top_frame_owner_receipt(
         snapshot, part_key, set_index=0, bay_index=0, expected=expected_owner)
     if resolve_saved_upper_top_frame_marking_owner(snapshot, part_key) != owner.owner_id:
         raise ValueError('TOP_FRAME_MARKING_SCOPE_UNSUPPORTED')
+    return resolve_saved_upper_top_frame_stock_for_owner(snapshot, part_key, expected_owner=owner)
+
+
+def resolve_saved_upper_top_frame_stock_for_owner(snapshot, part_key, *, expected_owner):
+    """Replay an explicitly identified saved Bay's stock, without editor/output admission.
+
+    The persisted Set/Bay/occupant receipt, not a selected tab or index, identifies
+    the source. All original stock and dependency guards below remain in force.
+    The legacy single-Bay marking/export route still rejects multi-Bay scope.
+    """
+    from . import manufacturing_api as api
+    from .receiving_layout import normalize_receiving_layout
+    if (not isinstance(expected_owner, ReceivingUpperTopFrameOwnerReceipt)
+            or expected_owner.part_key != part_key or not isinstance(snapshot, Mapping)):
+        raise ValueError('RECEIVING_TOP_FRAME_OWNER_RECEIPT_REQUIRED')
+    layout = normalize_receiving_layout(snapshot.get('receiving_layout'))
+    addresses = [(si, bi)
+                 for si, group in enumerate(layout['sets'])
+                 if group['stable_id'] == expected_owner.set_id
+                 for bi, bay in enumerate(group['bays'])
+                 if bay['stable_id'] == expected_owner.bay_id]
+    if len(addresses) != 1:
+        raise ValueError('RECEIVING_TOP_FRAME_OWNER_STALE')
+    set_index, bay_index = addresses[0]
+    open_receiving_upper_top_frame_owner_receipt(
+        snapshot, part_key, set_index=set_index, bay_index=bay_index, expected=expected_owner)
     workspace, settings = snapshot.get('workspace'), snapshot.get('settings')
     if not isinstance(workspace, Mapping) or not isinstance(settings, Mapping):
         raise ValueError('TOP_FRAME_SAVED_SOURCE_REQUIRED')
-    source = api.project_receiving_bay_legacy_aliases(snapshot, set_index=0, bay_index=0)
+    source = api.project_receiving_bay_legacy_aliases(snapshot, set_index=set_index, bay_index=bay_index)
     if any(row.get('nfb_config') or row.get('nfb_config_submitted') for row in (snapshot, source)):
         raise ValueError('TOP_FRAME_SAVED_FEATURE_SCOPE_UNSUPPORTED')
     for container in (snapshot, workspace, source, source.get('workspace', {})):

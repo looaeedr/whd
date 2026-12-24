@@ -576,7 +576,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_overlay_center_span_invariant.py": 15,
     "tests/test_issue3508_assembly_cover_interaction.py": 3,
     # #3508: end-cap detached overlay Engine and Main CHECK preview.
-    "tests/test_issue3508_head_tail_flat_cover_check.py": 5,
+    "tests/test_issue3508_head_tail_flat_cover_check.py": 12,
     "tests/test_issue3508_head_tail_dual_project.py": 4,
     "tests/test_issue3508_head_tail_flat_cover_check_main.py": 16,
     "tests/test_issue3508_head_tail_dual_main_transaction.py": 10,
@@ -585,9 +585,9 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_wire_pull_split_openings.py": 5,
     "tests/test_issue3509_independent_cover_fixed_pairs.py": 4,
     "tests/test_issue3509_wire_pull_split_main.py": 10,
-    "tests/test_issue3509_wire_pull_fixed_pairs_main.py": 13,
+    "tests/test_issue3509_wire_pull_fixed_pairs_main.py": 7,
     "tests/test_issue3509_three_cover_check_main.py": 6,
-    "tests/test_issue3509_wire_pull_saved_diagnostics_main.py": 17,
+    "tests/test_issue3509_wire_pull_saved_diagnostics_main.py": 10,
     "tests/test_issue3509_independent_cover_saved_export.py": 17,
     "tests/test_issue3509_wire_pull_split_view.py": 14,
     "tests/test_issue3509_left_shared_opening_folded_strip_check.py": 17,
@@ -600,9 +600,9 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_right_strip_saved_source.py": 5,
     "tests/test_issue3509_right_individual_thickness.py": 7,
     "tests/test_issue3509_right_full_pairs_formal.py": 11,
-    # v39 withdrawal: separate native Main from Engine-only persisted replay.
-    # New exact base measurements: native 408.54/717.55s, preview 112.00s.
-    "tests/test_issue3509_right_full_pairs_withdrawal_main.py": 10,
+    # v39 withdrawal: isolate native Main and persisted Engine replay.
+    # New green base lane2 715.28s / lane9 988.77s; observed v39 403.82s / 123.50s.
+    "tests/test_issue3509_right_full_pairs_withdrawal_main.py": 2,
     "tests/test_issue3509_saved_v39_withdraw_preview.py": 9,
     "tests/test_issue3509_right_individual_thickness_main.py": 8,
     "tests/test_issue3509_left_mixed_strip_junction.py": 9,
@@ -623,7 +623,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_opposed_right_seal_composed_main.py": 16,
     "tests/test_issue3508_right_cover_seal_main.py": 15,
     "tests/test_issue3508_rear_cover_seal_project.py": 17,
-    "tests/test_issue3508_rear_cover_seal_main.py": 1,
+    "tests/test_issue3508_rear_cover_seal_main.py": 15,
     "tests/test_issue3508_left_fixed_pair_main.py": 3,
     "tests/test_issue3508_left_fixed_pair_formal_main.py": 3,
     "tests/test_issue3508_fw_opening_defaults.py": 11,
@@ -657,8 +657,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_left_flat_cover_main.py": 13,
     "tests/test_issue3508_right_cover_projection.py": 17,
     "tests/test_issue3508_opposed_side_covers.py": 1,
-    "tests/test_issue3508_opposed_side_covers_openings.py": 9,
-    "tests/test_issue3508_opposed_side_covers_main.py": 2,
+    "tests/test_issue3508_opposed_side_covers_openings.py": 4,
+    "tests/test_issue3508_opposed_side_covers_main.py": 10,
     "tests/test_issue3508_rear_left_project.py": 2,
     "tests/test_issue3508_rear_left_export.py": 2,
     "tests/test_issue3508_rear_left_main.py": 6,
@@ -671,7 +671,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_manual_hole_editor_source.py": 13,
     "tests/test_issue3508_primary_fixed_group_batch.py": 5,
     "tests/test_issue3508_primary_source_workspace.py": 7,
-    "tests/test_issue3508_wire_pull_physical_face_selection_engine_api.py": 5,
+    "tests/test_issue3508_wire_pull_physical_face_selection_engine_api.py": 0,
     "tests/test_issue3508_rear_fixed_pairs_project_persistence.py": 11,
     "tests/test_issue3508_remove_confirmed_rear_cover_main.py": 8,
     "tests/test_issue3511_primary_wire_pull_main_export.py": 11,
@@ -694,7 +694,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_rear_flat_cover_main.py": 14,
     "tests/test_issue3508_rear_fixed_pairs_main_gui.py": 6,
     "tests/test_issue3508_rear_fixed_pairs_confirm_main.py": 8,
-    "tests/test_issue3508_rear_fixed_pairs_left_after_main.py": 15,
+    "tests/test_issue3508_rear_fixed_pairs_left_after_main.py": 1,
     "tests/test_issue3414_upper_side_frame_owner.py": 8,
     "tests/test_issue3414_upper_side_frame_marking.py": 10,
     "tests/test_issue3414_upper_side_frame_copy_source.py": 10,
@@ -705,7 +705,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_head_tail_fastener_detached_cut.py": 17,
     # two formal Engine nodes (127.56+96.48s) -> lane 7; measured lane 7
     # pytest baselines were 666.61s and 457.29s, both below the 1200s limit.
-    "tests/test_issue3508_head_fastener_v18_engine.py": 14,
+    "tests/test_issue3508_head_fastener_v18_engine.py": 7,
     # #3653: lane 6 reached 1500s twice. Lane 15 observed max 1010s; node ~247–267s in hosted CI.
     "tests/test_issue3508_head_fastener_v18_main.py": 11,
     # #3508 tail v18: #3603 measured lanes 10=561s and 11=501s.
