@@ -1393,3 +1393,80 @@ def test_native_top_frame_to_vault_tail_copy_keeps_verified_relief(
         assert old_dxf.read_bytes()==old_bytes and _bytes(tmp_path/"donor-dxf")==donor_files
     finally:
         root.destroy()
+
+
+def test_native_two_bay_saved_top_frame_donor_to_ordinary_door(tmp_path, monkeypatch):
+    """Real Tk picker consumes the one authored, stable owner in a two-Bay donor."""
+    from tkinter import simpledialog
+    from ae_engine.receiving_upper_inner_top_frame_owner import resolve_saved_upper_top_frame_stock
+    from tests.test_issue3414_upper_side_frame_copy_source import _main_export
+    from gui import Phase6PrimaryApplication
+
+    source = read_project(Path(__file__).parent/'fixtures/issue3414_r5_single_bay_top_frame.p6fold')['snapshot']
+    donor_owner = receipt(source)
+    stock = resolve_saved_upper_top_frame_stock(source,KEY,expected_owner=donor_owner)
+    geometry = api.selected_normal_marking_inventory(KEY,stock)
+    marked,_,_,_,mark = _persist(source,geometry,tmp_path/'single-marked.p6fold')
+    marked['receiving_layout'] = api.resize_receiving_operator_topology_with_removed_ids(
+        marked['receiving_layout'],set_index=0,bay_count=2)[0]
+    donor_path = write_project(tmp_path/'two-bay-donor.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':marked})
+    donor = read_project(donor_path)['snapshot']
+    donor_bytes=donor_path.read_bytes()
+    assert api.list_saved_upper_top_frame_marking_copy_owners(
+        source_snapshot=donor,source_project_path=donor_path,
+        source_project_sha256=sha256(donor_bytes).hexdigest())==(donor_owner,)
+    assert receipt(donor,1).owner_id != donor_owner.owner_id
+    errors=_dialogs(monkeypatch)
+    try:
+        root=tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(str(exc))
+    root.geometry("1400x900+0+0")
+    try:
+        host=Phase6PrimaryApplication(root)
+        target=tmp_path/'target-input.p6fold'
+        target.write_bytes((Path(__file__).parent/'fixtures/vault_overlay_w400_t2_fw25.p6fold').read_bytes())
+        host.load_phase6_project(target,open_designer=True)
+        root.update()
+        target_path=tmp_path/'target.p6fold'
+        monkeypatch.setattr(filedialog,'asksaveasfilename',lambda **kw:str(target_path))
+        assert host.save_phase6_project_as()
+        host.load_phase6_project(target_path,open_designer=True)
+        root.update()
+        before=_main_export(host,root,monkeypatch,tmp_path/'before')
+        old_files=_bytes(tmp_path/'before')
+        host.fold_designer_app.activate_part('door')
+        root.update()
+        editor=host.open_part_hole_editor('door')
+        root.update()
+        callback=editor._manual_marking_place
+        state=dict(zip(callback.__code__.co_freevars,(cell.cell_contents for cell in callback.__closure__)))['s']
+        monkeypatch.setattr(filedialog,'askopenfilename',lambda **kw:str(donor_path))
+        monkeypatch.setattr(simpledialog,'askstring',lambda *a,**kw:'上層內門上框')
+        state.manual_mark_copy_button.invoke()
+        root.update()
+        assert not errors and '點選目標' in state.manual_mark_status.cget('text')
+        p=state.manual_marking_draft.context.render_data.material.representative_point()
+        x,y=state.canvas_view.transform.world_to_canvas(Vec2(p.x,p.y))
+        host.last_hole_editor_canvas.event_generate('<Button-1>',x=round(x),y=round(y))
+        root.update()
+        copied,=tuple(m for m in state.live_context.feature_list if api.is_manual_mark(m))
+        assert copied!=mark
+        _actual_editor_confirm(editor)
+        root.update()
+        assert not errors and not editor.winfo_exists()
+        copied_path=tmp_path/'copied.p6fold'
+        monkeypatch.setattr(filedialog,'asksaveasfilename',lambda **kw:str(copied_path))
+        assert host.save_phase6_project_as()
+        host.load_phase6_project(copied_path,open_designer=True)
+        root.update()
+        current=read_project(copied_path)['snapshot']
+        owner=api.resolve_workspace_physical_root_owner(current,'door')
+        assert api.read_workspace_marking_owner_record(current,owner)['features']==(copied,)
+        after=_main_export(host,root,monkeypatch,tmp_path/'after')
+        old,=before.values(); new,=after.values()
+        assert _raw(old,{'CUTTING','BEND','BLIND_HOLE'})==_raw(new,{'CUTTING','BEND','BLIND_HOLE'})
+        assert len(_raw(new,{'MARKING'}))==len(_raw(old,{'MARKING'}))+1
+        assert _bytes(tmp_path/'before')==old_files and donor_path.read_bytes()==donor_bytes
+    finally:
+        root.destroy()

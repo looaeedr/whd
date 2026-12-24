@@ -57,6 +57,34 @@ def test_saved_door_line_to_saved_custom_target(tmp_path, shape):
     preserved_dxf = tmp_path / "existing.dxf"
     api.save_part_render_data_dxf(stock(target_snapshot, key)[0], preserved_dxf, verify_reopen=True)
     preserved_output = (digest(preserved_dxf), preserved_dxf.stat().st_mtime_ns)
+    # Exact saved donor/target claims cannot alias different persisted types,
+    # even if Python mapping equality and the real manufacturing inputs agree.
+    from copy import deepcopy
+    source_alias = deepcopy(donor)
+    assert source_alias["use_box_distance"] is False
+    source_alias["use_box_distance"] = 0
+    target_alias = deepcopy(target_snapshot)
+    assert type(target_alias["t"]) is int
+    target_alias["t"] = float(target_alias["t"])
+    assert source_alias == donor and target_alias == target_snapshot
+    missed = []
+    for role, operation in (
+        ("SOURCE", lambda: api.list_saved_endcap_marking_copy_candidates(
+            {**source, "source_snapshot": source_alias})),
+        ("TARGET", lambda: api.verify_saved_endcap_marking_copy(
+            source_group_id=choice, source=source,
+            target={**target, "target_snapshot": target_alias})),
+    ):
+        try:
+            operation()
+        except ValueError as exc:
+            assert str(exc) == "MANUAL_COPY_" + role + "_SAVED_SNAPSHOT_MISMATCH"
+        else:
+            missed.append(role)
+    assert not missed, f"malformed saved claim accepted: {missed}"
+    assert preserved_project == (digest(target_path), target_path.stat().st_mtime_ns)
+    assert preserved_output == (digest(preserved_dxf), preserved_dxf.stat().st_mtime_ns)
+    assert digest(donor_path) == source["source_project_sha256"]
     old_bytes = donor_path.read_bytes()
     donor_path.write_bytes(old_bytes + b"\n")
     import pytest
