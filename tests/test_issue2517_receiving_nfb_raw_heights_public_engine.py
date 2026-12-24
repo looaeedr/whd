@@ -125,3 +125,39 @@ def test_gui_initial_and_both_edit_paths_never_coerce_physical_y_before_engine()
     assert 'value=f"{float(v):g}"' not in text
     assert "heights = [float(field.get().strip()) for field in layer_height_vars]" not in text
     assert "heights = [float(field.get().strip())" not in text
+
+
+@pytest.mark.parametrize("upper,label", [
+    (900.0,"Y 未定（草稿高度 330 mm，未核准定位）"),
+    (1100.0,"名義 Y 330 mm（僅預覽）"),
+])
+def test_real_preview_callback_uses_engine_nominal_y_authority(upper,label):
+    from tests.test_issue1495_receiving_nfb_y_projection import receiving_snapshot
+    from ae_engine.receiving_nfb_ui1a import NEEDS_RESELECTION
+    snapshot=receiving_snapshot(upper=upper)
+    chosen=(["400_140X257_107.dxf"],["400_140X257_107.dxf"])
+    draft=api.new_receiving_nfb_draft(set_brand="士林",layer_count=2,model_layers=chosen)
+    draft_before=deepcopy(draft)
+    initial={"layer_heights_mm":[330.,830.],"layers":2,
+             "models":[api.pack_receiving_nfb_switch_layer(x) for x in chosen]}
+    class Status(_Var):
+        def set(self,value):
+            self.value=value
+    summary,status=Status(""),Status("")
+    tree=ast.parse(_GUI.read_text(encoding="utf-8"))
+    funcs=[node for node in ast.walk(tree) if isinstance(node,ast.FunctionDef) and node.name=="paint_draft_preview"]
+    assert len(funcs)==1
+    # The GUI is a consumer, not a second work-area approval calculation.
+    assert not any(isinstance(node,ast.Constant) and node.value==1100.0 for node in ast.walk(funcs[0]))
+    scope=dict(manufacturing_api=api,read_layer_heights=lambda:api.validate_receiving_nfb_layer_heights_for_work_area(
+        snapshot,[330.,830.],layer_count=2),layers=_Var(2),chosen=chosen,initial=initial,
+        preview_status=status,draft_summary=summary,draft_state={"draft":draft},
+        candidate_adapter=lambda:SimpleNamespace(selection=SimpleNamespace(set_index=0,bay_index=0),
+            layout={"sets":[{"bays":[{"width":800.}]}]}),self=SimpleNamespace(),namespace=None,
+        _current_mode_snapshot=lambda _self,_namespace:snapshot,
+        nfb_ui1a_preview=api.preview_receiving_nfb_draft,NEEDS_RESELECTION=NEEDS_RESELECTION)
+    exec(compile(ast.Module(body=funcs,type_ignores=[]),str(_GUI),"exec"),scope)
+    scope["paint_draft_preview"]()
+    assert label in summary.get()
+    assert "僅預覽、不提交製造" in summary.get()
+    assert draft==draft_before
