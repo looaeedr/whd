@@ -606,7 +606,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_change_direction_main.py": 13,
     "tests/test_issue3509_left_mixed_strip_main.py": 5,
     "tests/test_issue3509_left_shared_opening_strip_project.py": 11,
-    "tests/test_issue3509_left_shared_opening_strip_main.py": 11,
+    "tests/test_issue3509_left_shared_opening_strip_main.py": 9,
     "tests/test_issue3508_left_fixed_pair_check.py": 1,
     "tests/test_issue3508_left_cover_seal_pairs_check.py": 12,
     "tests/test_issue3508_left_cover_seal_main.py": 2,
@@ -627,7 +627,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_left_fixed_pair_drift_main.py": 2,
     "tests/test_issue3508_folded_cover_edge_check.py": 2,
     "tests/test_issue3508_folded_cover_project.py": 2,
-    "tests/test_issue3508_folded_cover_check_main.py": 14,
+    "tests/test_issue3508_folded_cover_check_main.py": 3,
     "tests/test_issue3508_folded_cover_transaction_main.py": 9,
     "tests/test_issue3508_folded_preview_drift_main.py": 11,
     "tests/test_issue3414_custom_project_open_native.py": 4,
@@ -657,7 +657,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_opposed_side_covers_main.py": 15,
     "tests/test_issue3508_rear_left_project.py": 2,
     "tests/test_issue3508_rear_left_export.py": 2,
-    "tests/test_issue3508_rear_left_main.py": 1,
+    "tests/test_issue3508_rear_left_main.py": 6,
     "tests/test_issue3508_right_flat_cover_main.py": 11,
     "tests/test_issue3508_rear_marking_corner.py": 4,
     "tests/test_issue3508_rear_opening.py": 6,
@@ -676,18 +676,18 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_tail_corner_check_engine_api.py": 3,
     "tests/test_issue3508_tail_corner_parameter_main.py": 7,
     "tests/test_issue3508_wire_pull_part_fold_inputs.py": 15,
-    "tests/test_issue3508_right_side_opening_main.py": 3,
+    "tests/test_issue3508_right_side_opening_main.py": 13,
     "tests/test_issue3414_upper_panel_owner.py": 2,
     "tests/test_issue3414_upper_panel_marking.py": 4,
     "tests/test_issue3414_upper_panel_copy_source.py": 10,
     "tests/test_issue3414_top_frame_owner.py": 8,
-    "tests/test_issue3414_top_frame_marking.py": 0,
+    "tests/test_issue3414_top_frame_marking.py": 8,
     # #2517: modified legacy corner regression and native OVERLAY comparison.
     "tests/test_corner_ui_integration.py": 4,
     "tests/test_overlay_fw_width_invariant.py": 8,
     "tests/test_issue3508_head_opening_main.py": 17,
     "tests/test_issue3508_tail_opening_main.py": 17,
-    "tests/test_issue3508_rear_flat_cover_main.py": 8,
+    "tests/test_issue3508_rear_flat_cover_main.py": 10,
     "tests/test_issue3508_rear_fixed_pairs_main_gui.py": 6,
     "tests/test_issue3508_rear_fixed_pairs_confirm_main.py": 8,
     "tests/test_issue3508_rear_fixed_pairs_left_after_main.py": 1,
@@ -732,7 +732,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_three_cover_saved_main_native.py": 6,
     "tests/test_issue3509_three_cover_fixed_pair_project.py": 14,
     "tests/test_issue3509_three_cover_formal_composed.py": 9,
-    "tests/test_issue3509_three_cover_selective_preview.py": 15,
+    "tests/test_issue3509_three_cover_selective_preview.py": 7,
     "tests/test_issue3509_three_cover_selective_main.py": 9,
     "tests/test_issue3509_three_cover_main_reopen_routing.py": 10,
     "tests/test_issue3509_three_cover_fixed_pair_controls.py": 6,
@@ -749,25 +749,27 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # #3509 L primary: run 49037541875 measured 603.19/614.18/736.60 s
     # on lanes 13/15/9. Keep Main, saved replay and detached checks separate.
     "tests/test_issue3509_l_primary_main.py": 4,
-    "tests/test_issue3509_l_primary_project.py": 15,
+    "tests/test_issue3509_l_primary_project.py": 6,
     "tests/test_issue3509_l_primary.py": 9,
     # #3509 L formal: run 49057565144 timed out on lane 15; lane 1 took 609s.
     "tests/test_issue3509_l_formal_main.py": 0,
     "tests/test_issue3509_l_formal_candidate.py": 4,
     # #3508 folded-cover pair CHECK: keep saved-source and live Main on separate lanes.
     "tests/test_issue3508_folded_pair_check_project.py": 5,
-    "tests/test_issue3508_folded_pair_check_main.py": 5,
+    "tests/test_issue3508_folded_pair_check_main.py": 2,
     # #3509 flat primary: keep the real Main flow separate from Engine replay.
     # PR #3666 run 50638483263: lane 4 timed out twice; lane 15 had spare capacity.
     "tests/test_issue3509_flat_formal_main.py": 15,
     # Keep the withdrawal transaction separate from the formal Main suite.
     "tests/test_issue3509_flat_withdraw_main.py": 14,
-    "tests/test_issue3509_flat_primary.py": 16,
+    "tests/test_issue3509_flat_primary.py": 12,
     "tests/test_issue3317_tail_native_whd_gui_reload.py": 5,
     "tests/test_issue3317_main_open_presence_sync.py": 7,
     # #3509 seam edit: successful run 49324164515 lanes 11/3 took
     # 844/909 seconds; local Main/Engine cases took 97/38 seconds.
-    "tests/test_issue3509_mixed_seam_edit_main.py": 12,
+    # #3670: v33 common resolver adds an actual comparison to lane 12.
+    # Mixed seam Main measured 61.60/88.44s on runs 50748809362/50951673466; lane 15 has room in the exact-PR planning model.
+    "tests/test_issue3509_mixed_seam_edit_main.py": 15,
     "tests/test_issue3509_mixed_seam_edit_engine.py": 3,
     "tests/test_issue3414_primary_copy_real_tk.py": 1,
     # #3317 integral box-body return folds: short Engine-only case.
