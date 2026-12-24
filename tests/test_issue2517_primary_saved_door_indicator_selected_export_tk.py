@@ -486,3 +486,158 @@ def test_native_saved_indicator_cell_layout_uses_public_engine(tmp_path, monkeyp
         assert (Path(path).read_bytes(), Path(path).stat().st_mtime_ns) == source_before
     finally:
         root.destroy()
+
+
+@pytest.mark.requires_tk_display
+def test_native_saved_indicator_reference_measure_move_cancel_confirm_public_engine(tmp_path, monkeypatch):
+    """Use the real saved C1-R2 physical hole, operator edge field, and public owners."""
+    import ae_engine
+    import gui
+    from ae_engine.sheetmetal_features import (
+        door_enclosure_reference_guide, door_enclosure_reference_offsets,
+    )
+    from ae_engine.sheetmetal_feature_reference import reference_distances
+
+    routes = {
+        "guide": ("project_operator_door_enclosure_reference_guide", "door_enclosure_reference_guide", door_enclosure_reference_guide),
+        "offsets": ("project_operator_door_enclosure_reference_offsets", "door_enclosure_reference_offsets", door_enclosure_reference_offsets),
+        "distances": ("project_operator_hole_reference_distances", "reference_distances", reference_distances),
+    }
+    public = {key: [] for key in routes}
+    legacy = {key: [] for key in routes}
+    for key, (name, old_name, owner) in routes.items():
+        assert getattr(api, name) is owner and getattr(ae_engine, name) is owner
+        def public_spy(*args, _key=key, _owner=owner, **kwargs):
+            result = _owner(*args, **kwargs)
+            public[_key].append((args, kwargs, result))
+            return result
+        monkeypatch.setattr(api, name, public_spy)
+        if hasattr(gui, old_name):
+            old = getattr(gui, old_name)
+            def legacy_spy(*args, _key=key, _old=old, **kwargs):
+                result = _old(*args, **kwargs)
+                legacy[_key].append(result)
+                return result
+            monkeypatch.setattr(gui, old_name, legacy_spy)
+
+    def walk(widget):
+        yield widget
+        for child in widget.winfo_children():
+            yield from walk(child)
+
+    root = tk.Tk()
+    root.geometry("1400x900+0+0")
+    errors, callbacks, moves = [], [], []
+    root.report_callback_exception = lambda *a: callbacks.append(str(a[-1]))
+    monkeypatch.setattr(messagebox, "showerror", lambda *a, **kw: errors.append(str(a[-1])))
+    move = gui.move_feature_by_reference_distance
+    assert move is api.operator_hole_move_feature_by_reference_distance
+    def move_spy(*args, **kwargs):
+        old = args[1][args[2]]
+        result = move(*args, **kwargs)
+        moves.append((old, result, kwargs))
+        return result
+    monkeypatch.setattr(gui, "move_feature_by_reference_distance", move_spy)
+
+    try:
+        host = gui.Phase6PrimaryApplication(root)
+        root.update()
+        snapshot = _saved_two_cell_snapshot(host)
+        snapshot["door_layout_indicator_states"]["0:1"]["is_box_dist"] = True
+        source = write_project(tmp_path/"source.p6fold", {"schema":PROJECT_SCHEMA, "snapshot":snapshot})
+        source_before = _fingerprint(Path(source))
+        host.load_phase6_project(source, open_designer=True)
+        root.update()
+        original = tuple(host.door_layout_features["0:1"])
+        assert len(original)==1 and original[0].diameter==14.0
+        peer = tuple(host.door_layout_features["0:0"])
+
+        def move_real_editor():
+            host.open_door_layout_cell_editor(0, 1)
+            root.update()
+            root.after(180, root.quit)
+            root.mainloop()
+            dialog = host.last_unified_hole_editor
+            assert dialog is not None and dialog.winfo_exists()
+            created = [w for w in walk(dialog) if isinstance(w, tk.Listbox) and w.size()==1 and "14" in str(w.get(0))]
+            assert len(created)==1
+            created[0].selection_set(0)
+            created[0].event_generate("<<ListboxSelect>>")
+            root.update()
+            assert all(public.values()), {key:len(calls) for key,calls in public.items()}
+            dist = public["distances"][-1][-1]
+            guide = public["guide"][-1][-1]
+            assert (guide.min_point.x,guide.min_point.y,guide.max_point.x,guide.max_point.y)==(-22.5,-22.5,947.5,537.5)
+            assert dist.x_side=="right" and dist.y_side=="bottom"
+            assert (dist.x_edge_distance,dist.y_edge_distance)==(440.0,245.0)
+            entries = [w for w in walk(dialog) if isinstance(w,tk.Entry) and w.get()==f"{dist.x_edge_distance:.2f}"]
+            assert len(entries)==1
+            entry=entries[0]
+            entry.delete(0,tk.END)
+            entry.insert(0,"441.00")
+            entry.focus_force()
+            root.update()
+            entry.event_generate("<Return>")
+            root.update()
+            changed=[(old,new,kw) for old,new,kw in moves if old!=new]
+            assert changed
+            old,moved,request=changed[-1]
+            assert (old.offset.x,old.offset.y)==(45.,-35.)
+            assert (moved.offset.x,moved.offset.y)==(44.,-35.)
+            assert request["reference_guide"]==guide and request["value"]==441.
+            assert not errors and not callbacks,(errors,callbacks)
+            return dialog,moved
+
+        dialog,_=move_real_editor()
+        dialog.tk.call(dialog.protocol("WM_DELETE_WINDOW"))
+        root.update()
+        assert not dialog.winfo_exists()
+        assert tuple(host.door_layout_features["0:1"])==original
+        assert _fingerprint(Path(source))==source_before
+
+        moves.clear()
+        dialog,moved=move_real_editor()
+        buttons=[w for w in walk(dialog) if isinstance(w,tk.Button) and w.cget("text")=="確定全部"]
+        assert len(buttons)==1 and buttons[0].cget("state")!="disabled"
+        buttons[0].invoke()
+        root.update()
+        assert not dialog.winfo_exists()
+        assert tuple(host.door_layout_features["0:1"])==(moved,)
+        assert tuple(host.door_layout_features["0:0"])==peer
+
+        saved=tmp_path/"confirmed.p6fold"
+        monkeypatch.setattr(filedialog,"asksaveasfilename",lambda **kw:str(saved))
+        assert host.save_phase6_project_as()==str(saved)
+        reopened=read_project(saved)["snapshot"]
+        assert reopened["part_features"]["door_c1_r2"]==[moved]
+        assert tuple(reopened["part_features"]["door_c1_r1"])==peer
+        host.load_phase6_project(saved,open_designer=True)
+        root.update()
+        designer=host.fold_designer_app
+        assert tuple(host.door_layout_features["0:1"])==(moved,)
+        resolved=designer._phase6_resolve_manufacturing_geometry()
+        renders={part.part_key:part.render_data for part in resolved.parts if part.part_key.startswith("door_c")}
+        assert set(renders)=={"door_c1_r1","door_c1_r2"}
+        for name in ("box_body","head","tail","base_plate","indicator_box","indicator_door"):
+            var=getattr(host,{"box_body":"export_z_var","indicator_box":"export_ib_var","indicator_door":"export_ib_door_var"}.get(name,f"export_{name}_var"),None)
+            if var is not None: var.set(False)
+        host.export_door_var.set(True)
+        host.draw_stock_var.set(False)
+        out=tmp_path/"selected-dxf";out.mkdir()
+        export_errors,infos,warnings=_install_dialog_captures(monkeypatch,out)
+        designer.output_export_button.invoke()
+        root.update()
+        paths=sorted(out.glob("*.dxf"))
+        assert len(paths)==2 and infos and not export_errors and not warnings,(paths,export_errors,warnings)
+        quantity=designer.designer_workspace.quantity_model.selected_piece_count
+        expected=annotate_quantity_render_data(renders["door_c1_r2"],quantity)
+        matches=[path for path in paths if api.verify_saved_part_render_data_dxf(expected,path).ok]
+        assert len(matches)==1
+        doc=ezdxf.readfile(matches[0])
+        assert doc.units==4 and not doc.audit().errors
+        assert 14.0 in {round(e.dxf.radius*2,6) for e in doc.modelspace().query("CIRCLE") if e.dxf.layer=="CUTTING"}
+        assert all(public.values()) and not any(legacy.values()), (public.keys(), {k:len(v) for k,v in legacy.items()})
+        assert _fingerprint(Path(source))==source_before
+        print("PUBLIC_REFERENCE", {key:len(calls) for key,calls in public.items()}, "legacy0", "X440->441", "offset45->44", "cancel-confirm-save-reopen-DXF", len(doc.modelspace()))
+    finally:
+        root.destroy()
