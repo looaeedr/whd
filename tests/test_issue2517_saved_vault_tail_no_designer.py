@@ -120,3 +120,57 @@ def test_saved_ordinary_vault_tail_button_matches_designer(tmp_path, monkeypatch
             )
     finally:
         root.destroy()
+
+
+@pytest.mark.parametrize('key', ['head', 'tail'])
+def test_saved_vault_marked_endcap_export_rejects_typed_snapshot_alias(tmp_path, key):
+    """A true saved owner and matching live controls cannot excuse a false receipt."""
+    from pathlib import Path
+    from phase6_designer_workspace import Phase6DesignerWorkspace
+    from phase6_project_file import PROJECT_SCHEMA, write_project
+
+    source = read_project(Path(__file__).parent / 'fixtures/vault_overlay_w400_t2_fw25.p6fold')['snapshot']
+    stock = api.resolve_saved_endcap_copy_geometry(source, key)
+    opened = api.open_selected_ordinary_marking_modal_source(source, stock, key)
+    point = opened.context.render_data.material.representative_point()
+    mark = opened.create((), midpoint=Vec2(point.x, point.y), length=7 if key == 'head' else 9, angle_deg=0)
+    workspace = Phase6DesignerWorkspace.from_snapshot(source)
+    update = api.prepare_workspace_initial_owner_marking_commit(source, opened, opened, (mark,))
+    assert workspace.commit_owner_marking_update(update, model=source['model'], read_current_receipt=lambda: opened)
+    path = write_project(tmp_path/'marked.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': {**source, 'workspace': workspace.snapshot()}})
+    saved = read_project(path)['snapshot']
+    flags = {key: True}
+    operator = {'model_selection': {'reader_present': True, 'value': saved['model']},
+                'controls': {'stock': False}, 'dimensions': saved, 'flags': flags}
+    live = {**api.project_manufacturing_scene_joint_source(saved),
+            'existing_parts': saved['existing_parts'], 'assembly_type': saved['assembly_type'],
+            'assembly_relief': saved.get('assembly_relief') or {}, 'endcap_fw': saved.get('endcap_fw'),
+            'endcap_bottom_wrap': saved.get('endcap_bottom_wrap')}
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    def current(claim=saved):
+        return api.resolve_saved_vault_marked_endcap_export(path, claim, flags, operator,
+            live_endcap_controls=live, expected_sha256=digest)
+    _, snapshot, geometry = current()
+    outputs = api.save_selected_resolved_manufacturing_dxf(snapshot, geometry, flags, tmp_path/'official',
+        read_current_owner_source=lambda: current()[1:])
+    output = Path(outputs[key]); doc = ezdxf.readfile(output)
+    assert doc.units == 4 and not doc.audit().errors
+    assert len(doc.modelspace().query('*[layer=="MARKING"]')) == 1
+    old = [(p.read_bytes(), p.stat().st_mtime_ns) for p in (path, output)]
+    assert saved['use_box_distance'] is False
+    false_claim = deepcopy(saved); false_claim['use_box_distance'] = 0
+    assert false_claim == saved  # Python equality is not typed saved-source identity.
+    with pytest.raises(ValueError, match=f'VAULT_SAVED_{key.upper()}_EXPORT_SOURCE_CHANGED'):
+        current(false_claim)
+    assert old == [(p.read_bytes(), p.stat().st_mtime_ns) for p in (path, output)]
+    calls = 0
+    def late_source():
+        nonlocal calls
+        calls += 1
+        return current(false_claim if calls >= 3 else saved)[1:]
+    with pytest.raises(ValueError, match=f'VAULT_SAVED_{key.upper()}_EXPORT_SOURCE_CHANGED'):
+        api.save_selected_resolved_manufacturing_dxf(snapshot, geometry, flags, tmp_path/'official',
+            read_current_owner_source=late_source)
+    assert calls == 3
+    assert old == [(p.read_bytes(), p.stat().st_mtime_ns) for p in (path, output)]
+    assert list((tmp_path/'official').iterdir()) == [output]

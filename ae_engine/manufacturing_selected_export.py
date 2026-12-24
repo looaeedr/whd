@@ -163,7 +163,16 @@ def resolve_saved_vault_marked_endcap_export(
     saved = api.project_operator_project_for_read(
         api.decode_project_value(json.loads(payload)),
     )["snapshot"]
-    if saved != snapshot:
+    # This is the exact saved Project receipt, not a numeric geometry input.
+    # Python mapping equality aliases bools with integers (and ints with
+    # floats); require the existing typed persisted encoding as well.
+    try:
+        same_source = (isinstance(snapshot, Mapping) and saved == snapshot
+                       and json.dumps(api.encode_project_value(saved), sort_keys=True, allow_nan=False)
+                       == json.dumps(api.encode_project_value(dict(snapshot)), sort_keys=True, allow_nan=False))
+    except (TypeError, ValueError, OverflowError):
+        same_source = False
+    if not same_source:
         raise ValueError(f"{scope}_SOURCE_CHANGED")
     geometries = tuple(api.resolve_saved_endcap_copy_geometry(saved, part) for part in parts)
     from dataclasses import replace
