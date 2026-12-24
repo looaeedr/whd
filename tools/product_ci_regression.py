@@ -657,7 +657,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_left_flat_cover_main.py": 13,
     "tests/test_issue3508_right_cover_projection.py": 17,
     "tests/test_issue3508_opposed_side_covers.py": 1,
-    "tests/test_issue3508_opposed_side_covers_openings.py": 4,
+    "tests/test_issue3508_opposed_side_covers_openings.py": 9,
     "tests/test_issue3508_opposed_side_covers_main.py": 15,
     "tests/test_issue3508_rear_left_project.py": 2,
     "tests/test_issue3508_rear_left_export.py": 2,
@@ -672,7 +672,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_primary_fixed_group_batch.py": 5,
     "tests/test_issue3508_primary_source_workspace.py": 7,
     "tests/test_issue3508_wire_pull_physical_face_selection_engine_api.py": 5,
-    "tests/test_issue3508_rear_fixed_pairs_project_persistence.py": 1,
+    "tests/test_issue3508_rear_fixed_pairs_project_persistence.py": 11,
     "tests/test_issue3508_remove_confirmed_rear_cover_main.py": 8,
     "tests/test_issue3511_primary_wire_pull_main_export.py": 11,
     "tests/test_issue3508_primary_part_dimensions_and_angles.py": 13,
@@ -694,7 +694,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_rear_flat_cover_main.py": 14,
     "tests/test_issue3508_rear_fixed_pairs_main_gui.py": 6,
     "tests/test_issue3508_rear_fixed_pairs_confirm_main.py": 8,
-    "tests/test_issue3508_rear_fixed_pairs_left_after_main.py": 1,
+    "tests/test_issue3508_rear_fixed_pairs_left_after_main.py": 15,
     "tests/test_issue3414_upper_side_frame_owner.py": 8,
     "tests/test_issue3414_upper_side_frame_marking.py": 10,
     "tests/test_issue3414_upper_side_frame_copy_source.py": 10,
@@ -705,12 +705,12 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_head_tail_fastener_detached_cut.py": 17,
     # two formal Engine nodes (127.56+96.48s) -> lane 7; measured lane 7
     # pytest baselines were 666.61s and 457.29s, both below the 1200s limit.
-    "tests/test_issue3508_head_fastener_v18_engine.py": 7,
+    "tests/test_issue3508_head_fastener_v18_engine.py": 14,
     # #3653: lane 6 reached 1500s twice. Lane 15 observed max 1010s; node ~247–267s in hosted CI.
     "tests/test_issue3508_head_fastener_v18_main.py": 11,
     # #3508 tail v18: #3603 measured lanes 10=561s and 11=501s.
     "tests/test_issue3508_tail_fastener_v18_engine.py": 11,
-    "tests/test_issue3508_tail_fastener_v18_main.py": 0,
+    "tests/test_issue3508_tail_fastener_v18_main.py": 17,
     # #3509 three-cover: run 48125903186 job wall times were 515s,
     # 522s and 593s for lanes 16, 3 and 2. Main measured 84s locally;
     # the source replay and physical selection files measured about 19s together.
