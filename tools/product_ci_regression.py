@@ -587,7 +587,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_wire_pull_split_main.py": 10,
     "tests/test_issue3509_wire_pull_fixed_pairs_main.py": 13,
     "tests/test_issue3509_three_cover_check_main.py": 6,
-    "tests/test_issue3509_wire_pull_saved_diagnostics_main.py": 10,
+    "tests/test_issue3509_wire_pull_saved_diagnostics_main.py": 1,
     "tests/test_issue3509_independent_cover_saved_export.py": 17,
     "tests/test_issue3509_wire_pull_split_view.py": 14,
     "tests/test_issue3509_left_shared_opening_folded_strip_check.py": 17,
@@ -596,7 +596,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_right_shared_strip_main.py": 7,
     # Save/Open and withdrawal extend the native Main case; place the
     # whole selector separately from the new Engine-only persistence test.
-    "tests/test_issue3509_right_strip_dual_endcaps_main.py": 4,
+    "tests/test_issue3509_right_strip_dual_endcaps_main.py": 16,
     "tests/test_issue3509_right_strip_saved_source.py": 5,
     "tests/test_issue3509_right_individual_thickness.py": 7,
     "tests/test_issue3509_right_full_pairs_formal.py": 11,
@@ -604,9 +604,9 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_left_mixed_strip_junction.py": 9,
     "tests/test_issue3509_left_mixed_strip_project.py": 9,
     "tests/test_issue3509_change_direction_main.py": 13,
-    "tests/test_issue3509_left_mixed_strip_main.py": 5,
-    "tests/test_issue3509_left_shared_opening_strip_project.py": 11,
-    "tests/test_issue3509_left_shared_opening_strip_main.py": 9,
+    "tests/test_issue3509_left_mixed_strip_main.py": 1,
+    "tests/test_issue3509_left_shared_opening_strip_project.py": 0,
+    "tests/test_issue3509_left_shared_opening_strip_main.py": 13,
     "tests/test_issue3508_left_fixed_pair_check.py": 9,
     "tests/test_issue3508_left_cover_seal_pairs_check.py": 7,
     "tests/test_issue3508_left_cover_seal_main.py": 2,
@@ -627,7 +627,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_left_fixed_pair_drift_main.py": 2,
     "tests/test_issue3508_folded_cover_edge_check.py": 2,
     "tests/test_issue3508_folded_cover_project.py": 2,
-    "tests/test_issue3508_folded_cover_check_main.py": 3,
+    "tests/test_issue3508_folded_cover_check_main.py": 16,
     "tests/test_issue3508_folded_cover_transaction_main.py": 9,
     "tests/test_issue3508_folded_preview_drift_main.py": 9,
     "tests/test_issue3414_custom_project_open_native.py": 4,
@@ -703,7 +703,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # pytest baselines were 666.61s and 457.29s, both below the 1200s limit.
     "tests/test_issue3508_head_fastener_v18_engine.py": 7,
     # #3653: lane 6 reached 1500s twice. Lane 15 observed max 1010s; node ~247–267s in hosted CI.
-    "tests/test_issue3508_head_fastener_v18_main.py": 11,
+    "tests/test_issue3508_head_fastener_v18_main.py": 17,
     # #3508 tail v18: #3603 measured lanes 10=561s and 11=501s.
     "tests/test_issue3508_tail_fastener_v18_engine.py": 11,
     "tests/test_issue3508_tail_fastener_v18_main.py": 0,
@@ -720,7 +720,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # #3508 v23 saved CHECK and read-only Main reopen, no authoring.
     "tests/test_issue3508_dual_fastener_project.py": 17,
     "tests/test_issue3508_dual_fastener_composed.py": 14,
-    "tests/test_issue3508_dual_fastener_composed_main_native.py": 12,
+    "tests/test_issue3508_dual_fastener_composed_main_native.py": 6,
     "tests/test_issue3508_dual_fastener_main_routing.py": 2,
     "tests/test_issue3508_dual_fastener_main_native.py": 10,
     # #3508/#3509: narrow endcap overlay selection regressions.
@@ -762,7 +762,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_flat_formal_main.py": 15,
     # Keep the withdrawal transaction separate from the formal Main suite.
     "tests/test_issue3509_flat_withdraw_main.py": 14,
-    "tests/test_issue3509_flat_primary.py": 12,
+    "tests/test_issue3509_flat_primary.py": 0,
     "tests/test_issue3317_tail_native_whd_gui_reload.py": 5,
     "tests/test_issue3317_main_open_presence_sync.py": 7,
     # #3509 seam edit: successful run 49324164515 lanes 11/3 took

@@ -215,3 +215,23 @@ def test_nfb_ac10_current_y_height_candidate_roundtrips_valid_source(operator_he
     })
     assert inner_config(candidate, name)["layer_heights_mm"] == operator_heights
     assert operator_heights == list(operator_heights)
+
+
+@pytest.mark.parametrize("upper,known", [(900.,False),(1200.,False),(1100.,True)])
+def test_actual_work_area_draft_height_is_not_nominal_authority(upper, known):
+    from ae_engine import manufacturing_api as api
+    snapshot=receiving_snapshot(upper=upper)
+    draft=_draft(2)
+    old_snapshot,old_draft=deepcopy(snapshot),deepcopy(draft)
+    height=api.project_receiving_nfb_work_area_height_mm(snapshot)
+    assert height==upper
+    heights=api.validate_receiving_nfb_layer_heights_for_work_area(snapshot,[330.,830.],layer_count=2)
+    preview=api.preview_receiving_nfb_draft(draft,bay_width_mm=800,
+        upper_cell_height_mm=height,layer_heights_mm=heights)
+    assert tuple(row["nominal_y_from_top_mm"] for row in preview["layers"])==(330.,830.)
+    # These numbers remain useful draft preview, but only the actual 1100
+    # work area owns the nominal Y status. No preview grants cutting.
+    assert preview["is_1100_y_known"] is known
+    assert preview["status"]==PREVIEW_ONLY
+    assert preview["can_manufacture"] is False and preview["has_absolute_x"] is False
+    assert snapshot==old_snapshot and draft==old_draft
