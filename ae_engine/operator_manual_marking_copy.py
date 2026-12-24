@@ -92,15 +92,23 @@ def _resolve_bound_saved_marking_geometry(
         _, geometry = resolve_saved_receiving_c_divider_source(saved, key)
         return geometry
     from .receiving_upper_inner_top_frame_owner import (
-        TOP_FRAME_KEY, open_receiving_upper_top_frame_owner_receipt,
-        resolve_saved_upper_top_frame_stock,
+        TOP_FRAME_KEY, ReceivingUpperTopFrameOwnerReceipt,
+        open_receiving_upper_top_frame_owner_receipt,
+        resolve_saved_upper_top_frame_stock, resolve_saved_upper_top_frame_stock_for_owner,
     )
     if key == TOP_FRAME_KEY:
         if version_id is not None:
             raise ValueError("MANUAL_COPY_QUANTITY_VERSION_UNAVAILABLE")
         from . import manufacturing_api as api
-        owner = open_receiving_upper_top_frame_owner_receipt(saved, key, set_index=0, bay_index=0)
-        canonical = resolve_saved_upper_top_frame_stock(saved, key, expected_owner=owner)
+        if source_owner_receipt is None:
+            owner = open_receiving_upper_top_frame_owner_receipt(saved, key, set_index=0, bay_index=0)
+            canonical = resolve_saved_upper_top_frame_stock(saved, key, expected_owner=owner)
+        else:
+            if not isinstance(source_owner_receipt, ReceivingUpperTopFrameOwnerReceipt):
+                raise ValueError("MANUAL_COPY_TOP_FRAME_SOURCE_OWNER_UNRESOLVED")
+            canonical = resolve_saved_upper_top_frame_stock_for_owner(
+                saved, key, expected_owner=source_owner_receipt,
+            )
         return api.selected_normal_marking_inventory(key, canonical)
     from .receiving_upper_inner_side_frame_marking import is_upper_side_frame_marking_key
     if is_upper_side_frame_marking_key(key):
@@ -230,6 +238,38 @@ def _read_copy_source_owner(snapshot, geometry, key, version_id, *, source_owner
     from .custom_part_catalog import is_custom_part, resolve_custom_part_catalog
 
     from .receiving_upper_inner_side_frame_marking import is_upper_side_frame_marking_key
+    from .receiving_upper_inner_top_frame_owner import TOP_FRAME_KEY
+    if source_owner_receipt is not None and key == TOP_FRAME_KEY:
+        if version_id is not None:
+            raise ValueError("MANUAL_COPY_QUANTITY_VERSION_UNAVAILABLE")
+        # This is only the saved donor reader. The root editor and selected
+        # manufacturing export continue to enforce their original scope.
+        from . import manufacturing_api as api
+        from .receiving_upper_inner_top_frame_owner import (
+            ReceivingUpperTopFrameOwnerReceipt, resolve_saved_upper_top_frame_stock_for_owner,
+        )
+        from .operator_selected_marking_receipt import SelectedPhysicalMarkingReceipt, _source_sha256
+        from .operator_persisted_marking_candidate import _verify_original
+        from .operator_root_marking_store import read_workspace_marking_owner_record
+
+        if not isinstance(source_owner_receipt, ReceivingUpperTopFrameOwnerReceipt):
+            raise ValueError("MANUAL_COPY_TOP_FRAME_SOURCE_OWNER_UNRESOLVED")
+        canonical = resolve_saved_upper_top_frame_stock_for_owner(
+            snapshot, key, expected_owner=source_owner_receipt,
+        )
+        selected = api.open_selected_physical_marking_preview(geometry, key)
+        if selected._render != canonical:
+            raise ValueError("TOP_FRAME_SAVED_SOURCE_MISMATCH")
+        _verify_original(selected._render)
+        receipt = SelectedPhysicalMarkingReceipt(
+            key, source_owner_receipt.owner_id, selected, "verified_normal",
+            _source_sha256(snapshot, selected, include_original_ink=True), marking_only=True,
+        )
+        record = read_workspace_marking_owner_record(snapshot, receipt.owner_id)
+        if record is not None and record["source_sha256"] != receipt.source_sha256:
+            raise ValueError("ROOT_MARKING_SOURCE_STALE")
+        return receipt, () if record is None else tuple(receipt.validate(record["features"]))
+
     if source_owner_receipt is not None:
         if not is_upper_side_frame_marking_key(key):
             raise ValueError("MANUAL_COPY_SIDE_FRAME_SOURCE_OWNER_UNRESOLVED")
@@ -819,6 +859,41 @@ def list_saved_upper_side_frame_marking_copy_owners(
                 raise ValueError("MANUAL_COPY_PHYSICAL_OWNER_UNRESOLVED")
             result.append(owner)
     _file_identity(source_project_path, source_project_sha256, "SOURCE")
+    return tuple(result)
+
+
+def list_saved_upper_top_frame_marking_copy_owners(
+    *, source_snapshot, source_project_path, source_project_sha256,
+):
+    """Offer only marked, hash-bound top-frame donors with the actual stable owner."""
+    from .receiving_layout import normalize_receiving_layout
+    from .receiving_upper_inner_top_frame_owner import (
+        TOP_FRAME_KEY, TOP_FRAME_OCCUPANCY, open_receiving_upper_top_frame_owner_receipt,
+    )
+    from .operator_root_marking_store import read_workspace_marking_owner_record
+
+    path, raw = _file_identity(source_project_path, source_project_sha256, "SOURCE")
+    saved = _bound_project_snapshot(raw, source_snapshot, "SOURCE")
+    layout = normalize_receiving_layout(saved.get("receiving_layout"))
+    result = []
+    for si, group in enumerate(layout["sets"]):
+        for bi, bay in enumerate(group["bays"]):
+            if bay.get(TOP_FRAME_OCCUPANCY) is None:
+                continue
+            owner = open_receiving_upper_top_frame_owner_receipt(
+                saved, TOP_FRAME_KEY, set_index=si, bay_index=bi,
+            )
+            if read_workspace_marking_owner_record(saved, owner.owner_id) is None:
+                continue
+            geometry = _resolve_bound_saved_marking_geometry(
+                saved, TOP_FRAME_KEY, None, source_owner_receipt=owner,
+            )
+            _, marks = _read_copy_source_owner(
+                saved, geometry, TOP_FRAME_KEY, None, source_owner_receipt=owner,
+            )
+            if any(not is_manual_round_mark(mark) for mark in marks):
+                result.append(owner)
+    _file_identity(path, source_project_sha256, "SOURCE")
     return tuple(result)
 
 

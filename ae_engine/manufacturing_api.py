@@ -4593,7 +4593,7 @@ from .operator_manual_marking_copy import (
     list_saved_scoped_marking_copy_candidates, verify_saved_scoped_marking_copy,
     place_saved_scoped_marking_copy, supports_scoped_marking_copy,
     list_saved_endcap_marking_copy_candidates, list_saved_custom_marking_copy_parts,
-    list_saved_upper_side_frame_marking_copy_owners,
+    list_saved_upper_side_frame_marking_copy_owners, list_saved_upper_top_frame_marking_copy_owners,
     select_saved_c_marking_copy_part,
     select_saved_upper_panel_marking_copy_part, select_saved_upper_side_frame_marking_copy_part,
     select_saved_upper_top_frame_marking_copy_part,
@@ -4645,6 +4645,7 @@ from .receiving_upper_inner_top_frame_owner import (
     open_receiving_upper_top_frame_owner_receipt,
     resolve_saved_upper_top_frame_marking_owner, require_current_saved_upper_top_frame_occupant,
     selected_saved_upper_top_frame_marking_keys, require_saved_receiving_upper_top_frame_source,
+    resolve_saved_upper_top_frame_stock_for_owner,
 )
 
 # #3414: side-frame physical identity and canonical saved stock only.  These
