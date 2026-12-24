@@ -139,7 +139,8 @@ class WirePullSourceControls:
                 entry.pack(side='left')
                 self._right_strip_input_widgets.append(entry)
             self.right_strip_screw_fields.append(fields)
-        ttk.Label(self._right_strip_frame, text='僅供檢查，不可正式出圖。').pack(anchor='w')
+        self._right_strip_status_label = ttk.Label(self._right_strip_frame, text='僅供檢查，不可正式出圖。')
+        self._right_strip_status_label.pack(anchor='w')
         row = ttk.Frame(self._right_strip_frame)
         row.pack(anchor='w')
         self.right_strip_preview_button = ttk.Button(row, text='預覽右側雙蓋與固定條', command=self.preview_right_strip)
@@ -979,16 +980,45 @@ class WirePullSourceControls:
             self.status.set('已取消封尾截角預覽，還原原幾何。')
 
 
+    def _restore_right_strip_fields(self, record):
+        """Display the existing persisted right strip operator fields verbatim."""
+        individual = record.get('cover_thickness_by_id_mm')
+        self._right_strip_restoring = True
+        try:
+            self.right_strip_fields['seam'].set(str(record['seam_u']))
+            self.right_strip_fields['strip_t'].set(str(record['strip_thickness_mm']))
+            if individual is None:
+                self.right_strip_fields['cover_t'].set(str(record['cover_thickness_mm']))
+                self.right_strip_fields['cover_t_b'].set('')
+            else:
+                self.right_strip_fields['cover_t'].set(str(individual['right_shared_opening_cover_a']))
+                self.right_strip_fields['cover_t_b'].set(str(individual['right_shared_opening_cover_b']))
+            screws = record['screws']
+            self.right_strip_use_screws.set(bool(screws))
+            for index, fields in enumerate(self.right_strip_screw_fields):
+                matching = tuple(row for row in screws if row['cover_index'] == index)
+                row = matching[0] if matching else None
+                for name, key in (
+                    ('u', 'host_u'), ('v', 'host_v'), ('slot_width', 'cover_slot_width_mm'),
+                    ('slot_length', 'cover_slot_length_mm'), ('angle', 'cover_slot_rotation_deg'),
+                    ('diameter', 'strip_diameter_mm'),
+                ):
+                    fields[name].set('' if row is None else str(row[key]))
+        finally:
+            self._right_strip_restoring = False
+
     def _refresh_right_strip_controls(self):
         self._right_full_pairs.refresh()
         source = self._source_snapshot or {}
         version = source.get('wire_pull_standard', {}).get('version')
         ready = not self._dirty and not self.controller.has_draft
-        show = ready and (version == 37 or (
+        show = ready and (version in (37, 39) or (
             version in (1, 24) and self._source_opening_bounds[1] is not None
             and self._mesh_selected_face == _RIGHT_FACE and self._confirmed_face == _RIGHT_FACE))
+        self._right_strip_status_label.configure(text=('正式配對孔已確認；撤回預覽不可正式出圖。'
+                                                       if version == 39 else '僅供檢查，不可正式出圖。'))
         for widget in (*self._right_strip_input_widgets, self.right_strip_preview_button):
-            widget.state(('disabled',) if version == 37 else ('!disabled',))
+            widget.state(('disabled',) if version in (37, 39) else ('!disabled',))
         self.right_strip_confirm_button.state(
             ('!disabled',) if show and version == 24 and self._right_strip_pending is not None else ('disabled',))
         self.right_strip_withdraw_button.state(('!disabled',) if show and version == 37 else ('disabled',))
@@ -1595,20 +1625,11 @@ class WirePullSourceControls:
             self.proposal, _, self._source_opening_bounds, corner_amount = api.project_wire_pull_tail_rear_corner_check_view(snapshot)
         elif is_right_strip_formal:
             self.proposal, _, self._source_opening_bounds = api.project_wire_pull_right_full_pairs_workspace(snapshot)
+            self._restore_right_strip_fields(standard['right_shared_strip_check'])
+            self._right_full_pairs.restore_formal_fields(standard['right_full_pairs_formal'])
         elif is_right_strip_check:
             self.proposal, _, self._source_opening_bounds = api.project_wire_pull_right_shared_strip_check_source(snapshot)
-            record = standard['right_shared_strip_check']
-            individual = record.get('cover_thickness_by_id_mm')
-            self._right_strip_restoring = True
-            try:
-                if individual is None:
-                    self.right_strip_fields['cover_t'].set(str(record['cover_thickness_mm']))
-                    self.right_strip_fields['cover_t_b'].set('')
-                else:
-                    self.right_strip_fields['cover_t'].set(str(individual['right_shared_opening_cover_a']))
-                    self.right_strip_fields['cover_t_b'].set(str(individual['right_shared_opening_cover_b']))
-            finally:
-                self._right_strip_restoring = False
+            self._restore_right_strip_fields(standard['right_shared_strip_check'])
         elif is_mixed_strip_check:
             view = (api.project_wire_pull_left_mixed_u_strip_manufacturing_workspace
                     if snapshot['wire_pull_standard']['version'] == 26
@@ -3991,7 +4012,13 @@ class WirePullSourceControls:
 
     def _select(self, value, *, activate_rear=False, activate_right=False,
                 activate_left=False, activate_head=False, activate_tail=False):
-        if self._right_strip_pending is not None and value != _RIGHT_FACE:
+        # A saved v39 withdrawal is tied to the committed pair source, not
+        # an editable face. Sync may reset an unavailable right selector to
+        # None; that redraw alone is not a new operator edit.
+        redraw_withdrawal = (getattr(getattr(self, '_right_full_pairs', None), 'withdrawal_candidate', None) is not None
+                             and value is None and not any((activate_rear, activate_right,
+                                                           activate_left, activate_head, activate_tail)))
+        if self._right_strip_pending is not None and value != _RIGHT_FACE and not redraw_withdrawal:
             self.cancel_right_strip()
         if self._independent_detached_pending is not None and value != _LEFT_FACE:
             self._cancel_independent_detached(announce=False)

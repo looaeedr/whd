@@ -1,0 +1,611 @@
+{
+  "schema": "phase6-fold-project-v1",
+  "snapshot": {
+    "model": "拉線箱",
+    "wire_pull_standard": {
+      "version": 39,
+      "spec": {
+        "width": 637,
+        "height": 411,
+        "depth": 223,
+        "thickness": 3,
+        "left_return_material_mm": 25,
+        "right_return_material_mm": 25,
+        "head_form": "folded",
+        "tail_form": "folded",
+        "head_clearance_mm": 0.0,
+        "tail_clearance_mm": 0.0,
+        "model_name": "拉線箱",
+        "head_left_material_mm": 15.0,
+        "head_right_material_mm": 15.0,
+        "head_bottom_material_mm": 15.0,
+        "tail_left_material_mm": 15.0,
+        "tail_right_material_mm": 15.0,
+        "tail_bottom_material_mm": 15.0
+      },
+      "options": {
+        "defaults": {
+          "fixed_pitch": 500.0,
+          "seal_offset": 100.0,
+          "anchor_break": 1000.0,
+          "anchor_near": 100.0,
+          "anchor_far": 150.0,
+          "anchor_extra": 1800.0
+        },
+        "fixed": true,
+        "seal": true,
+        "anchor": true,
+        "opposite_diagonal": false
+      },
+      "manual": [
+        [
+          "box_body",
+          [
+            {
+              "__phase6_type__": "ProfileFeature",
+              "points": [
+                {
+                  "__phase6_type__": "Vec2",
+                  "x": 0.0,
+                  "y": 0.0
+                },
+                {
+                  "__phase6_type__": "Vec2",
+                  "x": 100.0,
+                  "y": 0.0
+                },
+                {
+                  "__phase6_type__": "Vec2",
+                  "x": 100.0,
+                  "y": 140.0
+                },
+                {
+                  "__phase6_type__": "Vec2",
+                  "x": 0.0,
+                  "y": 140.0
+                }
+              ],
+              "anchor": "absolute_finished_face",
+              "offset": {
+                "__phase6_type__": "Vec2",
+                "x": 929.0,
+                "y": 125.0
+              },
+              "layer": "CUTTING",
+              "source_type": "WIRE_PULL:box_body:right:side_opening",
+              "source_params": [],
+              "rotation_deg": 0,
+              "layered_profiles": []
+            }
+          ]
+        ],
+        [
+          "head",
+          [
+            {
+              "__phase6_type__": "ProfileFeature",
+              "points": [
+                {
+                  "__phase6_type__": "Vec2",
+                  "x": 0.0,
+                  "y": 0.0
+                },
+                {
+                  "__phase6_type__": "Vec2",
+                  "x": 60.0,
+                  "y": 0.0
+                },
+                {
+                  "__phase6_type__": "Vec2",
+                  "x": 60.0,
+                  "y": 40.0
+                },
+                {
+                  "__phase6_type__": "Vec2",
+                  "x": 0.0,
+                  "y": 40.0
+                }
+              ],
+              "anchor": "absolute_finished_face",
+              "offset": {
+                "__phase6_type__": "Vec2",
+                "x": 90.0,
+                "y": 70.0
+              },
+              "layer": "CUTTING",
+              "source_type": "WIRE_PULL:head:outer:cover_opening",
+              "source_params": [],
+              "rotation_deg": 0,
+              "layered_profiles": []
+            }
+          ]
+        ],
+        [
+          "tail",
+          [
+            {
+              "__phase6_type__": "ProfileFeature",
+              "points": [
+                {
+                  "__phase6_type__": "Vec2",
+                  "x": 0.0,
+                  "y": 0.0
+                },
+                {
+                  "__phase6_type__": "Vec2",
+                  "x": 55.0,
+                  "y": 0.0
+                },
+                {
+                  "__phase6_type__": "Vec2",
+                  "x": 55.0,
+                  "y": 40.0
+                },
+                {
+                  "__phase6_type__": "Vec2",
+                  "x": 0.0,
+                  "y": 40.0
+                }
+              ],
+              "anchor": "absolute_finished_face",
+              "offset": {
+                "__phase6_type__": "Vec2",
+                "x": 95.0,
+                "y": 65.0
+              },
+              "layer": "CUTTING",
+              "source_type": "WIRE_PULL:tail:outer:cover_opening",
+              "source_params": [],
+              "rotation_deg": 0,
+              "layered_profiles": []
+            }
+          ]
+        ]
+      ],
+      "overrides": [],
+      "additions": [],
+      "removed": [],
+      "sizes": [],
+      "identity": {
+        "parts": [
+          [
+            "box_body",
+            [
+              "front_left_return",
+              "left",
+              "rear",
+              "right",
+              "front_right_return"
+            ]
+          ],
+          [
+            "head",
+            [
+              "outer"
+            ]
+          ],
+          [
+            "tail",
+            [
+              "outer"
+            ]
+          ],
+          [
+            "lid",
+            [
+              "outer"
+            ]
+          ]
+        ],
+        "holes": [
+          [
+            "fixed:front_left_return:bottom",
+            "fixed",
+            "box_body",
+            "front_left_return"
+          ],
+          [
+            "fixed:front_left_return:bottom",
+            "fixed",
+            "lid",
+            "outer"
+          ],
+          [
+            "fixed:front_left_return:top",
+            "fixed",
+            "box_body",
+            "front_left_return"
+          ],
+          [
+            "fixed:front_left_return:top",
+            "fixed",
+            "lid",
+            "outer"
+          ],
+          [
+            "fixed:front_right_return:bottom",
+            "fixed",
+            "box_body",
+            "front_right_return"
+          ],
+          [
+            "fixed:front_right_return:bottom",
+            "fixed",
+            "lid",
+            "outer"
+          ],
+          [
+            "fixed:front_right_return:top",
+            "fixed",
+            "box_body",
+            "front_right_return"
+          ],
+          [
+            "fixed:front_right_return:top",
+            "fixed",
+            "lid",
+            "outer"
+          ],
+          [
+            "seal:front_left_return",
+            "seal",
+            "box_body",
+            "front_left_return"
+          ],
+          [
+            "seal:front_left_return",
+            "seal",
+            "lid",
+            "outer"
+          ],
+          [
+            "seal:front_right_return",
+            "seal",
+            "box_body",
+            "front_right_return"
+          ],
+          [
+            "seal:front_right_return",
+            "seal",
+            "lid",
+            "outer"
+          ],
+          [
+            "anchor:bl",
+            "anchor",
+            "box_body",
+            "rear"
+          ],
+          [
+            "anchor:br",
+            "anchor",
+            "box_body",
+            "rear"
+          ],
+          [
+            "anchor:tl",
+            "anchor",
+            "box_body",
+            "rear"
+          ],
+          [
+            "anchor:tr",
+            "anchor",
+            "box_body",
+            "rear"
+          ]
+        ],
+        "corner_rules": [
+          [
+            "head",
+            [
+              "ENDCAP_TOP_INSERT_STRUCTURAL_CONTACT_V1@1",
+              "VAULT_ENDCAP_FIXED_POLICY_V1@1:bottom_left,bottom_right"
+            ]
+          ],
+          [
+            "tail",
+            [
+              "ENDCAP_TOP_INSERT_STRUCTURAL_CONTACT_V1@1",
+              "VAULT_ENDCAP_FIXED_POLICY_V1@1:bottom_left,bottom_right"
+            ]
+          ]
+        ]
+      },
+      "head_tail_flat_covers": {
+        "base_sha256": "69dedcd4fb09924f6e8073e8e62b22cfc9976c97efa7c94b7eeb396643a27bc2",
+        "covers": [
+          {
+            "base_sha256": "69dedcd4fb09924f6e8073e8e62b22cfc9976c97efa7c94b7eeb396643a27bc2",
+            "identity": [
+              "head",
+              "outer"
+            ],
+            "host_identity": [
+              "head",
+              "outer"
+            ],
+            "cover_identity": [
+              "head_flat_cover",
+              "inner"
+            ],
+            "form": "flat_overlay",
+            "thickness_mm": 3.0,
+            "joint": {
+              "joint_id": "head_flat_cover:head",
+              "subject_part": "head_flat_cover",
+              "target_part": "head",
+              "subject_region": "inner",
+              "target_region": "outer",
+              "relation": "OVERLAY",
+              "contact_mode": "AUTO",
+              "preserve_side": "AUTO",
+              "relief_intent": "AUTO",
+              "clearance_policy": "ZERO",
+              "solver_constraints": {},
+              "source": "USER_ADDED",
+              "edge": "",
+              "direction": "+Y",
+              "clearance_intent": "ZERO",
+              "revision": 1,
+              "migration_origin": ""
+            },
+            "record_sha256": "43331230ac3fdbabbc275c1d8d2f2432c2c4d8d53be737f5c9ee83d99cd1b3bd"
+          },
+          {
+            "base_sha256": "69dedcd4fb09924f6e8073e8e62b22cfc9976c97efa7c94b7eeb396643a27bc2",
+            "identity": [
+              "tail",
+              "outer"
+            ],
+            "host_identity": [
+              "tail",
+              "outer"
+            ],
+            "cover_identity": [
+              "tail_flat_cover",
+              "inner"
+            ],
+            "form": "flat_overlay",
+            "thickness_mm": 3.0,
+            "joint": {
+              "joint_id": "tail_flat_cover:tail",
+              "subject_part": "tail_flat_cover",
+              "target_part": "tail",
+              "subject_region": "inner",
+              "target_region": "outer",
+              "relation": "OVERLAY",
+              "contact_mode": "AUTO",
+              "preserve_side": "AUTO",
+              "relief_intent": "AUTO",
+              "clearance_policy": "ZERO",
+              "solver_constraints": {},
+              "source": "USER_ADDED",
+              "edge": "",
+              "direction": "-Y",
+              "clearance_intent": "ZERO",
+              "revision": 1,
+              "migration_origin": ""
+            },
+            "record_sha256": "0b1e981bd531dcd650cbddaadad9409ea28f67d7a9dfc2f4ee434fad6a780d0c"
+          }
+        ],
+        "record_sha256": "172b3c726b0f1d8af558a1fe9dba4890cdbe74fca63727156b9e22c4b7360e41"
+      },
+      "head_tail_dual_fastener_check": {
+        "base_sha256": "b13041d7770ea43fa30150414987328fa9730e90beb61c51dbbb0c0ed4a286dc",
+        "form": "dual_explicit_fastener_band_check",
+        "bands": [
+          {
+            "band_id": "head",
+            "overlay_joint": {
+              "joint_id": "head_flat_cover:head",
+              "subject_part": "head_flat_cover",
+              "target_part": "head",
+              "subject_region": "inner",
+              "target_region": "outer",
+              "relation": "OVERLAY",
+              "contact_mode": "AUTO",
+              "preserve_side": "AUTO",
+              "relief_intent": "AUTO",
+              "clearance_policy": "ZERO",
+              "solver_constraints": {},
+              "source": "USER_ADDED",
+              "edge": "",
+              "direction": "+Y",
+              "clearance_intent": "ZERO",
+              "revision": 1,
+              "migration_origin": ""
+            },
+            "band_polygon_uv": [
+              [
+                90,
+                115
+              ],
+              [
+                365,
+                115
+              ],
+              [
+                365,
+                145
+              ],
+              [
+                90,
+                145
+              ]
+            ],
+            "centerline_uv": [
+              [
+                100,
+                130
+              ],
+              [
+                355,
+                130
+              ]
+            ],
+            "identity": [
+              "head",
+              "outer"
+            ]
+          },
+          {
+            "band_id": "tail",
+            "overlay_joint": {
+              "joint_id": "tail_flat_cover:tail",
+              "subject_part": "tail_flat_cover",
+              "target_part": "tail",
+              "subject_region": "inner",
+              "target_region": "outer",
+              "relation": "OVERLAY",
+              "contact_mode": "AUTO",
+              "preserve_side": "AUTO",
+              "relief_intent": "AUTO",
+              "clearance_policy": "ZERO",
+              "solver_constraints": {},
+              "source": "USER_ADDED",
+              "edge": "",
+              "direction": "-Y",
+              "clearance_intent": "ZERO",
+              "revision": 1,
+              "migration_origin": ""
+            },
+            "band_polygon_uv": [
+              [
+                90,
+                115
+              ],
+              [
+                365,
+                115
+              ],
+              [
+                365,
+                145
+              ],
+              [
+                90,
+                145
+              ]
+            ],
+            "centerline_uv": [
+              [
+                100,
+                130
+              ],
+              [
+                355,
+                130
+              ]
+            ],
+            "identity": [
+              "tail",
+              "outer"
+            ]
+          }
+        ],
+        "record_sha256": "d5a53b63bd2203b8c071813381ba92ef7178c1ecc16fb486c001974b06c48ac3"
+      },
+      "head_tail_dual_fastener_manufacturing": {
+        "confirmed_check_sha256": "33c88631f0ad83516f188f5da3959aec82b533ed58ce1123525b7b685e53d5e8",
+        "identities": [
+          [
+            "head",
+            "outer"
+          ],
+          [
+            "tail",
+            "outer"
+          ]
+        ],
+        "form": "confirmed_dual_endcap_fastener_paired_cut_v1",
+        "record_sha256": "2f0af828a551bbd9a76e4506e4d14aca2c9ebbce0d789deb65bd6691663b8b33"
+      },
+      "right_shared_strip_check": {
+        "base_sha256": "d65c8de2a0a2e125cd331178f54591300d28d3ea96e2066ddba31ef5d51c1dc1",
+        "identity": [
+          "box_body",
+          "right"
+        ],
+        "seam_u": 979.0,
+        "strip_thickness_mm": 3.0,
+        "cover_thickness_by_id_mm": {
+          "right_shared_opening_cover_a": 2.0,
+          "right_shared_opening_cover_b": 4.0
+        },
+        "screws": [
+          {
+            "group_id": "right-1",
+            "cover_index": 0,
+            "host_u": 966.0,
+            "host_v": 180.0,
+            "cover_slot_width_mm": 9.0,
+            "cover_slot_length_mm": 13.0,
+            "cover_slot_rotation_deg": 0,
+            "strip_diameter_mm": 5.3
+          },
+          {
+            "group_id": "right-2",
+            "cover_index": 1,
+            "host_u": 992.0,
+            "host_v": 180.0,
+            "cover_slot_width_mm": 9.0,
+            "cover_slot_length_mm": 13.0,
+            "cover_slot_rotation_deg": 90,
+            "strip_diameter_mm": 5.3
+          }
+        ],
+        "record_sha256": "d16af2cf3693f40c787b38b42697c586e8400b17bb47a80aaea6316b71591086"
+      },
+      "right_full_pairs_formal": {
+        "base_sha256": "518f9f5081e5c7e98ed9f5e3a84cac8d32a7d29e1468aebaa7c80b6274506df6",
+        "bounds_by_cover": {
+          "right_shared_opening_cover_a": {
+            "corner_centers_uv": [
+              900.0,
+              30.0,
+              960.0,
+              380.0
+            ],
+            "first_rotation_deg": 0
+          },
+          "right_shared_opening_cover_b": {
+            "corner_centers_uv": [
+              1000.0,
+              30.0,
+              1060.0,
+              380.0
+            ],
+            "first_rotation_deg": 0
+          }
+        },
+        "max_pitch_mm": 500.0,
+        "extra_screw_rows": [
+          {
+            "group_id": "test-extra-0",
+            "cover_index": 0,
+            "host_u": 966.0,
+            "host_v": 240.0,
+            "cover_slot_width_mm": 9.0,
+            "cover_slot_length_mm": 13.0,
+            "cover_slot_rotation_deg": 90,
+            "strip_diameter_mm": 5.3
+          },
+          {
+            "group_id": "test-extra-1",
+            "cover_index": 1,
+            "host_u": 992.0,
+            "host_v": 240.0,
+            "cover_slot_width_mm": 9.0,
+            "cover_slot_length_mm": 13.0,
+            "cover_slot_rotation_deg": 0,
+            "strip_diameter_mm": 5.3
+          }
+        ],
+        "record_sha256": "52c5991373f972baa0fe7fcb6bcf3df277930a6e05c394c8496400c252154fce"
+      }
+    }
+  },
+  "final_geometry": {}
+}

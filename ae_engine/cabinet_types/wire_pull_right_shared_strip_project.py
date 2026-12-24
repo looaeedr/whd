@@ -62,7 +62,7 @@ def _screw_rows(rows):
     return tuple(clean)
 
 
-def _resolve(base, row):
+def _resolve(base, row, *, _return_base_rows=False):
     return right_shared_opening_strip_workspace(
         base, expected_snapshot=base, identity=HOST,
         seam_u=_record_field(row['seam_u'], 'seam_u'),
@@ -70,11 +70,11 @@ def _resolve(base, row):
         cover_thickness_mm=(_individual_thicknesses(row['cover_thickness_by_id_mm'])
                             if 'cover_thickness_by_id_mm' in row else
                             _record_field(row['cover_thickness_mm'], 'cover_thickness_mm')),
-        screws=_screw_rows(row['screws']),
+        screws=_screw_rows(row['screws']), _return_base_rows=_return_base_rows,
     )
 
 
-def validate(snapshot):
+def validate(snapshot, *, _return_base_rows=False):
     source = deepcopy(_strict_record(snapshot, ('model', KEY)))
     raw = source[KEY]
     if type(raw) is not dict or type(raw.get('version')) is not int or raw['version'] != VERSION:
@@ -92,11 +92,22 @@ def validate(snapshot):
         raise ValueError(INVALID) from exc
     if row['record_sha256'] != digest:
         raise ValueError(CHANGED)
-    return source, _resolve(source, row)
+    return source, _resolve(source, row, _return_base_rows=_return_base_rows)
 
 
 def confirm(snapshot, *, expected_snapshot, identity, seam_u, strip_thickness_mm,
             cover_thickness_mm=None, cover_thickness_by_id_mm=None, screw_rows):
+    return _confirm(snapshot, expected_snapshot=expected_snapshot, identity=identity,
+        seam_u=seam_u, strip_thickness_mm=strip_thickness_mm,
+        cover_thickness_mm=cover_thickness_mm, cover_thickness_by_id_mm=cover_thickness_by_id_mm,
+        screw_rows=screw_rows)
+
+
+def _confirm(snapshot, *, expected_snapshot, identity, seam_u, strip_thickness_mm,
+             cover_thickness_mm=None, cover_thickness_by_id_mm=None, screw_rows,
+             _return_base_rows=False):
+    # Only the internal full-pair transaction consumes these freshly resolved
+    # rows. Public confirmation still returns the existing CHECK result.
     if snapshot != expected_snapshot:
         raise ValueError(CHANGED)
     if identity != HOST:
@@ -117,7 +128,7 @@ def confirm(snapshot, *, expected_snapshot, identity, seam_u, strip_thickness_mm
         **thickness,
         'screws': [asdict(s) for s in _screw_rows(screw_rows)],
     }
-    view = _resolve(base, row)
+    view = _resolve(base, row, _return_base_rows=_return_base_rows)
     if snapshot != expected_snapshot or snapshot != base:
         raise ValueError(CHANGED)
     raw.update(version=VERSION, **{RECORD: {**row, 'record_sha256': _digest(row)}})

@@ -1,0 +1,3 @@
+# Preserve the byte-exact saved source evidence across platforms.
+tests/fixtures/issue3509_right_full_pairs_v39.p6fold -text -diff
+tests/fixtures/issue3509_right_full_pairs_v39.dxf -text -diff

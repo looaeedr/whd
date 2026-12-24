@@ -58,13 +58,23 @@ def _explicit_inputs(bounds_by_cover, pitch_mm):
     return output
 
 
-def resolve(snapshot, *, expected_snapshot, bounds_by_cover, max_pitch_mm):
+def resolve(snapshot, *, expected_snapshot, bounds_by_cover, max_pitch_mm, _return_validated_strip=False):
     """Check explicit centres and real through cuts; does not change/save source."""
     if snapshot != expected_snapshot:
         raise ValueError(_PREFIX+'SOURCE_CHANGED')
     source = deepcopy(snapshot)
     points = _explicit_inputs(bounds_by_cover,max_pitch_mm)
-    base, (_, view, _) = saved.validate(source)
+    base, validated_strip = saved.validate(source, _return_base_rows=_return_validated_strip)
+    result = _resolve_validated(source, base, validated_strip, points)
+    if snapshot != source or expected_snapshot != source:
+        raise ValueError(_PREFIX+'SOURCE_CHANGED')
+    return (result, validated_strip) if _return_validated_strip else result
+
+
+def _resolve_validated(source, base, validated_strip, points):
+    # Called only from public source validation above or the same full-pair
+    # transaction that generated and resolved the derived strip record.
+    _, view, _ = validated_strip[:3]
     row=source['wire_pull_standard'][saved.RECORD]
     from .wire_pull_dual_endcap_fastener_manufacturing_project import validate as validate_v24
     from .wire_pull_dual_endcap_fastener_project import _base_and_bands
@@ -133,6 +143,4 @@ def resolve(snapshot, *, expected_snapshot, bounds_by_cover, max_pitch_mm):
         if old_s[0].intersection(old_s[1]).symmetric_difference(new_s[0].intersection(new_s[1])).area>TOL:
             raise ValueError(_PREFIX+'STRIP_SEAT_CHANGED')
         covers.append(new)
-    if snapshot != source or expected_snapshot != source:
-        raise ValueError(_PREFIX+'SOURCE_CHANGED')
     return RightSharedCornersCheck(new_body,tuple(covers),bare.strip,tuple(pairs))
