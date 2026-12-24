@@ -1,5 +1,7 @@
 """Persist explicitly confirmed mixed-strip pair sources, without DXF admission."""
 from copy import deepcopy
+from contextvars import ContextVar
+from contextlib import contextmanager
 from math import isfinite
 
 from ..project_feature_codec import _decode
@@ -15,6 +17,20 @@ FORM = 'confirmed_left_mixed_u_strip_pairs_semantic_v2'
 HOST = ('box_body', 'left')
 _FIELDS = {'form', 'identity', 'confirmed_check_sha256', 'body_screw_rows',
            'physical_sha256', 'record_sha256'}
+
+
+# The persisted reader must still fully replay and verify v26. Its witness may
+# be used only by the same saved-export invocation, not Open or a future write.
+_SAVED_EXPORT_WITNESS = ContextVar('wire_pull_v26_saved_export_witness', default=None)
+
+
+@contextmanager
+def _saved_export_witness_scope():
+    token = _SAVED_EXPORT_WITNESS.set([])
+    try:
+        yield
+    finally:
+        _SAVED_EXPORT_WITNESS.reset(token)
 
 
 def _layout(strip_rows, body_rows, *, primary_id='left_mixed_u_strip_primary'):
@@ -137,6 +153,9 @@ def validate(snapshot):
     view = _solve(source, row['body_screw_rows'])
     if row['physical_sha256'] != _physical_digest(view, source):
         raise ValueError('WIRE_PULL_MIXED_FORMAL_PHYSICAL_SOURCE_CHANGED')
+    memo = _SAVED_EXPORT_WITNESS.get()
+    if memo is not None and not memo:
+        memo.append((_digest(snapshot), deepcopy(_decode(snapshot)), source, view))
     return source, view
 
 
@@ -169,6 +188,11 @@ def withdraw(snapshot, *, expected_snapshot):
 
 def saved_export_rows(snapshot):
     """Rebuild and qualify the bounded four-cover source for composed export."""
+    memo = _SAVED_EXPORT_WITNESS.get()
+    if memo:
+        digest, original, check_source, view = memo.pop()
+        if digest == _digest(snapshot) and original == _decode(snapshot):
+            return _validated_export_rows(check_source, view, snapshot[KEY][RECORD]['body_screw_rows'])
     check_source, view = validate(snapshot)
     return _validated_export_rows(check_source, view, snapshot[KEY][RECORD]['body_screw_rows'])
 
