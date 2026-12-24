@@ -743,7 +743,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # #3509 four-cover source: run 48903476982 measured lanes 7/17/15/16/10
     # at 590/514/556/673/708 seconds. Separate the native Main paths;
     # local saved-source Main was 372s, input Main 115s before switch coverage.
-    "tests/test_issue3509_mixed_saved_v26_main.py": 7,
+    # 51529727822 lane 7 exhausted 1500s in this module; lane 16 finished in 668s.
+    "tests/test_issue3509_mixed_saved_v26_main.py": 16,
     # #3654: run 50494499465 timed out in lane 1; lane 5 took 806.54s.
     "tests/test_issue3509_mixed_body_pairs_main.py": 5,
     "tests/test_issue3509_mixed_composed.py": 6,
@@ -756,7 +757,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_l_primary.py": 9,
     # #3509 L formal: run 49057565144 timed out on lane 15; lane 1 took 609s.
     "tests/test_issue3509_l_formal_main.py": 0,
-    "tests/test_issue3509_l_formal_candidate.py": 4,
+    # 51529727822 lane 4 exhausted 1500s in this module; lane 14 finished in 723s.
+    "tests/test_issue3509_l_formal_candidate.py": 14,
     # #3508 folded-cover pair CHECK: keep saved-source and live Main on separate lanes.
     "tests/test_issue3508_folded_pair_check_project.py": 5,
     "tests/test_issue3508_folded_pair_check_main.py": 2,
