@@ -569,6 +569,9 @@ _ISSUE2517_ACCEPTANCE_OWNERS = {
 } | _ISSUE2517_EXPLICIT_FOLLOWUP_OWNERS
 # New acceptance files do not have timings in the historical manifest.
 # Keep its measured lanes intact and assign these whole files explicitly.
+# 2026-12-24 run 51522299186: move whole-file owners only; five
+# timeout lanes (2/6/9/10/14) and the previous run 50951673466
+# inform two conservative capacity scenarios. New exact CI is required.
 _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_vault_door_pivot_fit.py": 3,
     # Flat-X overlay geometry and folded/flat center-span invariance.
@@ -586,7 +589,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_independent_cover_fixed_pairs.py": 4,
     "tests/test_issue3509_wire_pull_split_main.py": 10,
     "tests/test_issue3509_wire_pull_fixed_pairs_main.py": 13,
-    "tests/test_issue3509_three_cover_check_main.py": 0,
+    "tests/test_issue3509_three_cover_check_main.py": 6,
     "tests/test_issue3509_wire_pull_saved_diagnostics_main.py": 10,
     "tests/test_issue3509_independent_cover_saved_export.py": 17,
     "tests/test_issue3509_wire_pull_split_view.py": 14,
@@ -614,12 +617,12 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_right_cover_seal_pairs.py": 17,
     "tests/test_issue3508_opposed_right_seal_check.py": 11,
     "tests/test_issue3508_opposed_right_seal_saved_check.py": 6,
-    "tests/test_issue3508_opposed_right_seal_main.py": 10,
+    "tests/test_issue3508_opposed_right_seal_main.py": 17,
     "tests/test_issue3508_opposed_right_seal_composed.py": 13,
     "tests/test_issue3508_opposed_right_seal_composed_main.py": 16,
     "tests/test_issue3508_right_cover_seal_main.py": 4,
     "tests/test_issue3508_rear_cover_seal_project.py": 14,
-    "tests/test_issue3508_rear_cover_seal_main.py": 6,
+    "tests/test_issue3508_rear_cover_seal_main.py": 3,
     "tests/test_issue3508_left_fixed_pair_main.py": 3,
     "tests/test_issue3508_left_fixed_pair_formal_main.py": 3,
     "tests/test_issue3508_fw_opening_defaults.py": 11,
@@ -639,11 +642,11 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3414_r4_c_project_switch_probe.py": 12,
     "tests/test_issue3414_receiving_horizontal_divider_owner.py": 3,
     "tests/test_issue3414_saved_c_copy_source.py": 8,
-    "tests/test_issue3414_saved_c_copy_target.py": 7,
+    "tests/test_issue3414_saved_c_copy_target.py": 14,
     "tests/test_issue3414_added_head_saved_marking.py": 7,
     "tests/test_issue3414_saved_c_divider_marking.py": 9,
     "tests/test_issue3414_saved_c_divider_source.py": 11,
-    "tests/test_issue3414_ordinary_endcap_copy_candidate.py": 14,
+    "tests/test_issue3414_ordinary_endcap_copy_candidate.py": 1,
     "tests/test_issue3414_nfb_endcap_dependencies.py": 14,
     "tests/test_issue3414_receiving_bay_export_identity.py": 13,
     "tests/test_endcap_insert_world_height_native.py": 12,
@@ -656,7 +659,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_opposed_side_covers_openings.py": 4,
     "tests/test_issue3508_opposed_side_covers_main.py": 15,
     "tests/test_issue3508_rear_left_project.py": 2,
-    "tests/test_issue3508_rear_left_export.py": 2,
+    "tests/test_issue3508_rear_left_export.py": 17,
     "tests/test_issue3508_rear_left_main.py": 6,
     "tests/test_issue3508_right_flat_cover_main.py": 11,
     "tests/test_issue3508_rear_marking_corner.py": 4,
@@ -670,7 +673,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_wire_pull_physical_face_selection_engine_api.py": 5,
     "tests/test_issue3508_rear_fixed_pairs_project_persistence.py": 12,
     "tests/test_issue3508_remove_confirmed_rear_cover_main.py": 8,
-    "tests/test_issue3511_primary_wire_pull_main_export.py": 11,
+    "tests/test_issue3511_primary_wire_pull_main_export.py": 8,
     "tests/test_issue3508_primary_part_dimensions_and_angles.py": 13,
     "tests/test_issue3508_head_corner_parameter_main.py": 2,
     "tests/test_issue3508_tail_corner_check_engine_api.py": 3,
@@ -690,7 +693,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_rear_flat_cover_main.py": 10,
     "tests/test_issue3508_rear_fixed_pairs_main_gui.py": 6,
     "tests/test_issue3508_rear_fixed_pairs_confirm_main.py": 8,
-    "tests/test_issue3508_rear_fixed_pairs_left_after_main.py": 1,
+    "tests/test_issue3508_rear_fixed_pairs_left_after_main.py": 10,
     "tests/test_issue3414_upper_side_frame_owner.py": 8,
     "tests/test_issue3414_upper_side_frame_marking.py": 10,
     "tests/test_issue3414_upper_side_frame_copy_source.py": 10,
@@ -721,7 +724,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_dual_fastener_project.py": 17,
     "tests/test_issue3508_dual_fastener_composed.py": 14,
     "tests/test_issue3508_dual_fastener_composed_main_native.py": 12,
-    "tests/test_issue3508_dual_fastener_main_routing.py": 2,
+    "tests/test_issue3508_dual_fastener_main_routing.py": 0,
     "tests/test_issue3508_dual_fastener_main_native.py": 10,
     # #3508/#3509: narrow endcap overlay selection regressions.
     "tests/test_issue3508_dual_fastener_face_reopen_native.py": 8,
@@ -733,7 +736,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_three_cover_fixed_pair_project.py": 14,
     "tests/test_issue3509_three_cover_formal_composed.py": 9,
     "tests/test_issue3509_three_cover_selective_preview.py": 7,
-    "tests/test_issue3509_three_cover_selective_main.py": 9,
+    "tests/test_issue3509_three_cover_selective_main.py": 15,
     "tests/test_issue3509_three_cover_main_reopen_routing.py": 10,
     "tests/test_issue3509_three_cover_fixed_pair_controls.py": 6,
     "tests/test_issue3509_three_cover_formal_controls.py": 8,
