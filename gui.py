@@ -61,7 +61,6 @@ from ae_engine.sheetmetal_features import (
     ProfileFeature,
     legacy_hole_to_feature,
     resolve_door_indicator_features,
-    resolve_door_indicator_layout,
     door_enclosure_reference_offsets,
     door_enclosure_reference_guide,
     resolve_features_in_finished_face,

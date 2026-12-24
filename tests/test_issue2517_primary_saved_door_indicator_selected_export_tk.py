@@ -425,3 +425,64 @@ def test_primary_saved_indicator_map_reaches_attached_designer_and_real_selected
             root.destroy()
         except tk.TclError:
             pass
+
+
+@pytest.mark.requires_tk_display
+def test_native_saved_indicator_cell_layout_uses_public_engine(tmp_path, monkeypatch):
+    import gui
+    root = tk.Tk()
+    root.geometry("1400x900+0+0")
+    errors = []
+    callback_errors = []
+    root.report_callback_exception = lambda *a: callback_errors.append(str(a[-1]))
+    monkeypatch.setattr(messagebox, "showerror", lambda *a, **kw: errors.append(str(a[-1])))
+    try:
+        host = gui.Phase6PrimaryApplication(root)
+        root.update()
+        snapshot = _saved_two_cell_snapshot(host)
+        path = write_project(tmp_path/"source.p6fold", {"schema":PROJECT_SCHEMA, "snapshot":snapshot})
+        source_before = (Path(path).read_bytes(), Path(path).stat().st_mtime_ns)
+        host.load_phase6_project(path, open_designer=True)
+        root.update()
+        original = api.resolve_door_indicator_layout
+        public = []
+        legacy = []
+        def public_call(*args, **kwargs):
+            result = original(*args, **kwargs)
+            if sys._getframe(1).f_code.co_name == "draw_extra":
+                public.append(result)
+            return result
+        monkeypatch.setattr(api, "resolve_door_indicator_layout", public_call)
+        old = getattr(gui, "resolve_door_indicator_layout", None)
+        if old is not None:
+            def legacy_call(*args, **kwargs):
+                result = old(*args, **kwargs)
+                if sys._getframe(1).f_code.co_name == "draw_extra":
+                    legacy.append(result)
+                return result
+            monkeypatch.setattr(gui, "resolve_door_indicator_layout", legacy_call)
+        host.open_door_layout_cell_editor(0,1)
+        root.update()
+        root.after(200, root.quit)
+        root.mainloop()
+        editor = host.last_unified_hole_editor
+        assert editor is not None and editor.winfo_exists()
+        assert not errors and not callback_errors, (errors, callback_errors)
+        actual=public+legacy
+        assert actual, "real modal never reached indicator layout"
+        for layout in actual:
+            assert layout.layer_groups == (3,)
+            assert (layout.offset.x,layout.offset.y)==(30.0,-20.0)
+            assert len(layout.features) == 17
+            assert sum(f.source_type=="indicator_lamp" for f in layout.features)==9
+            assert layout == original(layout.context,layout.layer_groups,layout.offset)
+        print("REAL_INDICATOR_MODAL", "public",len(public),"legacy",len(legacy),
+              "features",len(actual[-1].features), "bounds",actual[-1].interaction_bounds)
+        assert public, "actual rendered saved indicator bypassed public Engine layout API"
+        assert not legacy, "actual rendered saved indicator still invokes legacy GUI namespace private layout"
+        editor.tk.call(editor.protocol("WM_DELETE_WINDOW"))
+        root.update()
+        assert not editor.winfo_exists()
+        assert (Path(path).read_bytes(), Path(path).stat().st_mtime_ns) == source_before
+    finally:
+        root.destroy()
