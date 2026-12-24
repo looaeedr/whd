@@ -1256,6 +1256,87 @@ def _export_confirmed_tail_v_first_article(designer, flags, draw_stock, group_mo
     messagebox.showinfo("封尾 V 型單件試產 DXF", "\n".join(paths.values()))
 
 
+def _tail_v_review_error_text(error):
+    """Translate transport and Engine refusals without exposing raw codes."""
+    if isinstance(error, FileExistsError):
+        return "目的資料夾已有同名審閱圖，不會覆蓋。請選擇其他資料夾。"
+    if isinstance(error, OSError):
+        return "無法讀取專案或儲存審閱圖，請確認檔案及資料夾可用。"
+    code = str(error)
+    if code in {
+        "TAIL_V_REVIEW_MAIN_SOURCE_CHANGED", "TAIL_V_SAVED_PROJECT_BYTES_CHANGED",
+        "TAIL_V_SAVED_COMMITTED_SNAPSHOT_CHANGED",
+        "V_MITER_FACTORY_SQUARE_MARKING_SOURCE_CHANGED",
+    } or code.startswith("DXF 出圖") or code.startswith("DXF 即時") or code.startswith("DXF 工作區"):
+        return "專案或出圖選取已變更，請重新確認、存檔後再輸出。"
+    if code in {
+        "TAIL_V_SAVED_MARKED_TAIL_SOURCE_REQUIRED",
+        "V_MITER_FACTORY_SQUARE_MARKING_CONFIRMATION_REQUIRED",
+        "V_MITER_FACTORY_SQUARE_MARKING_RECORD_INVALID",
+    }:
+        return "封尾尖角與打標來源尚未確認，請確認並保存原專案。"
+    if code == "TAIL_V_SAVED_SINGLE_QUANTITY_VERSION_REQUIRED":
+        return "請選取單一版本的一片封尾，再輸出審閱圖。"
+    if code in {
+        "TAIL_V_REVIEW_DXF_AUDIT_FAILED", "TAIL_V_REVIEW_DXF_READBACK_CHANGED",
+        "TAIL_V_REVIEW_DXF_UNEXPECTED_ENTITY", "WHD_STAGED_DXF_VERIFIED_BYTES_CHANGED",
+    }:
+        return "審閱圖重新讀取驗證失敗，未保留本次輸出。"
+    return "無法驗證封尾尖角審閱圖的來源，請確認專案與選取的板件。"
+
+
+def _export_saved_tail_v_2d_review(host, designer, snapshot, guard):
+    """Use the existing selected-export action for saved-owner V 2D review."""
+    controller = getattr(host, "project_controller", None)
+    if (controller is None or not getattr(controller, "project_path", None)
+            or controller.has_draft):
+        messagebox.showerror("V 尖角 2D 審閱圖未輸出", "請先保存並重新開啟原 Main 專案。")
+        return None
+    try:
+        path = os.path.abspath(os.fspath(controller.project_path))
+        committed = deepcopy(controller.committed_snapshot())
+        runtime_witness = deepcopy(snapshot)
+        if designer._phase6_input_snapshot != runtime_witness:
+            raise ValueError("TAIL_V_REVIEW_MAIN_SOURCE_CHANGED")
+        with open(path, "rb") as source_file:
+            digest = hashlib.sha256(source_file.read()).hexdigest()
+        # Engine compares the real persisted source to the two guarded Main witnesses.
+        saved_snapshot = manufacturing_api.resolve_saved_tail_v_review_snapshot(
+            path, committed, runtime_witness, expected_source_sha256=digest,
+        )
+        epoch = controller.project_load_epoch
+
+        def verify_current():
+            if (getattr(host, "project_controller", None) is not controller
+                    or getattr(host, "fold_designer_app", None) is not designer
+                    or controller.project_load_epoch != epoch or controller.has_draft
+                    or not controller.project_path
+                    or os.path.abspath(os.fspath(controller.project_path)) != path
+                    or controller.committed_snapshot() != committed
+                    or designer._phase6_input_snapshot != runtime_witness):
+                raise ValueError("TAIL_V_REVIEW_MAIN_SOURCE_CHANGED")
+            if callable(guard):
+                guard()
+
+        verify_current()
+        folder = filedialog.askdirectory(title="選擇 V 尖角 2D 審閱圖資料夾")
+        if not folder:
+            return None
+        target = os.path.join(folder, "tail_V_2D_REVIEW_ONLY_NOT_FOR_NC.dxf")
+        result = manufacturing_api.save_tail_v_2d_review_dxf(
+            path, saved_snapshot, target,
+            expected_source_sha256=digest, pre_commit_guard=verify_current,
+        )
+    except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
+        messagebox.showerror("V 尖角 2D 審閱圖未輸出", _tail_v_review_error_text(exc))
+        return None
+    messagebox.showinfo(
+        "V 尖角 2D 審閱圖已保存",
+        f"已由保存的 Main 專案重算並讀回：{result}\n此圖不具首件、量產或 CNC 資格。",
+    )
+    return result
+
+
 def export_selected_dxf(self):
     """Batch export selected existing parts through authoritative manufacturing APIs."""
     designer = getattr(self, "fold_designer_app", None)
@@ -1408,6 +1489,10 @@ def export_selected_dxf(self):
             messagebox.showerror("V 首件無法輸出", str(exc))
             return
         if first_article:
+            if not manufacturing_api.is_tail_v_first_article_dimension_source(source_snapshot):
+                return _export_saved_tail_v_2d_review(
+                    self, designer, source_snapshot, final_publish_guard,
+                )
             return _export_confirmed_tail_v_first_article(
                 designer, flags, draw_stock, trial_group_mode, final_publish_guard,
             )

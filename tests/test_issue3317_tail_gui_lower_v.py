@@ -80,7 +80,7 @@ def test_actual_source_generates_two_v_and_one_same_source_2d_3d(
     preview=api.project_operator_tail_lower_v_preview_render(spec,render,choice="v90")
     assert preview.metadata["tail_lower_v_preview_only"] is True
     assert preview.metadata["tail_lower_v_physical_t"]==t
-    assert preview.scene == flat.result_scene
+    assert preview.scene == project_tail_illustrated_side_v90_flat(spec,render,preserve_finite_bends=True).result_scene
     assert preview.material.geom_type == "Polygon"
     triangles=api.tail_lower_v_preview_mesh(preview)
     mesh=api.project_independent_part_view_mesh(
@@ -113,7 +113,7 @@ def test_fractional_t_original_bend_precision_is_not_rounded_and_v_works(tmp_pat
     preview=api.project_operator_tail_lower_v_preview_render(spec,render,choice="v90")
     assert tuple(render.scene.primitives)==before_scene
     assert preview.metadata["tail_lower_v_physical_t"]==pytest.approx(1.5)
-    assert preview.scene==flat.result_scene
+    assert preview.scene==project_tail_illustrated_side_v90_flat(spec,render,preserve_finite_bends=True).result_scene
     assert preview.material.bounds[3]==pytest.approx(264.5)
     mesh=api.project_independent_part_view_mesh(
         "tail",preview,x_profile=(),y_profile=(),thickness=1.5,
@@ -335,7 +335,8 @@ def test_saved_tail_v_2d_cutting_is_independent_of_fold_mesh(tmp_path, monkeypat
     assert flat.material.symmetric_difference(full.material).area < 1e-7
     assert len(flat.material.interiors) == len(full.material.interiors) > 0
     assert flat.fold_guides == original.fold_guides
-    assert flat.fold_guides != full.fold_guides  # Legacy illustrated 3D still extends BEND.
+    assert flat.fold_guides == full.fold_guides  # Both views must retain the actual finite source.
+    assert flat.scene.primitives == full.scene.primitives
     assert flat.metadata["tail_lower_v_preview_only"] is True
     assert not flat.metadata.get("tail_lower_v_full_t_mesh")
     outline = next(p for p in flat.scene.primitives if getattr(p, "semantic_id", "") == "OUTER_BOUNDARY")

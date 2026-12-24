@@ -58,6 +58,15 @@ def requires_tail_v_first_article_confirmation(snapshot, flags, *, draw_stock, g
     return True
 
 
+def is_tail_v_first_article_dimension_source(snapshot):
+    """Identify the existing W400 trial lane without admitting new sources."""
+    if not isinstance(snapshot, dict):
+        return False
+    return tuple(snapshot.get(key) for key in (
+        "w", "h", "d", "t", "fw", "yl1", "yr1", "ytop1", "ybottom1",
+    )) == (400., 600., 250., 2., 25., 15., 15., 16., 48.)
+
+
 def _verify_staged_trial_marks(scene, path):
     """Bind the two planar endpoints of each physical MARKING stroke."""
     import ezdxf

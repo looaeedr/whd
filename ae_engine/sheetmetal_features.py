@@ -111,6 +111,9 @@ class VaultEndCapFeaturePolicy:
     hanging_hole_offset_from_primary: float = 10.5
 
 
+VAULT_TAIL_FACTORY_SQUARE_ID = "WHD_VAULT_ENDCAP_FACTORY_SQUARE_V1"
+
+
 def resolve_vault_endcap_fixed_features(
     geometry: EndCapGeometry,
     *,

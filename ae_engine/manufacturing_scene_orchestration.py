@@ -282,6 +282,26 @@ def build_part_scene(
                     {"target_fold_bottom": resolved.fold_bottom}
                     if authored_tail_lower_fold else {}
                 )
+                # The live Tail X Fold Editor is also an authoritative
+                # CUTTING source. Forward its actual side lengths to the
+                # same baseline owner; otherwise only the BEND overlay is
+                # changed while the baseline outer contour still uses 15/15.
+                # Never override legacy scalar-only or other Family sources.
+                authored_tail_side_folds = (
+                    bool(resolved.is_tail)
+                    and cabinet_family_policy.canonical_family_name(
+                        resolved.model_name
+                    ) == "金庫型"
+                    and resolved.x_topology == "folded"
+                    and {"yl1", "yr1"}.issubset(
+                        {row.phase6_key for row in resolved.fold_profile_x}
+                    )
+                )
+                if authored_tail_side_folds:
+                    tail_lower_override.update(
+                        target_fold_left=resolved.fold_left,
+                        target_fold_right=resolved.fold_right,
+                    )
                 data = _call(
                     ae._build_stretched_end_cap_scene,
                     resolved.model_name, resolved.width, resolved.height or resolved.depth, resolved.depth,

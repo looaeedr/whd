@@ -667,6 +667,7 @@ def select_tail_lower_v_choice(self, namespace, choice_var):
         return True
     app._phase6_input_snapshot.pop(key,None)
     if requested=="original":
+        app._phase6_input_snapshot.pop(manufacturing_api.TAIL_LOWER_V_SQUARE_MARKING_KEY, None)
         app._phase6_input_snapshot.pop(
             manufacturing_api.TAIL_LOWER_V_FIRST_BENDS_KEY,None,
         )
@@ -690,6 +691,48 @@ def select_tail_lower_v_choice(self, namespace, choice_var):
     return True
 
 
+
+
+def confirm_tail_v_square_marking(self):
+    """Operator confirmation transport; the Engine binds the real 2D source."""
+    from phase6_manufacturing_adapter import (
+        build_manufacturing_request,
+        build_scene_payload_for_app,
+        operator_finished_dimensions_for_app,
+    )
+
+    app = self.app
+    snapshot = getattr(app, "_phase6_input_snapshot", None)
+    status = getattr(app, "settings_status_var", None)
+    try:
+        if (snapshot is None
+                or getattr(app.designer_workspace, "active_part", None) != "tail"):
+            raise ValueError("請先選擇封尾 V 型板件")
+        request = build_manufacturing_request(
+            app,
+            scene_payload_builder=lambda key: build_scene_payload_for_app(app, key),
+            render_data_provider=app._scene_query_callback,
+            part_spec_provider=app._part_spec_query_callback,
+            finished_dimensions_provider=lambda key=None: operator_finished_dimensions_for_app(app, key),
+        )
+        committed = manufacturing_api.commit_saved_tail_v_factory_square_marking(
+            request, confirmed=True,
+        )
+        record = manufacturing_api.project_operator_tail_v_marking_snapshot_source(committed)
+        if app._phase6_input_snapshot is not snapshot:
+            raise ValueError("封尾來源已切換，請重新確認")
+    except (ValueError, TypeError) as exc:
+        if status is not None:
+            status.set("方框打標未設定：請核對目前封尾與方框來源。")
+        return False
+    snapshot.update(record)
+    panel = getattr(app, "settings_panel", None)
+    if panel is not None:
+        panel.invalidate_context("tail")
+        app.root.after_idle(lambda: panel.render_context("tail"))
+    if status is not None:
+        status.set("方框只打標、不切穿。請儲存專案保留此設定。")
+    return True
 
 
 def select_tail_lower_v_first_bends(self, namespace, left_var, right_var):

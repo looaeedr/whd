@@ -774,6 +774,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3317_integral_source_side.py": 1,
     # Saved sharp-V 2D preview and finite BEND regression; no native Tk.
     "tests/test_issue3317_tail_gui_lower_v.py": 1,
+    # Saved-owner #3317 review writer, including late source and DXF readback guards.
+    "tests/test_issue3317_review_dxf_atomicity.py": 11,
 }
 _ACCEPTANCE_OWNERS = _ISSUE2517_ACCEPTANCE_OWNERS | _ADDITIONAL_ACCEPTANCE_OWNERS
 PYTEST_PATHS += _ISSUE2517_ACCEPTANCE_PATHS + tuple(_ADDITIONAL_ACCEPTANCE_OWNERS)

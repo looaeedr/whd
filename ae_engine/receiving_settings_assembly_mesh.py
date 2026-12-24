@@ -185,6 +185,84 @@ def place_prethickened_endcap_world_skins(
     return tuple((tri[0],tri[2],tri[1]) for tri in placed)
 
 
+def place_operator_tail_lower_v_world_skins(
+    render_data, *, placement, box_body_world, box_body_part,
+    dimensions, thickness, offset=(0., 0., 0.), preserve_core_origin=False,
+):
+    """Place the nominal V view by the actual integral D-W-D rear inside skin.
+
+    Only the already-resolved INSERT/OVERLAY tail preview gets this datum
+    correction. Other assembly sources retain their existing CHECK placement;
+    nothing here grants physical or manufacturing qualification.
+    """
+    from .operator_tail_lower_v import tail_lower_v_preview_mesh
+    from .assembly_geometry import _has_integral_dwd_fold_owner
+    from .assembly_geometry_primitives import triangle_bounds
+    from .assembly_geometry_folded_mesh import _segment_value
+    from .sheetmetal_geometry_core import GeometryError
+
+    local = tail_lower_v_preview_mesh(render_data)
+    base = place_prethickened_endcap_world_skins(
+        local, placement=placement, box_body_world=box_body_world,
+        offset=offset, preserve_core_origin=preserve_core_origin,
+    )
+    meta = render_data.metadata or {}
+    if (str(placement).lower() not in ("bottom", "tail")
+            or normalize_operator_settings_boolean(preserve_core_origin)
+            or meta.get("tail_lower_v_nominal_upper_retention_status") != "SAME_SHEET_NOMINAL_SHARP_UNION_ONLY"
+            or meta.get("tail_lower_v_nominal_mating_edges") != (
+                ("TOP", "OVERLAY"), ("BOTTOM", "INSERT"),
+                ("LEFT", "INSERT"), ("RIGHT", "INSERT"),
+            )
+            or not _has_integral_dwd_fold_owner(box_body_part)):
+        return base
+    t = float(thickness)
+    if t != float(meta.get("tail_lower_v_physical_t", 0.)):
+        raise GeometryError("封尾 V 預覽板厚與箱身來源不一致")
+    # Select the original *W core* UV interval, not an arbitrary extreme
+    # surface on a folded return. The canonical owner supplies both skins.
+    limits = [0.]
+    profile = tuple(box_body_part.x_profile)
+    core, = (i for i, seg in enumerate(profile) if _segment_value(seg, "core", "") == "W")
+    for seg in profile:
+        limits.append(limits[-1] + float(_segment_value(seg, "len", 0.)))
+    world = build_joint_world_geometry((box_body_part,), dimensions, t)
+    skins = tuple(world["mapped_skin_triangles_by_part"].get("box_body", ()))
+    if not skins or len(skins) % 2:
+        raise GeometryError("箱身背面缺少實體內外皮來源")
+    tol = 1e-7
+    rear_planes = []
+    for inner, outer in zip(skins[::2], skins[1::2]):
+        if inner.side != -1 or outer.side != 1 or inner.flat != outer.flat:
+            raise GeometryError("箱身背面內外皮來源不一致")
+        u = sum(float(q[0]) for q in inner.flat) / 3.
+        if not limits[core] < u < limits[core + 1]:
+            continue
+        delta = tuple(tuple(float(b[k])-float(a[k]) for k in range(3))
+                      for a,b in zip(inner.world, outer.world))
+        if any(max(abs(x-y) for x,y in zip(p,(0.,0.,-t))) > tol for p in delta):
+            raise GeometryError("箱身 W 主板背面方向與嵌入基準不符")
+        rear_planes.extend(float(p[2]) for p in inner.world)
+    if not rear_planes or max(rear_planes) - min(rear_planes) > tol:
+        raise GeometryError("箱身 W 主板背面內皮基準不唯一")
+    body = triangle_bounds(world["world_triangles_by_part"]["box_body"])
+    prior = triangle_bounds(box_body_world)
+    placed = triangle_bounds(base)
+    if any(abs(a-b) > tol for a,b in zip(body[1], prior[1])):
+        raise GeometryError("箱身目前裝配高度與背面來源不一致")
+    dx, dy, dz = (float(v) for v in offset)
+    # Preserve the existing operator offset. Only correct the un-offset
+    # placement's true rear contact; front OVERLAY must also meet the true
+    # outside face. No arbitrary shift or stretch to mask an overlap.
+    shift = rear_planes[0] - (placed[2][0] - dz)
+    if abs(placed[2][1] - dz + shift - body[2][1]) > tol:
+        raise GeometryError("封尾嵌入背面與前框貼外基準不一致")
+    return place_prethickened_endcap_world_skins(
+        local, placement=placement, box_body_world=box_body_world,
+        offset=(dx,dy,dz+shift), preserve_core_origin=preserve_core_origin,
+    )
+
+
 def resolve_receiving_settings_assembly_world_meshes(
     assembly_parts, *, finished_dimensions, thickness,
     preserve_endcap_core_origin=False,
@@ -200,6 +278,7 @@ def resolve_receiving_settings_assembly_world_meshes(
         preserve_endcap_core_origin
     )
     box_body_world = None
+    box_body_part = None
     rows = []
     for part in tuple(assembly_parts or ()):
         data = part.render_data
@@ -230,9 +309,11 @@ def resolve_receiving_settings_assembly_world_meshes(
         placement = str(getattr(part, "placement", "offset") or "offset")
         offset = getattr(part, "offset", (0, 0, 0))
         if pre_thick is not None and placement in {"top", "head", "bottom", "tail"}:
-            placed=place_prethickened_endcap_world_skins(
-                local,placement=placement,box_body_world=box_body_world,
-                offset=offset,preserve_core_origin=preserve_endcap_core_origin,
+            placed=place_operator_tail_lower_v_world_skins(
+                data, placement=placement, box_body_world=box_body_world,
+                box_body_part=box_body_part, dimensions=finished_dimensions,
+                thickness=thickness, offset=offset,
+                preserve_core_origin=preserve_endcap_core_origin,
             )
         elif placement in {"top", "head", "bottom", "tail"} and box_body_world:
             placed = resolve_assembled_endcap_world_skins(
@@ -246,6 +327,7 @@ def resolve_receiving_settings_assembly_world_meshes(
             )
         if str(part.part_key) == "box_body":
             box_body_world = tuple(placed)
+            box_body_part = part
         if not placed:
             continue
         if not pieces:

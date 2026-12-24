@@ -60,3 +60,56 @@ def test_authored_tail_lower_fold_ignores_mutable_startup_default(monkeypatch):
             material, _ = _call(_part(bottom=48.), mp)
             snapshots.append(material)
     assert snapshots[0].symmetric_difference(snapshots[1]).area < 1e-7
+
+
+@pytest.mark.parametrize("width,depth,thickness,left,right,bottom,fw", [
+    (545., 180.5, 1.5, 14., 16., 48., 25.),
+    (710., 240., 3., 18., 19., 50., 32.),
+])
+def test_authored_vault_tail_x_fold_uses_same_factory_cutting_and_bends(
+    width, depth, thickness, left, right, bottom, fw,
+):
+    from ae_engine.contracts import FoldProfileSegment
+    from ae_engine.v_miter_factory_mother_check import _factory_original_shape
+    from ae_engine.sheetmetal_drawing import PolylinePrimitive
+    from shapely.geometry import Polygon
+    spec = EndCapPartSpec(
+        width=width, depth=depth, height=600., thickness=thickness,
+        frame_width=fw, model_name="\u91d1\u5eab\u578b", is_tail=True,
+        fold_left=15., fold_right=15., fold_top=16., fold_bottom=bottom,
+        fold_profile_x=(
+            FoldProfileSegment(left,-90.,phase6_key="yl1"),
+            FoldProfileSegment(width-4*thickness,-90.,core="W-2T",phase6_key="endcap_w_core"),
+            FoldProfileSegment(right,None,phase6_key="yr1"),
+        ),
+    )
+    raw=api.build_operator_part_render_data(spec)
+    source,_,_,_=_factory_original_shape(spec)
+    contour,=tuple(p for p in raw.scene.primitives if isinstance(p,PolylinePrimitive)
+                   and p.layer=="CUTTING" and p.semantic_id=="OUTER_BOUNDARY")
+    assert Polygon([(q.x,q.y) for q in contour.points]).symmetric_difference(source).area < 1e-7
+    assert raw.material.bounds[2]==pytest.approx(width-4*thickness+left+right)
+    v=api.project_operator_tail_lower_v_2d_render(spec,raw,choice="v90")
+    assert v.fold_guides==raw.fold_guides
+    assert v.metadata["tail_lower_v_2d_only"] is True
+    with pytest.raises(ValueError):api.reject_tail_lower_v_preview_for_dxf(v)
+
+
+def test_authored_unchanged_side_folds_preserve_exact_baseline_primitives():
+    # A real baseline file can encode the right 15 mm fold as
+    # 14.999999999999886; the explicit decimal is not a material change.
+    legacy=ae._build_stretched_end_cap_scene(
+        "\u91d1\u5eab\u578b",400.,600.,250.,2.,25.,is_tail=True,target_fold_bottom=48.,
+    )
+    authored=ae._build_stretched_end_cap_scene(
+        "\u91d1\u5eab\u578b",400.,600.,250.,2.,25.,is_tail=True,target_fold_bottom=48.,
+        target_fold_left=15.,target_fold_right=15.,
+    )
+    assert authored.params==legacy.params
+    assert authored.scene.primitives==legacy.scene.primitives
+    changed=ae._build_stretched_end_cap_scene(
+        "\u91d1\u5eab\u578b",400.,600.,250.,2.,25.,is_tail=True,target_fold_bottom=48.,
+        target_fold_left=14.,target_fold_right=16.,
+    )
+    assert changed.params["yl1"]==14. and changed.params["yr1"]==16.
+    assert changed.scene.primitives!=legacy.scene.primitives

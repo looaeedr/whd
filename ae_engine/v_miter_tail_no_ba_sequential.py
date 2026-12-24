@@ -40,6 +40,9 @@ class LowerDualVStations:
     right_side_end: float
     upper_start: float
     upper_crease: float
+    # Actual finite displayed side guides (legacy trial may start at ymin).
+    left_side_start: float = 0.
+    right_side_start: float = 0.
 
     @classmethod
     def regression_522x233(cls):
@@ -68,13 +71,47 @@ def stations_from_real_flat(flat) -> LowerDualVStations:
     if (not xmin<lx<rx<xmax or abs(ly-ry)>_TOL
             or not ymin<ly<ymax):
         raise GeometryError("V_MITER_LOWER_BEND_INTERSECTION_TOPOLOGY_INVALID")
-    extensions={round(row[0],7):row for row in flat.side_bend_source_extensions}
-    try:
-        lend=extensions[round(lx,7)][3]
-        rend=extensions[round(rx,7)][3]
-    except KeyError as exc:
-        raise GeometryError("V_MITER_LOWER_SIDE_BEND_SOURCE_MISSING") from exc
     guides=fold_guides_from_final_scene(flat.result_scene)
+    original_guides=fold_guides_from_final_scene(flat.original_scene)
+    extensions=flat.side_bend_source_extensions
+    if extensions:
+        if len(extensions)!=2 or len({round(row[0],7) for row in extensions})!=2:
+            raise GeometryError("V_MITER_LOWER_SIDE_BEND_SOURCE_MISSING")
+        extension_by_x={round(row[0],7):row for row in extensions}
+    else:
+        extension_by_x={}
+        if (flat.status != "SHARP_V_2D_FINITE_BENDS_PREVIEW_ONLY"
+                or guides != original_guides
+                or tuple(p for p in flat.result_scene.primitives if p.layer=="BEND")
+                != tuple(p for p in flat.original_scene.primitives if p.layer=="BEND")):
+            raise GeometryError("V_MITER_LOWER_FINITE_SOURCE_BEND_CHANGED")
+    sides=[]
+    from .v_miter_operator_gui_check import _bound_vault_tail_v90_corner_bends
+    for corner, x in (("bottom_left",lx),("bottom_right",rx)):
+        # Re-bind the exact saved Factory BEND rather than trusting the old
+        # illustrated extension table or inferring a line from the mesh.
+        real=_bound_vault_tail_v90_corner_bends(flat.source_spec,flat.original_scene,
+                                                flat.original_factory_material,corner)
+        side=real[6]
+        start,end=sorted((float(side.p1.y),float(side.p2.y)))
+        if (abs(side.p1.x-x)>_TOL or abs(side.p2.x-x)>_TOL
+                or abs(start-ly)>max(float(flat.source_spec.thickness),_TOL)*2
+                or end<=ly+_TOL):
+            raise GeometryError("V_MITER_LOWER_SIDE_BEND_SOURCE_MISSING")
+        source=[g for g in original_guides if g.axis=="x" and abs(g.position-x)<_TOL]
+        result=[g for g in guides if g.axis=="x" and abs(g.position-x)<_TOL]
+        if len(source)!=1 or len(result)!=1 or abs(source[0].span_start-start)>_TOL or abs(source[0].span_end-end)>_TOL:
+            raise GeometryError("V_MITER_LOWER_FINITE_SOURCE_BEND_CHANGED")
+        expected_start=start
+        if extensions:
+            record=extension_by_x.get(round(x,7))
+            if record is None or any(abs(a-b)>_TOL for a,b in zip(record,(x,start,ymin,end))):
+                raise GeometryError("V_MITER_LOWER_SIDE_BEND_SOURCE_MISSING")
+            expected_start=ymin  # explicit legacy illustrated/first-article source only
+        if abs(result[0].span_start-expected_start)>_TOL or abs(result[0].span_end-end)>_TOL:
+            raise GeometryError("V_MITER_LOWER_FINITE_SOURCE_BEND_CHANGED")
+        sides.append((float(expected_start),end))
+    (lstart,lend),(rstart,rend)=sides
     horizontal=[
         g for g in guides if g.axis=="y" and abs(g.position-ly)<_TOL
         and g.span_start >= lx-_TOL and g.span_end <= rx+_TOL
@@ -144,7 +181,7 @@ def stations_from_real_flat(flat) -> LowerDualVStations:
     return LowerDualVStations(
         xmin,xmax,ymin,ymax,float(lx),float(rx),float(ly),
         float(segment.span_start),float(segment.span_end),
-        float(lend),float(rend),float(breaks[2]),float(breaks[3]),
+        float(lend),float(rend),float(breaks[2]),float(breaks[3]),lstart,rstart,
     )
 
 

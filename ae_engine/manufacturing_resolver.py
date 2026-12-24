@@ -107,7 +107,19 @@ def resolve_saved_operator_tail_v_2d_preview(request):
     return _resolve(request, tail_v_2d_only=True)
 
 
-def _resolve(request, *, tail_v_2d_only=False):
+@mesh_build_scope()
+def commit_saved_tail_v_factory_square_marking(request, *, confirmed):
+    """Bind the marking intent to the current source; grants preview only."""
+    if confirmed is not True:
+        raise ValueError("V_MITER_FACTORY_SQUARE_MARKING_CONFIRMATION_REQUIRED")
+    from .operator_tail_lower_v import TAIL_LOWER_V_SQUARE_MARKING_KEY
+    record = _resolve(request, tail_v_2d_only=True, make_tail_square_record=True)
+    result = thaw_manufacturing_value(request.input_snapshot)
+    result[TAIL_LOWER_V_SQUARE_MARKING_KEY] = record
+    return result
+
+
+def _resolve(request, *, tail_v_2d_only=False, make_tail_square_record=False):
     if not isinstance(request, ManufacturingResolveRequest):
         raise TypeError("request must be ManufacturingResolveRequest")
 
@@ -349,6 +361,7 @@ def _resolve(request, *, tail_v_2d_only=False):
         normalize_operator_tail_lower_v_choice,
         project_operator_tail_lower_v_preview_render,
         project_operator_tail_lower_v_2d_render,
+        TAIL_LOWER_V_SQUARE_MARKING_KEY, validate_tail_v_square_marking_record,
     )
     choice=normalize_operator_tail_lower_v_choice(snapshot.get(TAIL_LOWER_V_SNAPSHOT_KEY))
     # A saved Tail operation is dormant when Tail is not in this request's
@@ -369,16 +382,38 @@ def _resolve(request, *, tail_v_2d_only=False):
             # EndCap/USER_ADDED clearances. Their physical CUTTING delta
             # must be replayed into BOTH the V scene and T shell; using
             # only source.render_data silently discards resolved geometry.
-            if tail_v_2d_only:
-                return project_operator_tail_lower_v_2d_render(
+            marked = (make_tail_square_record
+                      or TAIL_LOWER_V_SQUARE_MARKING_KEY in snapshot)
+            if tail_v_2d_only or marked:
+                previous = (validate_tail_v_square_marking_record(
+                    snapshot[TAIL_LOWER_V_SQUARE_MARKING_KEY])
+                    if TAIL_LOWER_V_SQUARE_MARKING_KEY in snapshot
+                    and not make_tail_square_record else None)
+                render = project_operator_tail_lower_v_2d_render(
                     source.part_spec, source.render_data, choice=choice,
                     resolved_render_data=part.render_data,
+                    confirmed_factory_square_marking=marked,
                 )
+                if marked:
+                    from .manufacturing_contracts import manufacturing_fingerprint
+                    record = {"version": 1, "source_sha256": manufacturing_fingerprint((
+                        source.part_spec, source.render_data.scene.primitives,
+                        part.render_data.scene.primitives, render.scene.primitives,
+                    ))}
+                    if make_tail_square_record:
+                        return record
+                    if previous != record:
+                        raise ValueError("V_MITER_FACTORY_SQUARE_MARKING_SOURCE_CHANGED")
+                if tail_v_2d_only:
+                    return render
             preview=project_operator_tail_lower_v_preview_render(
                 source.part_spec,source.render_data,choice=choice,
                 resolved_render_data=part.render_data,
                 first_bends=snapshot.get(TAIL_LOWER_V_FIRST_BENDS_KEY),
+                confirmed_factory_square_marking=marked,
             )
+            if marked and not preview.material.equals(render.material):
+                raise ValueError("V_MITER_FACTORY_SQUARE_MARKING_VIEW_SOURCE_CHANGED")
             projected.append(replace(part,render_data=preview))
         parts=projected
     if tail_v_2d_only:

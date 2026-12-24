@@ -192,6 +192,7 @@ class Phase6FinalSceneRenderer(Phase6FinalSceneRenderHelpersMixin):
                            if show_operator_marking else {})
             owner_warnings = []
             box_body_world = None
+            box_body_part = None
             box_body_collision_mesh = None
             interference_targets = []
             interference_points = []
@@ -290,9 +291,11 @@ class Phase6FinalSceneRenderer(Phase6FinalSceneRenderHelpersMixin):
                     # do not recenter Z, mirror local Y or thicken again.
                     # The Engine also reverses winding once for the
                     # odd-handed (x,y,z)->(x,z,y) world transform.
-                    placed=manufacturing_api.place_prethickened_endcap_world_skins(
-                        local,placement=placement,box_body_world=box_body_world,
-                        offset=offset,preserve_core_origin=bool(getattr(
+                    placed=manufacturing_api.place_operator_tail_lower_v_world_skins(
+                        part_data, placement=placement, box_body_world=box_body_world,
+                        box_body_part=box_body_part, dimensions=request.finished_dimensions,
+                        thickness=request.thickness, offset=offset,
+                        preserve_core_origin=bool(getattr(
                             render_data,"preserve_endcap_core_origin",False
                         )),
                     )
@@ -355,6 +358,7 @@ class Phase6FinalSceneRenderer(Phase6FinalSceneRenderHelpersMixin):
                         placed_piece_meshes = tuple(rows)
                 if part_key == "box_body":
                     box_body_world = tuple(placed)
+                    box_body_part = part
                     if part_visible:
                         if getattr(part_data, "pieces", None) and not physical_piece_world:
                             self._draw_box_body_structure_bends(

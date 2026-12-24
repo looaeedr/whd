@@ -1,0 +1,2 @@
+# Byte-exact saved Project regression evidence (do not normalize line endings).
+tests/fixtures/whd3317_w620_marked_fresh_open.p6fold -text -diff

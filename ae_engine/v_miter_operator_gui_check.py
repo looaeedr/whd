@@ -585,7 +585,17 @@ def _bound_vault_tail_v90_corner_bends(part_spec, scene, material, corner_key):
     # authored signs can be inverted while preserving their mutual
     # sense and finite line geometry; that is not the same source move.
     from dataclasses import replace
-    canonical = replace(part_spec, fold_profile_x=(), fold_profile_y=())
+    # Factory angle-sign comparison must use the same resolved physical
+    # segment lengths as CUTTING. Removing the profiles must not revive
+    # stale scalar mirrors (e.g. 15/15 when authored X is 14/16).
+    from .manufacturing_endcap_compat import resolve_endcap_request
+    resolved = resolve_endcap_request(part_spec)
+    canonical = replace(
+        part_spec, fold_profile_x=(), fold_profile_y=(),
+        fold_left=resolved.fold_left, fold_right=resolved.fold_right,
+        fold_top=resolved.fold_top, fold_bottom=resolved.fold_bottom,
+        frame_width=resolved.frame_width,
+    )
     *_, factory_x, factory_y = _bound_endcap_corner_bends(
         canonical, scene, material, corner_key,
     )

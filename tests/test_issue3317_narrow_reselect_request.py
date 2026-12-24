@@ -32,7 +32,7 @@ def test_source_change_and_detached_reselection_seam(monkeypatch):
     monkeypatch.setattr(owner,"_capture_selected_tail_original_request",lambda:(req,part,"v90",record,None,guard))
     options,confirm=owner.project_selected_tail_first_bend_reselection_for_app()
     assert options["bottom_left"]["x"]["bend"]==[[15.,53.],[15.,294.]]
-    assert options["bottom_left"]["x"]["display_bend"]==[[15.,0.],[15.,294.]]
+    assert options["bottom_left"]["x"]["display_bend"]==[[15.,53.],[15.,294.]]
     with pytest.raises(ValueError,match="MIXED_ORDER_UNSUPPORTED"):
         confirm({"bottom_left":"x","bottom_right":"y"})
     current[0]=False
