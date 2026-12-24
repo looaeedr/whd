@@ -224,6 +224,9 @@ def _live_vault_fixed_feature_policy(model_name, explicit_policy=None):
     return engine_runtime.VAULT_ENDCAP_FEATURE_POLICY
 
 
+from .sheetmetal_features import VAULT_TAIL_FACTORY_SQUARE_ID
+
+
 def _build_end_cap_scene(*, w, d, t, fw, yl1, yr1, ytop1, ybottom1,
                          x_topology="folded", depth_comp_t=3.0, draw_stock=False, is_tail=False, holes=None,
                          model_name=None, feature_policy=None):
@@ -246,7 +249,14 @@ def _build_end_cap_scene(*, w, d, t, fw, yl1, yr1, ytop1, ybottom1,
         is_tail=is_tail,
         feature_policy=_live_vault_fixed_feature_policy(model_name, feature_policy),
     )
-    scene.extend(resolved_features_to_primitives(fixed_features))
+    for feature in fixed_features:
+        primitives = resolved_features_to_primitives((feature,))
+        if is_tail and isinstance(feature, ResolvedRect) and feature.source_type == "vault_endcap_square":
+            # Bind only the Factory feature. An operator square of the
+            # same dimensions must retain its independent process layer.
+            from dataclasses import replace
+            primitives = (replace(primitives[0], semantic_id=VAULT_TAIL_FACTORY_SQUARE_ID),)
+        scene.extend(primitives)
     scene.extend(build_endcap_check(
         geometry=geometry, relief=relief,
         finished_width=w, finished_depth=d, part_label='End Cap (Y)',

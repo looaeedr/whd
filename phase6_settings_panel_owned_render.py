@@ -274,6 +274,13 @@ class Phase6SettingsPanelOwnedRenderMixin:
             )
             action.pack(side=tk.LEFT,padx=(9,0))
             state["tail_d4_check_widget"]=action
+        marking = getattr(self, "_tail_v_square_marking_selected", None)
+        if lower.get("choice") == "v90" and callable(marking):
+            label = ("重新確認方框只打標" if lower.get("square_marking_recorded")
+                     else "確認方框只打標")
+            square_button = ttk.Button(frame, text=label, command=marking)
+            square_button.pack(anchor=tk.W, pady=(3, 2))
+            state["tail_v_square_marking_widget"] = square_button
         choices=lower.get("first_bend_options")
         if not isinstance(choices,dict):
             note=lower.get("first_bend_source_error") or "未取得原始實體折線"

@@ -1148,6 +1148,7 @@ def settings_panel(self, namespace):
         tail_lower_v_selected=lambda part_key, choice_var: self.select_tail_lower_v_choice(
             namespace, choice_var
         ),
+        tail_v_square_marking_selected=lambda: _tail_v_square_marking(self),
         tail_d4_check_requested=lambda: self.show_tail_d4_check(namespace),
         tail_lower_v_first_bends_selected=lambda left_var, right_var: self.select_tail_lower_v_first_bends(
             namespace, left_var, right_var,
@@ -3864,3 +3865,8 @@ def _restore_receiving_assembly_after_modal(owner, namespace):
     finally:
         if callable(previous_executor):
             scheduler.executor = previous_executor
+
+
+def _tail_v_square_marking(composition):
+    from .fold_designer_composition_settings import confirm_tail_v_square_marking
+    return confirm_tail_v_square_marking(composition)

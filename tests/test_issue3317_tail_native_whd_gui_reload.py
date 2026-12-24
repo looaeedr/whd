@@ -220,9 +220,8 @@ def test_actual_whd_main_gui_lower_v_preserves_existing_rect_clearance_roundtrip
         flat_source = api.project_operator_tail_lower_v_2d_render(
             live_spec, live_raw, choice="v90", resolved_render_data=original,
         )
-        assert tuple(p for p in with_v.scene.primitives if p.layer != "BEND") == tuple(
-            p for p in flat_source.scene.primitives if p.layer != "BEND"
-        )
+        assert with_v.scene.primitives == flat_source.scene.primitives
+        assert with_v.fold_guides == flat_source.fold_guides
         assert flat_source.fold_guides == live_raw.fold_guides
         assert with_v.material.symmetric_difference(flat_source.material).area < 1e-7
         assert flat_source.metadata["tail_lower_v_2d_only"] is True
@@ -276,7 +275,7 @@ def test_actual_whd_main_gui_lower_v_preserves_existing_rect_clearance_roundtrip
         for corner, x in (("bottom_left", 15.), ("bottom_right", 627.)):
             row = visible_lines[corner]["x"]
             assert row["bend"] == source_lines[corner]["x"]["bend"]
-            assert row["display_bend"] == [[x, 0.], [x, 225.]]
+            assert row["display_bend"] == row["bend"]
             assert v_controls[
                 "tail_lower_v_first_" + corner + "_widget"
             ]._phase6_menu.entrycget(1, "label") == row["label"]
@@ -347,6 +346,84 @@ def test_actual_whd_main_gui_lower_v_preserves_existing_rect_clearance_roundtrip
                 "bottom_right"
             ]["first"] == operator_first_axis
 
+        # A completely new Main / Designer, with no pre-existing input
+        # snapshot, must preserve the committed V source on ordinary Open.
+        if not family_switch:
+            old_bytes = destination.read_bytes()
+            fresh_root = tk.Toplevel(root)
+            fresh_root.withdraw()
+            try:
+                fresh = gui.BoxCalculatorGUI(fresh_root)
+                fresh.load_phase6_project(destination, open_designer=False)
+                fresh_d = fresh.open_original_fold_designer()
+                root.update_idletasks()
+                root.update()
+                _, fresh_selected = _real_tail_selector(fresh_d)
+                assert fresh_selected.get() == "V 型"
+                assert fresh_d._phase6_input_snapshot[api.TAIL_LOWER_V_SNAPSHOT_KEY] == "v90"
+                assert fresh_d._phase6_input_snapshot.get(api.TAIL_LOWER_V_FIRST_BENDS_KEY) == saved.get(api.TAIL_LOWER_V_FIRST_BENDS_KEY)
+                assert _real_resolved_tail(fresh_d).material.symmetric_difference(with_v.material).area < 1e-7
+                assert destination.read_bytes() == old_bytes
+                if operator_first_axis is None:
+                    # Operator explicitly marks the Factory square, then opens
+                    # the saved file in a *second* completely fresh Main.
+                    from phase6_manufacturing_adapter import (
+                        build_manufacturing_request, build_scene_payload_for_app,
+                        operator_finished_dimensions_for_app,
+                    )
+                    marking_key = api.TAIL_LOWER_V_SQUARE_MARKING_KEY
+                    marker_id = "WHD_VAULT_ENDCAP_FACTORY_SQUARE_V1"
+                    mark_button = fresh_d.settings_panel.render_context("tail")["extension_state"]["tail_v_square_marking_widget"]
+                    mark_button.invoke()
+                    root.update_idletasks()
+                    root.update()
+                    marked = tmp_path / "marked-fresh-open.p6fold"
+                    with monkeypatch.context() as files:
+                        files.setattr(filedialog, "asksaveasfilename", lambda **kw: str(marked))
+                        fresh.project_save_as_button.invoke()
+                    saved_marked = read_project(marked)["snapshot"]
+                    assert saved_marked[marking_key] == fresh_d._phase6_input_snapshot[marking_key]
+                    marked_bytes = marked.read_bytes()
+                    cold_root = tk.Toplevel(root)
+                    cold_root.withdraw()
+                    try:
+                        cold = gui.BoxCalculatorGUI(cold_root)
+                        cold.load_phase6_project(marked, open_designer=False)
+                        cold_d = cold.open_original_fold_designer()
+                        root.update_idletasks()
+                        root.update()
+                        _, cold_selected = _real_tail_selector(cold_d)
+                        assert cold_selected.get() == "V 型"
+                        assert cold_d._phase6_input_snapshot[marking_key] == saved_marked[marking_key]
+                        request = build_manufacturing_request(
+                            cold_d, scene_payload_builder=lambda k: build_scene_payload_for_app(cold_d, k),
+                            render_data_provider=cold_d._scene_query_callback,
+                            part_spec_provider=cold_d._part_spec_query_callback,
+                            finished_dimensions_provider=lambda k=None: operator_finished_dimensions_for_app(cold_d, k),
+                        )
+                        flat = api.resolve_saved_operator_tail_v_2d_preview(request)
+                        mark, = tuple(q for q in flat.scene.primitives if getattr(q, "semantic_id", None) == marker_id)
+                        region = Polygon([(v.x, v.y) for v in mark.points])
+                        assert mark.layer == "MARKING" and region.area == 16.
+                        assert flat.material.intersection(region).area == 16.
+                        folded = _real_resolved_tail(cold_d)
+                        assert folded.material.intersection(region).area == 16.
+                        assert folded.scene.primitives == flat.scene.primitives
+                        assert folded.fold_guides == flat.fold_guides == flat_source.fold_guides
+                        assert marked.read_bytes() == marked_bytes
+                        # Loading the actual older unmarked saved file must
+                        # clear the previous project's square receipt.
+                        cold.load_phase6_project(destination, open_designer=False)
+                        root.update_idletasks()
+                        root.update()
+                        assert marking_key not in cold._phase6_input_snapshot
+                        assert marking_key not in cold.fold_designer_app._phase6_input_snapshot
+                        assert destination.read_bytes() == old_bytes
+                    finally:
+                        cold_root.destroy()
+            finally:
+                fresh_root.destroy()
+
         main.project_open_button.invoke()
         root.update_idletasks()
         root.update()
@@ -355,6 +432,16 @@ def test_actual_whd_main_gui_lower_v_preserves_existing_rect_clearance_roundtrip
         assert selected2.get() == "V 型"
         reloaded_v = _real_resolved_tail(reopened)
         assert reloaded_v.metadata["tail_lower_v_operator_first_axis"] == operator_first_axis
+        assert reloaded_v.scene.primitives == flat_source.scene.primitives
+        assert reloaded_v.fold_guides == flat_source.fold_guides
+        meta = reloaded_v.metadata
+        assert meta["tail_lower_v_nominal_inside_edge_max_error_mm"] < 1e-8
+        off_axis = meta["tail_lower_v_nominal_second_off_axis_segments_uv"]
+        if operator_first_axis == "y":
+            assert sum(row[2] for row in off_axis) == pytest.approx(96.)
+            assert all(row[3] == pytest.approx(90.) for row in off_axis)
+        else:
+            assert not off_axis
         if operator_first_axis is None:
             assert api.tail_lower_v_first_stage_mesh(reloaded_v) is None
         else:
@@ -571,3 +658,58 @@ def test_actual_whd_main_gui_lower_v_preserves_existing_rect_clearance_roundtrip
                 ]["x"]["label"]
     finally:
         root.destroy()
+
+
+def test_actual_vault_tail_asymmetric_x_editor_owns_cutting_and_v_reload(tmp_path,monkeypatch):
+    if os.name != "nt" and not os.environ.get("DISPLAY"):
+        pytest.skip("native WHD GUI requires a real Tk/Xvfb display")
+    from ae_engine.v_miter_factory_mother_check import _factory_original_shape
+    from ae_engine.sheetmetal_drawing import PolylinePrimitive
+    from phase6_manufacturing_adapter import build_scene_payload_for_app
+    root=tk.Tk();root.withdraw();path=tmp_path/"asymmetric-tail.p6fold"
+    try:
+        monkeypatch.setattr(messagebox,"showerror",lambda title,message,**kw:pytest.fail(f"{title}: {message}"))
+        monkeypatch.setattr(filedialog,"asksaveasfilename",lambda **kw:str(path))
+        main=gui.BoxCalculatorGUI(root);main.baseline_var.set("\u91d1\u5eab\u578b")
+        main.w_var.set("545");main.h_var.set("600");main.d_var.set("180");main.t_var.set("1.5")
+        main._apply_existing_parts_from_fold_workspace(["box_body","head","tail"])
+        d=main.open_original_fold_designer();d.activate_part("tail");root.update()
+        editor=d.bend_ui
+        for axis,edits in [("X",{"yl1":14.,"yr1":17.}),("Y",{"ybottom1":48.})]:
+            editor.nb.select(editor.tabs.index(axis));root.update();editor.on_tab(None);editor.render()
+            candidate=[dict(row) for row in editor.get_active_dict()[axis]]
+            for row in candidate:
+                if row.get("phase6_key") in edits:row["len"]=edits[row["phase6_key"]]
+            display=api.project_operator_fold_editor_display_rows(candidate,d.state.phase6_thickness)
+            for i,row in enumerate(candidate):
+                if row.get("phase6_key") in edits:editor.controls[i]["len"].set(str(display[i]["len"]))
+            editor.save();d._save_current_part(notify=False);root.update()
+        def source(designer):
+            payload=dict(build_scene_payload_for_app(designer,"tail"));payload["_use_committed_relief"]=False
+            spec,_=designer._part_spec_query_callback("tail",payload)
+            raw=designer._scene_query_callback("tail",payload)
+            mother,_,_,_=_factory_original_shape(spec)
+            stock,=tuple(p for p in raw.scene.primitives if isinstance(p,PolylinePrimitive)
+                         and p.layer=="CUTTING" and p.semantic_id=="OUTER_BOUNDARY")
+            assert Polygon([(q.x,q.y) for q in stock.points]).symmetric_difference(mother).area < 1e-7
+            return spec,raw
+        spec,raw=source(d)
+        assert spec.fold_left != spec.fold_right
+        assert spec.fold_left != 15. and spec.fold_right != 15.
+        assert spec.fold_bottom==pytest.approx(48.)
+        chooser,_=_real_tail_selector(d);chooser._phase6_menu.invoke(1);root.update()
+        assert d._phase6_input_snapshot[api.TAIL_LOWER_V_SNAPSHOT_KEY]=="v90"
+        first=_real_resolved_tail(d)
+        assert first.fold_guides==raw.fold_guides
+        main.project_save_as_button.invoke();original_bytes=path.read_bytes()
+        main.load_phase6_project(path,open_designer=True);root.update()
+        d=main.fold_designer_app;d.activate_part("tail");root.update()
+        reopened_spec,reopened_raw=source(d)
+        assert (reopened_spec.fold_left,reopened_spec.fold_right)==(spec.fold_left,spec.fold_right)
+        assert reopened_raw.scene.primitives==raw.scene.primitives
+        reopened=_real_resolved_tail(d)
+        assert reopened.scene.primitives==first.scene.primitives
+        assert reopened.fold_guides==first.fold_guides
+        assert path.read_bytes()==original_bytes
+        with pytest.raises(ValueError):api.reject_tail_lower_v_preview_for_dxf(reopened)
+    finally:root.destroy()

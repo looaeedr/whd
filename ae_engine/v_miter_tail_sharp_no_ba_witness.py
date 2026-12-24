@@ -69,12 +69,12 @@ def project_tail_sharp_no_ba_v_witness(flat) -> TailSharpNoBAWitness:
     st=stations_from_real_flat(flat)
     if (not math.isfinite(spec.thickness) or spec.thickness<=0
             or len(flat.opening_source_points_xy)!=2
-            or len(flat.side_bend_source_extensions)!=2):
+            or len(flat.side_bend_source_extensions) not in (0,2)):
         raise GeometryError("V_MITER_LOWER_ONE_SHEET_T_SOURCE_REQUIRED")
     guides=fold_guides_from_final_scene(flat.result_scene)
     for axis,station,start,end in (
-            ("x",st.left_x,st.ymin,st.left_side_end),
-            ("x",st.right_x,st.ymin,st.right_side_end),
+            ("x",st.left_x,st.left_side_start,st.left_side_end),
+            ("x",st.right_x,st.right_side_start,st.right_side_end),
             ("y",st.bottom_y,st.bottom_guide_start,st.bottom_guide_end)):
         if sum(
             g.axis==axis and abs(g.position-station)<1e-7

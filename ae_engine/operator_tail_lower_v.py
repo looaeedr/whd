@@ -12,6 +12,7 @@ machine-ready DXF. In all other families/sizes, the Engine rejects V.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from copy import deepcopy
 from typing import Mapping
 
 from .sheetmetal_geometry_core import GeometryError
@@ -25,9 +26,21 @@ from .manufacturing_render_data import (
 )
 
 TAIL_LOWER_V_SNAPSHOT_KEY = "tail_lower_v_choice"
+TAIL_LOWER_V_SQUARE_MARKING_KEY = "tail_lower_v_factory_square_marking"
 TAIL_LOWER_V_ORIGINAL = "original"
 TAIL_LOWER_V_V90 = "v90"
 TAIL_LOWER_V_UNSUPPORTED = "此板件的實際 CUTTING、有限 BEND、折邊歸屬或原孔不符合雙 V 求解；請核對幾何原因，不以尺寸／板件名稱限制"
+
+
+def project_operator_tail_v_marking_snapshot_source(stored):
+    """Carry only a valid committed marking record alongside an active V."""
+    if TAIL_LOWER_V_SQUARE_MARKING_KEY not in stored:
+        return {}
+    if normalize_operator_tail_lower_v_choice(stored.get(TAIL_LOWER_V_SNAPSHOT_KEY)) != TAIL_LOWER_V_V90:
+        raise ValueError("V_MITER_FACTORY_SQUARE_MARKING_ACTIVE_V_REQUIRED")
+    return {TAIL_LOWER_V_SQUARE_MARKING_KEY: validate_tail_v_square_marking_record(
+        stored[TAIL_LOWER_V_SQUARE_MARKING_KEY]
+    )}
 
 
 def normalize_operator_tail_lower_v_choice(raw) -> str:
@@ -37,6 +50,26 @@ def normalize_operator_tail_lower_v_choice(raw) -> str:
     if type(raw) is str and raw == TAIL_LOWER_V_V90:
         return TAIL_LOWER_V_V90
     raise ValueError("下方左右截角只接受原樣／V 型；未知專案值不可默默套用")
+
+
+def project_operator_tail_lower_v_snapshot_source(stored):
+    """Detach exactly the persisted operator V inputs, never computed geometry.
+
+    Both Main's new-Designer hydration and its Save projection use this owner.
+    Real first-fold geometry and marking digest remain checked during replay.
+    """
+    source = {}
+    choice = normalize_operator_tail_lower_v_choice(stored.get(TAIL_LOWER_V_SNAPSHOT_KEY))
+    if choice == TAIL_LOWER_V_V90:
+        source[TAIL_LOWER_V_SNAPSHOT_KEY] = choice
+    if TAIL_LOWER_V_FIRST_BENDS_KEY in stored:
+        if choice != TAIL_LOWER_V_V90:
+            raise ValueError("V_MITER_FIRST_BEND_REQUIRES_SAVED_V_CHOICE")
+        from .operator_tail_lower_v_first_bends import project_operator_tail_lower_v_first_bend_status
+        project_operator_tail_lower_v_first_bend_status(stored)
+        source[TAIL_LOWER_V_FIRST_BENDS_KEY] = deepcopy(stored[TAIL_LOWER_V_FIRST_BENDS_KEY])
+    source.update(project_operator_tail_v_marking_snapshot_source(stored))
+    return source
 
 
 def _validated_spec(spec):
@@ -61,6 +94,7 @@ def project_operator_tail_lower_v_settings(snapshot: Mapping, *, context: str):
     if str(context)!="tail" or source.get("model") not in ("金庫型","VAULT"):
         return None
     return {
+        "square_marking_recorded": TAIL_LOWER_V_SQUARE_MARKING_KEY in source,
         "choice": normalize_operator_tail_lower_v_choice(
             source.get(TAIL_LOWER_V_SNAPSHOT_KEY)
         ),
@@ -99,7 +133,20 @@ def commit_operator_tail_lower_v_choice(
         # semantics (and keeps legacy projects byte-identical where possible).
         result.pop(TAIL_LOWER_V_SNAPSHOT_KEY,None)
         result.pop(TAIL_LOWER_V_FIRST_BENDS_KEY,None)
+        result.pop(TAIL_LOWER_V_SQUARE_MARKING_KEY,None)
     return result
+
+
+def validate_tail_v_square_marking_record(record):
+    from string import hexdigits
+    if (not isinstance(record, Mapping)
+            or set(record) != {"version", "source_sha256"}
+            or type(record["version"]) is not int or record["version"] != 1
+            or type(record["source_sha256"]) is not str
+            or len(record["source_sha256"]) != 64
+            or any(c not in hexdigits.lower() for c in record["source_sha256"])):
+        raise ValueError("V_MITER_FACTORY_SQUARE_MARKING_RECORD_INVALID")
+    return dict(record)
 
 
 def _project_operator_tail_lower_v_flat(
@@ -161,6 +208,7 @@ def _project_operator_tail_lower_v_flat(
 
 def project_operator_tail_lower_v_2d_render(
     spec, render_data, *, choice: str, resolved_render_data=None,
+    confirmed_factory_square_marking: bool = False,
 ):
     """Exact 2D V cuts from the current sheet, without a fold-mesh dependency.
 
@@ -173,24 +221,50 @@ def project_operator_tail_lower_v_2d_render(
         spec, render_data, choice=choice, resolved_render_data=resolved_render_data,
         preserve_finite_bends=True,
     )
+    scene = flat.result_scene
+    if type(confirmed_factory_square_marking) is not bool:
+        raise ValueError("V_MITER_FACTORY_SQUARE_MARKING_CONFIRMATION_REQUIRED")
+    if confirmed_factory_square_marking:
+        scene = _confirmed_factory_square_marking(scene)
     return PartRenderData(
-        scene=flat.result_scene,
-        material=material_polygon_from_final_scene(flat.result_scene),
-        fold_guides=fold_guides_from_final_scene(flat.result_scene),
+        scene=scene,
+        material=material_polygon_from_final_scene(scene),
+        fold_guides=fold_guides_from_final_scene(scene),
         metadata={**metadata, "tail_lower_v_2d_only": True},
         unfolded_topology=None,
     )
 
 
+def _confirmed_factory_square_marking(scene):
+    from dataclasses import replace
+    from shapely.geometry import Polygon
+    from .sheetmetal_features import VAULT_TAIL_FACTORY_SQUARE_ID
+    from .sheetmetal_drawing import DrawingScene, PolylinePrimitive
+
+    matches = tuple(p for p in scene.primitives
+                    if getattr(p, "semantic_id", None) == VAULT_TAIL_FACTORY_SQUARE_ID)
+    if (len(matches) != 1 or not isinstance(matches[0], PolylinePrimitive)
+            or not matches[0].closed or matches[0].layer != "CUTTING"):
+        raise ValueError("V_MITER_FACTORY_SQUARE_MARKING_SOURCE_REQUIRED")
+    source = matches[0]
+    mark = replace(source, layer="MARKING", color=211)
+    result = DrawingScene(tuple(mark if p is source else p for p in scene.primitives))
+    region = Polygon([(q.x, q.y) for q in mark.points])
+    if not region.is_valid or not material_polygon_from_final_scene(result).covers(region):
+        raise ValueError("V_MITER_FACTORY_SQUARE_MARKING_NOT_ON_INTACT_MATERIAL")
+    return result
+
+
 def project_operator_tail_lower_v_preview_render(
     spec, render_data=None, *, choice: str, resolved_render_data=None,
-    first_bends=None,
+    first_bends=None, confirmed_factory_square_marking=False,
 ):
     """Fold the same verified 2D Factory source, including inherited features."""
     from .v_miter_tail_full_t_no_ba import project_tail_v90_full_t_no_ba
 
     base, flat, metadata = _project_operator_tail_lower_v_flat(
         spec, render_data, choice=choice, resolved_render_data=resolved_render_data,
+        preserve_finite_bends=True,
     )
     selected_first_axis = validate_operator_tail_lower_v_first_bends(
         first_bends, spec=spec, render_data=base,
@@ -200,6 +274,7 @@ def project_operator_tail_lower_v_preview_render(
     # Neither a name nor a saved CHECK-only corner field is an order choice.
     solid=project_tail_v90_full_t_no_ba(
         flat,first_axis=selected_first_axis or "x",
+        confirmed_factory_square_marking=confirmed_factory_square_marking,
     )
     stage=None
     if selected_first_axis is not None:
@@ -220,19 +295,41 @@ def project_operator_tail_lower_v_preview_render(
         )
     if solid.manufacturing_approved:
         raise GeometryError("V_MITER_LOWER_PREVIEW_UNEXPECTED_EXPORT_APPROVAL")
-    formed=tuple(
-        tuple(solid.vertices_xyz[i] for i in indices)
-        for indices in solid.indexed_triangle_faces
+    # Same confirmed flat source, actual finite upper shelf and original
+    # T-thick sharp miter: represent the retained wings in their original
+    # plane. The lower UV/source diagnostics continue to refer to the
+    # original indexed solver, not to remeshed nominal envelope triangles.
+    from .v_miter_tail_upper_sharp_retention import nominal_upper_retention_shell
+    try:
+        formed, retention_regions = nominal_upper_retention_shell(flat, solid=solid)
+    except GeometryError as exc:
+        raise GeometryError("封尾上方留肉名義成形驗證失敗，未套用未驗證的3D結果；原2D來源不變") from exc
+    # Canonical assembly Joint owner, not a local mesh bounding-box guess.
+    from .assembly_joint import edge_relation_for_part
+    joint_source = {"model": spec.model_name, "assembly_joints": spec.assembly_joints}
+    relations = tuple(
+        (edge, edge_relation_for_part(joint_source, "tail", edge))
+        for edge in ("TOP", "BOTTOM", "LEFT", "RIGHT")
     )
+    mating = tuple((edge, relation.value if relation is not None else None)
+                   for edge, relation in relations)
     return PartRenderData(
-        scene=flat.result_scene,
+        scene=solid.source_scene,
         material=solid.source_material_with_holes,
-        fold_guides=fold_guides_from_final_scene(flat.result_scene),
+        fold_guides=fold_guides_from_final_scene(solid.source_scene),
         metadata={
             **metadata,
             "tail_lower_v_full_t_mesh": formed,
+            "tail_lower_v_nominal_upper_retention_regions": retention_regions,
+            "tail_lower_v_nominal_upper_retention_status": "SAME_SHEET_NOMINAL_SHARP_UNION_ONLY",
+            "tail_lower_v_nominal_mating_edges": mating,
             "tail_lower_v_nominal_formed_outer_mm":solid.formed_outer_extents_xyz_mm,
             "tail_lower_v_no_ba":True,
+            "tail_lower_v_nominal_first_stage_unmarked_crease_segments_uv":solid.nominal_first_stage_unmarked_crease_segments_uv,
+            "tail_lower_v_nominal_final_unmarked_crease_segments_uv":solid.nominal_final_unmarked_crease_segments_uv,
+            "tail_lower_v_nominal_second_off_axis_segments_uv":solid.nominal_second_off_axis_segments_uv,
+            "tail_lower_v_nominal_first_edge_max_error_mm":solid.nominal_first_edge_max_error_mm,
+            "tail_lower_v_nominal_inside_edge_max_error_mm":solid.nominal_inside_edge_max_error_mm,
             "tail_lower_v_first_fold_basis": (
                 "OPERATOR_SELECTED_PHYSICAL_BEND" if stage is not None
                 else "NOMINAL_UNSELECTED_PREVIEW"

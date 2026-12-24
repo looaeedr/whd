@@ -195,6 +195,44 @@ def _first_nonplanar_cutting_entity(msp):
     return None
 
 
+def verify_reopened_flat_strokes(doc, *, layers, check_plane=True):
+    """Reject DXF-only stroke geometry absent from canonical DrawingScene.
+
+    Canonical polylines contain straight XY vertices, with no bulge or
+    variable/constant width. A matching vertex list is not evidence that
+    the saved path is straight. This also checks flat line/circle thickness
+    and, when requested, the OCS/WCS plane. No geometry is reconstructed or
+    repaired here; the input is the independently reopened document.
+    """
+    issues = []
+    for entity in doc.modelspace():
+        layer = str(entity.dxf.layer).upper()
+        kind = entity.dxftype()
+        if layer not in layers or kind not in {"LWPOLYLINE", "LINE", "CIRCLE"}:
+            continue
+        invalid = entity.dxf.get("thickness", 0.0) != 0.0
+        if kind == "LWPOLYLINE":
+            invalid |= (entity.dxf.get("const_width", 0.0) != 0.0
+                        or any(not all(isfinite(v) for v in point)
+                               or any(v != 0.0 for v in point[2:])
+                               for point in entity.get_points("xyseb")))
+        if check_plane:
+            if kind == "LINE":
+                invalid |= (entity.dxf.start.z != 0.0 or entity.dxf.end.z != 0.0)
+            else:
+                elevation = (entity.dxf.elevation if kind == "LWPOLYLINE"
+                             else entity.dxf.center.z)
+                invalid |= (elevation != 0.0
+                            or tuple(entity.dxf.extrusion) != (0.0, 0.0, 1.0))
+        if invalid:
+            issues.append(DxfAcceptanceIssue(
+                "FLAT_STROKE_MISMATCH",
+                "saved stroke is not the canonical zero-width planar primitive",
+                layer, kind,
+            ))
+    return tuple(issues)
+
+
 def _actual_material(msp, coordinate_tolerance: float):
     """Reconstruct saved CUTTING under the verifier's tolerance contract."""
     from .cutting_material import material_from_cutting_components

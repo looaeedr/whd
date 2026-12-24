@@ -89,7 +89,25 @@ def test_two_corners_select_real_finite_source_and_drive_first_stage(
     assert stage.material.bounds == pytest.approx((0., 0., 642., 268.))
     assert api.tail_lower_v_first_stage_mesh(stage)
     assert api.tail_lower_v_preview_mesh(stage)
-    flat = project_tail_illustrated_side_v90_flat(spec, raw)
+    flat = project_tail_illustrated_side_v90_flat(spec, raw, preserve_finite_bends=True)
+    assert stage.scene == flat.result_scene
+    assert stage.fold_guides == raw.fold_guides
+    meta=stage.metadata
+    assert meta["tail_lower_v_nominal_first_edge_max_error_mm"] < 1e-8
+    assert meta["tail_lower_v_nominal_inside_edge_max_error_mm"] < 1e-8
+    first=meta["tail_lower_v_nominal_first_stage_unmarked_crease_segments_uv"]
+    final=meta["tail_lower_v_nominal_final_unmarked_crease_segments_uv"]
+    off=meta["tail_lower_v_nominal_second_off_axis_segments_uv"]
+    assert sum(q[3] for q in first) == pytest.approx(98. if axis=="x" else 2.)
+    assert sum(q[3] for q in final) == pytest.approx(100.)
+    if axis=="x":
+        assert not off  # nominal same-axis Y continuation, not a new BEND
+    else:
+        # Each 48 mm lower-side implied X crease rotates out of the true
+        # finite X guide's axis after Y; do not mistake mesh agreement for
+        # physical second-fold certification.
+        assert sum(q[2] for q in off) == pytest.approx(96.)
+        assert all(q[3] == pytest.approx(90.) for q in off)
     p1, p2, *_ = _stages((5., 26.), axis, stations_from_real_flat(flat))
     assert p1 == pytest.approx(first_xyz)
     assert p2 == pytest.approx((15., 58., 22.))
@@ -200,7 +218,7 @@ def test_source_bend_drift_or_corrupt_saved_pair_rejected(actual_tail):
 
 
 @pytest.mark.parametrize("axis", (None, "x", "y"))
-def test_active_v_labels_use_drawn_extended_bends_not_saved_source(
+def test_active_v_labels_preserve_saved_finite_bends(
     actual_tail, axis,
 ):
     spec, raw = actual_tail
@@ -222,14 +240,14 @@ def test_active_v_labels_use_drawn_extended_bends_not_saved_source(
     for corner, x in (("bottom_left", 15.), ("bottom_right", 627.)):
         # The persistent BEFORE-V fold remains Y=49..225.
         original_x = [[x, 49.], [x, 225.]]
-        final_x = [[x, 0.], [x, 225.]]
+        final_x = original_x
         assert source_options[corner]["x"]["bend"] == original_x
         assert visible[corner]["x"]["bend"] == original_x
         assert visible[corner]["x"]["display_bend"] == final_x
         assert visible[corner]["x"]["label"] == (
-            f"側折線 X ({x:g},0)－({x:g},225) mm"
+            f"側折線 X ({x:g},49)－({x:g},225) mm"
         )
-        assert visible[corner]["x"]["label"] != source_options[corner]["x"]["label"]
+        assert visible[corner]["x"]["label"] == source_options[corner]["x"]["label"]
         # Lower Y is unchanged in both physical scenes.
         assert visible[corner]["y"]["bend"] == source_options[corner]["y"]["bend"]
         assert visible[corner]["y"]["display_bend"] == source_options[corner]["y"]["bend"]
@@ -270,22 +288,16 @@ def test_only_active_v_final_scene_may_override_bend_labels(actual_tail):
         if isinstance(line, LinePrimitive) and line.layer == "BEND"
         and line.p1.x == line.p2.x and round(line.p1.x, 7) == 15.
     )
-    altered = replace(
-        x_line,
-        p1=Vec2(x_line.p1.x, 55.),
-    )
-    changed = replace(
-        active,
-        scene=DrawingScene(
-            [altered if line is x_line else line for line in active.scene.primitives]
-        ),
-    )
-    # The Engine accepts only a line actually seen in the active V
-    # FinalScene; it must not relabel, save, or alter original BEND.
-    with pytest.raises(GeometryError, match="ACTIVE_V_SOURCE_MISMATCH"):
-        api.project_operator_tail_lower_v_first_bend_options(
-            spec, raw, active_v_render_data=changed,
-        )
+    # Neither shortening nor extending the actual line is a valid picker
+    # source, even though the nominal mesh may carry adjacent material.
+    for y in (55., 0.):
+        altered = replace(x_line, p1=Vec2(x_line.p1.x, y))
+        changed = replace(active, scene=DrawingScene(
+            [altered if line is x_line else line for line in active.scene.primitives]))
+        with pytest.raises(GeometryError, match="ACTIVE_V_SOURCE_MISMATCH"):
+            api.project_operator_tail_lower_v_first_bend_options(
+                spec, raw, active_v_render_data=changed,
+            )
 
 
 def test_same_finite_bends_do_not_authorize_changed_signed_angles(actual_tail, tmp_path):
@@ -327,3 +339,77 @@ def test_same_finite_bends_do_not_authorize_changed_signed_angles(actual_tail, t
     assert api.validate_operator_tail_lower_v_first_bends(
         reopened[saved_key], spec=spec, render_data=raw,
     ) == "y"
+
+
+def test_finite_source_rejects_an_invented_side_bend_extension(actual_tail):
+    spec,raw=actual_tail
+    flat=project_tail_illustrated_side_v90_flat(spec,raw,preserve_finite_bends=True)
+    side=next(p for p in flat.result_scene.primitives if isinstance(p,LinePrimitive) and p.layer=="BEND" and p.p1.x==p.p2.x==15.)
+    changed=replace(side,p1=Vec2(15.,0.)) if side.p1.y<side.p2.y else replace(side,p2=Vec2(15.,0.))
+    forged=replace(flat,result_scene=DrawingScene(tuple(changed if p is side else p for p in flat.result_scene.primitives)))
+    with pytest.raises(GeometryError,match="FINITE_SOURCE_BEND_CHANGED"):
+        stations_from_real_flat(forged)
+
+
+@pytest.mark.parametrize("axis", ("x", "y"))
+@pytest.mark.parametrize("with_hole", (False, True))
+def test_custom_ordinary_tail_preserves_real_zero_or_one_cutout(axis, with_hole, tmp_path):
+    """Same W400/D250/T2 source as the native Custom Tail lower-corner test."""
+    from ae_engine.contracts import EndCapPartSpec
+    from ae_engine.sheetmetal_corner_policy import VAULT_ENDCAP_CORNER_POLICY
+    from ae_engine.sheetmetal_feature_core import CircleFeature, FeatureAnchor
+    from shapely.geometry import Polygon
+    from ae_engine.manufacturing_render_data import material_polygon_from_final_scene
+
+    feature = CircleFeature(diameter=6., anchor=FeatureAnchor.PANEL_CENTER,
+                            offset=Vec2(0., 0.), layer="CUTTING")
+    spec = EndCapPartSpec(
+        width=400., height=600., depth=250., thickness=2., frame_width=25.,
+        is_tail=True, model_name=None, fold_left=15., fold_right=15.,
+        fold_top=16., fold_bottom=15., box_fold_left=15., box_fold_right=15.,
+        corner_policy=VAULT_ENDCAP_CORNER_POLICY,
+        holes=(feature,) if with_hole else (),
+    )
+    raw = api.build_operator_part_render_data(spec)
+    assert len(raw.material.interiors) == int(with_hole)
+    from ae_engine.v_miter_tail_full_t_no_ba import project_tail_v90_full_t_no_ba
+    original = raw.scene.primitives
+    # The Custom Tail GUI has no active Vault-order selector. Test the real
+    # source geometry owner directly, never forging a saved Vault receipt.
+    flat = api.project_operator_tail_lower_v_2d_render(spec, raw, choice="v90")
+    source = project_tail_illustrated_side_v90_flat(spec, raw, preserve_finite_bends=True)
+    formed = project_tail_v90_full_t_no_ba(source, first_axis=axis)
+    assert formed.source_scene == flat.scene
+    assert formed.source_material_with_holes.equals(material_polygon_from_final_scene(formed.source_scene))
+    assert fold_guides_from_final_scene(formed.source_scene) == flat.fold_guides == raw.fold_guides
+    assert formed.source_hole_count == len(formed.source_material_with_holes.interiors) == int(with_hole)
+    if with_hole:
+        assert Polygon(raw.material.interiors[0]).equals(Polygon(formed.source_material_with_holes.interiors[0]))
+    else:
+        assert formed.source_material_with_holes.equals(Polygon(formed.source_material_with_holes.exterior))
+    assert formed.shell_nonmanifold_edge_count == formed.shell_winding_error_edge_count == 0
+    # T2: the lower 15 mm flange is 17 outside, but native FW25 has
+    # two adjacent bends and thus is 29 outside. No radius or BA.
+    assert formed.formed_bottom_outside_reach_mm == pytest.approx(17.)
+    assert formed.formed_outer_extents_xyz_mm == pytest.approx((396., 248., 29.))
+    assert not formed.manufacturing_approved
+    assert raw.scene.primitives == original
+    # A real CUTTING circle from another source is not authorized merely
+    # because it fits inside this material; neither drop an authored hole.
+    from ae_engine.sheetmetal_drawing import CirclePrimitive
+    if with_hole:
+        false_primitives = tuple(q for q in source.result_scene.primitives
+                                 if not isinstance(q, CirclePrimitive))
+    else:
+        other = api.build_operator_part_render_data(replace(spec, holes=(feature,)))
+        foreign, = tuple(q for q in other.scene.primitives if isinstance(q, CirclePrimitive))
+        false_primitives = (*source.result_scene.primitives, foreign)
+    with pytest.raises(GeometryError, match="RAW_CUTTING_CHANGED"):
+        project_tail_v90_full_t_no_ba(
+            replace(source, result_scene=DrawingScene(false_primitives)), first_axis=axis,
+        )
+    if axis == "x":
+        public = api.project_operator_tail_lower_v_preview_render(spec, raw, choice="v90")
+        assert public.scene == flat.scene and api.tail_lower_v_preview_mesh(public)
+        with pytest.raises(ValueError, match="禁止加工|尚未核准"):
+            api.reject_tail_lower_v_preview_for_dxf(public)

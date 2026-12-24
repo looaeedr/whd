@@ -32,6 +32,7 @@ _EPS=1e-7
 class TailV90FullT2SolidCheck:
     first_axis: str
     source_material_with_holes: object
+    source_scene: object
     source_triangles: tuple
     world_inside_skin_triangles: tuple
     # Indexed source topology: not welded merely because two V faces touch.
@@ -61,6 +62,12 @@ class TailV90FullT2SolidCheck:
     root_topology_status: str = "SOURCE_KEYED_WATERTIGHT_SHELL"
     volume_nonpenetration_status: str = "NUMERICAL_WORLD_TRUE_T_NONCONTACT_SURFACE_CROSSING_CLEAR_NOT_BOOLEAN_CERTIFICATE"
     manufacturing_approved: bool = False
+    # Diagnostic only: natural nominal continuations are not new BEND entities.
+    nominal_first_stage_unmarked_crease_segments_uv: tuple = ()
+    nominal_final_unmarked_crease_segments_uv: tuple = ()
+    nominal_second_off_axis_segments_uv: tuple = ()
+    nominal_first_edge_max_error_mm: float = 0.
+    nominal_inside_edge_max_error_mm: float = 0.
 
 
 def _v3sub(a,b):
@@ -84,7 +91,83 @@ def _unit(v):
     return tuple(v[i]/length for i in range(3))
 
 
-def project_tail_v90_full_t_no_ba(flat, *, first_axis: str):
+def _nominal_crease_evidence(uv, positions, faces, guides):
+    """Measure the actual nominal inside mesh against the finite drawn BEND.
+
+    Only uncovered SUBSEGMENTS of shared noncoplanar edges are reported.
+    A natural same-axis continuation is not a new manufacturing BEND and
+    this evidence is not a proof of physically formed material flow.
+    """
+    edge_normals=defaultdict(list)
+    max_edge=0.
+    for a,b,c in faces:
+        normal=_unit(_cross(_v3sub(positions[b],positions[a]),
+                            _v3sub(positions[c],positions[a])))
+        for i,j in ((a,b),(b,c),(c,a)):
+            edge_normals[tuple(sorted((i,j)))].append(normal)
+            max_edge=max(max_edge,abs(math.dist(positions[i],positions[j])-math.dist(uv[i],uv[j])))
+    result=[]
+    for (i,j),normals in edge_normals.items():
+        if len(normals)!=2 or _dot(*normals)>=1.-1e-7:
+            continue
+        a,b=uv[i],uv[j]
+        if abs(a[0]-b[0])<_EPS:
+            axis='x';station=(a[0]+b[0])/2.;lo,hi=sorted((a[1],b[1]))
+            point=lambda v:(station,v)
+        elif abs(a[1]-b[1])<_EPS:
+            axis='y';station=(a[1]+b[1])/2.;lo,hi=sorted((a[0],b[0]))
+            point=lambda v:(v,station)
+        else:
+            # A nominal non-axis crease is not supported by a finite X/Y BEND.
+            result.append(('unbound',tuple(a),tuple(b),math.dist(a,b)))
+            continue
+        intervals=[(lo,hi)]
+        for guide in guides:
+            if guide.axis!=axis or abs(guide.position-station)>_EPS:
+                continue
+            keep=[]
+            for left,right in intervals:
+                low=max(left,guide.span_start);high=min(right,guide.span_end)
+                if high<=low+_EPS:
+                    keep.append((left,right));continue
+                if low-left>_EPS:keep.append((left,low))
+                if right-high>_EPS:keep.append((high,right))
+            intervals=keep
+        result.extend((axis,point(left),point(right),right-left)
+                      for left,right in intervals if right-left>_EPS)
+    return tuple(result),max_edge
+
+
+def _nominal_second_fold_axis_evidence(segments, guides, first_axis, st):
+    """Compare implied second-fold line in world FIRST stage to true guide.
+
+    Source X/Y guide transport, not a guessed crease or modified CUTTING.
+    Different axes are diagnostic RED; no manufacturing authority is granted.
+    """
+    second='y' if first_axis=='x' else 'x'
+    rows=[]
+    for axis,a,b,length in segments:
+        if axis!=second:continue
+        station=a[0] if axis=='x' else a[1]
+        if axis=='x' and all(abs(station-x)>_EPS for x in (st.left_x,st.right_x)):continue
+        if axis=='y' and abs(station-st.bottom_y)>_EPS:continue
+        source=[g for g in guides if g.axis==axis and abs(g.position-station)<_EPS]
+        if len(source)!=1:continue
+        g=source[0]
+        uv0,uv1=((station,g.span_start),(station,g.span_end)) if axis=='x' else ((g.span_start,station),(g.span_end,station))
+        world=lambda xy:_stages(xy,first_axis,st)[0]
+        a1,b1,u1,v1=map(world,(a,b,uv0,uv1))
+        va=_unit(_v3sub(b1,a1));vb=_unit(_v3sub(v1,u1))
+        angle=math.degrees(math.acos(min(1.,max(0.,abs(_dot(va,vb))))))
+        distance=math.sqrt(_dot(_cross(_v3sub(a1,u1),vb),_cross(_v3sub(a1,u1),vb)))
+        if angle>1e-5 or distance>_EPS:
+            rows.append((tuple(a),tuple(b),length,angle,distance,a1,b1,u1,v1))
+    return tuple(rows)
+
+
+def project_tail_v90_full_t_no_ba(
+    flat, *, first_axis: str, confirmed_factory_square_marking: bool = False,
+):
     """One real 522x233 corrected FinalScene -> full top+bottom T2 sheet.
 
     The cut wall remains a boundary of the original source sheet. The upper
@@ -168,10 +251,35 @@ def project_tail_v90_full_t_no_ba(flat, *, first_axis: str):
                     and stock.intersection(cut).area>_EPS)):
             raise GeometryError("TAIL_V90_T2_FULL_HOLES_OR_SOURCE_MISSING:CUTOUT_FILLED")
     outer_only=flat.result_material
+    removed_area = outer_only.difference(stock).area
     if (not outer_only.covers(stock) or
-            stock.difference(outer_only).area>_EPS or
-            outer_only.difference(stock).area<=0):
+            stock.difference(outer_only).area > _EPS or
+            (bool(final_hole_features) and removed_area <= 0.) or
+            (not final_hole_features and removed_area > _EPS)):
+        # No authored inner CUTTING is a legitimate one-sheet source.
+        # In that case the stock must equal its original corrected outer
+        # contour, not contain a fabricated hole just to pass this check.
         raise GeometryError("TAIL_V90_T2_FULL_NOT_SAME_FACTORY_CUTTING")
+    # Only after checking the original and restored cutting inventories may
+    # the operator-confirmed, identified rectangle change the effective stock.
+    scene = flat.result_scene
+    if type(confirmed_factory_square_marking) is not bool:
+        raise ValueError("V_MITER_FACTORY_SQUARE_MARKING_CONFIRMATION_REQUIRED")
+    if confirmed_factory_square_marking:
+        from .operator_tail_lower_v import _confirmed_factory_square_marking
+        from .sheetmetal_features import VAULT_TAIL_FACTORY_SQUARE_ID
+
+        scene = _confirmed_factory_square_marking(scene)
+        source_mark, = (p for p in scene.primitives
+                        if getattr(p, "semantic_id", None) == VAULT_TAIL_FACTORY_SQUARE_ID)
+        region = Polygon([(point.x, point.y) for point in source_mark.points])
+        marked_stock = material_polygon_from_final_scene(scene)
+        if (marked_stock.geom_type != "Polygon" or not marked_stock.is_valid
+                or marked_stock.difference(outer_only).area > _EPS
+                or stock.difference(marked_stock).area > _EPS
+                or marked_stock.difference(stock).symmetric_difference(region).area > _EPS):
+            raise GeometryError("V_MITER_FACTORY_SQUARE_MARKING_STOCK_CHANGED")
+        stock = marked_stock
     source,area=_single_sheet_triangles(stock,st)
     if abs(area-stock.area)>max(1e-5,stock.area*1e-7):
         raise GeometryError("TAIL_V90_T2_FULL_CUTTING_AREA_LOST")
@@ -324,12 +432,31 @@ def project_tail_v90_full_t_no_ba(flat, *, first_axis: str):
     )
     extents=tuple(x[1]-x[0] for x in bounds)
     nominal=dict(qualified.nominal_outside_mm)
+    # The whole-part Z envelope is the greatest of the three lower/side
+    # outward reaches and the ORIGINAL upper FW. A shorter lower flange is
+    # not a smaller whole-part height when the upper FW is taller.
+    fw_row, = (row for row in exact_y if row.get("phase6_key") == "fw")
+    upper_fw = float(fw_row["len"]) + float(fw_row["ui_len_add"])
+    envelope_z = max(nominal["side_left"], nominal["side_right"],
+                     nominal["bottom"], upper_fw)
     for actual,want in (
             (extents[0],nominal["main_face_w"]),
             (extents[1],nominal["main_face_d"]),
-            (extents[2],nominal["bottom"])):
+            (extents[2],envelope_z)):
         if abs(actual-want)>_EPS*10:
             raise GeometryError("TAIL_V90_T2_FULL_OUTSIDE_REAL_MESH_MISMATCH")
+    lower = [inside[i][2] for i, xy in enumerate(vertices_uv)
+             if abs(xy[1] - st.ymin) <= _EPS
+             and st.bottom_guide_start - _EPS <= xy[0] <= st.bottom_guide_end + _EPS]
+    upper = [outside[i][2] for i, xy in enumerate(vertices_uv)
+             if abs(xy[1] - st.upper_crease) <= _EPS]
+    if not lower or not upper:
+        raise GeometryError("TAIL_V90_T2_FULL_OUTSIDE_SOURCE_STATIONS_MISSING")
+    bottom_reach = max(lower) - bounds[2][0]
+    upper_reach = max(upper) - bounds[2][0]
+    if (abs(bottom_reach - nominal["bottom"]) > _EPS * 10 or
+            abs(upper_reach - upper_fw) > _EPS * 10):
+        raise GeometryError("TAIL_V90_T2_FULL_OUTSIDE_REAL_FLANGE_MISMATCH")
     side_reaches=[]
     for name,side_x,top_station,expected in (
         ("left",st.xmin,st.left_side_end,nominal["side_left"]),
@@ -429,9 +556,18 @@ def project_tail_v90_full_t_no_ba(flat, *, first_axis: str):
             f" overlap={observed.coplanar_overlap_pair_count}"
             f" exhausted={observed.numerical_budget_exhausted}"
         )
+    # Inspect nominal first and complete inside surfaces without changing the
+    # source BEND, mesh vertices, or physical qualification flags.
+    from .manufacturing_render_data import fold_guides_from_final_scene
+    source_guides=fold_guides_from_final_scene(scene)
+    first_inside=tuple(_stages(xy,first_axis,st)[0] for xy in vertices_uv)
+    first_creases,first_error=_nominal_crease_evidence(vertices_uv,first_inside,index_faces,source_guides)
+    final_creases,final_error=_nominal_crease_evidence(vertices_uv,inside,index_faces,source_guides)
+    off_axis=_nominal_second_fold_axis_evidence(final_creases,source_guides,first_axis,st)
     return TailV90FullT2SolidCheck(
         first_axis=first_axis,
         source_material_with_holes=stock,
+        source_scene=scene,
         source_triangles=source,
         world_inside_skin_triangles=tuple(skin),
         vertices_xyz=tuple(vertices),
@@ -449,7 +585,7 @@ def project_tail_v90_full_t_no_ba(flat, *, first_axis: str):
         formed_outer_bounds_xyz_mm=bounds,
         formed_outer_extents_xyz_mm=extents,
         formed_side_outside_reach_mm=float(side_reach),
-        formed_bottom_outside_reach_mm=float(extents[2]),
+        formed_bottom_outside_reach_mm=float(bottom_reach),
         true_t_v_seam_contact=tuple(cut_contacts),
         actual_upper_fold_sample_xyz=formed((
             (st.left_x+st.right_x)/2.,
@@ -457,4 +593,9 @@ def project_tail_v90_full_t_no_ba(flat, *, first_axis: str):
         )),
         nominal_outside_mm=qualified.nominal_outside_mm,
         thickness_mm=thickness,
+        nominal_first_stage_unmarked_crease_segments_uv=first_creases,
+        nominal_final_unmarked_crease_segments_uv=final_creases,
+        nominal_second_off_axis_segments_uv=off_axis,
+        nominal_first_edge_max_error_mm=first_error,
+        nominal_inside_edge_max_error_mm=final_error,
     )

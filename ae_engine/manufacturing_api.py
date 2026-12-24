@@ -628,6 +628,8 @@ from .operator_tail_lower_v_first_bends import (
 )
 from .operator_tail_lower_v import (
     TAIL_LOWER_V_SNAPSHOT_KEY, normalize_operator_tail_lower_v_choice,
+    TAIL_LOWER_V_SQUARE_MARKING_KEY, project_operator_tail_v_marking_snapshot_source,
+    project_operator_tail_lower_v_snapshot_source,
     project_operator_tail_lower_v_settings, commit_operator_tail_lower_v_choice,
     project_operator_tail_lower_v_2d_render,
     project_operator_tail_lower_v_preview_render, tail_lower_v_preview_mesh,
@@ -3747,6 +3749,7 @@ from .receiving_settings_assembly_mesh import (
     AssembledEndcapWorldSkins,
     resolve_assembled_endcap_world_skins,
     place_prethickened_endcap_world_skins,
+    place_operator_tail_lower_v_world_skins,
 )
 
 # #2517: physical material/outside/BEND dimension evidence for FinalScene UI.
@@ -3964,7 +3967,9 @@ from .manufacturing_contracts import (
 # Imported last to keep existing policy and Family functions initialized.
 from .assembly_scene_part import AssemblyScenePart
 from .manufacturing_resolver import resolve as resolve_manufacturing_request
-from .manufacturing_resolver import resolve_saved_operator_tail_v_2d_preview
+from .manufacturing_resolver import (
+    commit_saved_tail_v_factory_square_marking, resolve_saved_operator_tail_v_2d_preview,
+)
 
 # #2517: only Engine selects current Receiving NFB physical BasePlate 2D source.
 from .operator_base_plate_2d import (
@@ -4683,8 +4688,47 @@ from .receiving_upper_inner_side_frame_marking import (
 
 from .operator_tail_v_first_article import (
     requires_tail_v_first_article_confirmation,
+    is_tail_v_first_article_dimension_source,
     save_tail_v_first_article_dxf,
 )
+
+
+def project_saved_tail_v_marking_preview(
+    project_path, expected_committed_snapshot, *, expected_source_sha256,
+):
+    """Public Engine entry for exact saved-owner V 2D replay."""
+    from hashlib import sha256
+    from pathlib import Path
+    from .operator_tail_v_saved_2d_source import project_saved_tail_v_marking_preview_bytes
+    payload = Path(project_path).read_bytes()
+    digest = sha256(payload).hexdigest()
+    if digest != expected_source_sha256:
+        raise ValueError("TAIL_V_SAVED_PROJECT_BYTES_CHANGED")
+    return project_saved_tail_v_marking_preview_bytes(
+        payload, expected_sha256=digest,
+        expected_committed_snapshot=expected_committed_snapshot,
+    )
+
+
+def resolve_saved_tail_v_review_snapshot(project_path, committed, runtime, *, expected_source_sha256):
+    """Resolve the exact saved review source from Main's guarded live witnesses."""
+    from pathlib import Path
+    from .operator_tail_v_saved_2d_source import resolve_saved_tail_v_review_snapshot as resolve
+    return resolve(Path(project_path).read_bytes(), expected_sha256=expected_source_sha256,
+                   committed=committed, runtime=runtime)
+
+
+def save_tail_v_2d_review_dxf(
+    project_path, expected_committed_snapshot, output_path, *,
+    expected_source_sha256, pre_commit_guard,
+):
+    """Publish a saved-owner V drawing marked review-only, never as CNC output."""
+    from .operator_tail_v_saved_2d_source import save_tail_v_2d_review_dxf as save_review
+    return save_review(
+        project_path, expected_committed_snapshot, output_path,
+        expected_source_sha256=expected_source_sha256,
+        pre_commit_guard=pre_commit_guard,
+    )
 
 # Independent source proof only; it is not an editor or export grant.
 from .operator_custom_marking_stock import verify_custom_marking_stock, open_custom_placement_draft, supports_custom_placement_draft

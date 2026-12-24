@@ -270,8 +270,18 @@ def get_stretched_end_cap_data(
     pts_base = get_end_cap_contour_points(W_base, D_base, 2.0, FW_b, yl1_b, yr1_b, ytop1_b, ybottom1_b)
 
     # 3. 計算新尺寸與新外框 16 個頂點 (折彎參數沿用基準，FW 沿用新設定或基準)
-    yl1_n = float(target_fold_left) if target_fold_left is not None else yl1_b
-    yr1_n = float(target_fold_right) if target_fold_right is not None else yr1_b
+    # Preserve the original baseline floating representation when the
+    # authored decimal is exactly its picometre-grid value. An unchanged
+    # Fold must not move baseline features through sub-ULP recomputation
+    # (the native first-article stock fingerprint must remain identical).
+    # A genuinely different authored fold still replaces the source length.
+    def authored_side_fold(target, source):
+        if target is None or float(target) == round(float(source), 12):
+            return source
+        return float(target)
+
+    yl1_n = authored_side_fold(target_fold_left, yl1_b)
+    yr1_n = authored_side_fold(target_fold_right, yr1_b)
     ybottom1_n = float(target_fold_bottom) if target_fold_bottom is not None else ybottom1_b
     FW_n = FW_val if FW_val is not None else FW_b
     ytop1_n = float(target_fold_top) if target_fold_top is not None else ytop1_b
@@ -407,12 +417,14 @@ def get_stretched_end_cap_data(
             source_points = [(pt[0] - min_x, pt[1] - min_y)
                              for pt in ent.get_points()]
             pts = [(map_x(x), map_y(y)) for x, y in source_points]
+            semantic_id = None
             if vault_fixed_policy is not None and layer == 'CUTTING' and ent.closed:
                 # Vault's certified ground-lug square is anchored at the flat
                 # sheet LEFT/BOTTOM edges, not at a nearby fold. Identify the
                 # baseline hole by its existing policy, then use the actual
                 # advanced-settings policy for its output location and size.
-                from .sheetmetal_features import DEFAULT_VAULT_ENDCAP_FEATURE_POLICY
+                from .sheetmetal_features import (DEFAULT_VAULT_ENDCAP_FEATURE_POLICY,
+                                                  VAULT_TAIL_FACTORY_SQUARE_ID)
                 fixed = DEFAULT_VAULT_ENDCAP_FEATURE_POLICY
                 corner_x = float(fixed.square_hole_origin.x)
                 corner_y = float(fixed.square_hole_origin.y)
@@ -425,6 +437,8 @@ def get_stretched_end_cap_data(
                         all(any(abs(x - rx) < 1e-7 and abs(y - ry) < 1e-7
                                 for rx, ry in corners)
                             for x, y in source_points)):
+                    if is_tail:
+                        semantic_id = VAULT_TAIL_FACTORY_SQUARE_ID
                     origin = vault_fixed_policy.square_hole_origin
                     size = vault_fixed_policy.square_hole_size
                     pts = [
@@ -436,7 +450,8 @@ def get_stretched_end_cap_data(
                         )
                         for x, y in source_points
                     ]
-            scene.add_polyline(pts, layer=layer, closed=ent.closed)
+            scene.add_polyline(pts, layer=layer, closed=ent.closed,
+                               semantic_id=semantic_id)
         elif ent.dxftype() == 'LINE':
             p1 = (map_x(ent.dxf.start.x - min_x), map_y(ent.dxf.start.y - min_y))
             p2 = (map_x(ent.dxf.end.x - min_x), map_y(ent.dxf.end.y - min_y))
