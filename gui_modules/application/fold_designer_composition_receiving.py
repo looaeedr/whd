@@ -2101,7 +2101,7 @@ def open_receiving_multi_settings(self, namespace, *, single=False, embedded_inn
                     # to preview, but never licenses a nominal approved Y.
                     y_label = (
                         f"Y 未定（草稿高度 {y:g} mm，未核准定位）"
-                        if abs(height - 1100.0) >= 1e-6 and y is not None
+                        if not projection["is_1100_y_known"] and y is not None
                         else (f"名義 Y {y:g} mm（僅預覽）" if y is not None
                               else "Y 未定")
                     )
