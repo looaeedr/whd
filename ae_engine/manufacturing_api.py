@@ -459,6 +459,7 @@ from .sheetmetal_feature_reference import (
     feature_with_process as operator_hole_feature_with_process,
     move_feature_by_reference_distance as operator_hole_move_feature_by_reference_distance,
     normalize_operator_hole_reference_distance,
+    reference_distances as project_operator_hole_reference_distances,
 )
 from .sheetmetal_feature_surface import (
     feature_is_within_surface as operator_hole_feature_is_within_surface,
@@ -476,6 +477,8 @@ from .sheetmetal_features import (
     feature_to_legacy_hole,
     legacy_hole_to_feature,
     resolve_door_indicator_layout,
+    door_enclosure_reference_guide as project_operator_door_enclosure_reference_guide,
+    door_enclosure_reference_offsets as project_operator_door_enclosure_reference_offsets,
     CanvasTransform,
     ResolvedCircle,
     ResolvedRect,
