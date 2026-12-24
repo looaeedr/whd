@@ -554,6 +554,19 @@ def test_explicit_saved_upper_panel_donor_after_bay_resize(tmp_path):
         api.list_saved_endcap_marking_copy_candidates({**src,'source_owner_receipt':replace(b,owner_id=a.owner_id)})
     with pytest.raises(ValueError,match='UPPER_PANEL_MARKING_SCOPE_UNSUPPORTED'):
         api.require_existing_normal_owner_marking_route(donor,{'door':True},ordinary=True)
+    # The ordinary public stock proof must also keep its original singleton gate.
+    with pytest.raises(ValueError,match='RECEIVING_UPPER_PANEL_SAVED_SCOPE_UNSUPPORTED'):
+        api.require_saved_receiving_upper_panel_source(
+            donor,api.selected_normal_marking_inventory(KEY,current_stock),KEY,expected_owner=a)
+    # A genuine edit of an unrelated sibling must not rebind the donor.
+    sibling_layout,sibling_dirty=api.apply_receiving_bay_dimensions(
+        donor['receiving_layout'],0,(1,),width=900,height=1600,depth=350,expected_count=1)
+    sibling_path=tmp_path/'sibling-width-900.p6fold'
+    sibling=saved(sibling_path,{**donor,'receiving_layout':sibling_layout})
+    assert sibling_dirty==(b.bay_id,) and upper_receipt(sibling)==a
+    assert physical(sibling).scene==current_stock.scene
+    sibling_rows=api.list_saved_endcap_marking_copy_candidates({**bind(sibling_path),'source_owner_receipt':a})
+    assert len(sibling_rows)==1 and sibling_rows[0][1]==kind
     changed_layout,dirty=api.apply_receiving_bay_dimensions(
         donor['receiving_layout'],0,(0,),width=900,height=1600,depth=350,expected_count=1)
     assert dirty==(a.bay_id,)
