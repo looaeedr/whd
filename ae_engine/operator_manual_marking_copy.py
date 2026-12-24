@@ -40,9 +40,16 @@ def _bound_project_snapshot(raw, claimed, role):
         saved = api.project_operator_project_for_read(decoded)["snapshot"]
     except (ValueError, TypeError, KeyError, OverflowError) as error:
         raise ValueError("MANUAL_COPY_" + role + "_SAVED_PROJECT_INVALID") from error
-    # Mapping equality ignores serialization/key ordering, but not changed
-    # authored geometry, features, physical owners or runtime scope.
-    if saved != claimed:
+    # Keep mapping equality and bind the typed canonical saved encoding too.
+    # Python equality alone accepts True == 1 and False == 0, even inside
+    # saved owner records. Neither a source nor target claim may use aliases.
+    try:
+        same = (isinstance(claimed, Mapping) and saved == claimed
+                and json.dumps(api.encode_project_value(saved), sort_keys=True, allow_nan=False)
+                == json.dumps(api.encode_project_value(dict(claimed)), sort_keys=True, allow_nan=False))
+    except (TypeError, ValueError, OverflowError):
+        same = False
+    if not same:
         raise ValueError("MANUAL_COPY_" + role + "_SAVED_SNAPSHOT_MISMATCH")
     return saved
 
