@@ -1370,7 +1370,7 @@ def export_selected_dxf(self):
                     or _selected_dxf_live_operator_sources(self) != operator_source):
                 raise ValueError(f"VAULT_SAVED_{saved_part_key.upper()}_EXPORT_SOURCE_CHANGED")
             _, snapshot, geometry = manufacturing_api.resolve_saved_vault_marked_endcap_export(
-                path, saved_snapshot, flags, operator_source,
+                path, controller.committed_snapshot(), flags, operator_source,
                 live_endcap_controls=_live_vault_saved_endcap_controls(self), expected_sha256=digest,
             )
             return snapshot, geometry
