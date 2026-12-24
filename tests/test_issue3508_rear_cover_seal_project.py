@@ -209,3 +209,60 @@ def _assert_only_rear_seals_added(paths, baseline):
         assert sum(added.values()) == (2 if radius is not None else 0), (key,added)
         assert all(shape == 'CIRCLE' and layer == 'CUTTING' and (40,repr(radius)) in tags
                    for shape,layer,tags in added), (key,added)
+
+
+
+def test_rear_seal_disable_reuses_same_call_validated_recipe(tmp_path, monkeypatch):
+    from ae_engine.cabinet_types import wire_pull_rear_seal_project as owner
+    from ae_engine.cabinet_types import wire_pull_rear_seal_check as check
+    from ae_engine.cabinet_types.wire_pull_folded_cover_project import _digest
+
+    original = read_project(V3_FIXTURE)['snapshot']
+    configure = api.configure_wire_pull_rear_flat_cover_seal_pairs
+    enabled = configure(original, expected_snapshot=original, identity=IDENTITY,
+                        rail_direction='horizontal', rail_offset_mm=16,
+                        opposite_diagonal=True)
+    source = write_project(tmp_path / 'enabled.p6fold',
+                           {'schema': PROJECT_SCHEMA, 'snapshot': enabled})
+    current = read_project(source)['snapshot']
+    assert current == enabled
+    original_bytes = source.read_bytes()
+    calls = {'solve': 0, 'restore_v3': 0, 'physical_cut': 0}
+
+    def counted(label, function):
+        def call(*args, **kwargs):
+            calls[label] += 1
+            return function(*args, **kwargs)
+        return call
+
+    with monkeypatch.context() as patch:
+        patch.setattr(owner, '_solve', counted('solve', owner._solve))
+        patch.setattr(check, '_restore_project', counted('restore_v3', check._restore_project))
+        patch.setattr(check, 'resolve', counted('physical_cut', check.resolve))
+        disabled = configure(current, expected_snapshot=current, identity=IDENTITY,
+                             enabled=False)
+    assert calls == {'solve': 1, 'restore_v3': 1, 'physical_cut': 1}
+    saved = disabled['wire_pull_standard']['rear_flat_cover_seal_check']
+    assert saved['enabled'] is False and saved['rail_offset_mm'] == 16
+    assert saved['base_sha256'] == _digest(original)
+    assert {key: value for key, value in saved.items() if key != 'record_sha256'} == {
+        **{key: value for key, value in current['wire_pull_standard']['rear_flat_cover_seal_check'].items()
+           if key != 'record_sha256'}, 'enabled': False,
+    }
+    off = write_project(tmp_path / 'disabled.p6fold',
+                        {'schema': PROJECT_SCHEMA, 'snapshot': disabled})
+    assert read_project(off)['snapshot'] == disabled
+    assert source.read_bytes() == original_bytes
+    # The retained recipe must still pass full source and physical replay.
+    bad = deepcopy(current)
+    row = bad['wire_pull_standard']['rear_flat_cover_seal_check']
+    row['opposite_diagonal'] = False
+    with pytest.raises(ValueError, match='WIRE_PULL_REAR_SEAL_SOURCE_CHANGED'):
+        configure(bad, expected_snapshot=bad, identity=IDENTITY, enabled=False)
+    row['record_sha256'] = _digest({key: value for key, value in row.items()
+                                    if key != 'record_sha256'})
+    with pytest.raises(ValueError, match='WIRE_PULL_REAR_SEAL_MATERIAL_OR_MARKING_CONFLICT'):
+        configure(bad, expected_snapshot=bad, identity=IDENTITY, enabled=False)
+    with pytest.raises(ValueError, match='WIRE_PULL_REAR_SEAL_SOURCE_CHANGED'):
+        configure(current, expected_snapshot={}, identity=IDENTITY, enabled=False)
+    assert source.read_bytes() == original_bytes
