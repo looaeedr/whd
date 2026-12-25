@@ -1498,6 +1498,27 @@ def confirm_wire_pull_right_full_pairs_manufacturing_source(snapshot, *, expecte
     return confirm(snapshot, expected_snapshot=expected_snapshot, bounds_by_cover=bounds_by_cover, max_pitch_mm=max_pitch_mm, extra_screw_rows=extra_screw_rows, manufacturing_confirmed=manufacturing_confirmed)
 
 
+def withdraw_wire_pull_right_full_pairs_manufacturing_source(
+    snapshot, *, expected_snapshot, include_workspace=False, expected_withdrawn_snapshot=None,
+):
+    """Return the exact formerly confirmed v37 CHECK, not a manufacturing grant."""
+    from .cabinet_types.wire_pull_right_full_pairs_formal import withdraw
+    return withdraw(snapshot, expected_snapshot=expected_snapshot,
+                    include_workspace=include_workspace,
+                    expected_withdrawn_snapshot=expected_withdrawn_snapshot)
+
+
+def preview_wire_pull_saved_right_full_pairs_withdrawal(
+    project_path, *, snapshot, expected_snapshot, expected_source_sha256=None,
+):
+    """Revalidate saved v39 before showing the original v37 CHECK candidate."""
+    from .cabinet_types.wire_pull_right_full_pairs_formal import preview_saved_withdrawal
+    return preview_saved_withdrawal(
+        project_path, snapshot=snapshot, expected_snapshot=expected_snapshot,
+        expected_source_sha256=expected_source_sha256,
+    )
+
+
 def resolve_wire_pull_right_shared_full_pairs_check(snapshot, *, expected_snapshot, bounds_by_cover, max_pitch_mm, extra_screw_rows):
     """Check explicitly supplied supplemental pairs and the full cover pattern."""
     from .cabinet_types.wire_pull_right_shared_full_pairs_check import resolve

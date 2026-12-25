@@ -335,7 +335,7 @@ def _resolve_shared_opening_strip_check(snapshot, *, identity, strip_thickness_m
 
 
 def right_shared_opening_strip_workspace(snapshot, *, expected_snapshot, identity, seam_u,
-                                         strip_thickness_mm, cover_thickness_mm, screws=()):
+                                         strip_thickness_mm, cover_thickness_mm, screws=(), _return_base_rows=False):
     """Project a detached right-side CHECK into the ordinary assembly view.
 
     This result is transient display data, not a Project source or export authority.
@@ -354,7 +354,7 @@ def right_shared_opening_strip_workspace(snapshot, *, expected_snapshot, identit
     if type(standard.get('version')) is int and standard['version'] == 24:
         result = _right_strip_on_confirmed_dual_endcaps(
             source, identity=identity, seam_u=seam_u, strip_thickness_mm=strip_thickness_mm,
-            cover_thickness_mm=cover_thickness_mm, screws=screws)
+            cover_thickness_mm=cover_thickness_mm, screws=screws, _return_base_rows=_return_base_rows)
         if snapshot != source or snapshot != expected_snapshot:
             raise ValueError('WIRE_PULL_SHARED_STRIP_PROJECT_SOURCE_CHANGED')
         return result

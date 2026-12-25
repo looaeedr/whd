@@ -5,7 +5,7 @@ from math import hypot
 from shapely.geometry import Point
 from . import wire_pull_right_shared_strip_project as saved
 from .wire_pull_holes import _face, _uv, _world
-from .wire_pull_right_shared_corners_check import resolve as resolve_corners
+from .wire_pull_right_shared_corners_check import _explicit_inputs, _resolve_validated
 
 PREFIX = 'WIRE_PULL_RIGHT_SHARED_FULL_PAIRS_'
 
@@ -24,11 +24,14 @@ def resolve(snapshot, *, expected_snapshot, bounds_by_cover, max_pitch_mm, extra
         raise ValueError(PREFIX+'PAIR_SPECIFICATION_CHANGED')
     opts = ({'cover_thickness_by_id_mm':row['cover_thickness_by_id_mm']}
             if 'cover_thickness_by_id_mm' in row else {'cover_thickness_mm':row['cover_thickness_mm']})
-    derived, _ = saved.confirm(base, expected_snapshot=base, identity=saved.HOST,
+    derived, validated_strip = saved._confirm(base, expected_snapshot=base, identity=saved.HOST,
         seam_u=row['seam_u'], strip_thickness_mm=row['strip_thickness_mm'],
-        screw_rows=[asdict(p) for p in (*old,*extra)], **opts)
-    view = resolve_corners(derived, expected_snapshot=derived,
-                           bounds_by_cover=bounds_by_cover, max_pitch_mm=max_pitch_mm)
+        screw_rows=[asdict(p) for p in (*old,*extra)], _return_base_rows=_return_derived, **opts)
+    derived_before = deepcopy(derived)
+    points = _explicit_inputs(bounds_by_cover, max_pitch_mm)
+    view = _resolve_validated(derived, base, validated_strip, points)
+    if derived != derived_before or saved._digest(derived) != saved._digest(derived_before):
+        raise ValueError(PREFIX+'SOURCE_CHANGED')
     host = _face(view.body, 'right')
     for index, cover in enumerate(view.covers):
         face = _face(cover, 'outer')
@@ -51,4 +54,4 @@ def resolve(snapshot, *, expected_snapshot, bounds_by_cover, max_pitch_mm, extra
                 raise ValueError(PREFIX+'MAX_PITCH_EXCEEDED')
     if snapshot != expected_snapshot or snapshot != original:
         raise ValueError(PREFIX+'SOURCE_CHANGED')
-    return (view, derived) if _return_derived else view
+    return (view, derived, validated_strip) if _return_derived else view
