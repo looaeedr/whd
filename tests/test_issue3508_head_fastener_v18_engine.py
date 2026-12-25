@@ -7,10 +7,11 @@ from ae_engine import manufacturing_api as api
 from phase6_project_file import PROJECT_SCHEMA, read_project, write_project
 from tests._issue3508_head_tail_fastener_test_support import (
     _saved_v17_head_with_opening_and_original_features,
+    _trace_v18_same_call_replay,
 )
 
 
-def test_head_fastener_manufacturing_confirmation_saves_and_exports_one_composed_dxf(tmp_path):
+def test_head_fastener_manufacturing_confirmation_saves_and_exports_one_composed_dxf(tmp_path, monkeypatch):
     from hashlib import sha256
     import ezdxf
     from ae_engine.cabinet_types.wire_pull_head_tail_fastener_manufacturing_project import RECORD
@@ -18,10 +19,12 @@ def test_head_fastener_manufacturing_confirmation_saves_and_exports_one_composed
 
     v17, _source_path, joint = _saved_v17_head_with_opening_and_original_features(tmp_path)
     old_v17_record = deepcopy(v17["wire_pull_standard"]["head_tail_fastener_band_check"])
+    calls = _trace_v18_same_call_replay(monkeypatch)
     confirmed = api.confirm_wire_pull_head_fastener_manufacturing_source(
         v17, expected_snapshot=v17, identity=("head", "outer"),
         overlay_joint=joint.to_dict(), confirmed=True,
     )
+    assert calls == {"v17_validate": 1, "physical_cut": 1}
     assert confirmed["wire_pull_standard"]["version"] == 18
     assert confirmed["wire_pull_standard"]["head_tail_fastener_band_check"] == old_v17_record
     row = confirmed["wire_pull_standard"][RECORD]
@@ -43,7 +46,9 @@ def test_head_fastener_manufacturing_confirmation_saves_and_exports_one_composed
     saved_digest = sha256(saved_bytes).hexdigest()
     reopened = read_project(project)["snapshot"]
     assert reopened == confirmed
+    calls.clear()
     proposal, renders = api.restore_wire_pull_project_snapshot(reopened)
+    assert calls == {"v17_validate": 1, "physical_cut": 1}
     assert proposal.spec.thickness == 3.
     assert tuple(key for key, _render in renders) == (
         "box_body", "head", "tail", "lid", "head_flat_cover",
