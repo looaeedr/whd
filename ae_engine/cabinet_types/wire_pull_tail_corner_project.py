@@ -33,7 +33,10 @@ def confirm(snapshot, *, amount_t):
             or not isfinite(amount_t)):
         raise ValueError("WIRE_PULL_TAIL_REAR_CORNER_AMOUNT_REQUIRED")
     if snapshot.get(KEY, {}).get("version") == VERSION:
-        base, _ = _base(snapshot)
+        base, saved_amount_t = _base(snapshot)
+        # Reconfirm is an edit of an already valid CHECK, not a repair path
+        # for an invalid persisted amount. Use the same replay as Open.
+        preview_tail_rear_corner_check(base, amount_t=saved_amount_t)
     else:
         base = normalize_wire_pull_project_snapshot(snapshot)
         if base != snapshot or base[KEY]["version"] != 1:

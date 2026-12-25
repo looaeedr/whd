@@ -33,7 +33,8 @@ def confirm(snapshot, *, amount_t):
             or not isfinite(amount_t)):
         raise ValueError("WIRE_PULL_HEAD_REAR_CORNER_AMOUNT_REQUIRED")
     if snapshot.get(KEY, {}).get("version") == VERSION:
-        base, _ = _base(snapshot)
+        # Replay the prior CHECK before allowing the amount to change.
+        base = withdraw(snapshot)
     else:
         base = normalize_wire_pull_project_snapshot(snapshot)
         if base != snapshot or base[KEY]["version"] != 1:

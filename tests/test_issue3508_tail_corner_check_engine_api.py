@@ -150,3 +150,30 @@ def test_tail_corner_check_is_tail_owned_detached_and_save_open_roundtrips(tmp_p
             expected_source_sha256=sha256(check_path.read_bytes()).hexdigest(),
         )
     assert {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in output.glob("*.dxf")} == original_outputs
+
+
+def test_v36_reconfirm_refuses_invalid_existing_source(tmp_path):
+    source = _source()
+    first, _, _ = api.confirm_wire_pull_tail_rear_corner_check(source, amount_t=.75)
+    path = write_project(tmp_path/"valid", {"schema": PROJECT_SCHEMA, "snapshot": first})
+    before = (path.read_bytes(), path.stat().st_mtime_ns)
+    reopened = read_project(path)["snapshot"]
+    for amount, message in (
+        (True, "rear_corner_amount_t"),
+        (.25, "WIRE_PULL_TAIL_REAR_CORNER_CHECK_ADDS_MATERIAL"),
+    ):
+        invalid = deepcopy(reopened)
+        invalid["wire_pull_standard"]["tail_rear_corner_check"]["amount_t"] = amount
+        with pytest.raises(ValueError, match=message):
+            api.confirm_wire_pull_tail_rear_corner_check(invalid, amount_t=.80)
+        assert invalid["wire_pull_standard"]["tail_rear_corner_check"]["amount_t"] is amount
+    second, _, offered = api.confirm_wire_pull_tail_rear_corner_check(reopened, amount_t=.80)
+    changed = write_project(tmp_path/"changed", {"schema": PROJECT_SCHEMA, "snapshot": second})
+    result = read_project(changed)["snapshot"]
+    _, replayed, _, amount = api.project_wire_pull_tail_rear_corner_check_view(result)
+    assert amount == .80
+    assert replayed.geometry.part("tail").render_data.scene.primitives == offered.geometry.part("tail").render_data.scene.primitives
+    with pytest.raises(ValueError, match="WIRE_PULL_TAIL_REAR_CORNER_CHECK_ONLY"):
+        api.inspect_wire_pull_saved_export(changed)
+    assert api.withdraw_wire_pull_tail_rear_corner_check(result) == source
+    assert (path.read_bytes(), path.stat().st_mtime_ns) == before

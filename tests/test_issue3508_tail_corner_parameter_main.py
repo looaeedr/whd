@@ -128,6 +128,20 @@ def test_tail_corner_parameter_unlock_previews_engine_2d_3d_without_committing(t
         assert errors[-1] == ('正式 DXF 出圖來源不可用', '封尾後側兩角截角 CHECK 僅供檢查，不可正式出圖。')
         with pytest.raises(ValueError, match='WIRE_PULL_TAIL_REAR_CORNER_CHECK_ONLY'):
             api.inspect_wire_pull_saved_export(target)
+        saved_bytes = target.read_bytes()
+        controls.tail_corner_amount.set('.80')
+        controls.tail_corner_preview_button.invoke()
+        root.update()
+        assert '預覽已更新' in controls.status.get(), controls.status.get()
+        assert app.project_controller.committed_snapshot() == confirmed
+        edited = designer._phase6_committed_source_result.geometry.part('tail')
+        assert reopened.render_data.material.difference(edited.render_data.material).area > 0.
+        controls.cancel_tail_corner()
+        root.update()
+        cancelled = designer._phase6_committed_source_result.geometry.part('tail')
+        assert cancelled.formed_world_triangles == reopened.formed_world_triangles
+        assert cancelled.render_data.scene.primitives == reopened.render_data.scene.primitives
+        assert target.read_bytes() == saved_bytes
         assert controls.preview_tail_corner(withdraw=True)
         controls.tail_corner_confirm_button.invoke()
         assert app.project_controller.committed_snapshot() == snapshot
