@@ -763,7 +763,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_folded_pair_check_main.py": 16,
     # #3509 flat primary: keep the real Main flow separate from Engine replay.
     # PR #3666 run 50638483263: lane 4 timed out twice; lane 15 had spare capacity.
-    "tests/test_issue3509_flat_formal_main.py": 15,
+    "tests/test_issue3509_flat_formal_main.py": 2,
     # Keep the withdrawal transaction separate from the formal Main suite.
     "tests/test_issue3509_flat_withdraw_main.py": 14,
     "tests/test_issue3509_flat_primary.py": 12,
