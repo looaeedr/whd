@@ -100,7 +100,18 @@ def test_flat_formal_replays_exact_pairs_and_exports_one_dxf(tmp_path):
         confirm(checked, expected_snapshot=parent, body_screw_rows=rows, manufacturing_confirmed=True)
     formal = confirm(checked, expected_snapshot=checked, body_screw_rows=rows, manufacturing_confirmed=True)
     path = write_project(tmp_path / 'formal.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': formal})
-    assert read_project(path)['snapshot'] == formal
+    opened = read_project(path)['snapshot']
+    assert opened == formal
+    direct = api.project_wire_pull_left_mixed_flat_manufacturing_workspace(opened)[1]
+    common = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=opened))
+    assert len(common.geometry.parts) == 11
+    assert common.geometry == direct.geometry
+    assert common.diagnostics.warnings == direct.diagnostics.warnings == ()
+    with pytest.raises(ValueError, match='WIRE_PULL_COMMON_REQUEST_SOURCE_CONFLICT'):
+        api.resolve_manufacturing_request(api.ManufacturingResolveRequest(
+            input_snapshot=opened, cabinet_model='金庫型'))
+    with pytest.raises(ValueError, match='WIRE_PULL_MIXED_FLAT_PRIMARY_CHECK_ONLY'):
+        api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=checked))
     assert api.withdraw_wire_pull_left_mixed_flat_manufacturing_source(formal, expected_snapshot=formal) == checked
     tampered = deepcopy(formal)
     record = tampered['wire_pull_standard']['left_mixed_flat_primary_formal']
@@ -108,6 +119,8 @@ def test_flat_formal_replays_exact_pairs_and_exports_one_dxf(tmp_path):
     record['record_sha256'] = _digest({k: v for k, v in record.items() if k != 'record_sha256'})
     with pytest.raises(ValueError):
         write_project(tmp_path / 'tampered.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': tampered})
+    with pytest.raises(ValueError):
+        api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=tampered))
     digest = sha256(path.read_bytes()).hexdigest()
     target = tmp_path / 'flat.dxf'
     receipt = api.save_wire_pull_saved_project_composed_dxf(path, target, expected_source_sha256=digest)

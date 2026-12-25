@@ -103,6 +103,10 @@ def saved_export_rows(snapshot):
 
 def saved_flat_export_rows(snapshot):
     _, v25, view = validate_flat(snapshot)
+    return _flat_export_rows(snapshot, v25, view)
+
+
+def _flat_export_rows(snapshot, v25, view):
     return common._validated_export_rows(
         v25, view, snapshot[KEY][FLAT_RECORD]['body_screw_rows'],
         l_profile=view.strips[0].x_profile, primary_style='flat')
@@ -143,8 +147,8 @@ def flat_workspace_view(snapshot):
     from ..assembly_geometry_primitives import triangle_bounds
     from .wire_pull_project import _resolved_geometry, project_wire_pull_opening_controls
 
-    proposal, _renders, physical, _rows = saved_flat_export_rows(snapshot)
-    source, v25, _view = validate_flat(snapshot)
+    source, v25, view = validate_flat(snapshot)
+    proposal, _renders, physical, _rows = _flat_export_rows(snapshot, v25, view)
     base, _ = common.check.validate(v25)
     _, bounds = project_wire_pull_opening_controls(base)
     envelope = triangle_bounds(tuple(t for part in physical.parts for t in part.world_triangles))
