@@ -9,7 +9,7 @@ from phase6_project_file import PROJECT_SCHEMA, read_project, write_project
 from tests.test_issue3509_mixed_formal_source import _rows
 
 
-def test_mixed_saved_source_qualifies_single_composed_dxf(tmp_path):
+def test_mixed_saved_source_qualifies_single_composed_dxf(tmp_path, monkeypatch):
     strip, body = _rows()
     spec = WirePullBoxSpec(637, 411, 223, 3., left_return_material_mm=25.)
     anchor = FeatureAnchor.ABSOLUTE_FINISHED_FACE
@@ -32,7 +32,16 @@ def test_mixed_saved_source_qualifies_single_composed_dxf(tmp_path):
     path=save('source.p6fold',confirmed)
     loaded=read_project(path)['snapshot']
     digest=sha256(path.read_bytes()).hexdigest()
+    from ae_engine.cabinet_types import wire_pull_mixed_strip_manufacturing_project as owner
+    real_solve = owner._solve
+    replay_calls = []
+    def measure(*args, **kwargs):
+        replay_calls.append(1)
+        return real_solve(*args, **kwargs)
+    monkeypatch.setattr(owner, '_solve', measure)
     info=api.inspect_wire_pull_saved_export(path,expected_snapshot=loaded)
+    assert len(replay_calls) == 1
+    assert owner._SAVED_EXPORT_WITNESS.get() is None
     assert info.composed_output and info.manufacturing_blocker is None
     assert len(info.part_keys)==11 and len(set(info.part_keys))==11
     with pytest.raises(ValueError):
@@ -40,8 +49,13 @@ def test_mixed_saved_source_qualifies_single_composed_dxf(tmp_path):
     with pytest.raises(ValueError,match='SOURCE_CHANGED'):
         api.save_wire_pull_saved_project_composed_dxf(path,old,expected_source_sha256='0'*64,overwrite=True)
     assert (old.read_bytes(),old.stat().st_mtime_ns)==original
+    assert owner._SAVED_EXPORT_WITNESS.get() is None
+    replay_calls.clear()
     output=tmp_path/'mixed.dxf'
     result=api.save_wire_pull_saved_project_composed_dxf(path,output,expected_source_sha256=digest)
+    # A later writer must re-open and validate the real saved source independently.
+    assert len(replay_calls) == 1
+    assert owner._SAVED_EXPORT_WITNESS.get() is None
     doc=ezdxf.readfile(output)
     assert doc.units==4 and not doc.audit().errors
     assert {e.dxf.layer.upper() for e in doc.modelspace()} >= {'CUTTING', 'BEND', 'MARKING'}

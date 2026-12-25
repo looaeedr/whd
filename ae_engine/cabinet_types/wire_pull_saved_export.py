@@ -83,9 +83,14 @@ def _read(path, expected=None, *, _loaded=None):
 
 def _read_for_saved_export(path, expected=None):
     from .wire_pull_right_full_pairs_formal import _read_with_v39_export_replay
-    loaded, v39_rows = _read_with_v39_export_replay(_read_project_file, path, expected)
-    digest, snapshot = loaded
-    standard = snapshot.get('wire_pull_standard') if isinstance(snapshot, dict) else None
+    from . import wire_pull_mixed_strip_manufacturing_project as mixed_v26
+    with mixed_v26._saved_export_witness_scope():
+        loaded, v39_rows = _read_with_v39_export_replay(_read_project_file, path, expected)
+        digest, snapshot = loaded
+        standard = snapshot.get('wire_pull_standard') if isinstance(snapshot, dict) else None
+        if isinstance(standard, dict) and standard.get('version') == 26:
+            proposal, renders, physical, rows = mixed_v26.saved_export_rows(snapshot)
+            return digest, proposal, renders, snapshot, physical, None, rows
     if v39_rows is not None:
         proposal, renders, physical, rows = v39_rows
         return digest, proposal, renders, snapshot, physical, None, rows
@@ -109,10 +114,6 @@ def _read_for_saved_export(path, expected=None):
         return digest, proposal, renders, snapshot, physical, None, rows
     if isinstance(standard, dict) and standard.get('version') == 31:
         from .wire_pull_l_formal_project import saved_export_rows
-        proposal, renders, physical, rows = saved_export_rows(snapshot)
-        return digest, proposal, renders, snapshot, physical, None, rows
-    if isinstance(standard, dict) and standard.get('version') == 26:
-        from .wire_pull_mixed_strip_manufacturing_project import saved_export_rows
         proposal, renders, physical, rows = saved_export_rows(snapshot)
         return digest, proposal, renders, snapshot, physical, None, rows
     if isinstance(standard, dict) and standard.get('version') == 29:
