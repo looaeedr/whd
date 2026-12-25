@@ -526,7 +526,7 @@ def test_main_left_flat_cover_with_existing_opening_round_trips_and_stays_blocke
         controller.confirm_designer(changed_source)
         assert not controls.confirm_button.invoke()
         root.update()
-        assert 'WIRE_PULL_FIXED_GROUP_SOURCE_STALE' in controls.status.get()
+        assert controls.status.get() == "目前視窗的專案來源已變更，請重新開啟專案後再預覽。"
         assert controller.committed_snapshot() == changed_source
         assert project.read_bytes() == source_bytes
 

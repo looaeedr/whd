@@ -53,13 +53,13 @@ def test_main_rear_fixed_pairs_confirm_cancel_save_open_and_stale_source(tmp_pat
         _select_face(controls, root, WRONG_FACE_LABEL)
         _select_groups(controls, EXPECTED_GROUPS)
         assert not controls.confirm_button.invoke()
-        assert "WIRE_PULL_REAR_FIXED_FACE_REQUIRED" in controls.status.get()
+        assert controls.status.get() == "請先在組合體選取後蓋對應板面，再確認配對固定孔。"
         assert controller.committed_snapshot() == source
 
         _select_face(controls, root, FACE_LABEL)
         _select_groups(controls, EXPECTED_GROUPS[:-1])
         assert not controls.confirm_button.invoke()
-        assert "WIRE_PULL_REAR_FIXED_HOLES_GROUP_SELECTION_CHANGED" in controls.status.get()
+        assert controls.status.get() == "配對固定孔選取不完整或已變更；請重新選取全部候選孔組。"
         assert controller.committed_snapshot() == source
 
         # Simulate a valid, later Engine-owned source change after the CHECK
@@ -70,7 +70,7 @@ def test_main_rear_fixed_pairs_confirm_cancel_save_open_and_stale_source(tmp_pat
         controller.confirm_designer(changed_source)
         _select_groups(controls, EXPECTED_GROUPS)
         assert not controls.confirm_button.invoke()
-        assert "WIRE_PULL_FIXED_GROUP_SOURCE_STALE" in controls.status.get()
+        assert controls.status.get() == "目前視窗的專案來源已變更，請重新開啟專案後再預覽。"
         assert controller.committed_snapshot() == changed_source
 
         _open_main_project(designer, root, monkeypatch, source_path)
