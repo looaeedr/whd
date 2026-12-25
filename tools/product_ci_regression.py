@@ -609,7 +609,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_left_shared_opening_strip_main.py": 9,
     "tests/test_issue3508_left_fixed_pair_check.py": 5,
     "tests/test_issue3508_left_cover_seal_pairs_check.py": 1,
-    "tests/test_issue3508_left_cover_seal_main.py": 2,
+    "tests/test_issue3508_left_cover_seal_main.py": 13,
     "tests/test_issue3508_left_cover_auto_seal_main.py": 17,
     "tests/test_issue3508_right_cover_seal_pairs.py": 17,
     "tests/test_issue3508_opposed_right_seal_check.py": 11,
@@ -623,7 +623,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_left_fixed_pair_main.py": 3,
     "tests/test_issue3508_left_fixed_pair_formal_main.py": 3,
     "tests/test_issue3508_fw_opening_defaults.py": 11,
-    "tests/test_issue3508_fixed_screw_thresholds.py": 1,
+    "tests/test_issue3508_fixed_screw_thresholds.py": 6,
     "tests/test_issue3508_left_fixed_pair_drift_main.py": 2,
     "tests/test_issue3508_folded_cover_edge_check.py": 2,
     "tests/test_issue3508_folded_cover_project.py": 2,
@@ -656,7 +656,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_opposed_side_covers_openings.py": 4,
     "tests/test_issue3508_opposed_side_covers_main.py": 10,
     "tests/test_issue3508_rear_left_project.py": 2,
-    "tests/test_issue3508_rear_left_export.py": 2,
+    "tests/test_issue3508_rear_left_export.py": 17,
     "tests/test_issue3508_rear_left_main.py": 6,
     "tests/test_issue3508_right_flat_cover_main.py": 4,
     "tests/test_issue3508_rear_marking_corner.py": 4,
@@ -690,7 +690,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_rear_flat_cover_main.py": 14,
     "tests/test_issue3508_rear_fixed_pairs_main_gui.py": 6,
     "tests/test_issue3508_rear_fixed_pairs_confirm_main.py": 8,
-    "tests/test_issue3508_rear_fixed_pairs_left_after_main.py": 1,
+    "tests/test_issue3508_rear_fixed_pairs_left_after_main.py": 11,
     "tests/test_issue3414_upper_side_frame_owner.py": 8,
     "tests/test_issue3414_upper_side_frame_marking.py": 10,
     "tests/test_issue3414_upper_side_frame_copy_source.py": 10,
@@ -742,7 +742,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # local saved-source Main was 372s, input Main 115s before switch coverage.
     "tests/test_issue3509_mixed_saved_v26_main.py": 12,
     # #3654: run 50494499465 timed out in lane 1; lane 5 took 806.54s.
-    "tests/test_issue3509_mixed_body_pairs_main.py": 5,
+    "tests/test_issue3509_mixed_body_pairs_main.py": 17,
     "tests/test_issue3509_mixed_composed.py": 6,
     "tests/test_issue3509_mixed_formal_source.py": 16,
     "tests/test_issue3509_mixed_mesh_witness.py": 10,
@@ -755,7 +755,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_l_formal_main.py": 0,
     "tests/test_issue3509_l_formal_candidate.py": 4,
     # #3508 folded-cover pair CHECK: keep saved-source and live Main on separate lanes.
-    "tests/test_issue3508_folded_pair_check_project.py": 5,
+    "tests/test_issue3508_folded_pair_check_project.py": 12,
     "tests/test_issue3508_folded_pair_check_main.py": 16,
     # #3509 flat primary: keep the real Main flow separate from Engine replay.
     # PR #3666 run 50638483263: lane 4 timed out twice; lane 15 had spare capacity.
