@@ -81,8 +81,15 @@ def _resolve_bound_saved_marking_geometry(
     if key == UPPER_PANEL_KEY:
         if version_id is not None:
             raise ValueError("MANUAL_COPY_QUANTITY_VERSION_UNAVAILABLE")
-        from .receiving_inner_door_editor import resolve_saved_receiving_upper_panel_source
-        _, geometry = resolve_saved_receiving_upper_panel_source(saved, key)
+        from .receiving_inner_door_editor import (
+            resolve_saved_receiving_upper_panel_source,
+            resolve_saved_receiving_upper_panel_source_for_owner,
+        )
+        if source_owner_receipt is None:
+            _, geometry = resolve_saved_receiving_upper_panel_source(saved, key)
+        else:
+            _, geometry = resolve_saved_receiving_upper_panel_source_for_owner(
+                saved, key, expected_owner=source_owner_receipt)
         return geometry
     if is_c_divider_source_guard_key(key):
         if version_id is not None:
@@ -239,7 +246,8 @@ def _read_copy_source_owner(snapshot, geometry, key, version_id, *, source_owner
 
     from .receiving_upper_inner_side_frame_marking import is_upper_side_frame_marking_key
     from .receiving_upper_inner_top_frame_owner import TOP_FRAME_KEY
-    if source_owner_receipt is not None and key == TOP_FRAME_KEY:
+    from .receiving_upper_inner_panel_owner import UPPER_PANEL_KEY
+    if source_owner_receipt is not None and key in (TOP_FRAME_KEY, UPPER_PANEL_KEY):
         if version_id is not None:
             raise ValueError("MANUAL_COPY_QUANTITY_VERSION_UNAVAILABLE")
         # This is only the saved donor reader. The root editor and selected
@@ -252,14 +260,21 @@ def _read_copy_source_owner(snapshot, geometry, key, version_id, *, source_owner
         from .operator_persisted_marking_candidate import _verify_original
         from .operator_root_marking_store import read_workspace_marking_owner_record
 
-        if not isinstance(source_owner_receipt, ReceivingUpperTopFrameOwnerReceipt):
-            raise ValueError("MANUAL_COPY_TOP_FRAME_SOURCE_OWNER_UNRESOLVED")
-        canonical = resolve_saved_upper_top_frame_stock_for_owner(
-            snapshot, key, expected_owner=source_owner_receipt,
-        )
+        if key == TOP_FRAME_KEY:
+            if not isinstance(source_owner_receipt, ReceivingUpperTopFrameOwnerReceipt):
+                raise ValueError("MANUAL_COPY_TOP_FRAME_SOURCE_OWNER_UNRESOLVED")
+            canonical = resolve_saved_upper_top_frame_stock_for_owner(
+                snapshot, key, expected_owner=source_owner_receipt)
+            mismatch = "TOP_FRAME_SAVED_SOURCE_MISMATCH"
+        else:
+            from .receiving_inner_door_editor import resolve_saved_receiving_upper_panel_source_for_owner
+            _, canonical_geometry = resolve_saved_receiving_upper_panel_source_for_owner(
+                snapshot, key, expected_owner=source_owner_receipt)
+            canonical = api.open_selected_physical_marking_preview(canonical_geometry, key)._render
+            mismatch = "RECEIVING_UPPER_PANEL_SAVED_SOURCE_MISMATCH"
         selected = api.open_selected_physical_marking_preview(geometry, key)
         if selected._render != canonical:
-            raise ValueError("TOP_FRAME_SAVED_SOURCE_MISMATCH")
+            raise ValueError(mismatch)
         _verify_original(selected._render)
         receipt = SelectedPhysicalMarkingReceipt(
             key, source_owner_receipt.owner_id, selected, "verified_normal",
@@ -859,6 +874,38 @@ def list_saved_upper_side_frame_marking_copy_owners(
                 raise ValueError("MANUAL_COPY_PHYSICAL_OWNER_UNRESOLVED")
             result.append(owner)
     _file_identity(source_project_path, source_project_sha256, "SOURCE")
+    return tuple(result)
+
+
+def list_saved_upper_panel_marking_copy_owners(
+    *, source_snapshot, source_project_path, source_project_sha256,
+):
+    """List only verified persisted upper-panel donors, not implicit role aliases."""
+    from .receiving_layout import normalize_receiving_layout
+    from .receiving_upper_inner_panel_owner import (
+        UPPER_PANEL_KEY, UPPER_PANEL_OCCUPANCY, open_receiving_upper_inner_panel_owner_receipt,
+    )
+    from .operator_root_marking_store import read_workspace_marking_owner_record
+
+    path, raw = _file_identity(source_project_path, source_project_sha256, "SOURCE")
+    saved = _bound_project_snapshot(raw, source_snapshot, "SOURCE")
+    layout = normalize_receiving_layout(saved.get("receiving_layout"))
+    result = []
+    for si, group in enumerate(layout["sets"]):
+        for bi, bay in enumerate(group["bays"]):
+            if bay.get(UPPER_PANEL_OCCUPANCY) is None:
+                continue
+            owner = open_receiving_upper_inner_panel_owner_receipt(
+                saved, UPPER_PANEL_KEY, set_index=si, bay_index=bi)
+            if read_workspace_marking_owner_record(saved, owner.owner_id) is None:
+                continue
+            geometry = _resolve_bound_saved_marking_geometry(
+                saved, UPPER_PANEL_KEY, None, source_owner_receipt=owner)
+            _, marks = _read_copy_source_owner(
+                saved, geometry, UPPER_PANEL_KEY, None, source_owner_receipt=owner)
+            if marks:
+                result.append(owner)
+    _file_identity(path, source_project_sha256, "SOURCE")
     return tuple(result)
 
 
