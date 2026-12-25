@@ -10,8 +10,8 @@ from tkinter import messagebox, ttk
 
 from ae_engine import manufacturing_api as api
 from gui_modules.application.wire_pull_operator_copy import (
-    DUAL_FASTENER_CHECK_GUIDANCE, folded_cover_error_text, folded_pair_withdrawal_error_text,
-    opposed_seal_error_text,
+    DUAL_FASTENER_CHECK_GUIDANCE, fixed_group_error_text, folded_cover_error_text,
+    folded_pair_withdrawal_error_text, opposed_seal_error_text,
     strip_error_text, withdrawal_error_text,
 )
 
@@ -2624,7 +2624,7 @@ class WirePullSourceControls:
                 self._fixed_pair_check = None
                 self._fixed_group_rows = ()
                 self.fixed_group_list.delete(0, 'end')
-                self.status.set(str(exc))
+                self.status.set(fixed_group_error_text(exc))
                 return
             self._fixed_pair_check = check
             groups = tuple(dict.fromkeys(member.group_id for member in check.members))
@@ -2663,7 +2663,7 @@ class WirePullSourceControls:
             candidate = self._candidate()
         except (ValueError, TypeError, OverflowError) as exc:
             self._draft_removed = previous
-            self.status.set(str(exc))
+            self.status.set(fixed_group_error_text(exc))
             return False
         self._preview = candidate
         self._dirty = True
@@ -2676,17 +2676,17 @@ class WirePullSourceControls:
         try:
             self._require_current_source()
         except ValueError as exc:
-            self.status.set(str(exc))
+            self.status.set(fixed_group_error_text(exc))
             return False
         selected = self._selected_fixed_group_rows()
         if not selected:
-            self.status.set('WIRE_PULL_FIXED_GROUP_SELECTION_REQUIRED')
+            self.status.set(fixed_group_error_text('WIRE_PULL_FIXED_GROUP_SELECTION_REQUIRED'))
             return False
         if len(selected) < 2:
-            self.status.set('WIRE_PULL_FIXED_GROUP_BATCH_REQUIRED')
+            self.status.set(fixed_group_error_text('WIRE_PULL_FIXED_GROUP_BATCH_REQUIRED'))
             return False
         if any(state != 'active' for _, state in selected):
-            self.status.set('WIRE_PULL_FIXED_GROUP_STATE_CHANGED')
+            self.status.set(fixed_group_error_text('WIRE_PULL_FIXED_GROUP_STATE_CHANGED'))
             return False
         return self._stage_fixed_group_removals(
             (*self._draft_removed, *(group for group, _ in selected)),
@@ -2696,17 +2696,17 @@ class WirePullSourceControls:
         try:
             self._require_current_source()
         except ValueError as exc:
-            self.status.set(str(exc))
+            self.status.set(fixed_group_error_text(exc))
             return False
         selected = self._selected_fixed_group_rows()
         if not selected:
-            self.status.set('WIRE_PULL_FIXED_GROUP_SELECTION_REQUIRED')
+            self.status.set(fixed_group_error_text('WIRE_PULL_FIXED_GROUP_SELECTION_REQUIRED'))
             return False
         if len(selected) < 2:
-            self.status.set('WIRE_PULL_FIXED_GROUP_BATCH_REQUIRED')
+            self.status.set(fixed_group_error_text('WIRE_PULL_FIXED_GROUP_BATCH_REQUIRED'))
             return False
         if any(state != 'removed' for _, state in selected):
-            self.status.set('WIRE_PULL_FIXED_GROUP_STATE_CHANGED')
+            self.status.set(fixed_group_error_text('WIRE_PULL_FIXED_GROUP_STATE_CHANGED'))
             return False
         restored = {group for group, _ in selected}
         return self._stage_fixed_group_removals(
@@ -3754,7 +3754,10 @@ class WirePullSourceControls:
             self.status.set('Engine 預覽；未確認，不寫入專案。')
             return True
         except (ValueError, TypeError, OverflowError) as exc:
-            self.status.set(str(exc))
+            self.status.set(
+                fixed_group_error_text(exc)
+                if str(exc) == 'WIRE_PULL_FIXED_GROUP_SOURCE_STALE' else str(exc)
+            )
             return False
 
     def preview_part_fold_inputs(self):
@@ -3818,21 +3821,21 @@ class WirePullSourceControls:
         try:
             self._require_current_source()
         except ValueError as exc:
-            self.status.set(str(exc))
+            self.status.set(fixed_group_error_text(exc))
             return False
         committed = self.controller.committed_snapshot()
         if (self._dirty or self._dirty_fields or self._pending_part_fold_edit is not None
                 or (self._preview is not None and self._preview[1] != committed)):
-            self.status.set('WIRE_PULL_REAR_FIXED_GROUP_SOURCE_CHANGED')
+            self.status.set(fixed_group_error_text('WIRE_PULL_REAR_FIXED_GROUP_SOURCE_CHANGED'))
             return False
         if self.controller.has_draft:
-            self.status.set('WIRE_PULL_REAR_FIXED_GROUP_DRAFT_ACTIVE')
+            self.status.set(fixed_group_error_text('WIRE_PULL_REAR_FIXED_GROUP_DRAFT_ACTIVE'))
             return False
         selected_group_ids = tuple(group for group, _state in self._selected_fixed_group_rows())
         try:
             self.controller.begin_designer(self.controller.committed_snapshot)
         except (TypeError, ValueError, RuntimeError) as exc:
-            self.status.set(str(exc))
+            self.status.set(fixed_group_error_text(exc))
             return False
         try:
             confirmed = self.controller.confirm_wire_pull_rear_fixed_holes(
@@ -3841,7 +3844,7 @@ class WirePullSourceControls:
             )
         except (TypeError, ValueError, OverflowError) as exc:
             self.controller.cancel_designer()
-            self.status.set(str(exc))
+            self.status.set(fixed_group_error_text(exc))
             return False
 
         result = api.resolve_manufacturing_request(

@@ -76,6 +76,49 @@ def strip_error_text(error: Exception) -> str:
     return '固定條操作未完成，請檢查來源及輸入後重試。'
 
 
+
+_FIXED_GROUP_ERRORS = {
+    'WIRE_PULL_FIXED_GROUP_SELECTION_REQUIRED': '請先選取要變更的固定孔組。',
+    'WIRE_PULL_FIXED_GROUP_BATCH_REQUIRED': '批次變更至少需要選取兩組固定孔。',
+    'WIRE_PULL_FIXED_GROUP_STATE_CHANGED': '所選固定孔組的狀態不符；請重新選取可移除或已移除的固定孔組。',
+    'WIRE_PULL_FIXED_GROUP_SOURCE_STALE': '目前視窗的專案來源已變更，請重新開啟專案後再預覽。',
+    'WIRE_PULL_REAR_FIXED_GROUP_SOURCE_CHANGED': '目前有未確認的板件或孔位變更，請先確認或取消後再選取後蓋配對孔。',
+    'WIRE_PULL_REAR_FIXED_GROUP_DRAFT_ACTIVE': '目前已有專案編輯，請先確認或取消編輯後再確認後蓋配對孔。',
+    'WIRE_PULL_REAR_FIXED_FACE_REQUIRED': '請先在組合體選取後蓋對應板面，再確認配對固定孔。',
+    'WIRE_PULL_REAR_FIXED_HOLES_GROUP_SELECTION_CHANGED': '配對固定孔選取不完整或已變更；請重新選取全部候選孔組。',
+    'WIRE_PULL_REAR_FIXED_HOLES_GROUPS_INVALID': '配對固定孔組選取無效，請重新選取候選孔組。',
+    'WIRE_PULL_REAR_FIXED_INSTALLED_SOURCE_REQUIRED': '找不到已安裝的後蓋來源，請先確認後蓋。',
+    'WIRE_PULL_REAR_FIXED_JOINT_SOURCE_REQUIRED': '無法核對後蓋與箱體的接合面，請重新開啟專案後確認。',
+    'WIRE_PULL_REAR_FIXED_CONTACT_SOURCE_REQUIRED': '無法核對後蓋貼合範圍，請檢查後蓋及開口。',
+    'WIRE_PULL_REAR_FIXED_RIM_SOURCE_REQUIRED': '找不到可配置配對孔的後蓋留邊，請檢查開口與板料。',
+    'WIRE_PULL_REAR_FIXED_ASSEMBLY_SOURCE_CHANGED': '後蓋組合來源已變更，請重新開啟專案後再選取配對孔。',
+    'WIRE_PULL_REAR_LEFT_PROJECT_EDIT_REQUIRED': '此專案同時包含左側與後側蓋板，不能直接確認後蓋配對孔。',
+    'WIRE_PULL_PROJECT_CONTROLLER_ROUTE_REQUIRED': '目前並非拉線箱操作來源，請重新開啟拉線箱專案。',
+    'WIRE_PULL_PROJECT_SOURCE_REQUIRED': '缺少拉線箱專案來源，請重新開啟專案。',
+    'WIRE_PULL_REAR_FIXED_HOLES_PROJECT_EDIT_REQUIRED': '後蓋已有配對孔，請先處理後蓋配對孔再變更來源。',
+    'WIRE_PULL_REAR_COVER_PROJECT_SOURCE_REQUIRED': '缺少目前操作所需的後蓋專案來源，請重新開啟並確認後蓋。',
+    'WIRE_PULL_SIDE_COVER_PROJECT_SOURCE_REQUIRED': '缺少目前操作所需的側蓋專案來源，請重新開啟並確認側蓋。',
+    'WIRE_PULL_MULTIPLE_FLAT_COVERS_UNSUPPORTED': '目前的多片平蓋組合不支援此變更，請先確認既有蓋板。',
+}
+_FIXED_GROUP_INSTRUCTIONS = frozenset({
+    '請先確認、取消或撤除蓋板封印設定，再編輯箱體。',
+    '請先確認或取消外蓋變更，再調整標準前蓋封印孔。',
+})
+
+
+def fixed_group_error_text(error: Exception | str) -> str:
+    """Translate fixed-hole refusals at presentation only; keep diagnostic IDs."""
+    detail = str(error)
+    _LOG.warning('Wire-pull fixed-hole group rejected: %s', detail)
+    if detail in _FIXED_GROUP_INSTRUCTIONS:
+        return detail
+    if detail.startswith('WIRE_PULL_HOLE_CONFLICT:'):
+        return '固定孔組與現有孔位、板料或開口衝突，請檢查孔位後再預覽。'
+    return _FIXED_GROUP_ERRORS.get(
+        detail, '固定孔組操作未完成，請核對專案來源、所選孔組及輸入後重試。',
+    )
+
+
 _FOLD_CHECK_ERRORS = {
     'WIRE_PULL_FOLD_CHECK_EXPLICIT_SELECTION_UNSUPPORTED':
         '目前只支援左面、U 起點邊、沿 X 軸折負 90 度且貼外的折邊蓋，請重新選擇。',
