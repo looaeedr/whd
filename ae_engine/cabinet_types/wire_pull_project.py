@@ -1033,6 +1033,12 @@ def resolve_committed_manufacturing(request, snapshot):
             or (request.canonical_part_keys and request.canonical_part_keys != PART_KEYS)):
         raise ValueError("WIRE_PULL_COMMON_REQUEST_SOURCE_CONFLICT")
     source = _decode(snapshot)
+    # The saved v33 flat-primary source already has a canonical workspace
+    # owner; common resolution must not independently restore it as P1.
+    # This delegates validation and visibility only, not DXF admission.
+    if type(source[KEY]['version']) is int and source[KEY]['version'] == 33:
+        from .wire_pull_l_formal_project import flat_workspace_view
+        return flat_workspace_view(source)[1]
     if source[KEY]['version'] == 15:
         from .wire_pull_saved_export import _saved_rows_blocker
         proposal, renders, physical, fixed = _restore_project(
