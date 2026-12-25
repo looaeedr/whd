@@ -752,7 +752,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_mixed_mesh_witness.py": 10,
     # #3509 L primary: run 49037541875 measured 603.19/614.18/736.60 s
     # on lanes 13/15/9. Keep Main, saved replay and detached checks separate.
-    "tests/test_issue3509_l_primary_main.py": 4,
+    "tests/test_issue3509_l_primary_main.py": 2,
     "tests/test_issue3509_l_primary_project.py": 6,
     "tests/test_issue3509_l_primary.py": 9,
     # #3509 L formal: run 49057565144 timed out on lane 15; lane 1 took 609s.
