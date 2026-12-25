@@ -783,6 +783,7 @@ def test_saved_upper_panel_copy_to_verified_vault_endcap(key, multi_bay, tmp_pat
     wrong_open = api.open_selected_ordinary_marking_modal_source(
         target, api.resolve_saved_ordinary_copy_geometry(target, 'door'), 'door')
     for change in ({'target_opened_receipt': None}, {'target_opened_receipt': wrong_open},
+                   {'target_part_key': KEY}, {'target_part_key': 'tail' if key=='head' else 'head'},
                    {'target_version_id': 'other'}, {'target_live_snapshot': {**target, 'nfb_config_submitted': True}}):
         with pytest.raises(ValueError, match='MANUAL_COPY_UPPER_ORDINARY_TARGET_REQUIRED'):
             api.verify_saved_endcap_marking_copy(source_group_id=group_id, source=binding,
@@ -903,10 +904,43 @@ def test_native_upper_panel_to_verified_vault_endcap(donor, key, multi_bay, kind
         real_owner=api.resolve_workspace_physical_root_owner(final,key)
         assert real_owner and api.read_workspace_marking_owner_record(final,real_owner)['features']==(copied,)
         after,=export('after',(key,)); others_after=export('others-after',tuple(k for k in ('head','tail','door','base_plate') if k!=key))
-        stock_layers={'CUTTING','BEND','BLIND_HOLE','CHECK'}
+        stock_layers={'CUTTING','BEND','BLIND_HOLE'}
         assert _raw(before,stock_layers)==_raw(after,stock_layers)
         assert len(_raw(after,{'MARKING'}))-len(_raw(before,{'MARKING'}))==len(copied.layered_profiles)
-        assert Counter(repr(_raw(f,stock_layers|{'MARKING'})) for f in untouched)==Counter(repr(_raw(f,stock_layers|{'MARKING'})) for f in others_after)
+        all_layers=stock_layers|{'MARKING','CHECK'}
+        assert Counter(repr(_raw(f,all_layers)) for f in untouched)==Counter(repr(_raw(f,all_layers)) for f in others_after)
+        # Quantity CHECK labels deliberately avoid the final MARKING obstacles
+        # (#1468), so a newly placed mark may move Q1 without changing stock.
+        # Prove the full annotated render against the actual normal export;
+        # non-quantity CHECK annotations and the quantity value stay unchanged.
+        from dataclasses import replace
+        from ae_engine.drawing_annotation_layout import annotate_quantity_render_data
+        from ae_engine.dxf_serialization import verify_quantity_check_dxf
+        from ae_engine.receiving_quantity_versions import QuantityModel
+        from ae_engine.sheetmetal_drawing import DrawingScene
+        from ezdxf.lldxf.tagwriter import TagCollector
+        import re
+        def checks(path):
+            doc=ezdxf.readfile(path)
+            q=[]; other=[]
+            for e in doc.modelspace():
+                if e.dxf.layer!='CHECK': continue
+                if e.dxftype()=='MTEXT' and re.fullmatch(r'[Qq][0-9]+',e.plain_text()):
+                    q.append(e.plain_text())
+                else:
+                    other.append(tuple((t.code,str(t.value)) for t in TagCollector.dxftags(e) if t.code not in (5,330)))
+            return q,Counter(other)
+        assert checks(before)==checks(after)
+        quantity=QuantityModel.from_payload(final['quantity']).selected_piece_count
+        assert checks(after)[0]==[f'Q{quantity}']
+        current=current_workspace_marking_source(app)
+        final_geometry=app._phase6_resolve_manufacturing_geometry()
+        evidence=api.read_verified_owner_marking_candidate(current,final_geometry,key)
+        original=final_geometry.part(key).render_data
+        expected=annotate_quantity_render_data(
+            replace(original,scene=DrawingScene([*original.scene.primitives,*evidence.ink])),quantity)
+        assert api.verify_saved_part_render_data_dxf(expected,after).ok
+        verify_quantity_check_dxf(expected.scene,after)
         assert source_path.read_bytes()==original_bytes and fingerprint(target_path)==target_original
         assert all(fingerprint(f)==v for f,v in before_files.items())
         print('real Main upper panel to',key,'explicit multiBay',multi_bay,'saved owner',real_owner,flush=True)

@@ -1072,6 +1072,19 @@ def _verify_ordinary_saved_copy_sources(*, source_group_id, source, target):
             (target["target_snapshot"], target["target_live_snapshot"]),
             "MANUAL_COPY_CUSTOM_ORDINARY_TARGET_REQUIRED",
         )
+    if source["source_part_key"] == UPPER_PANEL_KEY:
+        error = "MANUAL_COPY_UPPER_ORDINARY_TARGET_REQUIRED"
+        target_snapshots = (target["target_snapshot"], target["target_live_snapshot"])
+        if target["target_part_key"] in ("head", "tail"):
+            if not all(_supports_saved_receipted_copy_to_vault_endcap(
+                snapshot, target.get("target_opened_receipt"), target["target_part_key"],
+                version_id=target.get("target_version_id"),
+            ) for snapshot in target_snapshots):
+                raise ValueError(error)
+        else:
+            _require_c_copy_ordinary_part(
+                target["target_part_key"], target.get("target_version_id"), target_snapshots, error,
+            )
     if is_c_divider_source_guard_key(source["source_part_key"]):
         _require_c_copy_ordinary_target(target)
     if is_upper_side_frame_marking_key(source["source_part_key"]):
@@ -1096,10 +1109,8 @@ def _verify_ordinary_saved_copy_sources(*, source_group_id, source, target):
             (source["source_snapshot"],), "MANUAL_COPY_SIDE_FRAME_ORDINARY_SOURCE_REQUIRED",
         )
     from .receiving_upper_inner_top_frame_owner import TOP_FRAME_KEY
-    if source["source_part_key"] in (UPPER_PANEL_KEY, TOP_FRAME_KEY):
-        error = ("MANUAL_COPY_UPPER_ORDINARY_TARGET_REQUIRED"
-                 if source["source_part_key"] == UPPER_PANEL_KEY
-                 else "MANUAL_COPY_TOP_FRAME_ORDINARY_DOOR_TARGET_REQUIRED")
+    if source["source_part_key"] == TOP_FRAME_KEY:
+        error = "MANUAL_COPY_TOP_FRAME_ORDINARY_DOOR_TARGET_REQUIRED"
         target_snapshots = (target["target_snapshot"], target["target_live_snapshot"])
         if target["target_part_key"] in ("head", "tail"):
             if not all(_supports_saved_receipted_copy_to_vault_endcap(
