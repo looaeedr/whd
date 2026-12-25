@@ -668,7 +668,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_primary_fixed_group_batch.py": 5,
     "tests/test_issue3508_primary_source_workspace.py": 7,
     "tests/test_issue3508_wire_pull_physical_face_selection_engine_api.py": 0,
-    "tests/test_issue3508_rear_fixed_pairs_project_persistence.py": 8,
+    "tests/test_issue3508_rear_fixed_pairs_project_persistence.py": 9,
     "tests/test_issue3508_remove_confirmed_rear_cover_main.py": 8,
     "tests/test_issue3511_primary_wire_pull_main_export.py": 11,
     "tests/test_issue3508_primary_part_dimensions_and_angles.py": 13,
@@ -706,7 +706,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_head_fastener_v18_main.py": 16,
     # #3508 tail v18: #3603 measured lanes 10=561s and 11=501s.
     "tests/test_issue3508_tail_fastener_v18_engine.py": 11,
-    "tests/test_issue3508_tail_fastener_v18_main.py": 17,
+    "tests/test_issue3508_tail_fastener_v18_main.py": 6,
     # #3509 three-cover: run 48125903186 job wall times were 515s,
     # 522s and 593s for lanes 16, 3 and 2. Main measured 84s locally;
     # the source replay and physical selection files measured about 19s together.
@@ -756,10 +756,10 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_l_formal_candidate.py": 4,
     # #3508 folded-cover pair CHECK: keep saved-source and live Main on separate lanes.
     "tests/test_issue3508_folded_pair_check_project.py": 5,
-    "tests/test_issue3508_folded_pair_check_main.py": 16,
+    "tests/test_issue3508_folded_pair_check_main.py": 11,
     # #3509 flat primary: keep the real Main flow separate from Engine replay.
     # PR #3666 run 50638483263: lane 4 timed out twice; lane 15 had spare capacity.
-    "tests/test_issue3509_flat_formal_main.py": 15,
+    "tests/test_issue3509_flat_formal_main.py": 5,
     # Keep the withdrawal transaction separate from the formal Main suite.
     "tests/test_issue3509_flat_withdraw_main.py": 14,
     "tests/test_issue3509_flat_primary.py": 12,
