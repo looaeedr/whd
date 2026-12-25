@@ -614,7 +614,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_right_cover_seal_pairs.py": 17,
     "tests/test_issue3508_opposed_right_seal_check.py": 11,
     "tests/test_issue3508_opposed_right_seal_saved_check.py": 6,
-    "tests/test_issue3508_opposed_right_seal_main.py": 0,
+    "tests/test_issue3508_opposed_right_seal_main.py": 2,
     "tests/test_issue3508_opposed_right_seal_composed.py": 13,
     "tests/test_issue3508_opposed_right_seal_composed_main.py": 16,
     "tests/test_issue3508_right_cover_seal_main.py": 15,
