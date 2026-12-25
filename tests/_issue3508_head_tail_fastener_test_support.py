@@ -81,3 +81,30 @@ def _saved_v17_head_with_opening_and_original_features(tmp_path):
     path = tmp_path / "head-v17-source.p6fold"
     write_project(path, {"schema": PROJECT_SCHEMA, "snapshot": v17})
     return read_project(path)["snapshot"], path, joint
+
+
+def _trace_v18_same_call_replay(monkeypatch):
+    """Count real source/cut owners without substituting their answers."""
+    from collections import Counter
+    from ae_engine.cabinet_types import wire_pull_head_tail_fastener_cut as cut
+    from ae_engine.cabinet_types import wire_pull_head_tail_fastener_project as source
+    from ae_engine.cabinet_types import (
+        wire_pull_head_tail_fastener_manufacturing_project as manufacturing,
+    )
+
+    calls = Counter()
+
+    def trace(original, key):
+        def observed(*args, **kwargs):
+            calls[key] += 1
+            return original(*args, **kwargs)
+        return observed
+
+    validated = trace(source.validate, "v17_validate")
+    replayed = trace(cut._resolve_replayed_cut, "physical_cut")
+    monkeypatch.setattr(source, "validate", validated)
+    monkeypatch.setattr(manufacturing, "validate_v17", validated)
+    monkeypatch.setattr(cut, "_resolve_replayed_cut", replayed)
+    if hasattr(manufacturing, "_resolve_replayed_cut"):
+        monkeypatch.setattr(manufacturing, "_resolve_replayed_cut", replayed)
+    return calls

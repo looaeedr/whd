@@ -11,7 +11,7 @@ from math import isfinite
 
 from ..assembly_joint import AssemblyJoint
 from ..project_feature_codec import _decode, _encode
-from .wire_pull_head_tail_fastener_cut import resolve as resolve_cut
+from .wire_pull_head_tail_fastener_cut import _resolve_replayed_cut
 from .wire_pull_head_tail_fastener_project import validate as validate_v17
 from .wire_pull_head_tail_flat_cover_project import _digest, _require_current
 from .wire_pull_project import KEY, _strict_record
@@ -108,7 +108,7 @@ def _base(snapshot, side="head"):
     return decoded, row
 
 
-def _replay(base, row, side="head"):
+def _replay(base, row, side="head", *, validated_v17=None, resolved_cut=None):
     _identity(tuple(row["identity"]) if isinstance(row["identity"], list)
               else row["identity"], side)
     if (row["identity"] != [side, "outer"]
@@ -122,7 +122,9 @@ def _replay(base, row, side="head"):
 
     # validate_v17 returns the verified v16 substrate as its first item;
     # `base` here is the exact preserved v17 source authenticated above.
-    _v16_base, proposal, cover_check, band_check = validate_v17(base)
+    if validated_v17 is None:
+        validated_v17 = validate_v17(base)
+    _v16_base, proposal, cover_check, band_check = validated_v17
     if band_check.identity != (side, "outer") or cover_check.identity != (side, "outer"):
         raise ValueError("WIRE_PULL_HEAD_TAIL_FASTENER_MANUFACTURING_FACE_REQUIRED")
     try:
@@ -132,7 +134,9 @@ def _replay(base, row, side="head"):
     if joint.to_dict() != row["overlay_joint"] or joint != band_check.joint:
         raise ValueError("WIRE_PULL_HEAD_TAIL_FASTENER_MANUFACTURING_JOINT_CHANGED")
 
-    cut = resolve_cut(base)
+    cut = resolved_cut
+    if cut is None:
+        cut = _resolve_replayed_cut(base, proposal, cover_check, band_check)
     if (cut.identity != (side, "outer") or cut.overlay_joint != joint
             or cut.check_record_sha256 != row["check_record_sha256"]):
         raise ValueError("WIRE_PULL_HEAD_TAIL_FASTENER_MANUFACTURING_JOINT_CHANGED")
@@ -150,8 +154,8 @@ def _replay(base, row, side="head"):
     return proposal, cover_check, cut
 
 
-def validate(snapshot):
-    """Restore a confirmed head-only v18 source by replaying its v17 inputs."""
+def _validate(snapshot, *, same_call_replay=None):
+    """Verify the authenticated record, optionally reusing only this call's work."""
     _strict_record(snapshot, ("model", KEY))
     raw = snapshot.get(KEY)
     if not isinstance(raw, dict):
@@ -161,8 +165,21 @@ def validate(snapshot):
         raise ValueError("WIRE_PULL_HEAD_TAIL_FASTENER_MANUFACTURING_RECORD_CHANGED")
     side = sides[0]
     base, row = _base(snapshot, side)
-    proposal, cover_check, cut = _replay(base, row, side)
+    if same_call_replay is None:
+        proposal, cover_check, cut = _replay(base, row, side)
+    else:
+        source_sha, validated_v17, resolved_cut = same_call_replay
+        if _digest(base) != source_sha:
+            raise ValueError("WIRE_PULL_HEAD_TAIL_FASTENER_MANUFACTURING_SOURCE_CHANGED")
+        proposal, cover_check, cut = _replay(
+            base, row, side, validated_v17=validated_v17, resolved_cut=resolved_cut,
+        )
     return base, proposal, cover_check, cut
+
+
+def validate(snapshot):
+    """Restore a confirmed head/tail v18 source with a fresh source replay."""
+    return _validate(snapshot)
 
 
 def confirm(snapshot, *, expected_snapshot, identity, overlay_joint, confirmed, side="head"):
@@ -180,7 +197,8 @@ def confirm(snapshot, *, expected_snapshot, identity, overlay_joint, confirmed, 
     if identity != (side, "outer"):
         raise ValueError("WIRE_PULL_HEAD_TAIL_FASTENER_MANUFACTURING_V17_SOURCE_REQUIRED")
     _identity(identity, side)
-    _base17, proposal, cover_check, band_check = validate_v17(decoded)
+    validated_v17 = validate_v17(decoded)
+    _base17, proposal, cover_check, band_check = validated_v17
     if (cover_check.identity != identity or band_check.identity != identity
             or cover_check.geometry.part(f"{side}_flat_cover") is None):
         raise ValueError("WIRE_PULL_HEAD_TAIL_FASTENER_MANUFACTURING_FACE_REQUIRED")
@@ -193,7 +211,7 @@ def confirm(snapshot, *, expected_snapshot, identity, overlay_joint, confirmed, 
         raise ValueError("WIRE_PULL_HEAD_TAIL_FASTENER_MANUFACTURING_JOINT_CHANGED")
     if supplied_joint != band_check.joint:
         raise ValueError("WIRE_PULL_HEAD_TAIL_FASTENER_MANUFACTURING_JOINT_CHANGED")
-    cut = resolve_cut(decoded)
+    cut = _resolve_replayed_cut(decoded, proposal, cover_check, band_check)
     old_check = decoded[KEY]["head_tail_fastener_band_check"]
     row = {
         "base_sha256": _digest(decoded),
@@ -210,7 +228,10 @@ def confirm(snapshot, *, expected_snapshot, identity, overlay_joint, confirmed, 
     result = deepcopy(decoded)
     result[KEY]["version"] = VERSION
     result[KEY][RECORD if side == "head" else TAIL_RECORD] = row
-    validate(result)
+    # Authenticate the newly constructed record and compare every saved field
+    # against this call's already verified source/cut. Independent readers
+    # always enter validate() without a witness and revalidate from scratch.
+    _validate(result, same_call_replay=(row["base_sha256"], validated_v17, cut))
     return result
 
 

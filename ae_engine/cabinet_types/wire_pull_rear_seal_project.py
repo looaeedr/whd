@@ -37,7 +37,12 @@ def configure(snapshot, *, expected_snapshot, identity, rail_direction,
               dict(rail_direction=rail_direction,
                    rail_offset_mm=100.0 if rail_offset_mm is None else rail_offset_mm,
                    opposite_diagonal=opposite_diagonal))
-    base, _, _ = _solve(source, expected_snapshot=source, identity=identity, **inputs)
+    # Disabling retains the exact recipe already replayed by validate above.
+    # An enabled/new recipe must still be solved independently.
+    if enabled:
+        base, _, _ = _solve(source, expected_snapshot=source, identity=identity, **inputs)
+    else:
+        base = source
     row = {**inputs, 'enabled': enabled, 'base_sha256': _digest(base)}
     result = deepcopy(base)
     result[KEY].update(version=VERSION, **{RECORD: {**row, 'record_sha256': _digest(row)}})
