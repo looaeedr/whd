@@ -527,10 +527,30 @@ def test_same_existing_editor_and_export_ordinary_signed_endcap(tmp_path, monkey
         if key == "head":
             assert hole is not None
         if hole is not None and key != "door":
-            hx, hy = state.canvas_view.transform.world_to_canvas(hole.center)
+            # The native Tk pointer uses integer pixels. On a small Windows
+            # editor the nearest pixel can be outside a real 10 mm hole.
+            # Enlarge the actual editor only if needed and verify that the
+            # dispatched event will target the intended physical cut hole.
+            def hole_pixel():
+                hx, hy = state.canvas_view.transform.world_to_canvas(hole.center)
+                px, py = round(hx), round(hy)
+                world = state.canvas_view.canvas_to_world(px, py)
+                inside = (world is not None
+                          and (world.x - hole.center.x) ** 2
+                          + (world.y - hole.center.y) ** 2 < hole.radius ** 2)
+                return px, py, inside
+
             state.manual_mark_length.set("2")
             editor._manual_marking_controls[0].invoke()
-            host.last_hole_editor_canvas.event_generate("<Button-1>", x=round(hx), y=round(hy))
+            root.update()
+            hx, hy, inside = hole_pixel()
+            if not inside:
+                editor.geometry("1400x900+0+0")
+                root.update()
+                hx, hy, inside = hole_pixel()
+            assert inside, "native Tk pixel must hit the actual CUTTING hole"
+            host.last_hole_editor_canvas.event_generate("<Button-1>", x=hx, y=hy)
+            root.update()
             assert "打標位置不合法" in editor._manual_marking_controls[2].cget("text")
             assert not any(api.is_manual_mark(f) for f in state.live_context.feature_list)
             assert not current_workspace_marking_source(app).get(KEY)
@@ -1016,8 +1036,8 @@ def test_same_existing_editor_and_export_ordinary_signed_endcap(tmp_path, monkey
             armed = False
             count_changed = False
 
-            def current_source(model):
-                snapshot = original_reader(model)
+            def current_source(model, **kwargs):
+                snapshot = original_reader(model, **kwargs)
                 if armed:
                     snapshot = dict(snapshot)
                     if count_changed:
@@ -1630,8 +1650,8 @@ def test_vault_two_saved_physical_owners_export_distinct_ink(tmp_path, monkeypat
         prior_files = {p.name: p.read_bytes() for p in out.glob("*.dxf")}
         armed = False
 
-        def remove_head_record(model):
-            current = original_reader(model)
+        def remove_head_record(model, **kwargs):
+            current = original_reader(model, **kwargs)
             if armed:
                 store = current[api.ROOT_MARKING_STORE_KEY]
                 current = {**current, api.ROOT_MARKING_STORE_KEY: {
