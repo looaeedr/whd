@@ -672,7 +672,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_primary_fixed_group_batch.py": 5,
     "tests/test_issue3508_primary_source_workspace.py": 7,
     "tests/test_issue3508_wire_pull_physical_face_selection_engine_api.py": 0,
-    "tests/test_issue3508_rear_fixed_pairs_project_persistence.py": 11,
+    "tests/test_issue3508_rear_fixed_pairs_project_persistence.py": 8,
     "tests/test_issue3508_remove_confirmed_rear_cover_main.py": 11,
     "tests/test_issue3511_primary_wire_pull_main_export.py": 11,
     "tests/test_issue3508_primary_part_dimensions_and_angles.py": 13,
@@ -707,7 +707,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # pytest baselines were 666.61s and 457.29s, both below the 1200s limit.
     "tests/test_issue3508_head_fastener_v18_engine.py": 7,
     # #3653: lane 6 reached 1500s twice. Lane 15 observed max 1010s; node ~247–267s in hosted CI.
-    "tests/test_issue3508_head_fastener_v18_main.py": 11,
+    "tests/test_issue3508_head_fastener_v18_main.py": 16,
     # #3508 tail v18: #3603 measured lanes 10=561s and 11=501s.
     "tests/test_issue3508_tail_fastener_v18_engine.py": 11,
     "tests/test_issue3508_tail_fastener_v18_main.py": 17,

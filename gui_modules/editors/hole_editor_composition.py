@@ -1847,15 +1847,19 @@ def _install_manual_marking_actions(s):
                     source_role = {"封頭": "head", "封尾": "tail", "\u9580\u677f": "door", "\u5e95\u677f": "base_plate"}.get(source_label.strip())
                     if source_label.strip() == "C 水平中隔":
                         source_role = api.select_saved_c_marking_copy_part(source_data)
-                    if source_label.strip() == "上層內門面板":
-                        source_role = api.select_saved_upper_panel_marking_copy_part(source_data)
+                    upper_panel_source = source_label.strip() == "上層內門面板"
                     top_frame_source = source_label.strip() == "上層內門上框"
                     side_frame_source = {
                         "上層內門左側框": "left",
                         "上層內門右側框": "right",
                     }.get(source_label.strip())
-                    if top_frame_source or side_frame_source is not None:
-                        if top_frame_source:
+                    if upper_panel_source or top_frame_source or side_frame_source is not None:
+                        if upper_panel_source:
+                            owner_choices = api.list_saved_upper_panel_marking_copy_owners(
+                                source_snapshot=source_data, source_project_path=source_path,
+                                source_project_sha256=source_sha,
+                            )
+                        elif top_frame_source:
                             owner_choices = api.list_saved_upper_top_frame_marking_copy_owners(
                                 source_snapshot=source_data, source_project_path=source_path,
                                 source_project_sha256=source_sha,
@@ -1868,9 +1872,14 @@ def _install_manual_marking_actions(s):
                                 side=side_frame_source,
                             )
                         if not owner_choices:
-                            raise ValueError("MANUAL_COPY_TOP_FRAME_SOURCE_OWNER_UNRESOLVED"
-                                             if top_frame_source else "MANUAL_COPY_SIDE_FRAME_SOURCE_OWNER_UNRESOLVED")
-                        if len(owner_choices) == 1:
+                            error = ("MANUAL_COPY_UPPER_SOURCE_OWNER_UNRESOLVED" if upper_panel_source
+                                     else "MANUAL_COPY_TOP_FRAME_SOURCE_OWNER_UNRESOLVED" if top_frame_source
+                                     else "MANUAL_COPY_SIDE_FRAME_SOURCE_OWNER_UNRESOLVED")
+                            raise ValueError(error)
+                        single_upper = (not upper_panel_source or
+                                        api.resolve_saved_upper_panel_marking_owner(source_data, api.UPPER_PANEL_KEY)
+                                        == owner_choices[0].owner_id)
+                        if len(owner_choices) == 1 and single_upper:
                             # Preserve the unambiguous legacy single-owner
                             # interaction; the exact receipt still travels.
                             owner_choice = 1

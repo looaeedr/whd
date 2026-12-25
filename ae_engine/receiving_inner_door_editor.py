@@ -97,7 +97,7 @@ def resolve_inner_door_hole_editor_context(input_snapshot, part_key: str) -> Inn
     )
 
 
-def _saved_upper_panel_context(snapshot, part_key, *, expected_owner):
+def _saved_upper_panel_context(snapshot, part_key, *, expected_owner, explicit_owner=False):
     """Read the existing AB/DC authority from the explicitly saved occupant.
 
     This is a source proof only, not a marking receipt or an export route.
@@ -111,10 +111,20 @@ def _saved_upper_panel_context(snapshot, part_key, *, expected_owner):
 
     if not isinstance(expected_owner, ReceivingUpperInnerPanelOwnerReceipt):
         raise ValueError('RECEIVING_UPPER_PANEL_OWNER_RECEIPT_REQUIRED')
+    set_index = bay_index = 0
+    if explicit_owner:
+        layout = api.normalize_receiving_layout(snapshot['receiving_layout'])
+        addresses = [(si, bi) for si, group in enumerate(layout['sets'])
+                     if group['stable_id'] == expected_owner.set_id
+                     for bi, bay in enumerate(group['bays'])
+                     if bay['stable_id'] == expected_owner.bay_id]
+        if len(addresses) != 1:
+            raise ValueError('RECEIVING_UPPER_PANEL_OWNER_STALE')
+        set_index, bay_index = addresses[0]
     owner = api.open_receiving_upper_inner_panel_owner_receipt(
-        snapshot, part_key, set_index=0, bay_index=0, expected=expected_owner)
+        snapshot, part_key, set_index=set_index, bay_index=bay_index, expected=expected_owner)
     layout = api.normalize_receiving_layout(snapshot['receiving_layout'])
-    if len(layout['sets']) != 1 or len(layout['sets'][0]['bays']) != 1:
+    if not explicit_owner and (len(layout['sets']) != 1 or len(layout['sets'][0]['bays']) != 1):
         raise ValueError('RECEIVING_UPPER_PANEL_SAVED_SCOPE_UNSUPPORTED')
     workspace = snapshot.get('workspace', {})
     settings = snapshot.get('settings', {})
@@ -123,14 +133,14 @@ def _saved_upper_panel_context(snapshot, part_key, *, expected_owner):
     for field in ('t', 'door_gap_w', 'door_gap_h'):
         if field not in snapshot or (field in settings and settings[field] != snapshot[field]):
             raise ValueError('RECEIVING_UPPER_PANEL_SAVED_SOURCE_REQUIRED:' + field)
-    source = api.project_receiving_bay_legacy_aliases(snapshot, set_index=0, bay_index=0)
+    source = api.project_receiving_bay_legacy_aliases(snapshot, set_index=set_index, bay_index=bay_index)
     if any(row.get('nfb_config') or row.get('nfb_config_submitted') for row in (snapshot, source)):
         raise ValueError('RECEIVING_UPPER_PANEL_SAVED_FEATURE_SCOPE_UNSUPPORTED')
     # The same per-Bay shared setting used by normal manufacturing owns the
     # holes. Root/workspace aliases are witnesses, never independent owners.
     from .receiving_shared_settings import setting_value
     from .sheetmetal_feature_core import CircleFeature, RectFeature, ProfileFeature
-    features = tuple(setting_value(layout['sets'][0], 0, 'inner_door_features').get(part_key, ()))
+    features = tuple(setting_value(layout['sets'][set_index], bay_index, 'inner_door_features').get(part_key, ()))
     feature_error = 'RECEIVING_UPPER_PANEL_SAVED_FEATURE_SCOPE_UNSUPPORTED'
     for container in (snapshot, workspace, source):
         rows = container.get('part_features', {})
@@ -207,6 +217,16 @@ def resolve_saved_receiving_upper_panel_source(snapshot, part_key):
     expected = api.open_receiving_upper_inner_panel_owner_receipt(
         snapshot, part_key, set_index=0, bay_index=0)
     owner, source, context = _saved_upper_panel_context(snapshot, part_key, expected_owner=expected)
+    api.require_verified_operator_baseline_sources(source['model'])
+    api._require_single_part_dxf_source(context.render)
+    return owner, api.selected_normal_marking_inventory(part_key, context.render)
+
+
+def resolve_saved_receiving_upper_panel_source_for_owner(snapshot, part_key, *, expected_owner):
+    """Replay only a persisted explicit donor; normal editor/output admission is unchanged."""
+    from . import manufacturing_api as api
+    owner, source, context = _saved_upper_panel_context(
+        snapshot, part_key, expected_owner=expected_owner, explicit_owner=True)
     api.require_verified_operator_baseline_sources(source['model'])
     api._require_single_part_dxf_source(context.render)
     return owner, api.selected_normal_marking_inventory(part_key, context.render)
