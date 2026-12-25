@@ -66,9 +66,25 @@ def _fingerprints(folder):
     }
 
 
+def test_fixed_group_operator_copy_keeps_raw_mixed_diagnostics_out_of_status(caplog):
+    from gui_modules.application.wire_pull_operator_copy import fixed_group_error_text
+
+    raw = 'WIRE_PULL_FIXED_GROUP_SOURCE_STALE：讀取路徑 /專案/工件.p6fold 失敗'
+    text = fixed_group_error_text(ValueError(raw))
+    assert text == '固定孔組操作未完成，請核對專案來源、所選孔組及輸入後重試。'
+    assert 'WIRE_PULL_' not in text and '/專案/' not in text
+    assert raw in caplog.text
+    authored = '請先確認、取消或撤除蓋板封印設定，再編輯箱體。'
+    assert fixed_group_error_text(ValueError(authored)) == authored
+    assert fixed_group_error_text(ValueError('WIRE_PULL_REAR_FIXED_RIM_SOURCE_REQUIRED')) == (
+        '找不到可配置配對孔的後蓋留邊，請檢查開口與板料。'
+    )
+    assert 'WIRE_PULL_REAR_FIXED_RIM_SOURCE_REQUIRED' in caplog.text
+
+
 @pytest.mark.requires_tk_display
 @pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="requires native Tk display")
-def test_primary_fixed_groups_batch_cancel_save_open_restore_and_stale(tmp_path, monkeypatch):
+def test_primary_fixed_groups_batch_cancel_save_open_restore_and_stale(tmp_path, monkeypatch, caplog):
     from gui import Phase6PrimaryApplication
 
     source, plain, original_proposal, manual_hole, mark, sizes = _source()
@@ -112,11 +128,32 @@ def test_primary_fixed_groups_batch_cancel_save_open_restore_and_stale(tmp_path,
         controls = designer._wire_pull_source_controls
         assert controller.committed_snapshot() == source
 
+        # Actual operator controls must explain the refusal without leaking an Engine ID.
+        controls.fixed_group_list.selection_clear(0, "end")
+        for button in (controls.remove_fixed_groups_button, controls.restore_fixed_groups_button):
+            assert not button.invoke()
+            root.update()
+            assert controls.status.get() == "請先選取要變更的固定孔組。"
+            assert controls._preview is None
+            assert controller.committed_snapshot() == source
         _select_fixed_groups(controls, (LEFT,))
-        controls.remove_fixed_groups_button.invoke()
+        for button in (controls.remove_fixed_groups_button, controls.restore_fixed_groups_button):
+            assert not button.invoke()
+            root.update()
+            assert controls.status.get() == "批次變更至少需要選取兩組固定孔。"
+            assert controls._preview is None
+            assert controller.committed_snapshot() == source
+        _select_fixed_groups(controls, (LEFT, RIGHT))
+        assert not controls.restore_fixed_groups_button.invoke()
         root.update()
+        assert controls.status.get() == "所選固定孔組的狀態不符；請重新選取可移除或已移除的固定孔組。"
+        assert controls._preview is None
         assert controller.committed_snapshot() == source
-        assert "WIRE_PULL_FIXED_GROUP_BATCH_REQUIRED" in controls.status.get()
+        assert _fingerprints(dxf_folder) == old_dxf
+        for diagnostic in ("WIRE_PULL_FIXED_GROUP_SELECTION_REQUIRED",
+                           "WIRE_PULL_FIXED_GROUP_BATCH_REQUIRED",
+                           "WIRE_PULL_FIXED_GROUP_STATE_CHANGED"):
+            assert diagnostic in caplog.text
 
         _select_fixed_groups(controls, (LEFT, RIGHT))
         controls.remove_fixed_groups_button.invoke()
@@ -201,6 +238,8 @@ def test_primary_fixed_groups_batch_cancel_save_open_restore_and_stale(tmp_path,
         _select_fixed_groups(controls, (LEFT, RIGHT))
         controls.remove_fixed_groups_button.invoke()
         root.update()
+        stale_preview = controls._preview
+        assert stale_preview is not None
         other_proposal = api.propose_wire_pull_holes_with_rear_opening(
             original_proposal.spec,
             replace(original_proposal.options, opposite_diagonal=not original_proposal.options.opposite_diagonal),
@@ -213,7 +252,10 @@ def test_primary_fixed_groups_batch_cancel_save_open_restore_and_stale(tmp_path,
         controls.confirm_button.invoke()
         root.update()
         assert controller.committed_snapshot() == other_source
-        assert "WIRE_PULL_FIXED_GROUP_SOURCE_STALE" in controls.status.get()
+        assert controls.status.get() == "目前視窗的專案來源已變更，請重新開啟專案後再預覽。"
+        assert "WIRE_PULL_FIXED_GROUP_SOURCE_STALE" in caplog.text
+        assert controls._preview is stale_preview
+        assert _fingerprints(dxf_folder) == old_dxf
         assert not errors, errors
     finally:
         root.destroy()

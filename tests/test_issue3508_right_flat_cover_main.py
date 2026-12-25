@@ -66,7 +66,7 @@ def test_main_right_cover_save_open_export_withdraw(tmp_path, monkeypatch, with_
             changed=api.build_wire_pull_project_snapshot(drifted.spec,drifted)
             controller.confirm_designer(changed)
             assert not controls.confirm_button.invoke(); root.update()
-            assert 'WIRE_PULL_FIXED_GROUP_SOURCE_STALE' in controls.status.get()
+            assert controls.status.get() == "目前視窗的專案來源已變更，請重新開啟專案後再預覽。"
             assert controller.committed_snapshot()==changed and project.read_bytes()==source_bytes
             controls=open_main(project)
         controls.right_cover_enabled.set(True); controls.right_cover_thickness.set('4')
