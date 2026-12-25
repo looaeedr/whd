@@ -613,7 +613,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_left_shared_opening_strip_main.py": 9,
     "tests/test_issue3508_left_fixed_pair_check.py": 14,
     "tests/test_issue3508_left_cover_seal_pairs_check.py": 1,
-    "tests/test_issue3508_left_cover_seal_main.py": 7,
+    "tests/test_issue3508_left_cover_seal_main.py": 5,
     "tests/test_issue3508_left_cover_auto_seal_main.py": 17,
     "tests/test_issue3508_right_cover_seal_pairs.py": 17,
     "tests/test_issue3508_opposed_right_seal_check.py": 11,
