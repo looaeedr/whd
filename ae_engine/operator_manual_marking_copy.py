@@ -1004,7 +1004,7 @@ def _require_c_copy_ordinary_part(key, version_id, snapshots, error):
             raise ValueError(error)
 
 
-def _supports_saved_top_frame_copy_to_vault_endcap(snapshot, receipt, part_key, *, version_id=None):
+def _supports_saved_receipted_copy_to_vault_endcap(snapshot, receipt, part_key, *, version_id=None):
     """Bounded picker capability for a verified ordinary Vault endcap."""
     from .cabinet_types.policy import canonical_family_name
     from .manufacturing_legacy_export_guard import has_submitted_nfb_in_current_snapshot
@@ -1036,11 +1036,11 @@ def _supports_saved_top_frame_copy_to_vault_endcap(snapshot, receipt, part_key, 
 
 
 def supports_saved_top_frame_copy_to_vault_head(snapshot, receipt, *, version_id=None):
-    return _supports_saved_top_frame_copy_to_vault_endcap(snapshot, receipt, "head", version_id=version_id)
+    return _supports_saved_receipted_copy_to_vault_endcap(snapshot, receipt, "head", version_id=version_id)
 
 
 def supports_saved_top_frame_copy_to_vault_tail(snapshot, receipt, *, version_id=None):
-    return _supports_saved_top_frame_copy_to_vault_endcap(snapshot, receipt, "tail", version_id=version_id)
+    return _supports_saved_receipted_copy_to_vault_endcap(snapshot, receipt, "tail", version_id=version_id)
 
 
 def _require_c_copy_ordinary_target(target):
@@ -1072,12 +1072,6 @@ def _verify_ordinary_saved_copy_sources(*, source_group_id, source, target):
             (target["target_snapshot"], target["target_live_snapshot"]),
             "MANUAL_COPY_CUSTOM_ORDINARY_TARGET_REQUIRED",
         )
-    if source["source_part_key"] == UPPER_PANEL_KEY:
-        _require_c_copy_ordinary_part(
-            target["target_part_key"], target.get("target_version_id"),
-            (target["target_snapshot"], target["target_live_snapshot"]),
-            "MANUAL_COPY_UPPER_ORDINARY_TARGET_REQUIRED",
-        )
     if is_c_divider_source_guard_key(source["source_part_key"]):
         _require_c_copy_ordinary_target(target)
     if is_upper_side_frame_marking_key(source["source_part_key"]):
@@ -1102,11 +1096,13 @@ def _verify_ordinary_saved_copy_sources(*, source_group_id, source, target):
             (source["source_snapshot"],), "MANUAL_COPY_SIDE_FRAME_ORDINARY_SOURCE_REQUIRED",
         )
     from .receiving_upper_inner_top_frame_owner import TOP_FRAME_KEY
-    if source["source_part_key"] == TOP_FRAME_KEY:
-        error = "MANUAL_COPY_TOP_FRAME_ORDINARY_DOOR_TARGET_REQUIRED"
+    if source["source_part_key"] in (UPPER_PANEL_KEY, TOP_FRAME_KEY):
+        error = ("MANUAL_COPY_UPPER_ORDINARY_TARGET_REQUIRED"
+                 if source["source_part_key"] == UPPER_PANEL_KEY
+                 else "MANUAL_COPY_TOP_FRAME_ORDINARY_DOOR_TARGET_REQUIRED")
         target_snapshots = (target["target_snapshot"], target["target_live_snapshot"])
         if target["target_part_key"] in ("head", "tail"):
-            if not all(_supports_saved_top_frame_copy_to_vault_endcap(
+            if not all(_supports_saved_receipted_copy_to_vault_endcap(
                 snapshot, target.get("target_opened_receipt"), target["target_part_key"],
                 version_id=target.get("target_version_id"),
             ) for snapshot in target_snapshots):
@@ -1123,7 +1119,7 @@ def _verify_ordinary_saved_copy_sources(*, source_group_id, source, target):
         )
     source_file, source_receipt, source_marks = _open_ordinary_saved_copy_source(**source)
     target_file, target_receipt = _open_ordinary_saved_copy_target(**target)
-    if source["source_part_key"] == TOP_FRAME_KEY and target["target_part_key"] in ("head", "tail"):
+    if source["source_part_key"] in (UPPER_PANEL_KEY, TOP_FRAME_KEY) and target["target_part_key"] in ("head", "tail"):
         opened = target["target_opened_receipt"]
         if (opened.owner_id != target_receipt.owner_id
                 or opened.source_sha256 != target_receipt.source_sha256):
