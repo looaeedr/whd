@@ -180,3 +180,36 @@ def test_saved_head_corner_check_requires_exact_integer_version(tmp_path):
             operation()
     assert (path.read_bytes(), path.stat().st_mtime_ns) == original
     assert (bad_path.read_bytes(), bad_path.stat().st_mtime_ns) == bad_original
+
+
+
+@pytest.mark.parametrize("invalid",[True,.25])
+def test_cannot_repair_invalid_previous_head_corner(invalid):
+    from copy import deepcopy
+    spec=WirePullBoxSpec(637,411,223,3)
+    base=api.build_wire_pull_project_snapshot(spec,api.propose_wire_pull_holes(spec))
+    source,_,_=api.confirm_wire_pull_head_rear_corner_check(base,amount_t=.75)
+    source['wire_pull_standard']['head_rear_corner_check']['amount_t']=invalid
+    before=deepcopy(source)
+    with pytest.raises(ValueError) as replay:
+        api.project_wire_pull_head_rear_corner_check_view(source)
+    with pytest.raises(ValueError) as reconfirm:
+        api.confirm_wire_pull_head_rear_corner_check(source,amount_t=.80)
+    assert str(reconfirm.value) == str(replay.value)
+    assert source==before
+
+def test_reconfirm_valid_reopened_head_corner(tmp_path):
+    spec=WirePullBoxSpec(637,411,223,3)
+    base=api.build_wire_pull_project_snapshot(spec,api.propose_wire_pull_holes(spec))
+    first,_,_=api.confirm_wire_pull_head_rear_corner_check(base,amount_t=.75)
+    path=tmp_path/'first.p6fold'
+    write_project(path,{'schema':PROJECT_SCHEMA,'snapshot':first})
+    original=path.read_bytes(),path.stat().st_mtime_ns
+    second,_,view=api.confirm_wire_pull_head_rear_corner_check(read_project(path)['snapshot'],amount_t=.80)
+    _,readback,_,amount=api.project_wire_pull_head_rear_corner_check_view(second)
+    assert amount==.80
+    assert view.geometry.part('head').render_data.material.equals(readback.geometry.part('head').render_data.material)
+    assert api.withdraw_wire_pull_head_rear_corner_check(second)==base
+    with pytest.raises(ValueError,match="WIRE_PULL_HEAD_REAR_CORNER_CHECK_ONLY"):
+        api.inspect_wire_pull_saved_export(path)
+    assert (path.read_bytes(),path.stat().st_mtime_ns)==original
