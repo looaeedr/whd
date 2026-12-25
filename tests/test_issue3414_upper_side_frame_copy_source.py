@@ -384,7 +384,8 @@ def test_native_saved_explicit_bay2_side_frame_donor_to_ordinary_door(
         monkeypatch.setattr(simpledialog, "askinteger", choose_owner)
         state.manual_mark_copy_button.invoke()
         root.update()
-        assert "MANUAL_COPY_SOURCE_GROUP_MISSING" in state.manual_mark_status.cget("text")
+        assert "來源板件沒有可複製的打標群組" in state.manual_mark_status.cget("text")
+        assert "MANUAL_COPY_SOURCE_GROUP_MISSING" not in state.manual_mark_status.cget("text")
         assert "點選目標" not in state.manual_mark_status.cget("text")
         assert target_path.read_bytes() == target_original
         assert _bytes(before_dir) == before_bytes

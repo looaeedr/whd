@@ -946,7 +946,8 @@ def test_native_saved_top_frame_copy_to_ordinary_base(
         x, y = state.canvas_view.transform.world_to_canvas(Vec2(point.x, point.y))
         host.last_hole_editor_canvas.event_generate("<Button-1>", x=round(x), y=round(y))
         root.update()
-        assert "MANUAL_COPY_TARGET_EDITOR_SESSION_STALE" in state.manual_mark_status.cget("text")
+        assert "目標板件或編輯狀態已變更" in state.manual_mark_status.cget("text")
+        assert "MANUAL_COPY_TARGET_EDITOR_SESSION_STALE" not in state.manual_mark_status.cget("text")
         assert not tuple(f for f in state.live_context.feature_list if api.is_manual_mark(f))
         assert target_path.read_bytes() == target_original
         assert _bytes(tmp_path / "before-base") == before_files

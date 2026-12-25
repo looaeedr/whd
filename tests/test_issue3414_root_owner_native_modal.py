@@ -269,7 +269,8 @@ def test_established_ordinary_left_cursor_first_confirm_and_replacement_isolated
         monkeypatch.setattr(filedialog, "askopenfilename", lambda **kw: str(group_path))
         state.manual_mark_copy_button.invoke()
         root.update()
-        assert "MANUAL_COPY_SAME_PHYSICAL_OWNER" in state.manual_mark_status.cget("text")
+        assert "來源與目標是同一實體板件" in state.manual_mark_status.cget("text")
+        assert "MANUAL_COPY_SAME_PHYSICAL_OWNER" not in state.manual_mark_status.cget("text")
         assert tuple(state.live_context.feature_list) == grouped
         assert not state.manual_mark_mode[0]
         state.cancel_all_btn.invoke()
@@ -292,7 +293,8 @@ def test_established_ordinary_left_cursor_first_confirm_and_replacement_isolated
 
         group_path.write_bytes(source_bytes + b"\n")
         copy_click(9000)
-        assert "SOURCE_SAVED_SOURCE_CHANGED" in state.manual_mark_status.cget("text")
+        assert "來源專案儲存後已變更" in state.manual_mark_status.cget("text")
+        assert "SOURCE_SAVED_SOURCE_CHANGED" not in state.manual_mark_status.cget("text")
         assert not any(api.is_manual_mark(f) for f in state.live_context.feature_list)
         group_path.write_bytes(source_bytes)
         state.manual_mark_copy_button.invoke()
@@ -336,7 +338,8 @@ def test_established_ordinary_left_cursor_first_confirm_and_replacement_isolated
         changed_owner = api.resolve_workspace_physical_root_owner(current(), key)
         assert changed_owner and changed_owner != new_owner
         owned_click(Vec2(290, 140), 10800)
-        assert "TARGET_EDITOR_SESSION_STALE" in state.manual_mark_status.cget("text")
+        assert "目標板件或編輯狀態已變更" in state.manual_mark_status.cget("text")
+        assert "TARGET_EDITOR_SESSION_STALE" not in state.manual_mark_status.cget("text")
         assert tuple(f for f in state.live_context.feature_list if api.is_manual_group(f)) == (cloned,)
         assert api.read_workspace_marking_owner_record(current(), new_owner)["features"] == (cloned,)
         assert api.read_workspace_marking_owner_record(current(), changed_owner) is None

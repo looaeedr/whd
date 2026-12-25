@@ -22,7 +22,7 @@ from tests.test_issue2517_baseplate_alias_snapshot_finalscene_dxf_parity import 
 
 
 def test_primary_true_canvas_target_selected_saved_group_copy_undo_reopen_normal_dxf(
-    actual_sheet, tmp_path, monkeypatch,
+    actual_sheet, tmp_path, monkeypatch, caplog,
 ):
     import gui
     from gui_modules.application.physical_part_hole_editor import (
@@ -160,7 +160,9 @@ def test_primary_true_canvas_target_selected_saved_group_copy_undo_reopen_normal
         state.manual_mark_copy_button.invoke()
         root.update()
         selection_warning = state.manual_mark_status.cget("text")
-        assert "MANUAL_COPY_SOURCE_GROUP_MISSING" in selection_warning
+        assert "來源板件沒有可複製的打標群組" in selection_warning, selection_warning
+        assert "MANUAL_COPY_SOURCE_GROUP_MISSING" not in selection_warning
+        assert "MANUAL_COPY_SOURCE_GROUP_MISSING" in caplog.text
         assert not state.manual_mark_mode[0]
         state.canvas.event_generate("<Configure>")
         root.update()
@@ -199,6 +201,7 @@ def test_primary_true_canvas_target_selected_saved_group_copy_undo_reopen_normal
         assert state.hole_session.snapshot().undo_depth == depth
         warning = state.manual_mark_status.cget("text")
         assert "跨板定位被拒絕" in warning and "重新選點" in warning
+        assert "完整筆畫" in warning and "孔" in warning, warning
         state.canvas.event_generate("<Configure>")
         root.update()
         assert state.manual_mark_status.cget("text") == warning
@@ -264,7 +267,9 @@ def test_primary_true_canvas_target_selected_saved_group_copy_undo_reopen_normal
         origin.write_bytes(source_before + b"\n")
         click_target(Vec2(150, 110))
         assert not any(api.is_manual_group(f) for f in state.live_context.feature_list)
-        assert "SOURCE_SAVED_SOURCE_CHANGED" in state.manual_mark_status.cget("text")
+        assert "來源專案儲存後已變更" in state.manual_mark_status.cget("text")
+        assert "SOURCE_SAVED_SOURCE_CHANGED" not in state.manual_mark_status.cget("text")
+        assert "SOURCE_SAVED_SOURCE_CHANGED" in caplog.text
         stale_warning = state.manual_mark_status.cget("text")
         state.canvas.event_generate("<Configure>")
         root.update()
@@ -366,3 +371,27 @@ def test_primary_true_canvas_target_selected_saved_group_copy_undo_reopen_normal
     finally:
         if root.winfo_exists():
             root.destroy()
+
+
+
+def test_marking_copy_operator_error_text_keeps_technical_diagnostics_in_log(caplog):
+    from gui_modules.editors.hole_editor_composition import _marking_copy_error_text
+
+    for code, reason in (
+        ("MANUAL_COPY_SAME_PHYSICAL_OWNER", "同一實體板件"),
+        ("MANUAL_COPY_SOURCE_GROUP_MISSING", "沒有可複製的打標群組"),
+        ("MANUAL_COPY_TARGET_EDITOR_SESSION_STALE", "編輯狀態已變更"),
+        ("MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED", "來源專案儲存後已變更"),
+    ):
+        result = _marking_copy_error_text(ValueError(code + ":private-id"))
+        assert reason in result
+        assert code not in result and "private-id" not in result
+        assert code + ":private-id" in caplog.text
+    known = "手動打標完整筆畫碰觸孔位（含虛線留白）"
+    assert _marking_copy_error_text(ValueError(known), retryable=True) == known
+    for raw in ("來源錯誤 MANUAL_COPY_UNKNOWN", "混合诊断 UNKNOWN_ID", "unrecognized failure"):
+        for retryable in (False, True):
+            result = _marking_copy_error_text(ValueError(raw), retryable=retryable)
+            assert raw not in result and "UNKNOWN" not in result
+            assert "打標" in result
+            assert raw in caplog.text
