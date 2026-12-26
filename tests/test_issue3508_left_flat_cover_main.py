@@ -58,6 +58,16 @@ def test_engine_left_external_flat_cover_check_save_open_selection_and_export_ga
     bounds = triangle_bounds(tuple(tri for part in geometry.parts
                                    for tri in part.formed_world_triangles))
     assert tuple(high-low for low, high in bounds) == (641, 411, 223)
+    assert api.project_wire_pull_plain_overlay_view_dimensions(geometry) == (641, 411, 223)
+    assert api.project_wire_pull_plain_overlay_view_dimensions(bare) is None
+    missing = dc_replace(geometry, parts=tuple(dc_replace(p, formed_world_triangles=None) if p.part_key == 'left_flat_cover' else p for p in geometry.parts))
+    with pytest.raises(ValueError, match='WIRE_PULL_PLAIN_OVERLAY_VIEW_SOURCE_REQUIRED'):
+        api.project_wire_pull_plain_overlay_view_dimensions(missing)
+    from phase6_final_scene_view import build_wire_pull_committed_view_request
+    view = build_wire_pull_committed_view_request(result, (637, 411, 223, 4), None)
+    assert view.finished_dimensions == (641, 411, 223)
+    original_scope = build_wire_pull_committed_view_request(result, (637, 411, 223, 4), None, finished_dimensions_scope='原箱體尺寸')
+    assert original_scope.finished_dimensions == (637, 411, 223)
     assert bounds[0] == pytest.approx((-322.5, 318.5))
     body = geometry.part('box_body')
     cover = geometry.part('left_flat_cover')
@@ -243,12 +253,19 @@ def test_main_left_flat_cover_confirm_cancel_save_open_and_export_block(
         preview = controls._preview[2].geometry
         assert tuple(hi-lo for lo, hi in triangle_bounds(
             tuple(t for part in preview.parts for t in part.formed_world_triangles))) == (641,411,223)
+        from phase6_final_scene_view import build_wire_pull_committed_view_request
+        def view_dimensions():
+            return build_wire_pull_committed_view_request(designer._phase6_committed_source_result,
+                designer._phase6_committed_source_dimensions, None).finished_dimensions
+        assert view_dimensions() == (641,411,223)
+        assert controller.committed_snapshot()['wire_pull_standard']['spec']['width'] == 637
         controls.cancel_button.invoke()
         root.update()
         assert controller.committed_snapshot() == source
         assert project.read_bytes() == prior_bytes
         assert controls._preview is None
         assert set(designer.designer_workspace.available_parts) == BASE_PARTS
+        assert view_dimensions() == (637,411,223)
 
         controls.left_cover_enabled.set(True)
         controls.left_cover_thickness.set('0')
@@ -282,6 +299,9 @@ def test_main_left_flat_cover_confirm_cancel_save_open_and_export_block(
         assert controller.committed_snapshot() == installed
         assert controls.left_cover_enabled.get()
         assert float(controls.left_cover_thickness.get()) == 4
+        assert view_dimensions() == (641,411,223)
+        assert designer._phase6_committed_source_dimensions[:3] == (637,411,223)
+        assert 'W641.000' in controls.left_face_bounds.get()
         designer.output_export_button.invoke()
         root.update()
         assert pickers and (output_dir / 'left_flat_cover.dxf').is_file()
@@ -299,6 +319,7 @@ def test_main_left_flat_cover_confirm_cancel_save_open_and_export_block(
         assert read_project(withdrawn)['snapshot'] == source
         controls = open_main(withdrawn)
         assert not controls.left_cover_enabled.get()
+        assert view_dimensions() == (637,411,223)
         assert not errors, errors
         assert _fingerprints(old_dir.glob('*.dxf')) == old_files
         print('MAIN_LEFT_COVER_CANCEL_CONFIRM_SAVE_OPEN_EXPORT_BLOCK_WITHDRAW_PASS', flush=True)
@@ -671,3 +692,30 @@ def test_saved_v4_diagnostics_share_formal_qualification(tmp_path, monkeypatch, 
     assert 'WIRE_PULL_LEFT_COVER_JOINT_UNVERIFIED' in denied.diagnostics.warnings
     assert 'WIRE_PULL_LEFT_FLAT_COVER_CHECK_ONLY' in denied.diagnostics.warnings
     assert api.inspect_wire_pull_saved_export(path).manufacturing_blocker == 'TEST_UNVERIFIED_ATTACHMENT'
+
+
+@pytest.mark.parametrize("case", ("right", "opposed", "rear"))
+def test_plain_cover_display_reads_actual_resolved_envelope(case):
+    """Same public display projection for other installed planar overlays."""
+    from phase6_final_scene_view import build_wire_pull_committed_view_request
+    source = _source()
+    if case == "right":
+        installed = api.edit_wire_pull_right_flat_cover_source(source, enabled=True, cover_thickness_mm=3.)
+        expected = (640., 411., 223.)
+    elif case == "opposed":
+        left = api.edit_wire_pull_left_flat_cover_source(source, enabled=True, cover_thickness_mm=4.)
+        installed = api.edit_wire_pull_right_flat_cover_source(left, enabled=True, cover_thickness_mm=3.)
+        expected = (644., 411., 223.)
+    else:
+        spec = WirePullBoxSpec(637., 411., 223., 4., model_name="拉線箱")
+        opening = api.propose_wire_pull_holes_with_rear_opening(spec, flat_bounds=(400.,150.,500.,210.))
+        opened = api.build_wire_pull_project_snapshot(spec, opening)
+        installed = api.edit_wire_pull_rear_flat_cover_source(opened, enabled=True, cover_thickness_mm=2.)
+        expected = (637., 411., 223.)
+    result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=installed))
+    world = triangle_bounds(tuple(t for part in result.geometry.parts for t in part.formed_world_triangles))
+    measured = tuple(high-low for low,high in world)
+    assert measured == expected
+    assert api.project_wire_pull_plain_overlay_view_dimensions(result.geometry) == measured
+    assert build_wire_pull_committed_view_request(result, (637.,411.,223.,4.), None).finished_dimensions == measured
+    assert installed['wire_pull_standard']['spec']['width'] == 637.

@@ -91,7 +91,7 @@ def test_three_cover_collect_preview_cancel_source_drift_and_commit(tmp_path, so
     path.write_bytes(raw + b'\n')
     try:
         assert not ctl.confirm_independent_covers()
-        assert 'WIRE_PULL_SAVED_SOURCE_CHANGED' in ctl.status.get()
+        assert ctl.status.get() == '專案來源已變更，請重新開啟專案後再預覽三片蓋板。'
         assert ctl.controller.committed_snapshot() == v19
     finally:
         path.write_bytes(raw)

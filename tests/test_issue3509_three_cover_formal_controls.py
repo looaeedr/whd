@@ -51,7 +51,7 @@ def test_main_formal_consent_cancel_drift_save_reopen_and_single_dxf(tmp_path, s
 
     monkeypatch.setattr(controls_module.messagebox, 'askyesno', drift)
     assert not ctl.confirm_three_independent_manufacturing()
-    assert 'WIRE_PULL_SAVED_SOURCE_CHANGED' in ctl.status.get()
+    assert ctl.status.get() == '專案來源已變更，請重新開啟專案後再預覽三片蓋板。'
     assert ctl.controller.committed_snapshot() == v21
     path.write_bytes(raw)
 

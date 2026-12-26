@@ -423,6 +423,7 @@ from .manufacturing_selected_export import (
     plan_unconfigured_receiving_base_export_retry,
     resolve_saved_vault_marked_head_export,
     resolve_saved_vault_marked_endcap_export,
+    require_current_selected_export_operator_source,
 )
 from .manufacturing_export_selection import (
     normalize_operator_selected_export_flags,
@@ -1312,6 +1313,12 @@ def project_wire_pull_opening_controls(snapshot):
     """Project confirmed opening controls from the original project source."""
     from .cabinet_types.wire_pull_project import project_wire_pull_opening_controls as project
     return project(snapshot)
+
+
+def project_wire_pull_plain_overlay_view_dimensions(geometry):
+    """Read the actual formed assembly envelope for ordinary outside covers."""
+    from .cabinet_types.wire_pull_project import project_plain_overlay_view_dimensions
+    return project_plain_overlay_view_dimensions(geometry)
 
 
 def resolve_wire_pull_left_mixed_l_primary_check(snapshot, *, expected_snapshot, identity, profile):

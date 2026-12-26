@@ -70,6 +70,10 @@ def build_wire_pull_committed_view_request(
 ):
     """Project a resolved WirePull source into its assembly display request."""
     width, height, depth, thickness = dimensions
+    if finished_dimensions_scope is None:
+        measured = manufacturing_api.project_wire_pull_plain_overlay_view_dimensions(source.geometry)
+        if measured is not None:
+            width, height, depth = measured
     render_data = _project_assembly_scene_render_data(
         assembly_parts=source.geometry.parts,
         visible_part_keys=visible_part_keys,
