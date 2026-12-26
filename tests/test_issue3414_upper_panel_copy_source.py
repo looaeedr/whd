@@ -702,12 +702,13 @@ def test_native_explicit_saved_upper_panel_donor_dialog_to_ordinary_door(tmp_pat
         monkeypatch.setattr(simpledialog,'askstring',lambda *a,**kw:'上層內門面板')
         def pick(title,prompt,**kw):
             dialogs.append((title,prompt))
-            if '選擇來源 Set/Bay'==title:
-                assert source_owner.set_id in prompt and source_owner.bay_id in prompt and source_owner.owner_id in prompt
             return 1
         monkeypatch.setattr(simpledialog,'askinteger',pick)
         state.manual_mark_copy_button.invoke();root.update()
-        assert any(title=='選擇來源 Set/Bay' for title,_ in dialogs),dialogs
+        owner_dialogs = [prompt for title,prompt in dialogs if title == '選擇來源套／連']
+        assert owner_dialogs == ['明確選擇已存來源實體：\n1. 第1套／第1連：上層內門面板'], dialogs
+        assert all(identity not in owner_dialogs[0] for identity in
+                   (source_owner.set_id, source_owner.bay_id, source_owner.owner_id))
         assert '點選目標' in state.manual_mark_status.cget('text'),state.manual_mark_status.cget('text')
         pt=opened.context.render_data.material.representative_point()
         x,y=state.canvas_view.transform.world_to_canvas(Vec2(pt.x,pt.y))
@@ -884,7 +885,7 @@ def test_native_upper_panel_to_verified_vault_endcap(donor, key, multi_bay, kind
         opened=state.manual_marking_draft; assert opened.output_capability=='verified_normal' and state.manual_mark_copy_button.winfo_ismapped()
         picked_owner=[]
         def pick_integer(title, prompt, **kw):
-            if title=='選擇來源 Set/Bay':
+            if title=='選擇來源套／連':
                 picked_owner.append(prompt);return 1
             return choices.index(choice)+1
         monkeypatch.setattr(filedialog,'askopenfilename',lambda **kw:str(source_path))
@@ -892,6 +893,11 @@ def test_native_upper_panel_to_verified_vault_endcap(donor, key, multi_bay, kind
         monkeypatch.setattr(simpledialog,'askinteger',pick_integer)
         state.manual_mark_copy_button.invoke();root.update()
         assert bool(picked_owner)==multi_bay
+        if multi_bay:
+            assert picked_owner == ['明確選擇已存來源實體：\n1. 第1套／第1連：上層內門面板']
+            owner = upper_receipt(source)
+            assert all(identity not in picked_owner[0] for identity in
+                       (owner.set_id, owner.bay_id, owner.owner_id))
         assert '點選目標' in state.manual_mark_status.cget('text'),(state.manual_mark_status.cget('text'),errors)
         point=opened.context.render_data.material.representative_point()
         x,y=state.canvas_view.transform.world_to_canvas(Vec2(point.x,point.y))

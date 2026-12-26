@@ -86,6 +86,29 @@ def _copy_confirm_error_message(error):
     return None
 
 
+def _saved_copy_owner_labels(api, source_snapshot, owner_choices, part_label):
+    """Present saved physical ordinals; selection still uses the original receipt."""
+    layout = api.normalize_receiving_layout(source_snapshot.get("receiving_layout"))
+    ordinals = {}
+    for set_number, group in enumerate(layout["sets"], 1):
+        for bay_number, bay in enumerate(group["bays"], 1):
+            pair = (group["stable_id"], bay["stable_id"])
+            if pair in ordinals:
+                raise ValueError("MANUAL_COPY_SET_BAY_OWNER_UNRESOLVED")
+            ordinals[pair] = (set_number, bay_number)
+
+    labels = []
+    seen = set()
+    for row_number, owner in enumerate(owner_choices, 1):
+        pair = (owner.set_id, owner.bay_id)
+        if pair not in ordinals or pair in seen:
+            raise ValueError("MANUAL_COPY_SET_BAY_OWNER_UNRESOLVED")
+        seen.add(pair)
+        set_number, bay_number = ordinals[pair]
+        labels.append(f"{row_number}. 第{set_number}套／第{bay_number}連：{part_label}")
+    return labels
+
+
 class HoleEditorCompositionDependencies:
     """Explicit adapter for authorities currently imported by the GUI host module."""
 
@@ -1966,12 +1989,11 @@ def _install_manual_marking_actions(s):
                             # interaction; the exact receipt still travels.
                             owner_choice = 1
                         else:
-                            owner_lines = [
-                                f"{i}. Set ID {owner.set_id} / Bay ID {owner.bay_id} / Owner {owner.owner_id}"
-                                for i, owner in enumerate(owner_choices, 1)
-                            ]
+                            owner_lines = _saved_copy_owner_labels(
+                                api, source_data, owner_choices, source_label.strip(),
+                            )
                             owner_choice = simpledialog.askinteger(
-                                "選擇來源 Set/Bay",
+                                "選擇來源套／連",
                                 "明確選擇已存來源實體：\n" + "\n".join(owner_lines),
                                 minvalue=1, maxvalue=len(owner_choices), parent=s.editor,
                             )

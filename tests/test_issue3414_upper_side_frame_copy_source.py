@@ -309,6 +309,19 @@ def test_native_saved_explicit_bay2_side_frame_donor_to_ordinary_door(
             side="left",
         )
         assert owner_choices == (donor_owner_1, donor_owner_2)
+        from dataclasses import replace
+        from gui_modules.editors.hole_editor_composition import _saved_copy_owner_labels
+        # These receipts are from the real reopened saved two-Bay source;
+        # filtering to just Bay 2 changes its chooser row, never its actual Bay.
+        assert _saved_copy_owner_labels(api, donor_snapshot, (donor_owner_2,),
+                                        "上層內門左側框") == ["1. 第1套／第2連：上層內門左側框"]
+        with pytest.raises(ValueError, match="MANUAL_COPY_SET_BAY_OWNER_UNRESOLVED"):
+            _saved_copy_owner_labels(api, donor_snapshot,
+                                     (replace(donor_owner_2, bay_id="missing-bay"),),
+                                     "上層內門左側框")
+        with pytest.raises(ValueError, match="MANUAL_COPY_SET_BAY_OWNER_UNRESOLVED"):
+            _saved_copy_owner_labels(api, donor_snapshot, (donor_owner_2, donor_owner_2),
+                                     "上層內門左側框")
         source = dict(
             source_snapshot=donor_snapshot,
             source_project_path=source_path,
@@ -377,14 +390,25 @@ def test_native_saved_explicit_bay2_side_frame_donor_to_ordinary_door(
         monkeypatch.setattr(filedialog, "askopenfilename", lambda **kw: str(source_path))
         monkeypatch.setattr(simpledialog, "askstring", lambda *a, **kw: "上層內門左側框")
         owner_choice = {"value": 1}
+        owner_prompts = []
 
-        def choose_owner(title, *args, **kwargs):
-            assert title == "選擇來源 Set/Bay"
+        def choose_owner(title, prompt, **kwargs):
+            owner_prompts.append((title, prompt, kwargs["minvalue"], kwargs["maxvalue"]))
             return owner_choice["value"]
 
         monkeypatch.setattr(simpledialog, "askinteger", choose_owner)
         state.manual_mark_copy_button.invoke()
         root.update()
+        assert owner_prompts == [(
+            "選擇來源套／連",
+            "明確選擇已存來源實體：\n"
+            "1. 第1套／第1連：上層內門左側框\n"
+            "2. 第1套／第2連：上層內門左側框",
+            1, 2,
+        )], owner_prompts
+        for owner in owner_choices:
+            assert all(identity not in owner_prompts[0][1]
+                       for identity in (owner.set_id, owner.bay_id, owner.owner_id))
         assert "來源板件沒有可複製的打標群組" in state.manual_mark_status.cget("text")
         assert "MANUAL_COPY_SOURCE_GROUP_MISSING" not in state.manual_mark_status.cget("text")
         assert "點選目標" not in state.manual_mark_status.cget("text")
@@ -396,9 +420,18 @@ def test_native_saved_explicit_bay2_side_frame_donor_to_ordinary_door(
         } == before_stamps
 
         errors.clear()
+        owner_choice["value"] = None
+        state.manual_mark_copy_button.invoke()
+        root.update()
+        assert owner_prompts[-1] == owner_prompts[0]
+        assert not errors and "點選目標" not in state.manual_mark_status.cget("text")
+        assert not any(api.is_manual_mark(mark) for mark in state.live_context.feature_list)
+        assert target_path.read_bytes() == target_original and _bytes(before_dir) == before_bytes
+
         owner_choice["value"] = 2
         state.manual_mark_copy_button.invoke()
         root.update()
+        assert owner_prompts[-1] == owner_prompts[0]
         assert not errors, errors
         assert "點選目標" in state.manual_mark_status.cget("text")
         target_point = state.manual_marking_draft.context.render_data.material.representative_point()
