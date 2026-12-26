@@ -55,6 +55,32 @@ def test_exact_saved_review_preserves_original_stock_and_ink(tmp_path):
         out(source,snapshot,target)
     assert (target.read_bytes(),target.stat().st_mtime_ns)==before
     assert (source.read_bytes(),source.stat().st_mtime_ns)==original
+    # Preserve the earlier draft's distinct atomic byte-seal rejection:
+    # a guard may run after serialization, but must not publish altered ink.
+    late = tmp_path/"late-mark_REVIEW_ONLY_NOT_FOR_NC.dxf"
+    seen = []
+    def mutate_staged():
+        staged = tuple(tmp_path.glob(".whd-tail-review-*/"+late.name))
+        if staged:
+            assert len(staged)==1
+            doc = ezdxf.readfile(staged[0])
+            ink, = doc.modelspace().query('LWPOLYLINE[layer=="MARKING"]')
+            ink.translate(1.,0.,0.)
+            doc.saveas(staged[0])
+            seen.append(staged[0])
+    with pytest.raises(ValueError,match="WHD_STAGED_DXF_VERIFIED_BYTES_CHANGED"):
+        out(source,snapshot,late,mutate_staged)
+    assert seen and not late.exists()
+    assert not tuple(tmp_path.glob(".whd-tail-review-*"))
+    # Python equality aliases a false setting and numeric zero; the
+    # persisted typed witness must reject even an otherwise equal snapshot.
+    assert snapshot["use_box_distance"] is False
+    alias=deepcopy(snapshot);alias["use_box_distance"]=0
+    with pytest.raises(ValueError,match="TAIL_V_SAVED_COMMITTED_SNAPSHOT_CHANGED"):
+        out(source,alias,late)
+    assert not late.exists()
+    assert (target.read_bytes(),target.stat().st_mtime_ns)==before
+    assert (source.read_bytes(),source.stat().st_mtime_ns)==original
 
 
 @pytest.mark.parametrize("mutate",["bool_alias","changed_dimension","changed_receipt"])
