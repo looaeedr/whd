@@ -1062,6 +1062,11 @@ def resolve_committed_manufacturing(request, snapshot):
             or (request.canonical_part_keys and request.canonical_part_keys != PART_KEYS)):
         raise ValueError("WIRE_PULL_COMMON_REQUEST_SOURCE_CONFLICT")
     source = _decode(snapshot)
+    if type(source[KEY]['version']) is int and source[KEY]['version'] in (22, 27):
+        # The formal three-cover workspace already owns source replay,
+        # selection receipts and the saved-export validation warning.
+        from .wire_pull_three_cover_project import workspace_view
+        return workspace_view(source)[1]
     # The saved v33 flat-primary source already has a canonical workspace
     # owner; common resolution must not independently restore it as P1.
     # This delegates validation and visibility only, not DXF admission.

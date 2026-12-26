@@ -77,6 +77,15 @@ def test_selective_confirmation_can_save_and_export_one_dxf(tmp_path, source):
     assert tuple(key for key, _ in renders) == receipt.part_keys
     assert receipt.composed_output
     assert receipt.part_keys == ('box_body', 'head', 'tail', 'lid', *('left_independent_cover:'+i for i in (IDS[0],IDS[2])))
+    _, dedicated, _ = api.project_wire_pull_three_independent_covers_workspace(reopened)
+    common = api.resolve_manufacturing_request(
+        api.ManufacturingResolveRequest(input_snapshot=reopened),
+    )
+    assert common.geometry == dedicated.geometry
+    assert common.diagnostics == dedicated.diagnostics
+    assert api.wire_pull_three_independent_cover_selection_part(
+        reopened, common.geometry, ('left_independent_cover', IDS[2]),
+    ) == 'left_independent_cover:' + IDS[2]
     output = tmp_path / 'two-remaining.dxf'
     result = api.save_wire_pull_saved_project_composed_dxf(saved, output, expected_source_sha256=receipt.source_sha256)
     dxf = ezdxf.readfile(output)
@@ -92,5 +101,9 @@ def test_selective_confirmation_can_save_and_export_one_dxf(tmp_path, source):
     saved_before = saved.read_bytes(), saved.stat().st_mtime_ns
     with pytest.raises(ValueError, match='WITHDRAWAL_SOURCE_CHANGED'):
         write_project(saved, {'schema':PROJECT_SCHEMA, 'snapshot':bad})
+    with pytest.raises(ValueError, match='WITHDRAWAL_SOURCE_CHANGED'):
+        api.resolve_manufacturing_request(
+            api.ManufacturingResolveRequest(input_snapshot=bad),
+        )
     assert saved_before == (saved.read_bytes(), saved.stat().st_mtime_ns)
     assert all(prev == (p.read_bytes(), p.stat().st_mtime_ns) for p, prev in old.items())
