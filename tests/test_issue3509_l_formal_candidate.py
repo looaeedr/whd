@@ -26,10 +26,20 @@ def test_right_saved_export_and_fail_closed(tmp_path):
         api.inspect_wire_pull_saved_export(lp)
     v=api.confirm_wire_pull_left_mixed_l_manufacturing_source(l,expected_snapshot=l,body_screw_rows=body,manufacturing_confirmed=True)
     path=write_project(tmp_path/'formal.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':v}); assert read_project(path)['snapshot']==v
+    dedicated = api.project_wire_pull_left_mixed_l_manufacturing_workspace(v)[1]
+    common = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=read_project(path)['snapshot']))
+    assert common == dedicated and not common.diagnostics.warnings
+    with pytest.raises(ValueError, match='WIRE_PULL_MIXED_L_PRIMARY_CHECK_ONLY'):
+        api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=l))
+    float_alias = deepcopy(v); float_alias['wire_pull_standard']['version'] = 31.0
+    with pytest.raises(ValueError, match='WIRE_PULL_PROJECT_VERSION_UNSUPPORTED'):
+        api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=float_alias))
     bad=deepcopy(v); rec=bad['wire_pull_standard'][owner.RECORD]; rec['body_screw_rows'][0]['strip_id']='wrong'; rec['record_sha256']=_digest({k:x for k,x in rec.items() if k!='record_sha256'})
     with pytest.raises(ValueError): write_project(tmp_path/'bad.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':bad})
     bad=deepcopy(v); rec=bad['wire_pull_standard'][owner.RECORD]; rec['physical_sha256']='0'*64; rec['record_sha256']=_digest({k:x for k,x in rec.items() if k!='record_sha256'})
     with pytest.raises(ValueError,match='PHYSICAL_CHANGED'): write_project(tmp_path/'bad2.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':bad})
+    with pytest.raises(ValueError, match='WIRE_PULL_MIXED_L_FORMAL_PHYSICAL_CHANGED'):
+        api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=bad))
     _, renders, physical, rows=owner.saved_export_rows(v)
     assert len(renders)==11 and [k for k,_ in renders]==[p.part_key for p in physical.parts]
     for (key,render), part, row in zip(renders,physical.parts,rows,strict=True):
