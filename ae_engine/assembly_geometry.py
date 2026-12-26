@@ -522,13 +522,21 @@ def diagnose_world_mesh_triangle_edge_incidence(triangles, *, tolerance=None):
     vertex_links = defaultdict(list)
     vertex_positions = {}
     degenerate = 0
-    for tri in mesh:
-        u, v = tri[1] - tri[0], tri[2] - tri[0]
-        keys = [tuple(int(round(float(c) / tol)) for c in p) for p in tri]
-        if (
-            len(set(keys)) != 3
-            or np.linalg.norm(np.cross(u, v)) <= tol * tol
-        ):
+    # Batch the elementwise cross products, keeping the original point
+    # keys, duplicate-key short circuit, scalar norm, and tolerance test.
+    # No mesh coordinates, adjacency, representatives, or gates change.
+    key_rows = [
+        [tuple(int(round(float(c) / tol)) for c in p) for p in tri]
+        for tri in mesh
+    ]
+    valid_indices = [i for i, keys in enumerate(key_rows) if len(set(keys)) == 3]
+    valid_mesh = mesh[valid_indices]
+    cross_rows = iter(np.cross(
+        valid_mesh[:, 1] - valid_mesh[:, 0],
+        valid_mesh[:, 2] - valid_mesh[:, 0],
+    ))
+    for tri, keys in zip(mesh, key_rows):
+        if len(set(keys)) != 3 or np.linalg.norm(next(cross_rows)) <= tol * tol:
             degenerate += 1
             continue
         for i in range(3):

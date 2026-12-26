@@ -311,12 +311,14 @@ def test_primary_true_canvas_target_selected_saved_group_copy_undo_reopen_normal
         # The source and target files are checked again at final Confirm,
         # not merely when the source dialog was first closed.
         errors = []
-        monkeypatch.setattr(messagebox, "showerror", lambda title, message, **kw: errors.append(message))
+        monkeypatch.setattr(messagebox, "showerror", lambda title, message, **kw: errors.append((title, message)))
         destination.write_bytes(target_before + b"\n")
         _actual_editor_confirm(editor)
         root.update()
         assert editor.winfo_exists(), errors
-        assert errors and "TARGET_SAVED_SOURCE_CHANGED" in errors[-1]
+        assert errors == [("跨板打標無法確認", "目標專案儲存後已變更。請重開目標專案。")], errors
+        assert "MANUAL_COPY_TARGET_SAVED_SOURCE_CHANGED" in caplog.text
+        assert "TARGET_SAVED_SOURCE_CHANGED" not in str(errors)
         assert designer.designer_workspace.features_for("base_plate") == [existing_hole]
         destination.write_bytes(target_before)
         _actual_editor_confirm(editor)

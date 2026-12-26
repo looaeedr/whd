@@ -40,6 +40,9 @@ _COPY_ERROR_TEXT = {
     "MANUAL_COPY_TOP_FRAME_SOURCE_OWNER_UNRESOLVED": "無法確認上層內門上框來源。請重新選擇來源板件。",
     "MANUAL_COPY_SIDE_FRAME_SOURCE_OWNER_UNRESOLVED": "無法確認上層內門側框來源。請重新選擇來源板件。",
     "MANUAL_COPY_C_SOURCE_OWNER_UNRESOLVED": "無法確認 C 水平中隔來源。請重新選擇來源板件。",
+    "ROOT_MARKING_OWNER_STALE": "實體板件身分已變更。請重新選擇板件並開啟繪圖區。",
+    "ROOT_MARKING_SELECTION_STALE": "選取的板件已變更。請重新選擇板件並開啟繪圖區。",
+    "RECEIVING_SIDE_FRAME_OWNER_STALE": "受電箱內門側框已變更。請重新選擇側框並開啟繪圖區。",
     "PHYSICAL_SHEET_MARKING_TOOL_UNSUPPORTED": "目標板件不支援這種打標形態。請選擇支援的打標或板件。",
     "PHYSICAL_SHEET_MARKING_SOURCE_STALE": "板件來源已變更。請重新開啟繪圖區。",
     "PHYSICAL_SHEET_MARKING_OWNER_STALE": "實體板件已變更。請重新選擇板件。",
@@ -71,6 +74,39 @@ def _marking_copy_error_text(error, *, retryable=False):
     if retryable:
         return "這個位置未通過打標檢查。"
     return "跨板打標條件未通過。請核對已存來源與目標板件，必要時查看診斷紀錄。"
+
+
+class _ManualCopyConfirmRejected(ValueError):
+    """Operator-facing text from the copy-specific pre-commit checks."""
+
+
+def _copy_confirm_error_message(error):
+    if isinstance(error, _ManualCopyConfirmRejected):
+        return ("跨板打標無法確認", str(error))
+    return None
+
+
+def _saved_copy_owner_labels(api, source_snapshot, owner_choices, part_label):
+    """Present saved physical ordinals; selection still uses the original receipt."""
+    layout = api.normalize_receiving_layout(source_snapshot.get("receiving_layout"))
+    ordinals = {}
+    for set_number, group in enumerate(layout["sets"], 1):
+        for bay_number, bay in enumerate(group["bays"], 1):
+            pair = (group["stable_id"], bay["stable_id"])
+            if pair in ordinals:
+                raise ValueError("MANUAL_COPY_SET_BAY_OWNER_UNRESOLVED")
+            ordinals[pair] = (set_number, bay_number)
+
+    labels = []
+    seen = set()
+    for row_number, owner in enumerate(owner_choices, 1):
+        pair = (owner.set_id, owner.bay_id)
+        if pair not in ordinals or pair in seen:
+            raise ValueError("MANUAL_COPY_SET_BAY_OWNER_UNRESOLVED")
+        seen.add(pair)
+        set_number, bay_number = ordinals[pair]
+        labels.append(f"{row_number}. 第{set_number}套／第{bay_number}連：{part_label}")
+    return labels
 
 
 class HoleEditorCompositionDependencies:
@@ -893,6 +929,7 @@ def _build_navigation_and_lifecycle(s):
         set_insert_mode=s.set_insert_mode,
         cancel_active_edit=s.cancel_active_edit,
         sync_on_cancel=not getattr(s, "skip_cancel_sync", False),
+        before_commit_error_message=_copy_confirm_error_message,
     )
     if str(s.part_key).startswith("inner_door:"):
         def accept_verified_openings(verified):
@@ -1785,28 +1822,35 @@ def _install_manual_marking_actions(s):
 
     def confirm_with_copy_sources(features):
         if pending_copy is not None:
-            raise ValueError("MANUAL_COPY_TARGET_POSITION_REQUIRED")
+            error = ValueError("MANUAL_COPY_TARGET_POSITION_REQUIRED")
+            raise _ManualCopyConfirmRejected(_marking_copy_error_text(error)) from error
         for feature in features:
             receipt = s.hole_session.copy_source(feature)
             if receipt is None:
                 continue
             verify = api.verify_saved_scoped_marking_copy if scoped_copy else api.verify_saved_endcap_marking_copy
-            _, verified = verify(**verified_copy_args(receipt))
-            api.validate_physical_sheet_marking_draft(verified, tuple(features))
+            try:
+                _, verified = verify(**verified_copy_args(receipt))
+                api.validate_physical_sheet_marking_draft(verified, tuple(features))
+            except (ValueError, TypeError, KeyError, OSError, RuntimeError) as error:
+                raise _ManualCopyConfirmRejected(_marking_copy_error_text(error)) from error
         for feature in features:
             if not api.is_manual_group(feature):
                 continue
             receipt = placed_copy_receipts.get(api.group_parameters(feature)["group_id"])
             if receipt is not None:
-                args = verified_copy_args(receipt)
-                if ordinary_endcap_copy:
-                    _, verified = api.verify_saved_endcap_marking_copy(**args)
-                    api.validate_physical_sheet_marking_draft(verified, tuple(features))
-                else:
-                    api.verify_saved_manual_marking_copy_sources(**args)
-                    api.propose_operator_physical_sheet_hole_features(
-                        s.part_key, args["target_context"], tuple(features),
-                    )
+                try:
+                    args = verified_copy_args(receipt)
+                    if ordinary_endcap_copy:
+                        _, verified = api.verify_saved_endcap_marking_copy(**args)
+                        api.validate_physical_sheet_marking_draft(verified, tuple(features))
+                    else:
+                        api.verify_saved_manual_marking_copy_sources(**args)
+                        api.propose_operator_physical_sheet_hole_features(
+                            s.part_key, args["target_context"], tuple(features),
+                        )
+                except (ValueError, TypeError, KeyError, OSError, RuntimeError) as error:
+                    raise _ManualCopyConfirmRejected(_marking_copy_error_text(error)) from error
         return original_confirm_features(features)
 
     if original_confirm_features is not None:
@@ -1945,12 +1989,11 @@ def _install_manual_marking_actions(s):
                             # interaction; the exact receipt still travels.
                             owner_choice = 1
                         else:
-                            owner_lines = [
-                                f"{i}. Set ID {owner.set_id} / Bay ID {owner.bay_id} / Owner {owner.owner_id}"
-                                for i, owner in enumerate(owner_choices, 1)
-                            ]
+                            owner_lines = _saved_copy_owner_labels(
+                                api, source_data, owner_choices, source_label.strip(),
+                            )
                             owner_choice = simpledialog.askinteger(
-                                "選擇來源 Set/Bay",
+                                "選擇來源套／連",
                                 "明確選擇已存來源實體：\n" + "\n".join(owner_lines),
                                 minvalue=1, maxvalue=len(owner_choices), parent=s.editor,
                             )

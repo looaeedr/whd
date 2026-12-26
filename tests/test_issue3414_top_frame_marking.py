@@ -283,7 +283,7 @@ def test_top_frame_factory_holes_and_unproved_sources(actual_sources, tmp_path):
 
 
 @pytest.mark.parametrize("donor_part, donor_label, shape", [("door", "門板", "line"), ("base_plate", "底板", "group")])
-def test_native_ordinary_to_top_frame_copy(tmp_path, monkeypatch, donor_part, donor_label, shape):
+def test_native_ordinary_to_top_frame_copy(tmp_path, monkeypatch, donor_part, donor_label, shape, caplog):
     """Existing saved-copy editor, explicit destination and real selected DXFs."""
     from hashlib import sha256
     from tkinter import simpledialog
@@ -396,7 +396,8 @@ def test_native_ordinary_to_top_frame_copy(tmp_path, monkeypatch, donor_part, do
         donor.write_bytes(donor_bytes + b'\n')
         _actual_editor_confirm(window)
         root.update()
-        assert window.winfo_exists() and any('MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED' in str(e) for e in errors), errors
+        assert window.winfo_exists() and ("跨板打標無法確認", "來源專案儲存後已變更。請重新選擇來源專案。") in errors, errors
+        assert 'MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED' not in str(errors)
         assert target.read_bytes() == target_bytes and _bytes(tmp_path / 'before') == old
         print('late donor change rejected; old DXFs unchanged', errors, flush=True)
         errors.clear()
@@ -448,7 +449,15 @@ def test_native_ordinary_to_top_frame_copy(tmp_path, monkeypatch, donor_part, do
             host._phase6_update_scheduler.mark_dirty('inner_door')
         _actual_editor_confirm(window)
         root.update()
-        assert errors and any('ROOT_MARKING_OWNER_STALE' in str(e) or 'ROOT_MARKING_SELECTION_STALE' in str(e) for e in errors), errors
+        expected = {
+            "ROOT_MARKING_OWNER_STALE": "實體板件身分已變更。請重新選擇板件並開啟繪圖區。",
+            "ROOT_MARKING_SELECTION_STALE": "選取的板件已變更。請重新選擇板件並開啟繪圖區。",
+        }
+        assert any(("跨板打標無法確認", message) in errors
+                   and f"manual marking copy rejected: {code}" in caplog.text
+                   for code, message in expected.items()), errors
+        assert not any(code in str(errors) for code in expected), errors
+        assert window.winfo_exists()
         assert final.read_bytes() == final_bytes and _bytes(tmp_path / 'after') == after_files
         print('native pending copy rejected after same-shape retirement', errors, flush=True)
         errors.clear()
@@ -649,7 +658,8 @@ def test_native_saved_top_frame_copy_to_ordinary_door(
         _actual_editor_confirm(editor)
         root.update()
         assert editor.winfo_exists()
-        assert any("MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED" in str(row) for row in errors), errors
+        assert ("跨板打標無法確認", "來源專案儲存後已變更。請重新選擇來源專案。") in errors, errors
+        assert 'MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED' not in str(errors)
         assert sha256(donor_path.read_bytes()).hexdigest() == changed_donor
         assert target_path.read_bytes() == target_original
         assert _bytes(tmp_path / "before") == before_files
@@ -969,7 +979,8 @@ def test_native_saved_top_frame_copy_to_ordinary_base(
         _actual_editor_confirm(editor)
         root.update()
         assert editor.winfo_exists()
-        assert any("MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED" in str(row) for row in errors), errors
+        assert ("跨板打標無法確認", "來源專案儲存後已變更。請重新選擇來源專案。") in errors, errors
+        assert 'MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED' not in str(errors)
         assert target_path.read_bytes() == target_original
         assert _bytes(tmp_path / "before-base") == before_files
         assert _bytes(tmp_path / "donor-dxf") == donor_files
@@ -1168,7 +1179,8 @@ def test_native_top_frame_to_vault_head_copy_keeps_verified_relief(
         donor_path.write_bytes(donor_original+b"\n")
         _actual_editor_confirm(editor)
         root.update()
-        assert editor.winfo_exists() and any("MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED" in str(x) for x in errors)
+        assert editor.winfo_exists() and ("跨板打標無法確認", "來源專案儲存後已變更。請重新選擇來源專案。") in errors
+        assert 'MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED' not in str(errors)
         assert target_path.read_bytes()==target_original and old_dxf.read_bytes()==old_bytes
         errors.clear()
         donor_path.write_bytes(donor_original)
@@ -1366,7 +1378,8 @@ def test_native_top_frame_to_vault_tail_copy_keeps_verified_relief(
         donor_path.write_bytes(donor_original+b"\n")
         _actual_editor_confirm(editor)
         root.update()
-        assert editor.winfo_exists() and any("MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED" in str(x) for x in errors)
+        assert editor.winfo_exists() and ("跨板打標無法確認", "來源專案儲存後已變更。請重新選擇來源專案。") in errors
+        assert 'MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED' not in str(errors)
         assert target_path.read_bytes()==target_original and old_dxf.read_bytes()==old_bytes
         assert hashlib.sha256(target_path.read_bytes()).hexdigest() == target_sha
         assert target_path.stat().st_mtime_ns == target_mtime

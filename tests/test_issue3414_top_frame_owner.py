@@ -293,6 +293,10 @@ def test_existing_marked_top_frame_explicit_donor_after_real_bay_resize(tmp_path
     picker=api.list_saved_upper_top_frame_marking_copy_owners(
         source_snapshot=donor,source_project_path=donor_path,source_project_sha256=src['source_project_sha256'])
     assert picker==(a,)
+    from gui_modules.editors.hole_editor_composition import _saved_copy_owner_labels
+    assert _saved_copy_owner_labels(api, donor, picker, "上層內門上框") == [
+        "1. 第1套／第1連：上層內門上框"
+    ]
     choice,kind,*_=api.list_saved_endcap_marking_copy_candidates(src)[0]
     assert kind == 'l'
     bare = {k:v for k,v in src.items() if k!='source_owner_receipt'}

@@ -608,7 +608,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_left_mixed_strip_junction.py": 9,
     "tests/test_issue3509_left_mixed_strip_project.py": 9,
     "tests/test_issue3509_change_direction_main.py": 13,
-    "tests/test_issue3509_left_mixed_strip_main.py": 5,
+    "tests/test_issue3509_left_mixed_strip_main.py": 8,
     "tests/test_issue3509_left_shared_opening_strip_project.py": 17,
     "tests/test_issue3509_left_shared_opening_strip_main.py": 6,
     "tests/test_issue3508_left_fixed_pair_check.py": 14,
@@ -685,7 +685,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3414_upper_panel_marking.py": 4,
     "tests/test_issue3414_upper_panel_copy_source.py": 10,
     "tests/test_issue3414_top_frame_owner.py": 8,
-    "tests/test_issue3414_top_frame_marking.py": 14,
+    "tests/test_issue3414_top_frame_marking.py": 6,
     # #2517: modified legacy corner regression and native OVERLAY comparison.
     "tests/test_corner_ui_integration.py": 4,
     "tests/test_overlay_fw_width_invariant.py": 8,
@@ -693,7 +693,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_tail_opening_main.py": 17,
     "tests/test_issue3508_rear_flat_cover_main.py": 1,
     "tests/test_issue3508_rear_fixed_pairs_main_gui.py": 8,
-    "tests/test_issue3508_rear_fixed_pairs_confirm_main.py": 14,
+    "tests/test_issue3508_rear_fixed_pairs_confirm_main.py": 16,
     "tests/test_issue3508_rear_fixed_pairs_left_after_main.py": 15,
     "tests/test_issue3414_upper_side_frame_owner.py": 8,
     "tests/test_issue3414_upper_side_frame_marking.py": 10,
@@ -707,7 +707,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # pytest baselines were 666.61s and 457.29s, both below the 1200s limit.
     "tests/test_issue3508_head_fastener_v18_engine.py": 7,
     # #3653: lane 6 reached 1500s twice. Lane 15 observed max 1010s; node ~247–267s in hosted CI.
-    "tests/test_issue3508_head_fastener_v18_main.py": 16,
+    "tests/test_issue3508_head_fastener_v18_main.py": 13,
     # #3508 tail v18: #3603 measured lanes 10=561s and 11=501s.
     "tests/test_issue3508_tail_fastener_v18_engine.py": 17,
     "tests/test_issue3508_tail_fastener_v18_main.py": 17,
@@ -748,7 +748,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # #3654: run 50494499465 timed out in lane 1; lane 5 took 806.54s.
     "tests/test_issue3509_mixed_body_pairs_main.py": 17,
     "tests/test_issue3509_mixed_composed.py": 6,
-    "tests/test_issue3509_mixed_formal_source.py": 16,
+    "tests/test_issue3509_mixed_formal_source.py": 3,
     "tests/test_issue3509_mixed_mesh_witness.py": 10,
     # #3509 L primary: run 49037541875 measured 603.19/614.18/736.60 s
     # on lanes 13/15/9. Keep Main, saved replay and detached checks separate.

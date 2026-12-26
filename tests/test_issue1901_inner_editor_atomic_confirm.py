@@ -35,7 +35,7 @@ def test_inner_door_invalid_precommit_keeps_original_editor_open(monkeypatch):
         ),
     )
     lifecycle.confirm_all()
-    assert errors and "原始 DXF" in errors[0][1]
+    assert errors == [("內門開孔驗證失敗", "原始 DXF 已變更，不能提交")]
     assert events == []
     assert lifecycle.editor_closed[0] is False
 
