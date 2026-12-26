@@ -765,8 +765,12 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # #3509 flat primary: keep the real Main flow separate from Engine replay.
     # PR #3666 run 50638483263: lane 4 timed out twice; lane 15 had spare capacity.
     "tests/test_issue3509_flat_formal_main.py": 15,
-    # Keep the withdrawal transaction separate from the formal Main suite.
-    "tests/test_issue3509_flat_withdraw_main.py": 14,
+    # Keep withdrawal independent of formal Main (15) and Engine replay (12).
+    # Run 51968332713 lane 14 timed out at 99% in this last test. Prior
+    # completed runs 51961727559 / 51901745012 measured 355.81 / 429.91s
+    # for this test; lane 8 took 1027.20 / 982.89 / 827.72s in these
+    # three runs (latest first). Move the complete module, not its cases.
+    "tests/test_issue3509_flat_withdraw_main.py": 8,
     "tests/test_issue3509_flat_primary.py": 12,
     "tests/test_issue3317_tail_native_whd_gui_reload.py": 5,
     "tests/test_issue3317_main_open_presence_sync.py": 7,
