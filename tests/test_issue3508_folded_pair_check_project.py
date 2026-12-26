@@ -142,6 +142,18 @@ def test_folded_pair_formal_confirmation_reopens_one_dxf_without_unlocking_check
     formal_path = write_project(tmp_path/'manufacture.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': formal})
     reopened = read_project(formal_path)['snapshot']
     assert reopened == formal
+    from ae_engine.manufacturing_contracts import thaw_manufacturing_value
+    from ae_engine.project_feature_codec import _encode
+    from ae_engine.manufacturing_export import resolved_physical_render_parts
+    request = api.ManufacturingResolveRequest(input_snapshot=reopened)
+    assert thaw_manufacturing_value(request.input_snapshot) == _encode(reopened)
+    common = api.resolve_manufacturing_request(request)
+    direct = api.project_wire_pull_left_folded_cover_manufacturing_workspace(reopened)[1]
+    assert common.geometry == direct.geometry and len(common.geometry.parts) == 5
+    assert common.diagnostics.warnings == direct.diagnostics.warnings == ()
+    reject(lambda: api.resolve_manufacturing_request(
+        api.ManufacturingResolveRequest(input_snapshot=check)), 'FOLDED_COVER_PAIR_CHECK_ONLY')
+    reject(lambda: resolved_physical_render_parts(common.geometry), 'CABINET_FAMILY_NOT_IMPLEMENTED')
     saved = api.inspect_wire_pull_saved_export(formal_path, expected_snapshot=reopened)
     assert saved.manufacturing_blocker is None and saved.composed_output
     assert saved.part_keys == ('box_body','head','tail','lid','left-folded-cover')
@@ -165,6 +177,8 @@ def test_folded_pair_formal_confirmation_reopens_one_dxf_without_unlocking_check
     row = forged['wire_pull_standard']['left_folded_cover_manufacturing']
     row['overlay_joint']['joint_id'] = 'rehashed-wrong-joint'
     row['record_sha256'] = _digest({k: v for k, v in row.items() if k != 'record_sha256'})
+    reject(lambda: api.resolve_manufacturing_request(
+        api.ManufacturingResolveRequest(input_snapshot=forged)), 'MANUFACTURING_CHECK_SOURCE_CHANGED')
     reject(lambda: write_project(tmp_path/'forged.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': forged}),
            'MANUFACTURING_CHECK_SOURCE_CHANGED')
     assert api.withdraw_wire_pull_left_folded_cover_manufacturing_source(
