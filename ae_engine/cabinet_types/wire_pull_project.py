@@ -1077,8 +1077,8 @@ def resolve_committed_manufacturing(request, snapshot):
             ManufacturingDiagnosticsResult(warnings=(blocker,) if blocker else ()),
             ManufacturingMutationResult(), ManufacturingEffects(), ManufacturingCacheReceipt())
     proposal, renders, physical = _restore_project(source)
-    if source[KEY]['version'] in (35, 39):
-        # The saved v35/v39 owners have validated their attached physical rows.
+    if source[KEY]['version'] in (24, 29, 35, 39):
+        # These saved formal owners have already validated their physical rows.
         # Return the qualified workspace geometry, not legacy P1/CHECK warnings.
         return ManufacturingResolveResult(
             _resolved_geometry(physical), ManufacturingDiagnosticsResult(),
