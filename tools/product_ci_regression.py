@@ -609,7 +609,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_left_mixed_strip_project.py": 9,
     "tests/test_issue3509_change_direction_main.py": 13,
     "tests/test_issue3509_left_mixed_strip_main.py": 5,
-    "tests/test_issue3509_left_shared_opening_strip_project.py": 11,
+    "tests/test_issue3509_left_shared_opening_strip_project.py": 17,
     "tests/test_issue3509_left_shared_opening_strip_main.py": 9,
     "tests/test_issue3508_left_fixed_pair_check.py": 14,
     "tests/test_issue3508_left_cover_seal_pairs_check.py": 1,
@@ -709,7 +709,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # #3653: lane 6 reached 1500s twice. Lane 15 observed max 1010s; node ~247–267s in hosted CI.
     "tests/test_issue3508_head_fastener_v18_main.py": 16,
     # #3508 tail v18: #3603 measured lanes 10=561s and 11=501s.
-    "tests/test_issue3508_tail_fastener_v18_engine.py": 11,
+    "tests/test_issue3508_tail_fastener_v18_engine.py": 17,
     "tests/test_issue3508_tail_fastener_v18_main.py": 17,
     # #3509 three-cover: run 48125903186 job wall times were 515s,
     # 522s and 593s for lanes 16, 3 and 2. Main measured 84s locally;
