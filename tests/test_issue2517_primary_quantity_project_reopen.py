@@ -391,5 +391,18 @@ def test_issue3317_tail_same_v_reselection_true_main_save_reopen(tmp_path, monke
         assert not errors,errors
         for window in opened:
             window.destroy()
+        # The ordinary sharp-V path supports independently selected folds;
+        # the separate Ø4 CHECK has no certified mixed-order model yet.
+        menu=page(d)["tail_lower_v_first_bottom_right_widget"]._phase6_menu
+        labels=[menu.entrycget(i,"label") for i in range(menu.index("end")+1)]
+        pick(menu,next(label for label in labels if label.startswith("下折線 Y")))
+        page(d)["tail_lower_v_first_confirm_widget"].invoke();flush(d)
+        mixed=deepcopy(d._phase6_input_snapshot[key])
+        assert mixed["bottom_left"]["first"]=="x" and mixed["bottom_right"]["first"]=="y"
+        assert not check(d)
+        assert "尚未支援左右不同的第一折線" in d.settings_status_var.get()
+        assert d._phase6_input_snapshot[key]==mixed
+        assert hashlib.sha256(path.read_bytes()).hexdigest()==digest
+        assert not errors,errors
     finally:
         reopened.destroy()
