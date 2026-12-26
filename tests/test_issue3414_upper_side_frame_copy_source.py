@@ -188,7 +188,8 @@ def test_native_saved_side_frame_copy_to_ordinary_door_main_save_open_dxf(
         _actual_editor_confirm(editor)
         root.update()
         assert editor.winfo_exists()
-        assert any("MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED" in str(row) for row in errors), errors
+        assert ("跨板打標無法確認", "來源專案儲存後已變更。請重新選擇來源專案。") in errors, errors
+        assert 'MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED' not in str(errors)
         assert sha256(donor_path.read_bytes()).hexdigest() == changed_donor
         assert target_path.read_bytes() == target_original
         assert _bytes(tmp_path / "before") == before_files
@@ -416,7 +417,8 @@ def test_native_saved_explicit_bay2_side_frame_donor_to_ordinary_door(
         _actual_editor_confirm(editor)
         root.update()
         assert editor.winfo_exists()
-        assert any("MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED" in str(row) for row in errors), errors
+        assert ("跨板打標無法確認", "來源專案儲存後已變更。請重新選擇來源專案。") in errors, errors
+        assert 'MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED' not in str(errors)
         assert sha256(source_path.read_bytes()).hexdigest() == changed_source_sha
         assert target_path.read_bytes() == target_original
         assert _bytes(before_dir) == before_bytes
@@ -682,7 +684,8 @@ def test_native_right_donor_distinguishes_left_owner_and_preserves_stock(
         _actual_editor_confirm(editor)
         root.update()
         assert editor.winfo_exists()
-        assert any("MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED" in str(row) for row in errors), errors
+        assert ("跨板打標無法確認", "來源專案儲存後已變更。請重新選擇來源專案。") in errors, errors
+        assert 'MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED' not in str(errors)
         assert sha256(donor_path.read_bytes()).hexdigest() == changed_donor
         assert target_path.read_bytes() == target_original
         assert _bytes(tmp_path / "before") == before_files

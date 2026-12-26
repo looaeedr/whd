@@ -147,12 +147,14 @@ def test_native_ordinary_to_c(actual_sources,ordinary_donors,source_key,label,tm
         assert copied!=source_mark and copied.source_params==source_mark.source_params
         donor.write_bytes(original+b'\n')
         _actual_editor_confirm(modal);root.update()
-        assert modal.winfo_exists() and any('MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED' in str(e) for e in failures),failures
+        assert modal.winfo_exists() and ("跨板打標無法確認", "來源專案儲存後已變更。請重新選擇來源專案。") in failures,failures
+        assert 'MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED' not in str(failures)
         assert fingerprint(target_path)==old_file and fingerprint(Path(before))==old_dxf
         failures.clear();donor.write_bytes(original)
         target_bytes=target_path.read_bytes();target_path.write_bytes(target_bytes+b'\n');drift=fingerprint(target_path)
         _actual_editor_confirm(modal);root.update()
-        assert modal.winfo_exists() and any('MANUAL_COPY_TARGET_SAVED_SOURCE_CHANGED' in str(e) for e in failures),failures
+        assert modal.winfo_exists() and ("跨板打標無法確認", "目標專案儲存後已變更。請重開目標專案。") in failures,failures
+        assert 'MANUAL_COPY_TARGET_SAVED_SOURCE_CHANGED' not in str(failures)
         assert fingerprint(target_path)==drift and fingerprint(Path(before))==old_dxf
         assert api.read_workspace_marking_owner_record(current()[0],opened.owner_id) is None
         failures.clear();target_path.write_bytes(target_bytes)

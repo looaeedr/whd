@@ -276,7 +276,8 @@ def test_native_saved_custom_copy_picker_main_roundtrip(tmp_path, monkeypatch):
         _actual_editor_confirm(editor)
         root.update()
         assert editor.winfo_exists()
-        assert any("MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED" in str(row) for row in errors), errors
+        assert ("跨板打標無法確認", "來源專案儲存後已變更。請重新選擇來源專案。") in errors, errors
+        assert 'MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED' not in str(errors)
         assert source_path.read_bytes() == changed and target_path.read_bytes() == target_bytes
         assert _bytes(tmp_path / "before") == before_files
         errors.clear()

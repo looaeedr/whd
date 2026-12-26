@@ -66,7 +66,7 @@ def fingerprint(path):
 
 
 @pytest.mark.parametrize('target_key,kind', [('door','l'),('base_plate','line')])
-def test_upper_saved_source_native_ordinary_copy_and_reopen(donor, target_key, kind, tmp_path, monkeypatch):
+def test_upper_saved_source_native_ordinary_copy_and_reopen(donor, target_key, kind, tmp_path, monkeypatch, caplog):
     from gui import Phase6PrimaryApplication
     from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
     from phase6_manufacturing_adapter import build_scene_payload_for_app
@@ -216,7 +216,8 @@ def test_upper_saved_source_native_ordinary_copy_and_reopen(donor, target_key, k
         # A file change after placement must stop real Confirm, not only pick.
         source_path.write_bytes(original_source+b'\n')
         _actual_editor_confirm(modal);root.update()
-        assert modal.winfo_exists() and any('MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED' in text for _,text in failures),failures
+        assert modal.winfo_exists() and ("跨板打標無法確認", "來源專案儲存後已變更。請重新選擇來源專案。") in failures,failures
+        assert 'MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED' not in str(failures)
         assert fingerprint(target_path)==old_file and fingerprint(before)==old_dxf
         assert {p.name:fingerprint(p) for p in before.parent.glob("*.dxf")}==old_batch
         assert api.resolve_workspace_physical_root_owner(live(),target_key)==opened.owner_id
@@ -267,7 +268,10 @@ def test_upper_saved_source_native_ordinary_copy_and_reopen(donor, target_key, k
             live_donor=deepcopy(current_workspace_marking_source(app,host=host))
             if stale_modal.winfo_exists():
                 _actual_editor_confirm(stale_modal);root.update()
-                assert failures and ('STALE' in str(failures) or 'CHANGED' in str(failures)),failures
+                assert ("跨板打標無法確認", "目標板件或編輯狀態已變更。請重新開啟目標板件的繪圖區。") in failures, failures
+                assert "MANUAL_COPY_TARGET_EDITOR_SESSION_STALE" in caplog.text
+                assert "MANUAL_COPY_TARGET_EDITOR_SESSION_STALE" not in str(failures)
+                assert stale_modal.winfo_exists()
                 print('actual stale modal Confirm rejected', failures)
                 stale_modal.destroy();root.update();failures.clear()
             else:
@@ -433,7 +437,8 @@ def test_native_ordinary_to_upper(actual_sources, ordinary_donors, source_key, l
             assert copied.source_params==source_mark.source_params
         donor_file.write_bytes(original+b'\n'); drift=fingerprint(donor_file)
         _actual_editor_confirm(w); root.update()
-        assert w.winfo_exists() and any('MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED' in str(e) for e in errors),errors
+        assert w.winfo_exists() and ("跨板打標無法確認", "來源專案儲存後已變更。請重新選擇來源專案。") in errors,errors
+        assert 'MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED' not in str(errors)
         assert fingerprint(donor_file)==drift and fingerprint(target_path)==old_target
         assert _bytes(tmp_path/'before')==before_files
         assert api.read_workspace_marking_owner_record(current()[0],opened.owner_id) is None
@@ -441,7 +446,8 @@ def test_native_ordinary_to_upper(actual_sources, ordinary_donors, source_key, l
         errors.clear(); donor_file.write_bytes(original)
         target_bytes=target_path.read_bytes(); target_path.write_bytes(target_bytes+b'\n'); drift=fingerprint(target_path)
         _actual_editor_confirm(w); root.update()
-        assert w.winfo_exists() and any('MANUAL_COPY_TARGET_SAVED_SOURCE_CHANGED' in str(e) for e in errors),errors
+        assert w.winfo_exists() and ("跨板打標無法確認", "目標專案儲存後已變更。請重開目標專案。") in errors,errors
+        assert 'MANUAL_COPY_TARGET_SAVED_SOURCE_CHANGED' not in str(errors)
         assert fingerprint(target_path)==drift and _bytes(tmp_path/'before')==before_files
         assert api.read_workspace_marking_owner_record(current()[0],opened.owner_id) is None
         print('late target bytes rejected:',errors,flush=True)
@@ -710,7 +716,8 @@ def test_native_explicit_saved_upper_panel_donor_dialog_to_ordinary_door(tmp_pat
         assert api.group_parameters(clone)['group_id']!=api.group_parameters(mark)['group_id']
         donor_path.write_bytes(donor_bytes+b'\n')
         _actual_editor_confirm(modal);root.update()
-        assert modal.winfo_exists() and any('MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED' in text for _,text in failures),failures
+        assert modal.winfo_exists() and ("跨板打標無法確認", "來源專案儲存後已變更。請重新選擇來源專案。") in failures,failures
+        assert 'MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED' not in str(failures)
         assert current_workspace_marking_source(app)==before_live
         assert fingerprint(old)==old_fingerprint and fingerprint(target_path)==old_project
         failures.clear();donor_path.write_bytes(donor_bytes)
@@ -896,7 +903,8 @@ def test_native_upper_panel_to_verified_vault_endcap(donor, key, multi_bay, kind
             assert {k:v for k,v in api.group_parameters(copied).items() if k!='group_id'}=={k:v for k,v in api.group_parameters(original).items() if k!='group_id'}
         else: assert copied.source_params==original.source_params
         source_path.write_bytes(original_bytes+b'\n'); _actual_editor_confirm(modal);root.update()
-        assert modal.winfo_exists() and any('MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED' in e[1] for e in errors),errors
+        assert modal.winfo_exists() and ("跨板打標無法確認", "來源專案儲存後已變更。請重新選擇來源專案。") in errors,errors
+        assert 'MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED' not in str(errors)
         assert fingerprint(target_path)==target_original and all(fingerprint(f)==v for f,v in before_files.items())
         errors.clear();source_path.write_bytes(original_bytes); _actual_editor_confirm(modal);root.update()
         assert not modal.winfo_exists() and not errors,errors

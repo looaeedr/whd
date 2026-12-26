@@ -602,7 +602,7 @@ class HoleEditorModalLifecycle:
         door_indicator_state, collect_indicator_state, door_indicator_commit,
         editor_closed, editor, on_close, insert_mode, set_insert_mode,
         cancel_active_edit, on_confirm=None, before_commit=None,
-        sync_on_cancel=True,
+        sync_on_cancel=True, before_commit_error_message=None,
     ):
         self.hole_session = hole_session
         self.has_selected_feature = has_selected_feature
@@ -618,6 +618,7 @@ class HoleEditorModalLifecycle:
         self.on_close = on_close
         self.on_confirm = on_confirm
         self.before_commit = before_commit
+        self.before_commit_error_message = before_commit_error_message
         self.insert_mode = insert_mode
         self.set_insert_mode = set_insert_mode
         self.cancel_active_edit = cancel_active_edit
@@ -639,7 +640,11 @@ class HoleEditorModalLifecycle:
             try:
                 self.before_commit()
             except (ValueError, TypeError, RuntimeError) as exc:
-                messagebox.showerror("內門開孔驗證失敗", str(exc), parent=self.editor)
+                message = (self.before_commit_error_message(exc)
+                           if self.before_commit_error_message is not None else None)
+                if message is None:
+                    message = ("內門開孔驗證失敗", str(exc))
+                messagebox.showerror(*message, parent=self.editor)
                 return
         # Recheck the live source BEFORE closing the hole transaction: a
         # last invalid Tk read must not partially commit physical holes.

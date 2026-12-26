@@ -59,7 +59,7 @@ def _export_through_main(host, root, monkeypatch, output_dir, original):
 
 
 @pytest.mark.parametrize('shape', ['line', 'group'])
-def test_main_saved_door_to_custom_late_source(tmp_path, monkeypatch, shape):
+def test_main_saved_door_to_custom_late_source(tmp_path, monkeypatch, shape, caplog):
     from gui import Phase6PrimaryApplication
     from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source, _workspace_marking_geometry
     donor = read_project(Path(__file__).parent / 'fixtures' / 'vault_overlay_w400_t2_fw25.p6fold')['snapshot']
@@ -116,7 +116,9 @@ def test_main_saved_door_to_custom_late_source(tmp_path, monkeypatch, shape):
         host.last_hole_editor_canvas.event_generate('<Button-1>',x=round(x),y=round(y)); root.update()
         donor_path.write_bytes(donor_bytes+b'\n')
         _actual_editor_confirm(editor); root.update()
-        assert editor.winfo_exists() and any('MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED' in str(e) for e in errors),errors
+        assert editor.winfo_exists()
+        assert errors == [('跨板打標無法確認', '來源專案儲存後已變更。請重新選擇來源專案。')], errors
+        assert 'MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED' in caplog.text
         assert target_before==(sha256(target_path.read_bytes()).hexdigest(),target_path.stat().st_mtime_ns)
         assert dxf_before==(sha256(old_dxf.read_bytes()).hexdigest(),old_dxf.stat().st_mtime_ns)
         print('LATE_CAS_PROTECTED', shape, 'target', *target_before, 'dxf', *dxf_before, flush=True)

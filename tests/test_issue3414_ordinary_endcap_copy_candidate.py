@@ -289,11 +289,26 @@ def test_existing_editor_copies_saved_head_group_into_distinct_tail(tmp_path, mo
             assert read_project(head_saved)["snapshot"] == head
             target_file_before = tail_saved.read_bytes()
             if keep:
+                original_dxf, = (tmp_path / "original-dxf").glob("*.dxf")
+                dxf_fingerprint = (original_dxf.read_bytes(), original_dxf.stat().st_mtime_ns)
                 _actual_editor_confirm(editor)
                 root.update()
                 assert editor.winfo_exists()
-                assert any("MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED" in text for _, text in failures)
+                assert ("跨板打標無法確認", "來源專案儲存後已變更。請重新選擇來源專案。") in failures
+                assert 'MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED' not in str(failures)
                 assert tail_saved.read_bytes() == target_file_before
+                failures.clear()
+                state.cancel_all_btn.invoke()
+                root.update()
+                assert not editor.winfo_exists() and not failures, failures
+                assert tail_saved.read_bytes() == target_file_before
+                assert (original_dxf.read_bytes(), original_dxf.stat().st_mtime_ns) == dxf_fingerprint
+                reopened, reopened_state = open_editor("tail")
+                assert tuple(f for f in reopened_state.live_context.feature_list
+                             if api.is_manual_mark(f)) == original_marks
+                reopened_state.cancel_all_btn.invoke()
+                root.update()
+                assert not reopened.winfo_exists() and not failures, failures
                 return
             state.manual_mark_length.set("11")
             editor._manual_marking_controls[0].invoke()
