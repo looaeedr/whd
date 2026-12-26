@@ -1401,7 +1401,8 @@ def export_selected_dxf(self):
                 and manufacturing_api.normalize_operator_settings_boolean(operator_source["controls"]["multi_door"])
             )
         except ValueError as exc:
-            messagebox.showerror("多門格來源無效", str(exc))
+            logging.getLogger(__name__).warning("Multi-door source selection rejected: %s", exc)
+            messagebox.showerror("多門格來源無效", "請核對多門格設定後重新出圖。")
             return
         if multi_door_request:
             final_publish_guard = _current_authoritative_export_guard(
@@ -1497,7 +1498,8 @@ def export_selected_dxf(self):
         try:
             final_publish_guard()
         except (ValueError, TypeError, KeyError, OSError) as exc:
-            messagebox.showerror("DXF 出圖來源無效", str(exc))
+            logging.getLogger(__name__).warning("Legacy selected export source rejected: %s", exc)
+            messagebox.showerror("DXF 出圖來源無效", "DXF 即時操作來源已變更，請重新確認尺寸、孔位與出圖選片。")
             return
 
     # T-012 project-batch atomicity: serialize every requested file into an
