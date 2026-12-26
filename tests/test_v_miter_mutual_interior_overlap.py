@@ -310,3 +310,26 @@ def test_actual_world_T_shell_edge_diagnostic_distinguishes_closed_open_and_nonm
     )
     assert not degenerate.edges_manifold_closed
     assert degenerate.degenerate_triangle_count == 1
+
+
+def test_edge_incidence_batches_cross_without_changing_duplicate_key_rejection(monkeypatch):
+    import numpy as np
+
+    closed = _box((0, 0, 0), (2, 2, 2))
+    duplicate_key = ((0.0, 0.0, 0.0), (0.0, 0.0, 0.0), (1.0, 1.0, 1.0))
+    real_cross = np.cross
+    call_shapes = []
+
+    def measured_cross(a, b, *args, **kwargs):
+        call_shapes.append((np.shape(a), np.shape(b)))
+        return real_cross(a, b, *args, **kwargs)
+
+    monkeypatch.setattr(np, "cross", measured_cross)
+    result = diagnose_world_mesh_triangle_edge_incidence(closed + (duplicate_key,))
+    assert result.triangle_count == 13
+    assert result.degenerate_triangle_count == 1
+    assert result.boundary_edge_count == 0
+    assert result.nonmanifold_edge_count == 0
+    assert result.nonmanifold_vertex_count == 0
+    assert not result.edges_manifold_closed
+    assert call_shapes == [((12, 3), (12, 3))]
