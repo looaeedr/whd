@@ -119,7 +119,7 @@ def test_primary_opened_source_binds_existing_single_part_fold_inputs_to_engine_
         supported_angle = active_angle.get()
         active_angle.set("-60")
         _settle(root)
-        assert "WIRE_PULL_PART_FOLD_ANGLE_UNSUPPORTED" in source_controls.status.get()
+        assert source_controls.status.get() == "此板件目前只支援既有直角折彎，請恢復原折彎角度後再預覽。"
         assert controller.committed_snapshot() == snapshot
         assert source_controls._preview[1] == draft
         active_angle.set(supported_angle)
@@ -184,6 +184,38 @@ def test_primary_opened_source_binds_existing_single_part_fold_inputs_to_engine_
         assert source_controls._preview is None
         assert source_controls.fields["width"].get() == str(float(confirmed_proposal.spec.width))
         assert designer.bend_ui.get_active_dict()["X"][0]["len"] == reopened.geometry.part("head").x_profile[0]["len"]
+
+        # Formal output remains the saved pre-edit source. Reopen actual DXFs
+        # and compare their bytes/stamps after a rejected single-side edit.
+        from hashlib import sha256
+        import ezdxf
+        receipt = api.inspect_wire_pull_saved_export(project)
+        assert receipt.manufacturing_blocker is None
+        output = tmp_path / "before-body-fold"
+        api.save_wire_pull_saved_project_dxf(project, output, expected_source_sha256=receipt.source_sha256)
+        old_dxf = {f: (sha256(f.read_bytes()).hexdigest(), f.stat().st_mtime_ns)
+                   for f in output.glob("*.dxf")}
+        assert len(old_dxf)==4
+        assert all(ezdxf.readfile(f).units==4 and not ezdxf.readfile(f).audit().errors for f in old_dxf)
+        saved_stamp=(sha256(project.read_bytes()).hexdigest(),project.stat().st_mtime_ns)
+        _menu_choice(designer.part_choice_menu, "箱身")
+        root.update_idletasks(); root.update()
+        rows=designer.bend_ui.get_active_dict()["X"]
+        left_index=next(i for i,row in enumerate(rows) if row.get("phase6_key")=="left")
+        control=designer.bend_ui.controls[left_index]["len"]
+        original=control.get()
+        control.set(str(float(original)+4))
+        _settle(root)
+        assert source_controls.status.get()=="此尺寸無法獨立變更，請核對相連板件尺寸與原折彎資料後再預覽。"
+        assert controller.committed_snapshot()==confirmed
+        assert source_controls._preview is None
+        assert (sha256(project.read_bytes()).hexdigest(),project.stat().st_mtime_ns)==saved_stamp
+        assert all((sha256(f.read_bytes()).hexdigest(),f.stat().st_mtime_ns)==v for f,v in old_dxf.items())
+        control.set(original)
+        _settle(root)
+        source_controls.cancel_button.invoke()
+        root.update_idletasks(); root.update()
+        assert controller.committed_snapshot()==confirmed
     finally:
         if app is not None:
             try:
@@ -196,3 +228,17 @@ def test_primary_opened_source_binds_existing_single_part_fold_inputs_to_engine_
                 root.destroy()
         except tk.TclError:
             pass
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("WIRE_PULL_PART_FOLD_ANGLE_UNSUPPORTED", "此板件目前只支援既有直角折彎，請恢復原折彎角度後再預覽。"),
+    ("WIRE_PULL_PART_DIMENSION_SOURCE_UNSUPPORTED", "此尺寸無法獨立變更，請核對相連板件尺寸與原折彎資料後再預覽。"),
+    ("WIRE_PULL_PART_FOLD_TOPOLOGY_UNSUPPORTED", "目前不能增加、刪除或改變原折彎分段，請恢復原板件折彎資料。"),
+    ("WIRE_PULL_INVALID_DIMENSION: left", "折彎尺寸無效，請輸入有效的正數料長，並核對相連板件。"),
+    ("UNRECOGNIZED_FOLD_CODE", "無法預覽板件折彎變更，請核對原板件、尺寸與角度後再試。"),
+])
+def test_fold_presenter_uses_precise_operator_text_and_keeps_engine_diagnostic(raw,expected,caplog):
+    from gui_modules.application.wire_pull_operator_copy import part_fold_error_text
+    observed=part_fold_error_text(ValueError(raw))
+    assert observed==expected and raw not in observed
+    assert raw in caplog.text

@@ -12,7 +12,7 @@ from ae_engine import manufacturing_api as api
 from gui_modules.application.wire_pull_operator_copy import (
     DUAL_FASTENER_CHECK_GUIDANCE, fixed_group_error_text, folded_cover_error_text,
     folded_pair_withdrawal_error_text, opposed_seal_error_text,
-    strip_error_text, withdrawal_error_text,
+    strip_error_text, withdrawal_error_text, part_fold_error_text,
 )
 
 
@@ -3493,7 +3493,7 @@ class WirePullSourceControls:
             self.status.set('折邊蓋 CHECK 僅供檢視；請先使用撤蓋交易。')
             return
         if self._cover_transaction():
-            self.status.set('WIRE_PULL_REAR_COVER_PROJECT_SOURCE_REQUIRED')
+            self.status.set(part_fold_error_text(ValueError('WIRE_PULL_REAR_COVER_PROJECT_SOURCE_REQUIRED')))
             return
         key = str(self.designer.designer_workspace.active_part or '')
         rows = []
@@ -3738,6 +3738,7 @@ class WirePullSourceControls:
         if self._independent_detached_pending is not None:
             self.status.set('請先取消三片 CHECK。')
             return False
+        fold_edit_active = self._pending_part_fold_edit is not None
         try:
             if (self._assembly_face_mode.get() == 'cover'
                     and self._mesh_selected_face in (_HEAD_FACE, _TAIL_FACE)):
@@ -3775,6 +3776,9 @@ class WirePullSourceControls:
             self.status.set('Engine 預覽；未確認，不寫入專案。')
             return True
         except (ValueError, TypeError, OverflowError) as exc:
+            if fold_edit_active and str(exc) != 'WIRE_PULL_FIXED_GROUP_SOURCE_STALE':
+                self.status.set(part_fold_error_text(exc))
+                return False
             self.status.set(
                 fixed_group_error_text(exc)
                 if str(exc) == 'WIRE_PULL_FIXED_GROUP_SOURCE_STALE' else str(exc)

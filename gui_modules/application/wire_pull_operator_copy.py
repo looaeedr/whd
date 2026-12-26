@@ -55,6 +55,40 @@ _AUTHORED_STRIP_INSTRUCTIONS = frozenset({
 })
 
 
+_PART_FOLD_ERRORS = {
+    'WIRE_PULL_PART_FOLD_ANGLE_UNSUPPORTED': '此板件目前只支援既有直角折彎，請恢復原折彎角度後再預覽。',
+    'WIRE_PULL_PART_DIMENSION_SOURCE_UNSUPPORTED': '此尺寸無法獨立變更，請核對相連板件尺寸與原折彎資料後再預覽。',
+    'WIRE_PULL_PART_FOLD_OPENING_SOURCE_INVALID': '開口來源資料不完整，請核對原開口與所選板件。',
+    'WIRE_PULL_PART_FOLD_SOURCE_REQUIRED': '請先選取原板件，再編輯折彎資料。',
+    'WIRE_PULL_PART_FOLD_AXIS_INVALID': '折彎方向無效，請重新選取板件與折彎軸。',
+    'WIRE_PULL_PART_FOLD_ROWS_INVALID': '折彎欄位格式無效，請逐列核對料長及角度。',
+    'WIRE_PULL_PART_FOLD_TOPOLOGY_UNSUPPORTED': '目前不能增加、刪除或改變原折彎分段，請恢復原板件折彎資料。',
+    'WIRE_PULL_REAR_COVER_PROJECT_SOURCE_REQUIRED': '目前已有蓋板來源，請先處理蓋板變更，再編輯原板件。',
+    'WIRE_PULL_LEFT_PAIR_PROJECT_EDIT_REQUIRED': '左折邊蓋已有配對孔來源，請先處理蓋板配對孔。',
+}
+_PART_FOLD_INSTRUCTIONS = frozenset((
+    '請使用組合體 3D「預覽所選面蓋板」執行封頭／封尾 CHECK。',
+    '請先取消獨立蓋板預覽或撤除蓋板。',
+    '請先確認或取消固定條預覽。',
+    '需先撤除已儲存的固定條，再編輯原板件。',
+    '請先取消預覽或還原原截角。',
+    '請先確認或取消配對預覽。',
+))
+
+
+def part_fold_error_text(error: Exception) -> str:
+    """Present only the selected-part Fold input rejection; keep diagnostics."""
+    detail = str(error)
+    if detail in _PART_FOLD_INSTRUCTIONS:
+        return detail
+    _LOG.warning('Wire-pull selected-part Fold edit rejected: %s', detail)
+    if detail in _PART_FOLD_ERRORS:
+        return _PART_FOLD_ERRORS[detail]
+    if detail == 'WIRE_PULL_INVALID_DIMENSION' or detail.startswith('WIRE_PULL_INVALID_DIMENSION: '):
+        return '折彎尺寸無效，請輸入有效的正數料長，並核對相連板件。'
+    return '無法預覽板件折彎變更，請核對原板件、尺寸與角度後再試。'
+
+
 def strip_error_text(error: Exception) -> str:
     """Keep the original rejection in diagnostics without exposing it as text."""
     detail = str(error)
