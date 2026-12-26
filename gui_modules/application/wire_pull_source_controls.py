@@ -1750,8 +1750,12 @@ class WirePullSourceControls:
             self.rear_face_bounds.set('左外蓋使用原箱身面；左側開口與其他原板編輯鎖定。')
             for var in (self.right_face_bounds,self.head_face_bounds,self.tail_face_bounds):
                 var.set('左外蓋來源：其他原板編輯鎖定')
-            self.left_face_bounds.set('Engine 左側外皮基準；W%.3f 箱身外貼 T%.3f 後包外 W%.3f。'
-                %(self.proposal.spec.width,left_thickness,self.proposal.spec.width+left_thickness))
+            measured = api.project_wire_pull_plain_overlay_view_dimensions(self._committed_result.geometry)
+            if measured is None:
+                self.left_face_bounds.set('Engine 左側外皮基準；包外尺寸依已解析組合體顯示。')
+            else:
+                self.left_face_bounds.set('Engine 左側外皮基準；W%.3f 箱身外貼 T%.3f 後包外 W%.3f。'
+                    %(self.proposal.spec.width,left_thickness,measured[0]))
         else:
             self.rear_face_bounds.set('後開口 U/V 為原專案來源；已裝蓋時鎖定原板編輯。')
             for var in (self.right_face_bounds, self.head_face_bounds, self.tail_face_bounds):

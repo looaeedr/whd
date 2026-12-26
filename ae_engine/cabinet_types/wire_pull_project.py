@@ -426,6 +426,35 @@ def project_wire_pull_opening_controls(snapshot):
                                                    left_opening_bounds, head_opening_bounds, tail_opening_bounds))
 
 
+def project_plain_overlay_view_dimensions(geometry):
+    """Measure a resolved ordinary external-cover assembly, not source W/H/D.
+
+    Only the original four physical parts plus planar outside covers belong
+    to this display contract. More complex CHECK/composed scopes retain their
+    own existing Engine projections. Never rebuild or reposition a solid.
+    """
+    from ..contracts import ResolvedManufacturingGeometry
+    from ..assembly_geometry_primitives import triangle_bounds
+
+    if not isinstance(geometry, ResolvedManufacturingGeometry):
+        raise ValueError("WIRE_PULL_PLAIN_OVERLAY_VIEW_SOURCE_REQUIRED")
+    base = {"box_body", "lid", "head", "tail"}
+    overlays = {"rear_flat_cover", "left_flat_cover", "right_flat_cover"}
+    parts = tuple(geometry.parts)
+    keys = {part.part_key for part in parts}
+    if not keys & overlays or keys - (base | overlays):
+        return None
+    if len(keys) != len(parts) or not base <= keys or any(not part.formed_world_triangles for part in parts):
+        raise ValueError("WIRE_PULL_PLAIN_OVERLAY_VIEW_SOURCE_REQUIRED")
+    bounds = triangle_bounds(tuple(t for part in parts for t in part.formed_world_triangles))
+    if not bounds or len(bounds) != 3:
+        raise ValueError("WIRE_PULL_PLAIN_OVERLAY_VIEW_SOURCE_REQUIRED")
+    values = tuple(high-low for low, high in bounds)
+    if any(not isfinite(v) or v <= 0 for v in values):
+        raise ValueError("WIRE_PULL_PLAIN_OVERLAY_VIEW_SOURCE_REQUIRED")
+    return values
+
+
 def project_wire_pull_left_split_openings(snapshot):
     """Read explicit left split-opening IDs and UV bounds from a saved source."""
     from ..project_feature_codec import _decode

@@ -1315,6 +1315,12 @@ def project_wire_pull_opening_controls(snapshot):
     return project(snapshot)
 
 
+def project_wire_pull_plain_overlay_view_dimensions(geometry):
+    """Read the actual formed assembly envelope for ordinary outside covers."""
+    from .cabinet_types.wire_pull_project import project_plain_overlay_view_dimensions
+    return project_plain_overlay_view_dimensions(geometry)
+
+
 def resolve_wire_pull_left_mixed_l_primary_check(snapshot, *, expected_snapshot, identity, profile):
     """Detached v25 fit check. Supply ordered FoldProfileSegment material lengths.
 
