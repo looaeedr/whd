@@ -671,7 +671,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_manual_hole_editor_source.py": 13,
     "tests/test_issue3508_primary_fixed_group_batch.py": 5,
     "tests/test_issue3508_primary_source_workspace.py": 7,
-    "tests/test_issue3508_wire_pull_physical_face_selection_engine_api.py": 0,
+    "tests/test_issue3508_wire_pull_physical_face_selection_engine_api.py": 3,
     "tests/test_issue3508_rear_fixed_pairs_project_persistence.py": 4,
     "tests/test_issue3508_remove_confirmed_rear_cover_main.py": 8,
     "tests/test_issue3511_primary_wire_pull_main_export.py": 11,
@@ -724,7 +724,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # #3508 v23 saved CHECK and read-only Main reopen, no authoring.
     "tests/test_issue3508_dual_fastener_project.py": 17,
     "tests/test_issue3508_dual_fastener_composed.py": 14,
-    "tests/test_issue3508_dual_fastener_composed_main_native.py": 12,
+    "tests/test_issue3508_dual_fastener_composed_main_native.py": 11,
     "tests/test_issue3508_dual_fastener_main_routing.py": 2,
     "tests/test_issue3508_dual_fastener_main_native.py": 10,
     # #3508/#3509: narrow endcap overlay selection regressions.
