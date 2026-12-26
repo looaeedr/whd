@@ -98,6 +98,9 @@ def test_main_saved_door_to_custom_late_source(tmp_path, monkeypatch, shape, cap
         target_before=(sha256(target_path.read_bytes()).hexdigest(), target_path.stat().st_mtime_ns)
         host.fold_designer_app.activate_part(key); root.update()
         old_snapshot=current_workspace_marking_source(host.fold_designer_app)
+        old_owner=api.resolve_workspace_physical_root_owner(old_snapshot,key)
+        old_marking_record=(api.read_workspace_marking_owner_record(old_snapshot,old_owner)
+                            if old_owner is not None else None)
         old_geometry=_workspace_marking_geometry(host,key)
         selected=api.open_selected_physical_marking_preview(old_geometry,key)
         old_dxf=tmp_path/'old.dxf'; api.save_part_render_data_dxf(selected._render,old_dxf,verify_reopen=True)
@@ -119,6 +122,10 @@ def test_main_saved_door_to_custom_late_source(tmp_path, monkeypatch, shape, cap
         assert editor.winfo_exists()
         assert errors == [('跨板打標無法確認', '來源專案儲存後已變更。請重新選擇來源專案。')], errors
         assert 'MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED' in caplog.text
+        after_rejected=current_workspace_marking_source(host.fold_designer_app,custom_part_key=key)
+        assert api.resolve_workspace_physical_root_owner(after_rejected,key)==old_owner
+        assert (api.read_workspace_marking_owner_record(after_rejected,old_owner)
+                if old_owner is not None else None)==old_marking_record
         assert target_before==(sha256(target_path.read_bytes()).hexdigest(),target_path.stat().st_mtime_ns)
         assert dxf_before==(sha256(old_dxf.read_bytes()).hexdigest(),old_dxf.stat().st_mtime_ns)
         print('LATE_CAS_PROTECTED', shape, 'target', *target_before, 'dxf', *dxf_before, flush=True)
@@ -131,8 +138,14 @@ def test_main_saved_door_to_custom_late_source(tmp_path, monkeypatch, shape, cap
         callback=editor._manual_marking_place
         reopened=dict(zip(callback.__code__.co_freevars,(cell.cell_contents for cell in callback.__closure__)))['s']
         assert len([m for m in reopened.live_context.feature_list if api.is_manual_mark(m)]) == 1
+        cancel_source=current_workspace_marking_source(host.fold_designer_app,custom_part_key=key)
+        cancel_target=(sha256(target_path.read_bytes()).hexdigest(),target_path.stat().st_mtime_ns)
+        cancel_dxf=(sha256(old_dxf.read_bytes()).hexdigest(),old_dxf.stat().st_mtime_ns)
         _button(editor,'取消').invoke(); root.update()
         snap=current_workspace_marking_source(host.fold_designer_app,custom_part_key=key); geometry=_workspace_marking_geometry(host,key)
+        assert snap==cancel_source
+        assert cancel_target==(sha256(target_path.read_bytes()).hexdigest(),target_path.stat().st_mtime_ns)
+        assert cancel_dxf==(sha256(old_dxf.read_bytes()).hexdigest(),old_dxf.stat().st_mtime_ns)
         out=tmp_path/'marked.dxf'; api.save_verified_custom_owner_marking_dxf(key,out,read_current=lambda:(snap,geometry))
         _assert_marked_dxf(out, old_dxf, shape)
         exported = _export_through_main(host, root, monkeypatch, tmp_path / 'gui-output', old_dxf)
