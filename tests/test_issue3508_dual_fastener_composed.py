@@ -54,6 +54,17 @@ def test_dual_endcap_explicit_confirm_replays_and_writes_one_dxf(tmp_path):
     result = api.inspect_wire_pull_saved_export(path, expected_snapshot=reopened)
     assert result.composed_output and result.manufacturing_blocker is None
     assert result.part_keys == ('box_body', 'head', 'tail', 'lid', 'head_flat_cover', 'tail_flat_cover')
+    # The common API must reflect the same already-qualified saved source.
+    _, dedicated, _, _ = api.project_wire_pull_dual_endcap_fastener_workspace(reopened)
+    common = api.resolve_manufacturing_request(
+        api.ManufacturingResolveRequest(input_snapshot=reopened),
+    )
+    assert common.geometry == dedicated.geometry
+    assert common.diagnostics.warnings == dedicated.diagnostics.warnings == ()
+    with pytest.raises(ValueError, match='DUAL_ENDCAP_FASTENER_CUT_CHECK_ONLY'):
+        api.resolve_manufacturing_request(
+            api.ManufacturingResolveRequest(input_snapshot=checked_payload),
+        )
     api.save_wire_pull_saved_project_composed_dxf(path, output, expected_source_sha256=digest)
     dx = ezdxf.readfile(output)
     assert dx.units == 4 and not dx.audit().has_errors
@@ -70,6 +81,10 @@ def test_dual_endcap_explicit_confirm_replays_and_writes_one_dxf(tmp_path):
     row['record_sha256'] = _digest({k: v for k, v in row.items() if k != 'record_sha256'})
     with pytest.raises(ValueError, match='MANUFACTURING_SOURCE_CHANGED'):
         save(path.name, forged)
+    with pytest.raises(ValueError, match='MANUFACTURING_SOURCE_CHANGED'):
+        api.resolve_manufacturing_request(
+            api.ManufacturingResolveRequest(input_snapshot=forged),
+        )
     assert sha256(path.read_bytes()).hexdigest() == digest
     assert (output.read_bytes(), output.stat().st_mtime_ns) == existing
     assert api.withdraw_wire_pull_dual_endcap_fastener_manufacturing_source(

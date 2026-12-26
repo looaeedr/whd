@@ -30,6 +30,16 @@ def test_confirmed_opposed_right_seal_composed(tmp_path):
     saved=read_project(path)['snapshot']; assert saved==confirmed
     receipt=api.inspect_wire_pull_saved_export(path,expected_snapshot=saved)
     assert receipt.composed_output and receipt.manufacturing_blocker is None and len(receipt.part_keys)==6
+    _, dedicated, _, _ = api.project_wire_pull_opposed_right_seal_manufacturing_workspace(saved)
+    common = api.resolve_manufacturing_request(
+        api.ManufacturingResolveRequest(input_snapshot=saved),
+    )
+    assert common.geometry == dedicated.geometry
+    assert common.diagnostics.warnings == dedicated.diagnostics.warnings == ()
+    with pytest.raises(ValueError, match='CHECK_ONLY'):
+        api.resolve_manufacturing_request(
+            api.ManufacturingResolveRequest(input_snapshot=check),
+        )
     output = tmp_path/'out.dxf'
     api.save_wire_pull_saved_project_composed_dxf(path, output, expected_source_sha256=receipt.source_sha256)
     doc = ezdxf.readfile(output)
@@ -48,6 +58,10 @@ def test_confirmed_opposed_right_seal_composed(tmp_path):
     forged['wire_pull_standard']['version'] = 29.0
     with pytest.raises(ValueError, match='PROJECT_REQUIRED'):
         write_project(path, {'schema': PROJECT_SCHEMA, 'snapshot': forged})
+    with pytest.raises(ValueError, match='PROJECT_REQUIRED'):
+        api.resolve_manufacturing_request(
+            api.ManufacturingResolveRequest(input_snapshot=forged),
+        )
     assert (path.read_bytes(), path.stat().st_mtime_ns) == path_state
     assert (output.read_bytes(), output.stat().st_mtime_ns) == output_state
     assert sha256(old.read_bytes()).hexdigest() == old_sha
