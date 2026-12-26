@@ -765,8 +765,12 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # #3509 flat primary: keep the real Main flow separate from Engine replay.
     # PR #3666 run 50638483263: lane 4 timed out twice; lane 15 had spare capacity.
     "tests/test_issue3509_flat_formal_main.py": 15,
-    # Keep the withdrawal transaction separate from the formal Main suite.
-    "tests/test_issue3509_flat_withdraw_main.py": 14,
+    # Keep withdrawal independent of formal Main (15) and Engine replay (12).
+    # Run 51968332713 lane 14 timed out at 99% in this last test. Prior
+    # completed runs 51961727559 / 51901745012 measured 355.81 / 429.91s
+    # for this test; lane 8 took 1027.20 / 982.89 / 827.72s in these
+    # three runs (latest first). Move the complete module, not its cases.
+    "tests/test_issue3509_flat_withdraw_main.py": 8,
     "tests/test_issue3509_flat_primary.py": 12,
     "tests/test_issue3317_tail_native_whd_gui_reload.py": 5,
     "tests/test_issue3317_main_open_presence_sync.py": 7,
@@ -781,6 +785,10 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3317_integral_source_side.py": 1,
     # Saved sharp-V 2D preview and finite BEND regression; no native Tk.
     "tests/test_issue3317_tail_gui_lower_v.py": 1,
+    # Saved V15 review/true Main and actual finite BEND negative coverage;
+    # run 51943746358 lanes 9/2 completed in 706/807 seconds.
+    "tests/test_issue3317_saved_tail_review_independent.py": 9,
+    "tests/test_issue3317_tail_operator_first_bends.py": 2,
 }
 _ACCEPTANCE_OWNERS = _ISSUE2517_ACCEPTANCE_OWNERS | _ADDITIONAL_ACCEPTANCE_OWNERS
 PYTEST_PATHS += _ISSUE2517_ACCEPTANCE_PATHS + tuple(_ADDITIONAL_ACCEPTANCE_OWNERS)

@@ -667,6 +667,7 @@ def select_tail_lower_v_choice(self, namespace, choice_var):
         return True
     app._phase6_input_snapshot.pop(key,None)
     if requested=="original":
+        app._phase6_input_snapshot.pop("tail_lower_v_factory_square_marking", None)
         app._phase6_input_snapshot.pop(
             manufacturing_api.TAIL_LOWER_V_FIRST_BENDS_KEY,None,
         )

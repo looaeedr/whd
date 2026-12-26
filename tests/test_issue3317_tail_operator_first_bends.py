@@ -200,7 +200,7 @@ def test_source_bend_drift_or_corrupt_saved_pair_rejected(actual_tail):
 
 
 @pytest.mark.parametrize("axis", (None, "x", "y"))
-def test_active_v_labels_use_drawn_extended_bends_not_saved_source(
+def test_active_v_labels_keep_original_finite_bends(
     actual_tail, axis,
 ):
     spec, raw = actual_tail
@@ -219,17 +219,19 @@ def test_active_v_labels_use_drawn_extended_bends_not_saved_source(
     )
     assert visible["source_bends"] == source_options["source_bends"]
     assert active.material.bounds == pytest.approx((0., 0., 642., 268.))
+    assert active.fold_guides == raw.fold_guides
+    assert active.metadata["tail_lower_v_nominal_formed_outer_mm"] == pytest.approx((616.,183.,50.))
     for corner, x in (("bottom_left", 15.), ("bottom_right", 627.)):
-        # The persistent BEFORE-V fold remains Y=49..225.
+        # Same finite source and display even when both V legs are carried.
         original_x = [[x, 49.], [x, 225.]]
-        final_x = [[x, 0.], [x, 225.]]
+        final_x = original_x
         assert source_options[corner]["x"]["bend"] == original_x
         assert visible[corner]["x"]["bend"] == original_x
         assert visible[corner]["x"]["display_bend"] == final_x
         assert visible[corner]["x"]["label"] == (
-            f"側折線 X ({x:g},0)－({x:g},225) mm"
+            f"側折線 X ({x:g},49)－({x:g},225) mm"
         )
-        assert visible[corner]["x"]["label"] != source_options[corner]["x"]["label"]
+        assert visible[corner]["x"]["label"] == source_options[corner]["x"]["label"]
         # Lower Y is unchanged in both physical scenes.
         assert visible[corner]["y"]["bend"] == source_options[corner]["y"]["bend"]
         assert visible[corner]["y"]["display_bend"] == source_options[corner]["y"]["bend"]
@@ -255,7 +257,8 @@ def test_active_v_labels_use_drawn_extended_bends_not_saved_source(
         api.reject_tail_lower_v_preview_for_dxf(active)
 
 
-def test_only_active_v_final_scene_may_override_bend_labels(actual_tail):
+@pytest.mark.parametrize("moved_start", (0., 55.))
+def test_only_active_v_final_scene_may_override_bend_labels(actual_tail, moved_start):
     spec, raw = actual_tail
     with pytest.raises(GeometryError, match="ACTIVE_V_FINAL_SCENE_REQUIRED"):
         api.project_operator_tail_lower_v_first_bend_options(
@@ -272,7 +275,7 @@ def test_only_active_v_final_scene_may_override_bend_labels(actual_tail):
     )
     altered = replace(
         x_line,
-        p1=Vec2(x_line.p1.x, 55.),
+        p1=Vec2(x_line.p1.x, moved_start),
     )
     changed = replace(
         active,

@@ -67,14 +67,22 @@ def project_tail_sharp_no_ba_v_witness(flat) -> TailSharpNoBAWitness:
         stations_from_real_flat,exact_tail_y_fold_profile_from_original_bends,
     )
     st=stations_from_real_flat(flat)
+    finite_source=flat.status == "SHARP_V_2D_FINITE_BENDS_PREVIEW_ONLY"
     if (not math.isfinite(spec.thickness) or spec.thickness<=0
             or len(flat.opening_source_points_xy)!=2
-            or len(flat.side_bend_source_extensions)!=2):
+            or len(flat.side_bend_source_extensions)!=(0 if finite_source else 2)):
         raise GeometryError("V_MITER_LOWER_ONE_SHEET_T_SOURCE_REQUIRED")
     guides=fold_guides_from_final_scene(flat.result_scene)
+    if finite_source:
+        # stations_from_real_flat has already required unique, exact original
+        # finite side guide identity. Keep the actual start for this witness.
+        left_start=next(g.span_start for g in guides if g.axis=="x" and abs(g.position-st.left_x)<1e-7)
+        right_start=next(g.span_start for g in guides if g.axis=="x" and abs(g.position-st.right_x)<1e-7)
+    else:
+        left_start=right_start=st.ymin
     for axis,station,start,end in (
-            ("x",st.left_x,st.ymin,st.left_side_end),
-            ("x",st.right_x,st.ymin,st.right_side_end),
+            ("x",st.left_x,left_start,st.left_side_end),
+            ("x",st.right_x,right_start,st.right_side_end),
             ("y",st.bottom_y,st.bottom_guide_start,st.bottom_guide_end)):
         if sum(
             g.axis==axis and abs(g.position-station)<1e-7

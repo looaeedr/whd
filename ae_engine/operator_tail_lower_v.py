@@ -104,6 +104,7 @@ def commit_operator_tail_lower_v_choice(
 
 def _project_operator_tail_lower_v_flat(
     spec, render_data, *, choice, resolved_render_data, preserve_finite_bends=False,
+    factory_square_marking=None,
 ):
     """Resolve the 2D cuts once, including independent authored features."""
     if normalize_operator_tail_lower_v_choice(choice)!=TAIL_LOWER_V_V90:
@@ -145,11 +146,17 @@ def _project_operator_tail_lower_v_flat(
             flat,original_render=base,resolved_render=resolved_render_data,
         )
     inherited = resolved_render_data if resolved_render_data is not None else base
+    relief_replayed = flat is not unmodified_v_source
+    if factory_square_marking is not None:
+        from .operator_tail_v_saved_2d_source import apply_confirmed_factory_square_to_flat
+        flat = apply_confirmed_factory_square_to_flat(
+            flat, factory_square_marking, raw_spec=spec, raw=base, resolved=inherited,
+        )
     metadata = {
         **dict(inherited.metadata or {}),
-        "tail_lower_v_independent_relief_replayed": flat is not unmodified_v_source,
+        "tail_lower_v_independent_relief_replayed": relief_replayed,
         "tail_lower_v_independent_relief_source_count": (
-            len(preserved_relief) + (1 if flat is not unmodified_v_source else 0)
+            len(preserved_relief) + (1 if relief_replayed else 0)
         ),
         "source": "WHD_ACTUAL_FACTORY_CUTTING_AND_FINITE_BEND",
         "tail_lower_v_choice": "v90",
@@ -161,6 +168,7 @@ def _project_operator_tail_lower_v_flat(
 
 def project_operator_tail_lower_v_2d_render(
     spec, render_data, *, choice: str, resolved_render_data=None,
+    factory_square_marking=None,
 ):
     """Exact 2D V cuts from the current sheet, without a fold-mesh dependency.
 
@@ -171,7 +179,7 @@ def project_operator_tail_lower_v_2d_render(
         raise ValueError("V_MITER_LOWER_ACTUAL_RENDER_SOURCE_REQUIRED")
     _base, flat, metadata = _project_operator_tail_lower_v_flat(
         spec, render_data, choice=choice, resolved_render_data=resolved_render_data,
-        preserve_finite_bends=True,
+        preserve_finite_bends=True, factory_square_marking=factory_square_marking,
     )
     return PartRenderData(
         scene=flat.result_scene,
@@ -184,13 +192,14 @@ def project_operator_tail_lower_v_2d_render(
 
 def project_operator_tail_lower_v_preview_render(
     spec, render_data=None, *, choice: str, resolved_render_data=None,
-    first_bends=None,
+    first_bends=None, factory_square_marking=None,
 ):
     """Fold the same verified 2D Factory source, including inherited features."""
     from .v_miter_tail_full_t_no_ba import project_tail_v90_full_t_no_ba
 
     base, flat, metadata = _project_operator_tail_lower_v_flat(
         spec, render_data, choice=choice, resolved_render_data=resolved_render_data,
+        preserve_finite_bends=True, factory_square_marking=factory_square_marking,
     )
     selected_first_axis = validate_operator_tail_lower_v_first_bends(
         first_bends, spec=spec, render_data=base,

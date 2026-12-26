@@ -243,6 +243,11 @@ def normalize_project_snapshot_authority(snapshot):
             result.pop(TAIL_LOWER_V_SNAPSHOT_KEY,None)
         else:
             result[TAIL_LOWER_V_SNAPSHOT_KEY]=choice
+    from .operator_tail_v_saved_2d_source import MARKING_RECORD_KEY, validate_tail_v_review_marking_record
+    if MARKING_RECORD_KEY in result:
+        if result.get(TAIL_LOWER_V_SNAPSHOT_KEY) != "v90":
+            raise ValueError("V_MITER_FACTORY_SQUARE_MARKING_RECORD_INVALID")
+        result[MARKING_RECORD_KEY] = validate_tail_v_review_marking_record(result[MARKING_RECORD_KEY])
     # First-bend selection is an explicit persisted REAL BEND source, not
     # an old V_MITER_CHECK axis or an optional default. A partial/stale
     # source must not silently fall back to nominal X on reload.

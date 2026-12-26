@@ -68,13 +68,29 @@ def stations_from_real_flat(flat) -> LowerDualVStations:
     if (not xmin<lx<rx<xmax or abs(ly-ry)>_TOL
             or not ymin<ly<ymax):
         raise GeometryError("V_MITER_LOWER_BEND_INTERSECTION_TOPOLOGY_INVALID")
-    extensions={round(row[0],7):row for row in flat.side_bend_source_extensions}
-    try:
-        lend=extensions[round(lx,7)][3]
-        rend=extensions[round(rx,7)][3]
-    except KeyError as exc:
-        raise GeometryError("V_MITER_LOWER_SIDE_BEND_SOURCE_MISSING") from exc
     guides=fold_guides_from_final_scene(flat.result_scene)
+    if flat.status == "SHARP_V_2D_FINITE_BENDS_PREVIEW_ONLY":
+        # The actual BEND stays finite. Both V legs follow the same side
+        # fold kinematics; the connected material continuation is not a
+        # drawn or manufactured extension of the original BEND.
+        original_guides=fold_guides_from_final_scene(flat.original_scene)
+        if flat.side_bend_source_extensions or guides!=original_guides:
+            raise GeometryError("V_MITER_LOWER_FINITE_SIDE_BEND_SOURCE_CHANGED")
+        sides=tuple(g for g in guides if g.axis=="x")
+        left=tuple(g for g in sides if abs(g.position-lx)<_TOL)
+        right=tuple(g for g in sides if abs(g.position-rx)<_TOL)
+        if (len(sides)!=2 or len(left)!=1 or len(right)!=1
+                or any(not ly-_TOL<=g.span_start<g.span_end for g in sides)):
+            raise GeometryError("V_MITER_LOWER_SIDE_BEND_SOURCE_MISSING")
+        lend=left[0].span_end
+        rend=right[0].span_end
+    else:
+        extensions={round(row[0],7):row for row in flat.side_bend_source_extensions}
+        try:
+            lend=extensions[round(lx,7)][3]
+            rend=extensions[round(rx,7)][3]
+        except KeyError as exc:
+            raise GeometryError("V_MITER_LOWER_SIDE_BEND_SOURCE_MISSING") from exc
     horizontal=[
         g for g in guides if g.axis=="y" and abs(g.position-ly)<_TOL
         and g.span_start >= lx-_TOL and g.span_end <= rx+_TOL
