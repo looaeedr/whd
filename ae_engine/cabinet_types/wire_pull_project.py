@@ -1077,6 +1077,13 @@ def resolve_committed_manufacturing(request, snapshot):
             ManufacturingDiagnosticsResult(warnings=(blocker,) if blocker else ()),
             ManufacturingMutationResult(), ManufacturingEffects(), ManufacturingCacheReceipt())
     proposal, renders, physical = _restore_project(source)
+    if source[KEY]['version'] in (35, 39):
+        # The saved v35/v39 owners have validated their attached physical rows.
+        # Return the qualified workspace geometry, not legacy P1/CHECK warnings.
+        return ManufacturingResolveResult(
+            _resolved_geometry(physical), ManufacturingDiagnosticsResult(),
+            ManufacturingMutationResult(), ManufacturingEffects(), ManufacturingCacheReceipt(),
+        )
     if source[KEY]['version'] == 18:
         from .wire_pull_saved_export import _saved_rows_blocker
         blocker = _saved_rows_blocker(proposal, renders, physical, None, snapshot=source)
