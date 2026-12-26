@@ -219,7 +219,8 @@ def test_reopened_source_after_saveas_and_wrong_filename(tmp_path):
     verify(target)
 
 
-def test_native_marked_nominal_v_carry_same_source(tmp_path, monkeypatch):
+@pytest.mark.parametrize("left,right", (("x","x"),("x","y"),("y","x")))
+def test_native_marked_nominal_v_carry_same_source(tmp_path, monkeypatch,left,right):
     import os
     if os.name!="nt" and not os.environ.get("DISPLAY"):
         pytest.skip("native Tk display unavailable")
@@ -260,33 +261,42 @@ def test_native_marked_nominal_v_carry_same_source(tmp_path, monkeypatch):
         designer.activate_part("tail");root.update()
         prove(resolved(designer))
         controls=designer.settings_panel.render_context("tail")["extension_state"]
-        for corner in ("bottom_left","bottom_right"):
+        for corner,axis in (("bottom_left",left),("bottom_right",right)):
             widget=controls["tail_lower_v_first_"+corner+"_widget"]
-            widget._phase6_menu.invoke(1)
+            widget._phase6_menu.invoke(1 if axis=="x" else 2)
         controls["tail_lower_v_first_confirm_widget"].invoke()
         root.update_idletasks();root.update()
         rd=resolved(designer);prove(rd)
-        assert rd.metadata["tail_lower_v_operator_first_axis"]=="x"
+        order=left if left==right else left+right
+        assert rd.metadata["tail_lower_v_operator_first_axis"]==order
         stage=api.tail_lower_v_first_stage_mesh(rd)
         assert stage
         pts=[q for tri in stage for q in tri]
-        assert max(q[0] for q in pts)-min(q[0] for q in pts)==pytest.approx(612.)
+        assert max(q[0] for q in pts)-min(q[0] for q in pts)==pytest.approx(612. if left==right else 627.)
+        middle=api.tail_lower_v_middle_stage_mesh(rd)
+        assert (middle is None)==(left==right)
         tracks=rd.metadata["tail_lower_v_operator_midpoint_tracks"]
         assert {(row[0],row[1]) for row in tracks}=={
             (corner,limb) for corner in ("bottom_left","bottom_right") for limb in ("lower","upper")}
         for corner,limb,uv,first,final,normal in tracks:
-            assert first[0]==pytest.approx(15. if corner=="bottom_left" else 627.)
-            assert first[2]==pytest.approx(7.5)
+            side=left if corner=="bottom_left" else right
+            if side=="x":
+                assert first[0]==pytest.approx(15. if corner=="bottom_left" else 627.)
+                assert first[2]==pytest.approx(7.5)
+            else:
+                assert first==pytest.approx((*uv,0.))
         designer.project_file_menu.invoke(2);root.update()
         assert destination.is_file(),(errors,callbacks)
         saved_snapshot=project.read_project(destination)["snapshot"]
         assert saved_snapshot["tail_lower_v_factory_square_marking"]==snapshot["tail_lower_v_factory_square_marking"]
-        assert saved_snapshot[api.TAIL_LOWER_V_FIRST_BENDS_KEY]["bottom_left"]["first"]=="x"
+        assert saved_snapshot[api.TAIL_LOWER_V_FIRST_BENDS_KEY]["bottom_left"]["first"]==left
+        assert saved_snapshot[api.TAIL_LOWER_V_FIRST_BENDS_KEY]["bottom_right"]["first"]==right
         designer.project_file_menu.invoke(0);root.update()
         reopened=host.fold_designer_app
         reopened.activate_part("tail");root.update()
         same=resolved(reopened);prove(same)
         assert api.tail_lower_v_first_stage_mesh(same)==stage
+        assert api.tail_lower_v_middle_stage_mesh(same)==middle
         for name in ("export_z_var","export_head_var","export_tail_var","export_door_var","export_base_plate_var","export_ib_var","export_ib_door_var"):
             getattr(host,name).set(name=="export_tail_var")
         host.draw_stock_var.set(False);root.update()

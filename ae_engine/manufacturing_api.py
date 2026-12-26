@@ -635,7 +635,7 @@ from .operator_tail_lower_v import (
     project_operator_tail_lower_v_settings, commit_operator_tail_lower_v_choice,
     project_operator_tail_lower_v_2d_render,
     project_operator_tail_lower_v_preview_render, tail_lower_v_preview_mesh,
-    tail_lower_v_first_stage_mesh,
+    tail_lower_v_first_stage_mesh, tail_lower_v_middle_stage_mesh,
     reject_tail_lower_v_preview_for_dxf,
 )
 
