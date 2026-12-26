@@ -153,7 +153,7 @@ def test_three_detached_main(tmp_path, monkeypatch, case):
                 return result
             monkeypatch.setattr(api, 'confirm_wire_pull_three_independent_covers_check_source', drift)
             assert not controls.confirm_independent_covers()
-            assert 'WIRE_PULL_SAVED_SOURCE_CHANGED' in controls.status.get()
+            assert controls.status.get() == '專案來源已變更，請重新開啟專案後再預覽三片蓋板。'
             assert controller.committed_snapshot() == snapshot
             path.write_bytes(raw)
             os.utime(path, ns=(path.stat().st_atime_ns, mtime))
@@ -185,6 +185,7 @@ def test_three_detached_main(tmp_path, monkeypatch, case):
                 root.update()
                 time.sleep(.05)
             clear()
+            assert controls.status.get() == '專案來源已變更，請重新開啟專案後再預覽三片蓋板。'
             if case == 'sha':
                 assert path.read_bytes() == raw + b'\n'
                 path.write_bytes(raw)

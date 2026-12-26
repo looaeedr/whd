@@ -13,6 +13,7 @@ from gui_modules.application.wire_pull_operator_copy import (
     DUAL_FASTENER_CHECK_GUIDANCE, fixed_group_error_text, folded_cover_error_text,
     folded_pair_withdrawal_error_text, opposed_seal_error_text,
     strip_error_text, withdrawal_error_text, part_fold_error_text,
+    three_cover_source_error_text,
 )
 
 
@@ -3062,6 +3063,9 @@ class WirePullSourceControls:
             self.status.set('已確認三蓋正式配對孔。請另存專案，再輸出單一合圖 DXF。')
             return True
         except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
+            if str(exc) in ('WIRE_PULL_SAVED_SOURCE_CHANGED', 'WIRE_PULL_PROJECT_SOURCE_CHANGED', 'WIRE_PULL_FIXED_GROUP_SOURCE_STALE'):
+                self.status.set(three_cover_source_error_text(exc))
+                return False
             self.status.set(str(exc))
             return False
 
@@ -3089,6 +3093,9 @@ class WirePullSourceControls:
             self.status.set(f'已記錄 {key}（{len(self._three_pair_rows)}/3）；尚未寫入專案。')
             return True
         except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
+            if str(exc) in ('WIRE_PULL_SAVED_SOURCE_CHANGED', 'WIRE_PULL_PROJECT_SOURCE_CHANGED', 'WIRE_PULL_FIXED_GROUP_SOURCE_STALE'):
+                self.status.set(three_cover_source_error_text(exc))
+                return False
             self.status.set(str(exc))
             return False
 
@@ -3156,6 +3163,8 @@ class WirePullSourceControls:
 
     def preview_independent_covers(self, *, remove=False, fixed_pairs=False):
         formal_removal = False
+        three_source = (self._independent_detached_pending is not None
+                        or (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') in (19, 21, 22))
         try:
             if self._independent_detached_pending is not None:
                 if not self._independent_detached_is_current():
@@ -3168,6 +3177,7 @@ class WirePullSourceControls:
                 raise ValueError('請到 3D 組合體並先確認或取消目前變更。')
             source = self.controller.committed_snapshot()
             version = source['wire_pull_standard']['version']
+            three_source = three_source or version in (19, 21, 22)
             formal_removal = remove and not fixed_pairs and version == 22
             is_three_pairs = fixed_pairs and version == 19
             face = _LEFT_FACE if is_three_pairs else self._mesh_selected_face
@@ -3221,6 +3231,9 @@ class WirePullSourceControls:
             self.status.set('配對孔預覽，還沒寫入專案。' if fixed_pairs else '獨立蓋板預覽，還沒寫入專案。')
             return True
         except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
+            if three_source and not formal_removal and str(exc) in ('WIRE_PULL_SAVED_SOURCE_CHANGED', 'WIRE_PULL_PROJECT_SOURCE_CHANGED', 'WIRE_PULL_FIXED_GROUP_SOURCE_STALE'):
+                self.status.set(three_cover_source_error_text(exc))
+                return False
             self.status.set(withdrawal_error_text(exc) if formal_removal else str(exc))
             return False
 
@@ -3253,15 +3266,20 @@ class WirePullSourceControls:
                 self.status.set('已確認三蓋 CHECK；請先儲存專案。')
                 return True
             except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
+                if str(exc) in ('WIRE_PULL_SAVED_SOURCE_CHANGED', 'WIRE_PULL_PROJECT_SOURCE_CHANGED', 'WIRE_PULL_FIXED_GROUP_SOURCE_STALE'):
+                    self.status.set(three_cover_source_error_text(exc))
+                    return False
                 self.status.set(str(exc))
                 return False
         formal_removal = False
+        three_source = (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') in (19, 21, 22)
         try:
             self._require_current_source()
             if self._independent_pending is None or self._dirty or self.controller.has_draft:
                 raise ValueError('請先重新預覽獨立蓋板。')
             source, candidate, inputs, remove, face, selected, fixed_pairs, saved_receipt = self._independent_pending
             formal_removal = remove and not fixed_pairs and source['wire_pull_standard']['version'] == 22
+            three_source = source['wire_pull_standard']['version'] in (19, 21, 22)
             if (saved_receipt is not None and not self._head_tail_check_source_is_current(
                     saved_receipt, staged=saved_receipt['staged'], staged_display=True)):
                 raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
@@ -3304,6 +3322,9 @@ class WirePullSourceControls:
             self.status.set(message + '請先儲存專案。')
             return True
         except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
+            if three_source and not formal_removal and str(exc) in ('WIRE_PULL_SAVED_SOURCE_CHANGED', 'WIRE_PULL_PROJECT_SOURCE_CHANGED', 'WIRE_PULL_FIXED_GROUP_SOURCE_STALE'):
+                self.status.set(three_cover_source_error_text(exc))
+                return False
             self.status.set(withdrawal_error_text(exc) if formal_removal else str(exc))
             return False
 
@@ -3373,6 +3394,9 @@ class WirePullSourceControls:
             return True
         except (OSError, ValueError, TypeError, KeyError, OverflowError, RuntimeError, IndexError) as exc:
             self._cancel_independent_detached(announce=False)
+            if str(exc) in ('WIRE_PULL_SAVED_SOURCE_CHANGED', 'WIRE_PULL_PROJECT_SOURCE_CHANGED', 'WIRE_PULL_FIXED_GROUP_SOURCE_STALE'):
+                self.status.set(three_cover_source_error_text(exc))
+                return False
             self.status.set(str(exc))
             return False
 
@@ -3408,7 +3432,7 @@ class WirePullSourceControls:
             return
         if not self._independent_detached_is_current():
             self._cancel_independent_detached(announce=False)
-            self.status.set('WIRE_PULL_SAVED_SOURCE_CHANGED；三片 CHECK 已失效。')
+            self.status.set(three_cover_source_error_text(ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')))
         else:
             self._independent_detached_timer = self._independent_frame.after(250, self._watch_independent_detached)
 

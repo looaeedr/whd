@@ -95,7 +95,7 @@ def test_three_cover_main_transaction(tmp_path, monkeypatch):
         savepath.write_bytes(raw+b'\n')
         try:
             assert not controls.confirm_independent_covers()
-            assert 'WIRE_PULL_SAVED_SOURCE_CHANGED' in controls.status.get()
+            assert controls.status.get() == '專案來源已變更，請重新開啟專案後再預覽三片蓋板。'
             assert controller.committed_snapshot()==current
         finally:
             savepath.write_bytes(raw)

@@ -200,6 +200,18 @@ def folded_pair_withdrawal_error_text(error: Exception) -> str:
     return '無法撤回左折邊蓋配對孔，請重新開啟專案後再試。'
 
 
+THREE_COVER_SOURCE_CHANGED = '專案來源已變更，請重新開啟專案後再預覽三片蓋板。'
+
+
+def three_cover_source_error_text(error: Exception) -> str:
+    detail = str(error)
+    _LOG.warning('Wire-pull three independent cover source rejected: %s', detail)
+    if detail in ('WIRE_PULL_SAVED_SOURCE_CHANGED', 'WIRE_PULL_PROJECT_SOURCE_CHANGED',
+                  'WIRE_PULL_FIXED_GROUP_SOURCE_STALE'):
+        return THREE_COVER_SOURCE_CHANGED
+    return '三片蓋板來源無法確認，請檢查保存專案後再預覽。'
+
+
 def withdrawal_error_text(error: Exception) -> str:
     detail = str(error)
     _LOG.warning('Wire-pull selective cover withdrawal rejected: %s', detail)
