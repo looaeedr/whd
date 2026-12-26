@@ -1062,6 +1062,18 @@ def resolve_committed_manufacturing(request, snapshot):
             or (request.canonical_part_keys and request.canonical_part_keys != PART_KEYS)):
         raise ValueError("WIRE_PULL_COMMON_REQUEST_SOURCE_CONFLICT")
     source = _decode(snapshot)
+    if type(source[KEY]['version']) is int and source[KEY]['version'] == 11:
+        # A same-version strip CHECK can have the same workspace warning.
+        # Qualify its exact source before exposing the existing workspace.
+        from .wire_pull_shared_opening_strip_project import _saved_export_rows, workspace_view
+        _saved_export_rows(source)
+        return workspace_view(source)[1]
+    if type(source[KEY]['version']) is int and source[KEY]['version'] == 14:
+        # Keep CHECK-only sources blocked and keep the actual selection source.
+        from .wire_pull_saved_export import _saved_independent_cover_rows
+        from .wire_pull_independent_cover_project import workspace_view
+        _saved_independent_cover_rows(source)
+        return workspace_view(source)[1]
     if type(source[KEY]['version']) is int and source[KEY]['version'] in (22, 27):
         # The formal three-cover workspace already owns source replay,
         # selection receipts and the saved-export validation warning.
