@@ -59,6 +59,16 @@ def test_individual_right_covers_confirm_save_reopen_and_export_one_dxf(tmp_path
     reopened = read_project(formal_path)['snapshot']
     assert reopened == formal
     _, replayed, _ = api.project_wire_pull_right_full_pairs_workspace(reopened)
+    common = api.resolve_manufacturing_request(
+        api.ManufacturingResolveRequest(input_snapshot=reopened))
+    assert common.geometry == replayed.geometry
+    assert common.diagnostics.warnings == replayed.diagnostics.warnings == ()
+    with pytest.raises(ValueError, match='CHECK_ONLY'):
+        api.resolve_manufacturing_request(
+            api.ManufacturingResolveRequest(input_snapshot=check))
+    from ae_engine.manufacturing_export import resolved_physical_render_parts
+    with pytest.raises(ValueError, match='CABINET_FAMILY_NOT_IMPLEMENTED'):
+        resolved_physical_render_parts(common.geometry)
     strip = 'right_shared_opening_u_strip'
     for key, thickness in ((A, 2.), (B, 4.)):
         part = replayed.geometry.part(key)
@@ -81,6 +91,9 @@ def test_individual_right_covers_confirm_save_reopen_and_export_one_dxf(tmp_path
 
     tampered = deepcopy(reopened)
     tampered['wire_pull_standard']['right_full_pairs_formal']['max_pitch_mm'] = 501.
+    with pytest.raises(ValueError, match='SOURCE_CHANGED'):
+        api.resolve_manufacturing_request(
+            api.ManufacturingResolveRequest(input_snapshot=tampered))
     with pytest.raises(ValueError, match='SOURCE_CHANGED'):
         write_project(tmp_path / 'invalid.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': tampered})
     assert not (tmp_path / 'invalid.p6fold').exists()
