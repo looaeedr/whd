@@ -30,3 +30,36 @@ def test_detached_left_real_edge_contact_and_wrong_edges():
         with pytest.raises(ValueError,match=code):
             api.resolve_wire_pull_left_u_min_folded_cover_check(source,**(args|patch))
     assert source==before
+
+
+def test_edge_incidence_batches_cross_without_changing_duplicate_key_rejection(monkeypatch):
+    import numpy as np
+
+    source = _source()
+    joint = AssemblyJoint('check-cover-left', 'check-cover', 'box_body', 'inner', 'left',
+        AssemblyJointRelation.OVERLAY, source=AssemblyJointSource.USER_ADDED, direction='-X')
+    profile = (FoldProfileSegment(20, -90, phase6_key='fold'),
+               FoldProfileSegment(180, None, core='core', phase6_key='core'))
+    result = api.resolve_wire_pull_left_u_min_folded_cover_check(
+        source, host_identity=('box_body', 'left'), host_edge='u_min',
+        fold_axis='X', profile=profile, span=100, thickness=4, joint=joint)
+    closed = tuple(result.cover_triangles)
+    assert diagnose_world_mesh_triangle_edge_incidence(closed).edges_manifold_closed
+    first = closed[0]
+    duplicate_key = (first[0], first[0], first[2])
+    real_cross = np.cross
+    call_shapes = []
+
+    def measured_cross(a, b, *args, **kwargs):
+        call_shapes.append((np.shape(a), np.shape(b)))
+        return real_cross(a, b, *args, **kwargs)
+
+    monkeypatch.setattr(np, "cross", measured_cross)
+    diagnostic = diagnose_world_mesh_triangle_edge_incidence(closed + (duplicate_key,))
+    assert diagnostic.triangle_count == len(closed) + 1
+    assert diagnostic.degenerate_triangle_count == 1
+    assert diagnostic.boundary_edge_count == 0
+    assert diagnostic.nonmanifold_edge_count == 0
+    assert diagnostic.nonmanifold_vertex_count == 0
+    assert not diagnostic.edges_manifold_closed
+    assert call_shapes == [((len(closed), 3), (len(closed), 3))]
