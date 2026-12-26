@@ -1067,6 +1067,18 @@ def resolve_committed_manufacturing(request, snapshot):
         # selection receipts and the saved-export validation warning.
         from .wire_pull_three_cover_project import workspace_view
         return workspace_view(source)[1]
+    if type(source[KEY]['version']) is int and source[KEY]['version'] in (26, 31):
+        # The saved-row owner also enforces pitch/material qualification.
+        # A v26 workspace preview alone does not grant that qualification.
+        if source[KEY]['version'] == 26:
+            from .wire_pull_mixed_strip_manufacturing_project import saved_export_rows
+        else:
+            from .wire_pull_l_formal_project import saved_export_rows
+        _, _, physical, _ = saved_export_rows(source)
+        return ManufacturingResolveResult(
+            _resolved_geometry(physical), ManufacturingDiagnosticsResult(),
+            ManufacturingMutationResult(), ManufacturingEffects(), ManufacturingCacheReceipt(),
+        )
     # The saved v33 flat-primary source already has a canonical workspace
     # owner; common resolution must not independently restore it as P1.
     # This delegates validation and visibility only, not DXF admission.

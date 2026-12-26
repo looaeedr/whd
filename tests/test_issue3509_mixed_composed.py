@@ -32,7 +32,24 @@ def test_mixed_saved_source_qualifies_single_composed_dxf(tmp_path, monkeypatch)
     path=save('source.p6fold',confirmed)
     loaded=read_project(path)['snapshot']
     digest=sha256(path.read_bytes()).hexdigest()
+    from copy import deepcopy
     from ae_engine.cabinet_types import wire_pull_mixed_strip_manufacturing_project as owner
+    from ae_engine.cabinet_types.wire_pull_folded_cover_project import _digest
+    dedicated = api.project_wire_pull_left_mixed_u_strip_manufacturing_workspace(loaded)[1]
+    common = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=loaded))
+    assert common == dedicated and not common.diagnostics.warnings
+    with pytest.raises(ValueError, match='WIRE_PULL_MIXED_U_STRIP_CHECK_ONLY'):
+        api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=check))
+    bad = deepcopy(loaded)
+    bad['wire_pull_standard']['version'] = 26.0
+    with pytest.raises(ValueError, match='WIRE_PULL_MIXED_U_STRIP_MANUFACTURING_CHECK_ONLY'):
+        api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=bad))
+    bad = deepcopy(loaded)
+    record = bad['wire_pull_standard'][owner.RECORD]
+    record['physical_sha256'] = '0' * 64
+    record['record_sha256'] = _digest({k: v for k, v in record.items() if k != 'record_sha256'})
+    with pytest.raises(ValueError, match='WIRE_PULL_MIXED_FORMAL_PHYSICAL_SOURCE_CHANGED'):
+        api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=bad))
     real_solve = owner._solve
     replay_calls = []
     def measure(*args, **kwargs):
@@ -82,6 +99,9 @@ def test_confirmed_source_exceeding_saved_pitch_cannot_replace_old_dxf(tmp_path)
     check,_ = api.confirm_wire_pull_left_mixed_u_strip_project_check(base,expected_snapshot=base,identity=('box_body','left'),seam_u=130.,seam_v=195.,strip_thickness_mm=2.,screw_rows=strip)
     confirmed = api.confirm_wire_pull_left_mixed_u_strip_manufacturing_source(check,expected_snapshot=check,identity=('box_body','left'),body_screw_rows=body,manufacturing_confirmed=True)
     path = Path(write_project(tmp_path/'over-pitch.p6fold', {'schema':PROJECT_SCHEMA,'snapshot':confirmed}))
+    # A validly saved preview may still fail manufacturing pitch qualification.
+    with pytest.raises(ValueError, match='WIRE_PULL_MIXED_FORMAL_PITCH_EXCEEDED'):
+        api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=read_project(path)['snapshot']))
     with pytest.raises(ValueError,match='PITCH_EXCEEDED'):
         api.save_wire_pull_saved_project_composed_dxf(path,old,expected_source_sha256=sha256(path.read_bytes()).hexdigest(),overwrite=True)
     assert (old.read_bytes(),old.stat().st_mtime_ns)==original
