@@ -7,9 +7,70 @@ It owns no committed project or geometry state.
 
 from __future__ import annotations
 
+import logging
 from types import SimpleNamespace
 
 from whd_theme import configure_tk_menu
+
+
+# Keep stable Engine diagnostics in the log, not in the operator status.
+_COPY_ERROR_TEXT = {
+    "MANUAL_COPY_SAME_PHYSICAL_OWNER": "來源與目標是同一實體板件。請選擇其他板件。",
+    "MANUAL_COPY_SAME_PHYSICAL_PROJECT": "來源與目標屬於同一實體專案，無法使用此複製方式。請另選來源。",
+    "MANUAL_COPY_SOURCE_GROUP_MISSING": "來源板件沒有可複製的打標群組。請選擇含手動打標的來源。",
+    "MANUAL_COPY_SOURCE_SAVED_MARKING_MISSING": "來源板件沒有已儲存的手動打標。請另選來源。",
+    "MANUAL_COPY_SOURCE_GROUP_AMBIGUOUS": "來源打標群組無法唯一識別。請重新選擇來源。",
+    "MANUAL_COPY_EXPLICIT_GROUP_ID_REQUIRED": "尚未選定來源打標群組。請重新選擇。",
+    "MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED": "來源專案儲存後已變更。請重新選擇來源專案。",
+    "MANUAL_COPY_TARGET_SAVED_SOURCE_CHANGED": "目標專案儲存後已變更。請重開目標專案。",
+    "MANUAL_COPY_TARGET_EDITOR_SESSION_STALE": "目標板件或編輯狀態已變更。請重新開啟目標板件的繪圖區。",
+    "MANUAL_COPY_TARGET_LIVE_OWNER_CHANGED": "目標實體板件已變更。請重新選擇目標板件。",
+    "MANUAL_COPY_TARGET_SAVED_PHYSICAL_SOURCE_CHANGED": "目標板件的已存來源已變更。請儲存並重開後再複製。",
+    "MANUAL_COPY_SOURCE_WORKSPACE_MARKING_DRIFT": "來源打標資料與保存內容不一致。請儲存正確來源後再選擇。",
+    "MANUAL_COPY_SAME_PROJECT_REVISION_CHANGED": "專案版本已變更。請重開專案並重新選擇來源。",
+    "MANUAL_COPY_TARGET_POSITION_REQUIRED": "尚未選定合法目標位置。請重新選點。",
+    "MANUAL_COPY_TARGET_EDITOR_CONFIRM_REQUIRED": "目標繪圖區無法確認打標。請重新開啟合法板件。",
+    "MANUAL_COPY_EXPLICIT_ORDINARY_SOURCE_REQUIRED": "尚未選定支援的來源板件。請重新選擇來源。",
+    "MANUAL_COPY_EXPLICIT_ORDINARY_TARGET_REQUIRED": "目標板件不支援此複製方式。請另選目標。",
+    "MANUAL_COPY_EXPLICIT_QUANTITY_VERSION_REQUIRED": "尚未選定來源板件的孔型版本。請重新選擇。",
+    "MANUAL_COPY_QUANTITY_VERSION_UNAVAILABLE": "所選孔型版本已不存在。請重新選擇來源版本。",
+    "MANUAL_COPY_PHYSICAL_OWNER_UNRESOLVED": "無法確認唯一實體板件。請核對來源及目標板件。",
+    "MANUAL_COPY_SET_BAY_OWNER_UNRESOLVED": "無法確認來源板件所在的套／連。請重新選擇。",
+    "MANUAL_COPY_UPPER_SOURCE_OWNER_UNRESOLVED": "無法確認上層內門面板來源。請重新選擇來源板件。",
+    "MANUAL_COPY_TOP_FRAME_SOURCE_OWNER_UNRESOLVED": "無法確認上層內門上框來源。請重新選擇來源板件。",
+    "MANUAL_COPY_SIDE_FRAME_SOURCE_OWNER_UNRESOLVED": "無法確認上層內門側框來源。請重新選擇來源板件。",
+    "MANUAL_COPY_C_SOURCE_OWNER_UNRESOLVED": "無法確認 C 水平中隔來源。請重新選擇來源板件。",
+    "PHYSICAL_SHEET_MARKING_TOOL_UNSUPPORTED": "目標板件不支援這種打標形態。請選擇支援的打標或板件。",
+    "PHYSICAL_SHEET_MARKING_SOURCE_STALE": "板件來源已變更。請重新開啟繪圖區。",
+    "PHYSICAL_SHEET_MARKING_OWNER_STALE": "實體板件已變更。請重新選擇板件。",
+}
+# Exact existing Engine messages that describe real placement failures;
+# arbitrary exception text (including mixed Chinese and technical IDs) is not displayed.
+_COPY_PLACEMENT_MESSAGES = {
+    "手動打標不可完全重複同線型",
+    "手動打標完整筆畫穿過切孔、留白或無材料區",
+    "手動打標不可沿 CUTTING 邊界",
+    "手動打標完整筆畫碰觸孔位（含虛線留白）",
+    "手動打標有實段落在無材料區",
+    "手動打標實段碰觸孔位",
+    "手動打標沒有有效的真實材料",
+    "手動打標物理板件身分不一致",
+}
+
+
+def _marking_copy_error_text(error, *, retryable=False):
+    raw = str(error)
+    logging.getLogger(__name__).warning("manual marking copy rejected: %s", raw)
+    message = _COPY_ERROR_TEXT.get(raw.partition(":")[0])
+    if message is not None:
+        return message
+    if raw in _COPY_PLACEMENT_MESSAGES:
+        return raw
+    if isinstance(error, OSError):
+        return "無法讀取已存專案。請確認檔案仍存在且可讀取，再重新選擇。"
+    if retryable:
+        return "這個位置未通過打標檢查。"
+    return "跨板打標條件未通過。請核對已存來源與目標板件，必要時查看診斷紀錄。"
 
 
 class HoleEditorCompositionDependencies:
@@ -1219,8 +1280,7 @@ def _install_manual_marking_actions(s):
                 )
         except (ValueError, TypeError, RuntimeError) as exc:
             warning = "打標位置不合法：" + str(exc)
-            if s.manual_group_tool[0] == "circle":
-                marking_rejection = warning
+            marking_rejection = warning
             s.manual_mark_status.configure(text=warning, fg="#ff453a")
             s.confirm_all_btn.configure(state=d.tk.DISABLED)
             return "break"
@@ -1689,12 +1749,13 @@ def _install_manual_marking_actions(s):
                     target_position=point,
                 )
         except api.ManualCopyPlacementRejected as exc:
-            copy_rejection = "跨板定位被拒絕：" + str(exc) + "；請重新選點（Esc 取消）"
+            copy_rejection = ("跨板定位被拒絕：" + _marking_copy_error_text(exc, retryable=True)
+                              + "；請重新選點（Esc 取消）")
             s.redraw()
             return "break"
         except (ValueError, TypeError, KeyError, OSError, RuntimeError) as exc:
             select_mode()
-            copy_rejection = "跨板定位被拒絕：" + str(exc)
+            copy_rejection = "跨板定位被拒絕：" + _marking_copy_error_text(exc)
             s.redraw()
             return "break"
         select_mode()
@@ -1709,7 +1770,7 @@ def _install_manual_marking_actions(s):
             s.hole_session.execute(HoleEditorAction.undo())
             s.refresh_created()
             s.redraw()
-            copy_rejection = "跨板定位被拒絕：" + str(exc)
+            copy_rejection = "跨板定位被拒絕：" + _marking_copy_error_text(exc)
             s.redraw()
             return "break"
         if api.is_manual_group(clone):
@@ -1988,7 +2049,7 @@ def _install_manual_marking_actions(s):
         except (ValueError, TypeError, KeyError, OSError, RuntimeError) as exc:
             # No copy is pending yet. Preserve the warning on passive
             # redraw without disabling Confirm for unrelated valid edits.
-            copy_rejection = "跨板複製被拒絕：" + str(exc)
+            copy_rejection = "跨板複製被拒絕：" + _marking_copy_error_text(exc)
             checked_redraw()
             return False
         return stage_copy(receipt, prompt)
