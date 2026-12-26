@@ -137,6 +137,16 @@ def test_saved_top_bottom_strip_reopens_and_qualifies_through_existing_writer(tm
 
     _, workspace, _ = api.project_wire_pull_left_shared_opening_strip_workspace(reopened)
     assert workspace.diagnostics.warnings == ('WIRE_PULL_SHARED_STRIP_SAVED_EXPORT_REQUIRES_VALIDATION',)
+    common = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=reopened))
+    assert common == workspace
+    float_source = deepcopy(reopened)
+    float_source['wire_pull_standard']['version'] = 11.0
+    with pytest.raises(ValueError, match='WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY'):
+        api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=float_source))
+    drifted = deepcopy(reopened)
+    drifted['wire_pull_standard']['left_shared_opening_strip_check']['base_sha256'] = '0' * 64
+    with pytest.raises(ValueError, match='SOURCE_CHANGED'):
+        api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=drifted))
     receipt = api.inspect_wire_pull_saved_export(path, expected_snapshot=reopened)
     assert receipt.composed_output and receipt.manufacturing_blocker is None and len(receipt.part_keys)==7
     output=tmp_path/'single-v.dxf'
@@ -152,6 +162,12 @@ def test_saved_top_bottom_strip_reopens_and_qualifies_through_existing_writer(tm
         source,expected_snapshot=source,identity=('box_body','left'),seam_v=195.,
         strip_thickness_mm=3.,screw_rows=invalid_rows)
     refused=write_project(tmp_path/'nonstandard.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':unchecked})
+    # The dedicated warning alone cannot distinguish this saved CHECK from a
+    # qualified source of the same version.
+    unchecked_workspace = api.project_wire_pull_left_shared_opening_strip_workspace(unchecked)[1]
+    assert unchecked_workspace.diagnostics.warnings == workspace.diagnostics.warnings
+    with pytest.raises(ValueError, match='WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY'):
+        api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=read_project(refused)['snapshot']))
     with pytest.raises(ValueError,match='WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY'):
         api.inspect_wire_pull_saved_export(refused)
     with pytest.raises(ValueError,match='WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY'):

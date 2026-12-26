@@ -51,6 +51,25 @@ def test_fixed_pairs_save_reopen_withdraw_and_writer(tmp_path, original):
     reopened = read_project(path)['snapshot']
     assert reopened == both
     check = api.project_wire_pull_left_independent_covers_check(reopened)
+    dedicated = api.project_wire_pull_left_independent_covers_workspace(reopened)[1]
+    common = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=reopened))
+    assert common == dedicated
+    assert common.diagnostics.warnings == ('WIRE_PULL_LEFT_INDEPENDENT_COVERS_SAVED_EXPORT_REQUIRES_VALIDATION',)
+    assert any(type(item).__name__ == '_SelectionSource' for item in common.geometry.diagnostics)
+    with pytest.raises(ValueError, match='WIRE_PULL_LEFT_INDEPENDENT_COVERS_CHECK_ONLY'):
+        api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=old))
+    float_source = deepcopy(reopened)
+    float_source['wire_pull_standard']['version'] = 14.0
+    with pytest.raises(ValueError, match='WIRE_PULL_LEFT_INDEPENDENT_COVERS_CHECK_ONLY'):
+        api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=float_source))
+    from ae_engine.cabinet_types.wire_pull_folded_cover_project import _digest
+    from ae_engine.cabinet_types.wire_pull_independent_cover_project import RECORD
+    bad = deepcopy(reopened)
+    record = bad['wire_pull_standard'][RECORD]
+    record['placements'][0][0] = 'missing'
+    record['record_sha256'] = _digest({k: v for k, v in record.items() if k != 'record_sha256'})
+    with pytest.raises(ValueError, match='OPENING_IDS_CHANGED'):
+        api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=bad))
     assert check.opening_ids == ('slice-a','slice-b') and check.clearance_mm == 1
     assert check.geometry.joints == api.project_wire_pull_left_independent_covers_check(old).geometry.joints
     assert len(check.fixed_pairs) == 8
