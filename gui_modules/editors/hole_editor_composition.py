@@ -1280,8 +1280,7 @@ def _install_manual_marking_actions(s):
                 )
         except (ValueError, TypeError, RuntimeError) as exc:
             warning = "打標位置不合法：" + str(exc)
-            if s.manual_group_tool[0] == "circle":
-                marking_rejection = warning
+            marking_rejection = warning
             s.manual_mark_status.configure(text=warning, fg="#ff453a")
             s.confirm_all_btn.configure(state=d.tk.DISABLED)
             return "break"

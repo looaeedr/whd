@@ -549,14 +549,29 @@ def test_same_existing_editor_and_export_ordinary_signed_endcap(tmp_path, monkey
                 root.update()
                 hx, hy, inside = hole_pixel()
             assert inside, "native Tk pixel must hit the actual CUTTING hole"
-            host.last_hole_editor_canvas.event_generate("<Button-1>", x=hx, y=hy)
+            canvas = host.last_hole_editor_canvas
+            assert canvas.winfo_ismapped()
+            assert 0 <= hx < canvas.winfo_width() and 0 <= hy < canvas.winfo_height()
+            canvas.event_generate("<Button-1>", x=hx, y=hy)
+            status = editor._manual_marking_controls[2]
+            assert "打標位置不合法" in status.cget("text"), status.cget("text")
+            assert state.confirm_all_btn.cget("state") == tk.DISABLED
+            assert not any(api.is_manual_mark(f) for f in state.live_context.feature_list)
+            # A real Tk Configure redraw follows native window layout changes.
+            # It must not erase a genuine rejected click or re-enable Confirm.
+            canvas.event_generate("<Configure>", width=canvas.winfo_width(),
+                                  height=canvas.winfo_height())
             root.update()
-            assert "打標位置不合法" in editor._manual_marking_controls[2].cget("text")
+            assert "打標位置不合法" in status.cget("text"), status.cget("text")
+            assert state.confirm_all_btn.cget("state") == tk.DISABLED
             assert not any(api.is_manual_mark(f) for f in state.live_context.feature_list)
             assert not current_workspace_marking_source(app).get(KEY)
             assert not api.resolve_workspace_physical_root_owner(current_workspace_marking_source(app), key)
             assert unmarked.read_bytes() == original_bytes
             editor._manual_marking_controls[1].invoke()
+            root.update()
+            assert status.cget("text") == ""
+            assert state.confirm_all_btn.cget("state") == tk.NORMAL
 
         p = state.manual_marking_draft.context.render_data.material.representative_point()
         x, y = state.canvas_view.transform.world_to_canvas(Vec2(p.x, p.y))
