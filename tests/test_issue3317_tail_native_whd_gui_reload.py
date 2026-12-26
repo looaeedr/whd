@@ -267,6 +267,8 @@ def test_actual_whd_main_gui_lower_v_preserves_existing_rect_clearance_roundtrip
             expected_square,
         )
         assert with_v.metadata["tail_lower_v_preview_only"] is True
+        assert with_v.fold_guides == live_raw.fold_guides
+        assert with_v.metadata["tail_lower_v_nominal_formed_outer_mm"] == pytest.approx((616.,183.,50.))
         visible_lines = api.project_operator_tail_lower_v_first_bend_options(
             live_spec, live_raw, active_v_render_data=with_v,
         )
@@ -276,7 +278,8 @@ def test_actual_whd_main_gui_lower_v_preserves_existing_rect_clearance_roundtrip
         for corner, x in (("bottom_left", 15.), ("bottom_right", 627.)):
             row = visible_lines[corner]["x"]
             assert row["bend"] == source_lines[corner]["x"]["bend"]
-            assert row["display_bend"] == [[x, 0.], [x, 225.]]
+            assert row["display_bend"] == [[x, 49.], [x, 225.]]
+            assert row["display_bend"] == row["bend"]
             assert v_controls[
                 "tail_lower_v_first_" + corner + "_widget"
             ]._phase6_menu.entrycget(1, "label") == row["label"]

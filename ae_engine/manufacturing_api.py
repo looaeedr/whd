@@ -4714,6 +4714,12 @@ from .receiving_upper_inner_side_frame_marking import (
 )
 
 
+from .operator_tail_v_saved_2d_source import (
+    project_saved_tail_v_marking_preview, save_tail_v_2d_review_dxf,
+    project_operator_tail_v_review_source, requires_saved_tail_v_2d_review,
+    resolve_saved_tail_v_review_snapshot, require_tail_v_review_source_unchanged,
+)
+
 from .operator_tail_v_first_article import (
     requires_tail_v_first_article_confirmation,
     save_tail_v_first_article_dxf,

@@ -1258,6 +1258,54 @@ def _export_confirmed_tail_v_first_article(designer, flags, draw_stock, group_mo
     messagebox.showinfo("封尾 V 型單件試產 DXF", "\n".join(paths.values()))
 
 
+def _export_saved_tail_v_2d_review(host, designer, runtime, guard):
+    """Explicit 2D review, using the original saved Main project and guard."""
+    import hashlib
+    controller = getattr(host, "project_controller", None)
+    if controller is None or not controller.project_path or controller.has_draft:
+        messagebox.showerror("V 尖角 2D 審閱圖未輸出", "請先儲存並重新開啟原專案。")
+        return None
+    try:
+        path = os.path.abspath(os.fspath(controller.project_path))
+        epoch = controller.project_load_epoch
+        committed = deepcopy(controller.committed_snapshot())
+        runtime = deepcopy(runtime)
+        if not callable(guard):
+            raise ValueError("TAIL_V_REVIEW_SOURCE_GUARD_REQUIRED")
+        def verify():
+            guard()
+            if (getattr(host, "project_controller", None) is not controller
+                    or getattr(host, "fold_designer_app", None) is not designer
+                    or controller.project_load_epoch != epoch or controller.has_draft
+                    or not controller.project_path
+                    or os.path.abspath(os.fspath(controller.project_path)) != path):
+                raise ValueError("TAIL_V_REVIEW_MAIN_SOURCE_CHANGED")
+            manufacturing_api.require_tail_v_review_source_unchanged(committed, controller.committed_snapshot())
+            manufacturing_api.require_tail_v_review_source_unchanged(runtime, getattr(designer, "_phase6_input_snapshot", None))
+        verify()
+        with open(path, "rb") as file:
+            digest = hashlib.sha256(file.read()).hexdigest()
+        saved = manufacturing_api.resolve_saved_tail_v_review_snapshot(
+            path, committed, runtime, expected_source_sha256=digest,
+        )
+        folder = filedialog.askdirectory(title="選擇 V 尖角 2D 審閱圖資料夾（非加工）")
+        if not folder:
+            return None
+        result = manufacturing_api.save_tail_v_2d_review_dxf(
+            path, saved, os.path.join(folder, "tail_V_2D_REVIEW_ONLY_NOT_FOR_NC.dxf"),
+            expected_source_sha256=digest, pre_commit_guard=verify,
+        )
+    except FileExistsError:
+        messagebox.showerror("V 尖角 2D 審閱圖未輸出", "已有同名審閱圖，不會覆蓋。")
+        return None
+    except (OSError, ValueError, TypeError, KeyError, OverflowError):
+        messagebox.showerror("V 尖角 2D 審閱圖未輸出", "專案、板件或審閱圖驗證失敗，請核對原專案及選取。")
+        return None
+    messagebox.showinfo("V 尖角 2D 審閱圖已保存",
+                        f"{result}\n此圖僅供審閱，不具首件、量產或 CNC 資格。")
+    return result
+
+
 def export_selected_dxf(self):
     """Batch export selected existing parts through authoritative manufacturing APIs."""
     designer = getattr(self, "fold_designer_app", None)
@@ -1427,6 +1475,17 @@ def export_selected_dxf(self):
             messagebox.showerror("V 首件無法輸出", str(exc))
             return
         if first_article:
+            try:
+                review = manufacturing_api.requires_saved_tail_v_2d_review(
+                    source_snapshot, flags, draw_stock=draw_stock, group_mode=trial_group_mode,
+                )
+            except ValueError:
+                messagebox.showerror("V 尖角 2D 審閱圖未輸出", "請核對封尾保存打標來源。")
+                return
+            if review:
+                return _export_saved_tail_v_2d_review(
+                    self, designer, source_snapshot, final_publish_guard,
+                )
             return _export_confirmed_tail_v_first_article(
                 designer, flags, draw_stock, trial_group_mode, final_publish_guard,
             )

@@ -781,6 +781,10 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3317_integral_source_side.py": 1,
     # Saved sharp-V 2D preview and finite BEND regression; no native Tk.
     "tests/test_issue3317_tail_gui_lower_v.py": 1,
+    # Saved V15 review/true Main and actual finite BEND negative coverage;
+    # run 51943746358 lanes 9/2 completed in 706/807 seconds.
+    "tests/test_issue3317_saved_tail_review_independent.py": 9,
+    "tests/test_issue3317_tail_operator_first_bends.py": 2,
 }
 _ACCEPTANCE_OWNERS = _ISSUE2517_ACCEPTANCE_OWNERS | _ADDITIONAL_ACCEPTANCE_OWNERS
 PYTEST_PATHS += _ISSUE2517_ACCEPTANCE_PATHS + tuple(_ADDITIONAL_ACCEPTANCE_OWNERS)

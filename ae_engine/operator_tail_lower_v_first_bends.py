@@ -67,8 +67,8 @@ def project_operator_tail_lower_v_first_bend_options(
 
     `bend` and `source_bends` ALWAYS come from the original pre-V sheet.
     The optional active V FinalScene is read only for `display_bend`/label:
-    the V CUTTING repair extends the side guide from Y=49 to real Y=0.
-    Never persist a display-only guide as a source identity.
+    the actual finite source lines must be unchanged. Same-side natural
+    material continuation is not a new display or manufacturing BEND.
     """
     if not isinstance(spec, EndCapPartSpec) or not spec.is_tail or str(
         spec.model_name or ""
@@ -119,10 +119,7 @@ def project_operator_tail_lower_v_first_bend_options(
                 active_v_render_data.scene, active_material, corner,
             )
             shown_x, shown_y = _segment(visible[6]), _segment(visible[7])
-            if (shown_y != ys
-                    or shown_x[0][0] != xs[0][0]
-                    or shown_x[1] != xs[1]
-                    or shown_x[0][1] > xs[0][1] + _TOL):
+            if shown_y != ys or shown_x != xs:
                 raise GeometryError(
                     "V_MITER_FIRST_BEND_ACTIVE_V_SOURCE_MISMATCH"
                 )

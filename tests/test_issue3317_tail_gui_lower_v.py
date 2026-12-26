@@ -67,7 +67,7 @@ def test_actual_source_generates_two_v_and_one_same_source_2d_3d(
 ):
     spec,render=_real_source(w,d,t,left,right,bottom,fw)
     original_scene=tuple(render.scene.primitives)
-    flat=project_tail_illustrated_side_v90_flat(spec,render)
+    flat=project_tail_illustrated_side_v90_flat(spec,render,preserve_finite_bends=True)
     assert tuple(render.scene.primitives)==original_scene
     assert len(flat.opening_source_points_xy)==2
     x0,y0,x1,y1=flat.result_material.bounds
@@ -100,7 +100,7 @@ def test_fractional_t_original_bend_precision_is_not_rounded_and_v_works(tmp_pat
         stations_from_real_flat,exact_tail_y_fold_profile_from_original_bends,
     )
     spec,render=_real_source(545.,180.,1.5,14.,17.,48.,25.)
-    flat=project_tail_illustrated_side_v90_flat(spec,render)
+    flat=project_tail_illustrated_side_v90_flat(spec,render,preserve_finite_bends=True)
     before_scene=tuple(render.scene.primitives)
     assert len(flat.opening_source_points_xy)==2
     st=stations_from_real_flat(flat)
@@ -335,7 +335,8 @@ def test_saved_tail_v_2d_cutting_is_independent_of_fold_mesh(tmp_path, monkeypat
     assert flat.material.symmetric_difference(full.material).area < 1e-7
     assert len(flat.material.interiors) == len(full.material.interiors) > 0
     assert flat.fold_guides == original.fold_guides
-    assert flat.fold_guides != full.fold_guides  # Legacy illustrated 3D still extends BEND.
+    assert flat.fold_guides == full.fold_guides
+    assert tuple(flat.scene.primitives) == tuple(full.scene.primitives)
     assert flat.metadata["tail_lower_v_preview_only"] is True
     assert not flat.metadata.get("tail_lower_v_full_t_mesh")
     outline = next(p for p in flat.scene.primitives if getattr(p, "semantic_id", "") == "OUTER_BOUNDARY")

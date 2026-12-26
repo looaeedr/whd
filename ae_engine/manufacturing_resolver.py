@@ -369,15 +369,21 @@ def _resolve(request, *, tail_v_2d_only=False):
             # EndCap/USER_ADDED clearances. Their physical CUTTING delta
             # must be replayed into BOTH the V scene and T shell; using
             # only source.render_data silently discards resolved geometry.
+            from .operator_tail_v_saved_2d_source import (
+                MARKING_RECORD_KEY, validate_tail_v_review_marking_record,
+            )
+            marking = (validate_tail_v_review_marking_record(snapshot[MARKING_RECORD_KEY])
+                       if MARKING_RECORD_KEY in snapshot else None)
             if tail_v_2d_only:
                 return project_operator_tail_lower_v_2d_render(
                     source.part_spec, source.render_data, choice=choice,
-                    resolved_render_data=part.render_data,
+                    resolved_render_data=part.render_data, factory_square_marking=marking,
                 )
             preview=project_operator_tail_lower_v_preview_render(
                 source.part_spec,source.render_data,choice=choice,
                 resolved_render_data=part.render_data,
                 first_bends=snapshot.get(TAIL_LOWER_V_FIRST_BENDS_KEY),
+                factory_square_marking=marking,
             )
             projected.append(replace(part,render_data=preview))
         parts=projected
