@@ -305,9 +305,10 @@ def _current_authoritative_export_guard(
                      or getattr(controller, "project_load_epoch", None) != project_epoch
                      or getattr(controller, "project_path", None) != project_path)):
             raise ValueError("DXF 出圖專案已切換，請重新確認出圖")
-        if (operator_source_reader is not None
-                and operator_source_reader() != operator_witness):
-            raise ValueError("DXF 即時操作來源已變更，請重新確認尺寸與出圖選片")
+        if operator_source_reader is not None:
+            manufacturing_api.require_current_selected_export_operator_source(
+                operator_witness, operator_source_reader(),
+            )
         if getattr(designer, "_phase6_input_snapshot", None) != witness:
             raise ValueError("DXF 出圖來源已變更，請重新確認盤名與板件")
         current_workspace = getattr(designer, "designer_workspace", None)
@@ -1039,6 +1040,7 @@ def _selected_dxf_live_operator_sources(self):
         "dimensions": self.get_float_values(),
         "model_selection": _live_cabinet_model_selection(self),
         "door_layout_columns": live_door_rows,
+        "door_layout_features": deepcopy(getattr(self, "door_layout_features", None)),
         "surface_features": deepcopy(getattr(self, "surface_features", None)),
         "flags": _selected_export_flags(
             self, self._phase6_current_existing_parts(),
@@ -1388,8 +1390,24 @@ def export_selected_dxf(self):
         messagebox.showerror("DXF 出圖來源無效", "缺少現行製造來源快照")
         return
     else:
-        # Compatibility callers without Phase6 have no Workspace source.
+        # A legacy no-Designer multi-door route still has real authored cell
+        # features and an operator's selection. Witness those raw inputs and
+        # the same Main project epoch; never invent a manufacturing snapshot.
         final_publish_guard = None
+        try:
+            multi_door_request = (
+                any(flags.get(key) for key in ("door", "indicator_box", "indicator_door"))
+                and getattr(self, "multi_door_enabled_var", None) is not None
+                and manufacturing_api.normalize_operator_settings_boolean(operator_source["controls"]["multi_door"])
+            )
+        except ValueError as exc:
+            messagebox.showerror("多門格來源無效", str(exc))
+            return
+        if multi_door_request:
+            final_publish_guard = _current_authoritative_export_guard(
+                designer, source_snapshot, host=self, operator_source=operator_source,
+                operator_source_reader=lambda: _selected_dxf_live_operator_sources(self),
+            )
 
     if isinstance(source_snapshot, Mapping):
         # The Main Receiving dropdown keeps its value even while disabled
@@ -1472,6 +1490,15 @@ def export_selected_dxf(self):
     folder = filedialog.askdirectory(title="選擇 DXF 檔案儲存資料夾")
     if not folder:
         return
+
+    # The operator can edit a live cell during the folder chooser. Recheck
+    # before producing any stages and again at existing atomic publication.
+    if final_publish_guard is not None and not isinstance(source_snapshot, Mapping):
+        try:
+            final_publish_guard()
+        except (ValueError, TypeError, KeyError, OSError) as exc:
+            messagebox.showerror("DXF 出圖來源無效", str(exc))
+            return
 
     # T-012 project-batch atomicity: serialize every requested file into an
     # isolated staging directory first. Any validation/serialization failure

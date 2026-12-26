@@ -99,6 +99,24 @@ def plan_unconfigured_receiving_base_export_retry(
     )
 
 
+def require_current_selected_export_operator_source(expected, actual):
+    """Compare original operator inputs, including typed physical Door Features."""
+    import json
+    from .project_feature_codec import _encode
+    error = "DXF 即時操作來源已變更，請重新確認尺寸、孔位與出圖選片"
+    if expected != actual or not isinstance(expected, Mapping) or not isinstance(actual, Mapping):
+        raise ValueError(error)
+    # Ordinary mapping/dataclass equality aliases bool with int and may accept
+    # a different physical feature type. Reuse the existing saved Feature codec.
+    try:
+        before = json.dumps(_encode(expected.get("door_layout_features")), sort_keys=True, allow_nan=False)
+        after = json.dumps(_encode(actual.get("door_layout_features")), sort_keys=True, allow_nan=False)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(error) from exc
+    if before != after:
+        raise ValueError(error)
+
+
 def resolve_saved_vault_marked_endcap_export(
     project_path, snapshot, flags, operator_source, *, live_endcap_controls, expected_sha256=None,
 ):
