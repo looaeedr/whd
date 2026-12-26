@@ -89,6 +89,19 @@ def test_no_designer_main_export_rejects_late_cell_hole_drift(tmp_path,monkeypat
         assert len(errors)==count+1 and not callbacks, (errors,callbacks)
         assert [q.dxf.radius for q in ezdxf.readfile(reopened/"door_c2_r1.dxf").modelspace().query('CIRCLE[layer=="CUTTING"]')]==[14.5]
         assert all(ezdxf.readfile(f).units==4 and not ezdxf.readfile(f).audit().errors for f in reopened.glob("*.dxf"))
+        prior={f:(sha256(f.read_bytes()).hexdigest(),f.stat().st_mtime_ns) for f in reopened.glob("*.dxf")}
+        # Even reopening the identical bytes during the chooser retires the
+        # operation source and requires the user to select output again.
+        epoch=app.project_controller.project_load_epoch
+        def reopen_during_chooser(**kw):
+            app.load_phase6_project(project_path,open_designer=False)
+            root.update()
+            assert app.project_controller.project_load_epoch!=epoch
+            return str(reopened)
+        monkeypatch.setattr(filedialog,"askdirectory",reopen_during_chooser)
+        app.export_selected_dxf();root.update()
+        assert len(errors)==count+2 and not callbacks
+        assert all((sha256(f.read_bytes()).hexdigest(),f.stat().st_mtime_ns)==v for f,v in prior.items())
     finally:
         root.destroy()
 
