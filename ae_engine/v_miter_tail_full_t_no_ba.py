@@ -102,7 +102,7 @@ def project_tail_v90_full_t_no_ba(flat, *, first_axis: str):
     st=stations_from_real_flat(flat)
 
     if (not isinstance(flat,TailIllustratedSideV90Flat)
-            or first_axis not in ("x","y") or flat.manufacturing_approved):
+            or first_axis not in ("x","y","xy","yx") or flat.manufacturing_approved):
         raise GeometryError("TAIL_V90_T2_FULL_CORRECTED_FACTORY_REQUIRED")
     qualified=project_tail_sharp_no_ba_v_witness(flat)
     thickness=float(qualified.physical_sheet_thickness_mm)

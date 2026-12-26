@@ -142,11 +142,11 @@ def test_snapshot_reopen_retains_per_corner_real_bend_identity(actual_tail, tmp_
 @pytest.mark.parametrize("selection,code", (
     ({"bottom_left": "x"}, "PARTIAL"),
     ({"bottom_left": "x", "bottom_right": None}, "PHYSICAL_LINE"),
-    ({"bottom_left": "x", "bottom_right": "y"}, "MIXED"),
-    ({"bottom_left": "y", "bottom_right": "x"}, "MIXED"),
+    ({"bottom_left": "x", "bottom_right": "z"}, "PHYSICAL_LINE"),
+    ({"bottom_left": True, "bottom_right": "x"}, "PHYSICAL_LINE"),
     ({}, "PARTIAL"),
 ))
-def test_partial_mixed_or_undefined_choices_cannot_be_auto_selected(
+def test_partial_invalid_or_undefined_choices_cannot_be_auto_selected(
     actual_tail, selection, code,
 ):
     spec, raw = actual_tail
@@ -174,11 +174,11 @@ def test_source_bend_drift_or_corrupt_saved_pair_rejected(actual_tail):
         api.project_operator_tail_lower_v_preview_render(
             spec, raw, choice="v90", first_bends=incomplete,
         )
-    mixed = deepcopy(recorded)
-    mixed["bottom_right"]["first"] = "y"
-    with pytest.raises(GeometryError, match="MIXED"):
+    corrupt = deepcopy(recorded)
+    corrupt["bottom_right"]["first"] = "xy"
+    with pytest.raises(GeometryError, match="PHYSICAL_LINE"):
         api.project_operator_tail_lower_v_preview_render(
-            spec, raw, choice="v90", first_bends=mixed,
+            spec, raw, choice="v90", first_bends=corrupt,
         )
     # Change an ACTUAL original BEND line, not only the persisted label.
     src = next(p for p in raw.scene.primitives
@@ -330,3 +330,71 @@ def test_same_finite_bends_do_not_authorize_changed_signed_angles(actual_tail, t
     assert api.validate_operator_tail_lower_v_first_bends(
         reopened[saved_key], spec=spec, render_data=raw,
     ) == "y"
+
+
+@pytest.mark.parametrize("left,right", (("x","y"),("y","x")))
+def test_independent_mixed_order_retains_physical_source_and_preview(actual_tail,left,right,tmp_path):
+    spec,raw=actual_tail
+    source,_=_selected(spec,raw,"x")
+    saved=api.commit_operator_tail_lower_v_first_bends(source,{"bottom_left":left,"bottom_right":right},spec=spec,render_data=raw)
+    key=api.TAIL_LOWER_V_FIRST_BENDS_KEY
+    assert saved[key]["bottom_left"]["first"]==left
+    assert saved[key]["bottom_right"]["first"]==right
+    path=write_project(tmp_path/(left+right+".p6fold"),{"schema":PROJECT_SCHEMA,"snapshot":saved})
+    reopened=read_project(path)["snapshot"]
+    assert reopened[key]==saved[key]
+    assert api.validate_operator_tail_lower_v_first_bends(reopened[key],spec=spec,render_data=raw)==left+right
+    preview=api.project_operator_tail_lower_v_preview_render(spec,raw,choice="v90",first_bends=reopened[key])
+    flat=api.project_operator_tail_lower_v_2d_render(spec,raw,choice="v90")
+    assert preview.scene.primitives==flat.scene.primitives
+    assert preview.fold_guides==raw.fold_guides
+    assert preview.metadata["tail_lower_v_nominal_formed_outer_mm"]==pytest.approx((616.,183.,50.))
+    assert api.tail_lower_v_first_stage_mesh(preview)
+    assert api.tail_lower_v_middle_stage_mesh(preview)
+    assert api.tail_lower_v_preview_mesh(preview)
+    assert api.tail_lower_v_first_stage_mesh(preview)!=api.tail_lower_v_middle_stage_mesh(preview)
+    # Verify lengths and placement in actual meshes, not just an axis label.
+    from math import dist
+    from ae_engine.v_miter_tail_full_t_no_ba import project_tail_v90_full_t_no_ba
+    source_flat=project_tail_illustrated_side_v90_flat(spec,raw,preserve_finite_bends=True)
+    solid=project_tail_v90_full_t_no_ba(source_flat,first_axis=left+right)
+    assert solid.formed_outer_extents_xyz_mm==pytest.approx((616.,183.,50.))
+    assert solid.shell_nonmanifold_edge_count==solid.shell_winding_error_edge_count==0
+    assert solid.forbidden_crossing_pair_count==solid.unexpected_coplanar_overlap_pair_count==0
+    assert all(row[3]==0. and row[4] is True for row in solid.true_t_v_seam_contact)
+    assert solid.manufacturing_approved is False
+    first=api.tail_lower_v_first_stage_mesh(preview)
+    middle=api.tail_lower_v_middle_stage_mesh(preview)
+    assert len(first)==len(middle)==len(solid.source_triangles)==len(solid.world_inside_skin_triangles)
+    for uv,a,b,c in zip(solid.source_triangles,first,middle,solid.world_inside_skin_triangles):
+        for i,j in ((0,1),(1,2),(2,0)):
+            expected=dist(uv[i],uv[j])
+            for stage in (a,b,c):
+                assert dist(stage[i],stage[j])==pytest.approx(expected,abs=1e-7)
+    # Both slant edges of the selected side move together on the first X.
+    # The opposite X is untouched until *after* the shared lower Y fold.
+    positions={uv:(a,b,c) for tri,aa,bb,cc in zip(solid.source_triangles,first,middle,solid.world_inside_skin_triangles) for uv,a,b,c in zip(tri,aa,bb,cc)}
+    # Independent Codex candidate stretched precisely this 1mm segment
+    # when it applied the other corner's first Y during the first global X.
+    opposite_edge=((626.,0.),(627.,0.)) if left=="x" else ((15.,0.),(16.,0.))
+    a,b=(positions[uv] for uv in opposite_edge)
+    assert a[0]==(*opposite_edge[0],0.) and b[0]==(*opposite_edge[1],0.)
+    assert [dist(x,y) for x,y in zip(a,b)]==pytest.approx([1.,1.,1.],abs=1e-7)
+    from ae_engine.v_miter_tail_no_ba_sequential import project_tail_v90_no_ba_sequential_check
+    sequence=project_tail_v90_no_ba_sequential_check(source_flat,first_axis=left+right)
+    assert sequence.method=="SHARP_RIGID_THREE_STAGE_NO_BA_NO_RADIUS_CHECK"
+    assert sequence.middle_stage_triangles
+    for corner,low,tip,high in source_flat.opening_source_points_xy:
+        chosen=corner==("bottom_left" if left=="x" else "bottom_right")
+        for uv in (low,high):
+            a,b,c=positions[tuple(uv)]
+            if chosen:
+                assert a[0]==pytest.approx(tip[0])
+                assert a[2]==pytest.approx(15.)
+                assert b==pytest.approx(c)
+            else:
+                assert a==pytest.approx((*uv,0.))
+                assert b[0]==pytest.approx(uv[0])
+                assert c[0]==pytest.approx(tip[0])
+    with pytest.raises(ValueError,match="禁止加工|尚未核准"):
+        api.reject_tail_lower_v_preview_for_dxf(preview)

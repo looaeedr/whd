@@ -43,17 +43,19 @@ def test_source_change_and_detached_reselection_seam(monkeypatch):
             assert row["bend"]==row["display_bend"]==original["bend"]
             assert row["label"]==original["label"]
     assert options["bottom_left"]["x"]["label"]=="側折線 X (15,53)－(15,294) mm"
-    with pytest.raises(ValueError,match="MIXED_ORDER_UNSUPPORTED"):
-        confirm({"bottom_left":"x","bottom_right":"y"})
+    with pytest.raises(ValueError,match="PHYSICAL_LINE_REQUIRED"):
+        confirm({"bottom_left":"x","bottom_right":"z"})
     current[0]=False
     with pytest.raises(ValueError,match="SOURCE_CHANGED_REOPEN_PREVIEW"):
         confirm({"bottom_left":"x","bottom_right":"x"})
     current[0]=True
-    new=confirm({"bottom_left":"x","bottom_right":"x"})
+    new=confirm({"bottom_left":"x","bottom_right":"y"})
     assert saved[key]==record and new["bottom_left"]["x"]==[[15.,53.],[15.,294.]]
     result=api.resolve_manufacturing_request(replace(req,input_snapshot={**base,api.TAIL_LOWER_V_SNAPSHOT_KEY:"v90",key:new}))
     active=result.geometry.part("tail").render_data
     assert active.metadata["tail_lower_v_first_fold_basis"]=="OPERATOR_SELECTED_PHYSICAL_BEND"
+    assert active.metadata["tail_lower_v_operator_first_axis"]=="xy"
+    assert api.tail_lower_v_middle_stage_mesh(active)
     assert active.fold_guides==r52.fold_guides
     from ae_engine.manufacturing_render_data import fold_guides_from_final_scene
     assert fold_guides_from_final_scene(active.scene)==fold_guides_from_final_scene(r52.scene)

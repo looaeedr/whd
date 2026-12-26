@@ -225,7 +225,33 @@ def _action(flat_uv, fold, stations=None):
     return None
 
 
+def _mixed_order_side(uv, first_axis, stations):
+    """The X-first side is bound to its original physical X station."""
+    x=float(uv[0])
+    return ((first_axis=="xy" and x<stations.left_x-_TOL) or
+            (first_axis=="yx" and x>stations.right_x+_TOL))
+
+
+def _middle_stage(uv, first_axis, stations=None):
+    """After one side X and the shared lower Y, before the other X."""
+    if first_axis not in ("xy","yx"):
+        raise GeometryError("TAIL_V90_SHARP_MIDDLE_STAGE_MIXED_REQUIRED")
+    st=stations or LowerDualVStations.regression_522x233()
+    early=_mixed_order_side(uv,first_axis,st)
+    local=_stages(uv,"x" if early else "y",st)
+    return local[1] if early else local[0]
+
+
 def _stages(uv,first_axis,stations=None):
+    if first_axis in ("xy","yx"):
+        st=stations or LowerDualVStations.regression_522x233()
+        early=_mixed_order_side(uv,first_axis,st)
+        local=_stages(uv,"x" if early else "y",st)
+        if early:
+            return local
+        # Its Y is the *second global operation*, not the first stage.
+        return ((float(uv[0]),float(uv[1]),0.),local[1],
+                (0.,0.,1.),local[3],local[4])
     if first_axis not in ("x","y"):
         raise GeometryError("TAIL_V90_SHARP_OPERATOR_ORDER_REQUIRED")
     p=(float(uv[0]),float(uv[1]),0.)
@@ -316,6 +342,7 @@ class TailNoBASharpSequentialCheck:
     paired_T_wall: tuple
     nominal_outside_mm: tuple
     thickness_mm: float
+    middle_stage_triangles: tuple | None = None
     shape_reference: str = "ORIGINAL_CORRECTED_CUTTING_Y0_SIDE_BEND"
     method: str = "SHARP_RIGID_TWO_STAGE_NO_BA_NO_RADIUS_CHECK"
     root_status: str = "TRUE_T_ROOT_STILL_UNCERTIFIED"
@@ -328,7 +355,7 @@ def project_tail_v90_no_ba_sequential_check(flat, *, first_axis: str):
     # WHD's existing sharp profile & finite BEND readback already checks
     # all five physical guides and resolves nominal outside 496/148/50/17.
     witness=project_tail_sharp_no_ba_v_witness(flat)
-    if first_axis not in ("x","y"):
+    if first_axis not in ("x","y","xy","yx"):
         raise GeometryError("TAIL_V90_SHARP_OPERATOR_ORDER_REQUIRED")
     stock=flat.result_material
     st=stations_from_real_flat(flat)
@@ -381,4 +408,11 @@ def project_tail_v90_no_ba_sequential_check(flat, *, first_axis: str):
         paired_T_wall=tuple(walls),
         nominal_outside_mm=witness.nominal_outside_mm,
         thickness_mm=witness.physical_sheet_thickness_mm,
+        middle_stage_triangles=(
+            tuple(tuple(_middle_stage(uv,first_axis,st) for uv in tri) for tri in source)
+            if first_axis in ("xy","yx") else None
+        ),
+        method=("SHARP_RIGID_THREE_STAGE_NO_BA_NO_RADIUS_CHECK"
+                if first_axis in ("xy","yx")
+                else "SHARP_RIGID_TWO_STAGE_NO_BA_NO_RADIUS_CHECK"),
     )

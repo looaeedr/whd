@@ -211,6 +211,7 @@ def project_operator_tail_lower_v_preview_render(
         flat,first_axis=selected_first_axis or "x",
     )
     stage=None
+    middle_surface=None
     if selected_first_axis is not None:
         from .v_miter_tail_no_ba_sequential import (
             project_tail_v90_no_ba_sequential_check,
@@ -221,12 +222,14 @@ def project_operator_tail_lower_v_preview_render(
         # Its legacy sequential CHECK triangulation is outer-only. The
         # physical first-stage preview must instead transform the SAME
         # hole-preserving source triangles used by the full-T final mesh.
-        from .v_miter_tail_no_ba_sequential import _stages, stations_from_real_flat
+        from .v_miter_tail_no_ba_sequential import _stages, _middle_stage, stations_from_real_flat
         real_stations=stations_from_real_flat(flat)
         first_surface=tuple(
             tuple(_stages(uv,selected_first_axis,real_stations)[0] for uv in tri)
             for tri in solid.source_triangles
         )
+        if selected_first_axis in ("xy","yx"):
+            middle_surface=tuple(tuple(_middle_stage(uv,selected_first_axis,real_stations) for uv in tri) for tri in solid.source_triangles)
     if solid.manufacturing_approved:
         raise GeometryError("V_MITER_LOWER_PREVIEW_UNEXPECTED_EXPORT_APPROVAL")
     formed=tuple(
@@ -250,6 +253,7 @@ def project_operator_tail_lower_v_preview_render(
             "tail_lower_v_operator_first_stage_triangles":(
                 first_surface if stage is not None else None
             ),
+            "tail_lower_v_operator_middle_stage_triangles":middle_surface,
             "tail_lower_v_operator_midpoint_tracks":(
                 stage.midpoint_tracks if stage is not None else None
             ),
@@ -292,4 +296,16 @@ def tail_lower_v_first_stage_mesh(render_data):
     rows=meta.get("tail_lower_v_operator_first_stage_triangles")
     if not isinstance(rows,tuple) or not rows:
         raise GeometryError("V_MITER_OPERATOR_FIRST_STAGE_MESH_MISSING")
+    return rows
+
+
+def tail_lower_v_middle_stage_mesh(render_data):
+    """Mixed-order shared-Y stage, from the same actual hole-preserving stock."""
+    meta=getattr(render_data,"metadata",{}) or {}
+    if (meta.get("tail_lower_v_first_fold_basis")!="OPERATOR_SELECTED_PHYSICAL_BEND"
+            or meta.get("tail_lower_v_operator_first_axis") not in ("xy","yx")):
+        return None
+    rows=meta.get("tail_lower_v_operator_middle_stage_triangles")
+    if not isinstance(rows,tuple) or not rows:
+        raise GeometryError("V_MITER_OPERATOR_MIDDLE_STAGE_MESH_MISSING")
     return rows
