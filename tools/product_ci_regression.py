@@ -545,7 +545,7 @@ _ISSUE2517_EXPLICIT_FOLLOWUP_OWNERS = {
     "tests/test_issue2517_primary_endcap_marking_relief_source.py": 3,
     "tests/test_issue2517_saved_vault_tail_no_designer.py": 3,
     "tests/test_issue2517_native_pair_fix_probe.py": 3,
-    "tests/test_issue2517_primary_quantity_project_reopen.py": 0,
+    "tests/test_issue2517_primary_quantity_project_reopen.py": 4,
     "tests/test_issue2517_primary_saved_corner_source.py": 6,
     "tests/test_issue2517_vault_receiving_endcap_corner_native.py": 6,
     # #2517: keep existing lanes stable when adding verified lifecycle/owner tests.
@@ -577,7 +577,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_assembly_cover_interaction.py": 3,
     # #3508: end-cap detached overlay Engine and Main CHECK preview.
     "tests/test_issue3508_head_tail_flat_cover_check.py": 12,
-    "tests/test_issue3508_head_tail_dual_project.py": 4,
+    "tests/test_issue3508_head_tail_dual_project.py": 0,
     "tests/test_issue3508_head_tail_flat_cover_check_main.py": 16,
     "tests/test_issue3508_head_tail_dual_main_transaction.py": 10,
     # #3508: persisted head/tail fixed-band CHECK Engine replay.
