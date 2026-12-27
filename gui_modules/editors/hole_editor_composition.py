@@ -1738,6 +1738,10 @@ def _install_manual_marking_actions(s):
         return context, live
 
     def verified_copy_args(receipt):
+        if scoped_copy and "source" in receipt:
+            _, live = live_copy_target(receipt["target"]["target_project_path"])
+            return {**receipt, "target": {**receipt["target"], "target_live_snapshot": live,
+                                          "opened_target": s.manual_marking_draft}}
         if scoped_copy:
             _, live = live_copy_target(receipt["project_path"])
             return {**receipt, "live_snapshot": live, "opened_target": s.manual_marking_draft}
@@ -1769,7 +1773,11 @@ def _install_manual_marking_actions(s):
             args = verified_copy_args(pending["receipt"])
             # Recheck both the opened and current physical target before
             # any retryable placement error can retain the source receipt.
-            if scoped_copy:
+            if scoped_copy and "source" in pending["receipt"]:
+                clone = api.place_external_box_piece_scoped_copy(
+                    **args, target_features=tuple(s.live_context.feature_list), target_position=point,
+                )
+            elif scoped_copy:
                 clone = api.place_saved_scoped_marking_copy(
                     **args, target_features=tuple(s.live_context.feature_list), target_position=point,
                 )
@@ -1828,7 +1836,9 @@ def _install_manual_marking_actions(s):
             receipt = s.hole_session.copy_source(feature)
             if receipt is None:
                 continue
-            verify = api.verify_saved_scoped_marking_copy if scoped_copy else api.verify_saved_endcap_marking_copy
+            verify = (api.verify_external_box_piece_scoped_copy if scoped_copy and "source" in receipt
+                      else api.verify_saved_scoped_marking_copy if scoped_copy
+                      else api.verify_saved_endcap_marking_copy)
             try:
                 _, verified = verify(**verified_copy_args(receipt))
                 api.validate_physical_sheet_marking_draft(verified, tuple(features))
@@ -1856,7 +1866,40 @@ def _install_manual_marking_actions(s):
     if original_confirm_features is not None:
         s.on_confirm_features = confirm_with_copy_sources
 
-    def pick_scoped_source(target_project, sha256, Path, simpledialog, read_project):
+    def pick_external_scoped_source(binding, sha256, Path, filedialog, simpledialog, read_project):
+        source_project = filedialog.askopenfilename(
+            parent=s.editor, title="選擇已儲存箱身分片來源專案 .p6fold",
+            filetypes=(("WHD 專案", "*.p6fold"),),
+        )
+        if not source_project:
+            return None
+        source_path = Path(source_project).resolve(strict=True)
+        source = dict(source_project_path=source_path,
+                      source_project_sha256=sha256(source_path.read_bytes()).hexdigest(),
+                      source_snapshot=read_project(source_path)["snapshot"])
+        target = dict(target_project_path=binding["project_path"],
+                      target_project_sha256=binding["project_sha256"],
+                      target_snapshot=binding["saved_snapshot"],
+                      target_live_snapshot=live_copy_target(binding["project_path"])[1],
+                      opened_target=s.manual_marking_draft)
+        options = api.list_external_box_piece_scoped_copy_candidates(source=source, target=target)
+        if not options:
+            raise ValueError("MANUAL_COPY_SOURCE_GROUP_MISSING")
+        piece_labels = {"box_body:left_side": "箱身左側片", "box_body:back": "箱身後片",
+                        "box_body:right_side": "箱身右側片"}
+        labels = [f"{i}. {piece_labels[piece]} {'圓徑' if kind == 'circle' else '直線'} {size:.2f} mm，X={x:.2f}, Y={y:.2f}"
+                  for i, (piece, _, kind, x, y, size) in enumerate(options, 1)]
+        picked = simpledialog.askinteger("選擇箱身實體打標", "\n".join(labels),
+                                         minvalue=1, maxvalue=len(labels), parent=s.editor)
+        if picked is None:
+            return None
+        piece, group_id, *_ = options[picked - 1]
+        receipt = dict(source=source, target=target, source_part_key=piece, source_group_id=group_id)
+        mark, _ = api.verify_external_box_piece_scoped_copy(**verified_copy_args(receipt))
+        anchor = "圓心" if api.is_manual_round_mark(mark) else "中點"
+        return receipt, f"打標複製：點選目標{anchor}（Esc 取消）"
+
+    def pick_scoped_source(target_project, sha256, Path, filedialog, simpledialog, read_project):
         if original_confirm_features is None:
             raise ValueError("MANUAL_COPY_TARGET_EDITOR_CONFIRM_REQUIRED")
         path = Path(target_project).resolve(strict=True)
@@ -1865,18 +1908,19 @@ def _install_manual_marking_actions(s):
         options = api.list_saved_scoped_marking_copy_candidates(
             **binding, target_owner_id=s.manual_marking_draft.owner_id,
         )
-        if not options:
-            raise ValueError("MANUAL_COPY_SOURCE_GROUP_MISSING")
         labels = [
             f"{i}. 第{si + 1}套／第{bi + 1}連："
             f"{'圓形 Ø' if key.startswith('circle:') else '直線 '}{size:.2f} mm，X={x:.2f}, Y={y:.2f}"
             for i, (_, si, bi, key, x, y, size) in enumerate(options, 1)
         ]
+        labels.append(f"{len(options)+1}. 選擇其他已儲存專案的箱身實體分片")
         picked = simpledialog.askinteger(
-            "選擇來源連與打標", "\n".join(labels), minvalue=1, maxvalue=len(options), parent=s.editor,
+            "選擇來源連與打標", "\n".join(labels), minvalue=1, maxvalue=len(labels), parent=s.editor,
         )
         if picked is None:
             return None
+        if picked == len(labels):
+            return pick_external_scoped_source(binding, sha256, Path, filedialog, simpledialog, read_project)
         owner, _, _, group_id, *_ = options[picked - 1]
         receipt = dict(**binding, source_owner_id=owner, source_group_id=group_id)
         mark, _ = api.verify_saved_scoped_marking_copy(**verified_copy_args(receipt))
@@ -1901,7 +1945,7 @@ def _install_manual_marking_actions(s):
             return False
         try:
             if scoped_copy:
-                picked = pick_scoped_source(target_project, sha256, Path, simpledialog, read_project)
+                picked = pick_scoped_source(target_project, sha256, Path, filedialog, simpledialog, read_project)
                 if picked is None:
                     return False
                 return stage_copy(*picked)

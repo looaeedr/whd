@@ -422,3 +422,9 @@ def test_marking_copy_operator_error_text_keeps_technical_diagnostics_in_log(cap
             assert raw not in result and "UNKNOWN" not in result
             assert "打標" in result
             assert raw in caplog.text
+
+
+@pytest.mark.requires_tk_display
+def test_primary_scoped_receiving_box_piece_external_copy(tmp_path, monkeypatch):
+    from tests.test_issue3414_scoped_marking_proto import test_external_box_piece_source_picker_scoped_receiving_save_reopen
+    test_external_box_piece_source_picker_scoped_receiving_save_reopen(tmp_path, monkeypatch)

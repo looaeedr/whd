@@ -650,3 +650,144 @@ def test_copy_picker_excludes_stale_donor_without_blocking_healthy_bay(tmp_path,
             )
         assert not output_dir.exists() or not list(output_dir.rglob("*.dxf"))
         assert path.read_bytes() == stale_bytes
+
+
+def test_external_box_piece_donor_to_explicit_receiving_bay(tmp_path):
+    from pathlib import Path
+    from hashlib import sha256
+    from tests.test_issue1502_current_csv_multi_bay_once import _provider
+    donor_path = Path(__file__).parent / "fixtures" / "issue3414_saved_box_body_piece_marking_donor.p6fold"
+    donor_bytes = donor_path.read_bytes()
+    donor = read_project(donor_path)["snapshot"]
+    target_path = _raw_write(tmp_path / "receiving.p6fold", _real_source())
+    target_bytes = target_path.read_bytes()
+    saved = read_project(target_path)["snapshot"]
+    live = deepcopy(saved)
+    a, b = _ids(saved)
+    opened = api.open_physical_sheet_marking("base_plate", snapshot=live, selection=(0, 1), expected_owner=b)
+    source = dict(source_snapshot=donor, source_project_path=donor_path,
+                  source_project_sha256=sha256(donor_bytes).hexdigest())
+    target = dict(target_project_path=target_path, target_project_sha256=sha256(target_bytes).hexdigest(),
+                  target_snapshot=saved, target_live_snapshot=live, opened_target=opened)
+    rows = api.list_external_box_piece_scoped_copy_candidates(source=source, target=target)
+    pieces = {r[0] for r in rows}
+    assert "box_body:left_side" in pieces and "box_body:right_side" not in pieces
+    key, group, *_ = next(r for r in rows if r[0] == "box_body:left_side")
+    ports = dict(source=source, target=target, source_part_key=key, source_group_id=group)
+    mark, current = api.verify_external_box_piece_scoped_copy(**ports)
+    assert current.owner_id == b
+    other = api.open_physical_sheet_marking("base_plate", snapshot=live, selection=(0, 0), expected_owner=a)
+    with pytest.raises(ValueError, match="SOURCE_GROUP"):
+        api.verify_external_box_piece_scoped_copy(**dict(ports, target=dict(target, opened_target=other)))
+    with pytest.raises(ValueError, match="TARGET_SAVED_SOURCE_CHANGED"):
+        api.verify_external_box_piece_scoped_copy(**dict(ports, target=dict(target, target_project_sha256="0"*64)))
+
+    guide = next(p for p in current.context.render_data.scene.primitives if isinstance(p, LinePrimitive) and p.layer == "BEND")
+    position = Vec2((guide.p1.x + guide.p2.x) / 2 + 35, (guide.p1.y + guide.p2.y) / 2)
+    clone = api.place_external_box_piece_scoped_copy(**ports, target_features=(), target_position=position)
+    assert clone != mark
+    assert live == saved and target_path.read_bytes() == target_bytes and donor_path.read_bytes() == donor_bytes
+    key_store = api.SCOPED_BASE_PLATE_MARKS
+    final = read_project(_raw_write(tmp_path / "copied.p6fold", {**live, key_store: api.commit_physical_sheet_marking(current, opened, (clone,)).scoped_store}))["snapshot"]
+    assert a not in final[key_store] and final[key_store][b]["features"] == [clone]
+    provider, _ = _provider(final)
+    outputs = api.export_current_receiving_multibay_dxf(final, physical_bay_geometry_provider=provider, flags={"base_plate": True},
+                        output_dir=tmp_path / "output", pre_commit_guard=lambda: None)
+    _assert_two_distinct_marks(outputs, ((), (clone,)))
+    for bad in (dict(source, source_project_sha256="0"*64),):
+        with pytest.raises(ValueError, match="SOURCE_SAVED_SOURCE_CHANGED"):
+            api.verify_external_box_piece_scoped_copy(**dict(ports, source=bad))
+    with pytest.raises(ValueError, match="PHYSICAL|EXPLICIT|SOURCE_GROUP"):
+        api.verify_external_box_piece_scoped_copy(**dict(ports, source_part_key="door"))
+    with pytest.raises(ValueError, match="SOURCE_GROUP"):
+        api.verify_external_box_piece_scoped_copy(**dict(ports, source_group_id="wrong"))
+    with pytest.raises(ValueError, match="OWNER_STALE"):
+        api.verify_external_box_piece_scoped_copy(**dict(ports, target=dict(target, target_live_snapshot=_resize(live, 1))))
+    assert target_path.read_bytes() == target_bytes and donor_path.read_bytes() == donor_bytes
+
+
+@pytest.mark.requires_tk_display
+def test_external_box_piece_source_picker_scoped_receiving_save_reopen(tmp_path, monkeypatch):
+    import tkinter as tk
+    import gui
+    from pathlib import Path
+    from tkinter import filedialog, messagebox, simpledialog
+    from hashlib import sha256
+    from gui_modules.application.physical_part_hole_editor import open_scoped_receiving_base_plate_editor
+    from tests.test_issue3413_primary_group_real_tk import _actual_editor_confirm
+    from tests.test_issue1502_current_csv_multi_bay_once import _provider
+    donor_path = Path(__file__).parent / "fixtures" / "issue3414_saved_box_body_piece_marking_donor.p6fold"
+    donor_bytes = donor_path.read_bytes()
+    donor_copy = tmp_path / "donor.p6fold"; donor_copy.write_bytes(donor_bytes)
+    target = _raw_write(tmp_path / "target.p6fold", _real_source())
+    initial = target.read_bytes(); source = read_project(target)["snapshot"]
+    a, b = _ids(source); store_key = api.SCOPED_BASE_PLATE_MARKS
+    receipt = api.open_physical_sheet_marking("base_plate", snapshot=source, selection=(0, 1), expected_owner=b)
+    guide = next(p for p in receipt.context.render_data.scene.primitives if isinstance(p, LinePrimitive) and p.layer == "BEND")
+    centre = Vec2((guide.p1.x + guide.p2.x) / 2 + 35, (guide.p1.y + guide.p2.y) / 2)
+    provider, _ = _provider(source)
+    before_outputs = api.export_current_receiving_multibay_dxf(source, physical_bay_geometry_provider=provider, flags={"base_plate": True},
+                  output_dir=tmp_path / "before", pre_commit_guard=lambda: None)
+    originals = {p: sha256(p.read_bytes()).hexdigest() for p in (tmp_path/"before").glob("*.dxf")}
+    assert len(originals) == 2
+    root=tk.Tk(); root.geometry("1400x900+0+0")
+    try:
+        host=gui.Phase6PrimaryApplication(root); app=host.fold_designer_app; errors=[]; choices=[]; opened_files=[]
+        monkeypatch.setattr(messagebox,"showerror",lambda title,message,**kw:errors.append(message))
+        monkeypatch.setattr(messagebox,"showwarning",lambda title,message,**kw:errors.append(message))
+        def load(path):
+            monkeypatch.setattr(filedialog,"askopenfilename",lambda **kw:str(path))
+            app.project_file_menu.invoke(0); root.update()
+            assert Path(host.project_controller.project_path)==path and not errors,errors
+        load(target)
+        opening_ledger=deepcopy(app._phase6_input_snapshot.get(store_key,{}))
+        def choose(title,prompt,**kw):
+            choices.append(prompt); return 1
+        def donor_file(**kwargs):
+            opened_files.append(True); return str(donor_copy)
+        monkeypatch.setattr(simpledialog,"askinteger",choose)
+        monkeypatch.setattr(filedialog,"askopenfilename",donor_file)
+        def place():
+            editor=open_scoped_receiving_base_plate_editor(host,0,1,expected_owner=b); root.update(); state=_state(editor)
+            state.manual_mark_copy_button.invoke();root.update()
+            x,y=state.canvas_view.transform.world_to_canvas(centre)
+            state.canvas.event_generate("<ButtonPress-1>",x=round(x),y=round(y));state.canvas.event_generate("<ButtonRelease-1>",x=round(x),y=round(y));root.update()
+            clone,=state.live_context.feature_list
+            assert app._phase6_input_snapshot.get(store_key,{})==opening_ledger
+            return editor,state,clone
+        editor,state,_=place();state.cancel_all_btn.invoke();root.update()
+        assert not editor.winfo_exists() and not errors and target.read_bytes()==initial
+        editor,state,clone=place()
+        donor_copy.write_bytes(donor_bytes + b"\n")
+        _actual_editor_confirm(editor); root.update()
+        assert editor.winfo_exists() and errors, errors
+        assert app._phase6_input_snapshot.get(store_key,{})==opening_ledger and target.read_bytes()==initial
+        assert all(sha256(p.read_bytes()).hexdigest()==h for p,h in originals.items())
+        donor_copy.write_bytes(donor_bytes); errors.clear()
+        _actual_editor_confirm(editor);root.update()
+        assert not editor.winfo_exists() and not errors,errors
+        assert len(opened_files)==2 and len(choices)==4
+        final_path=tmp_path/"confirmed.p6fold";monkeypatch.setattr(filedialog,"asksaveasfilename",lambda **kw:str(final_path));app.project_file_menu.invoke(2);root.update()
+        assert final_path.is_file() and not errors
+        final=read_project(final_path)["snapshot"]
+        assert a not in final[store_key] and final[store_key][b]["features"]==[clone]
+        load(final_path)
+        editor=open_scoped_receiving_base_plate_editor(host,0,1,expected_owner=b);root.update();state=_state(editor)
+        from ae_engine.manufacturing_contracts import freeze_manufacturing_value
+        assert freeze_manufacturing_value(tuple(state.live_context.feature_list))==freeze_manufacturing_value((clone,))
+        reopened_clone,=state.live_context.feature_list
+        state.cancel_all_btn.invoke();root.update()
+        provider,_=_provider(final); outputs=api.export_current_receiving_multibay_dxf(final,physical_bay_geometry_provider=provider,flags={"base_plate":True},output_dir=tmp_path/"after",pre_commit_guard=lambda:None)
+        _assert_two_distinct_marks(outputs,((),(reopened_clone,)))
+        import ezdxf
+        from ezdxf.lldxf.tagwriter import TagCollector
+        def non_marking_tags(path):
+            doc=ezdxf.readfile(path)
+            assert doc.units==4 and not doc.audit().errors
+            return tuple((e.dxftype(), tuple((tag.code, tag.value) for tag in TagCollector.dxftags(e) if tag.code not in (5,330)))
+                         for e in doc.modelspace() if e.dxf.layer != "MARKING")
+        assert set(before_outputs)==set(outputs)
+        for key in outputs:
+            assert non_marking_tags(before_outputs[key]) == non_marking_tags(outputs[key])
+        assert target.read_bytes()==initial and donor_path.read_bytes()==donor_bytes and all(sha256(p.read_bytes()).hexdigest()==h for p,h in originals.items())
+    finally:root.destroy()
