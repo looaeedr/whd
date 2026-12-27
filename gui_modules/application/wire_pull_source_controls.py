@@ -211,6 +211,17 @@ class WirePullSourceControls:
             ttk.Label(self._strip_input_row, text=label).pack(side='left')
             var = self.strip_fields[key] = tk.StringVar(self.frame)
             ttk.Entry(self._strip_input_row, textvariable=var, width=7).pack(side='left')
+        self.strip_profile = tk.StringVar(self.frame, value='既有 U 型')
+        ttk.Label(self._strip_input_row, text='固定條型式').pack(side='left')
+        self._strip_profile_picker = ttk.Combobox(
+            self._strip_input_row, textvariable=self.strip_profile,
+            values=('既有 U 型', '平板', 'L 左折', 'L 右折'), state='readonly', width=9)
+        self._strip_profile_picker.pack(side='left')
+        self.strip_profile_fields = {}
+        for key, label in (('seat', '座板料長 mm'), ('leg', '折邊料長 mm')):
+            ttk.Label(self._strip_input_row, text=label).pack(side='left')
+            var = self.strip_profile_fields[key] = tk.StringVar(self.frame)
+            ttk.Entry(self._strip_input_row, textvariable=var, width=7).pack(side='left')
         self._strip_screw_frame = ttk.Frame(self._strip_frame)
         self._strip_screw_frame.pack(anchor='w')
         self.strip_screw_fields = []
@@ -1231,9 +1242,9 @@ class WirePullSourceControls:
                 self._seam_edit_row.pack(anchor='w', before=self._strip_hint)
         else:
             self._seam_edit_row.pack_forget()
-        if (version in (11, 25, 26, 30, 31, 32, 33) or available) and not self._strip_frame.winfo_manager():
+        if (version in (11, 25, 26, 30, 31, 32, 33, 40) or available) and not self._strip_frame.winfo_manager():
             self._strip_frame.pack(fill='x', before=self.frame.pack_slaves()[0])
-        elif version not in (11, 25, 26, 30, 31, 32, 33) and not available:
+        elif version not in (11, 25, 26, 30, 31, 32, 33, 40) and not available:
             self._strip_frame.pack_forget()
         if version in (25, 30, 31, 32, 33):
             self._l_row.pack(anchor='w', before=self._strip_hint)
@@ -1244,13 +1255,14 @@ class WirePullSourceControls:
             self._l_row.pack_forget()
         self.strip_preview_button.configure(text='預覽主條' if version == 25 else '預覽固定條')
         self.strip_preview_button.state(('!disabled',) if available or version == 25 else ('disabled',))
-        self.strip_remove_button.state(('!disabled',) if version in (11, 25, 26, 30, 32, 33) else ('disabled',))
+        self.strip_remove_button.state(('!disabled',) if version in (11, 25, 26, 30, 32, 33, 40) else ('disabled',))
         self.strip_remove_button.configure(
             text='預覽撤回正式確認' if version == 33 else
                  '預覽還原 U 型主條' if version in (30, 32) else
                  '預覽撤除四蓋與固定條' if version == 26 else '預覽撤除固定條'
         )
         self._strip_axis_picker.configure(state='readonly' if available else 'disabled')
+        self._strip_profile_picker.configure(state='readonly' if available else 'disabled')
         for frame in (self._strip_input_row, self._strip_screw_frame):
             for widget in frame.winfo_children():
                 for entry in ([widget] if isinstance(widget, ttk.Entry) else widget.winfo_children()):
@@ -1283,7 +1295,9 @@ class WirePullSourceControls:
                 raise ValueError('WIRE_PULL_MIXED_L_SIDE_REQUIRED')
             return ('L', side, float(self.l_seat.get()), float(self.l_leg.get()))
         direction = self.strip_axis.get()
-        if direction == '混合':
+        profile_form = {'平板': 'flat', 'L 左折': 'left_l', 'L 右折': 'right_l'}.get(
+            self.strip_profile.get())
+        if profile_form is None and direction == '混合':
             rows = []
             for group in self.mixed_strip_rows.get().split(';'):
                 if not group.strip():
@@ -1298,11 +1312,19 @@ class WirePullSourceControls:
                     {'自動': None, 'U': 'u', 'V': 'v'}[self.mixed_strip_priority.get()], tuple(rows))
         if direction not in ('左右','上下'):
             raise ValueError('請先選擇分割方向。')
+        screw_rows = tuple(tuple((int if field == 'angle' else float)(fields[field].get())
+                                 for field in ('u', 'v', 'slot_width', 'slot_length', 'angle', 'diameter'))
+                           for fields in self.strip_screw_fields)
+        if profile_form is not None:
+            seam = float(self.strip_fields['seam'].get())
+            thickness = float(self.strip_fields['thickness'].get())
+            seat = float(self.strip_profile_fields['seat'].get())
+            leg_text = self.strip_profile_fields['leg'].get().strip()
+            leg = float(leg_text) if leg_text else None
+            return ('profile', profile_form, direction, seam, thickness, screw_rows, seat, leg)
         return (
             direction, float(self.strip_fields['seam'].get()), float(self.strip_fields['thickness'].get()),
-            tuple(tuple((int if field == 'angle' else float)(fields[field].get())
-                        for field in ('u', 'v', 'slot_width', 'slot_length', 'angle', 'diameter'))
-                  for fields in self.strip_screw_fields),
+            screw_rows,
         )
 
     def _solve_strip(self, source, inputs, *, identity):
@@ -1331,6 +1353,18 @@ class WirePullSourceControls:
             candidate, _ = api.confirm_wire_pull_operator_l_primary_check(
                 source, expected_snapshot=self._source_snapshot, side=side, seat_mm=seat, leg_mm=leg)
             proposal, result, _, dimensions, _ = api.project_wire_pull_left_mixed_l_primary_workspace(candidate)
+        elif inputs is not None and inputs[0] == 'profile':
+            _, profile_form, direction, seam, thickness, rows, seat, leg = inputs
+            screw_rows = tuple(dict(group_id=f'operator-{i+1}', cover_index=i, host_u=row[0],
+                                    host_v=row[1], cover_slot_width_mm=row[2],
+                                    cover_slot_length_mm=row[3], cover_slot_rotation_deg=row[4],
+                                    strip_diameter_mm=row[5]) for i, row in enumerate(rows))
+            candidate, _ = api.confirm_wire_pull_operator_left_shared_opening_strip_profile_check(
+                source, expected_snapshot=self._source_snapshot, identity=identity,
+                **({'seam_v': seam} if direction == '上下' else {'seam_u': seam}),
+                strip_thickness_mm=thickness, screw_rows=screw_rows,
+                profile_form=profile_form, seat_mm=seat, leg_mm=leg)
+            proposal, result, _ = api.project_wire_pull_left_shared_opening_strip_workspace(candidate)
         elif inputs is None and source['wire_pull_standard']['version'] == 30:
             candidate = api.withdraw_wire_pull_left_mixed_l_primary_check(
                 source, expected_snapshot=self._source_snapshot)
@@ -1598,7 +1632,7 @@ class WirePullSourceControls:
         is_right_strip_check = snapshot.get('wire_pull_standard', {}).get('version') == 37
         is_right_strip_formal = snapshot.get('wire_pull_standard', {}).get('version') == 39
         is_mixed_strip_check = snapshot.get('wire_pull_standard', {}).get('version') in (25, 26, 30)
-        is_strip_check = snapshot.get('wire_pull_standard', {}).get('version') in (11, 25, 26, 30)
+        is_strip_check = snapshot.get('wire_pull_standard', {}).get('version') in (11, 25, 26, 30, 40)
         is_l_formal = snapshot.get('wire_pull_standard', {}).get('version') == 31
         is_flat = snapshot.get('wire_pull_standard', {}).get('version') in (32, 33)
         is_independent_check = snapshot.get('wire_pull_standard', {}).get('version') in (14, 19, 21, 22, 27)
@@ -1642,6 +1676,9 @@ class WirePullSourceControls:
         self.l_side.set('')
         self.l_seat.set('')
         self.l_leg.set('')
+        self.strip_profile.set('既有 U 型')
+        self.strip_profile_fields['seat'].set('')
+        self.strip_profile_fields['leg'].set('')
         if is_flat:
             project = (api.project_wire_pull_left_mixed_flat_manufacturing_workspace
                        if standard.get('version') == 33 else api.project_wire_pull_left_mixed_flat_primary_workspace)
@@ -1904,9 +1941,29 @@ class WirePullSourceControls:
                            if standard.get('version') == 30 else '四蓋固定條來源已確認；正式出圖需先存檔並由系統驗證。'
                            if standard.get('version') == 26
                            else '混合固定條 CHECK：可檢視與撤除，不可正式出圖。')
+            elif standard.get('version') == 40:
+                record = standard['left_shared_opening_strip_profile_check']
+                self.strip_axis.set('上下' if record['seam_v'] is not None else '左右')
+                profile = record['profile']
+                if len(profile) == 1:
+                    self.strip_profile.set('平板')
+                elif profile[0]['phase6_key'] == 'left_leg':
+                    self.strip_profile.set('L 左折')
+                else:
+                    self.strip_profile.set('L 右折')
+                self.strip_profile_fields['seat'].set(str(
+                    next(segment['length'] for segment in profile if segment['phase6_key'] == 'seat')))
+                self.strip_profile_fields['leg'].set(str(
+                    next((segment['length'] for segment in profile
+                          if segment['phase6_key'] in ('left_leg', 'right_leg')), '')))
+                self.strip_fields['seam'].set(str(record['seam_v'] if record['seam_v'] is not None
+                                                  else record['seam_u']))
+                self.strip_fields['thickness'].set(str(record['strip_thickness_mm']))
+                warning = 'L 型／平板固定條 CHECK 已儲存，可檢視與撤除，不可正式出圖。'
             else:
                 record = standard['left_shared_opening_strip_check']
                 self.strip_axis.set('上下' if 'seam_v' in record else '左右')
+                self.strip_profile.set('既有 U 型')
                 warning = '固定條組件已儲存；正式 DXF 需通過 Engine 來源驗證。'
             self._refresh_strip_controls()
             self._check_banner.configure(text=warning)
@@ -3651,7 +3708,7 @@ class WirePullSourceControls:
         if self._independent_pending is not None or (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') == 14:
             self.status.set('需先撤除獨立蓋板，再編輯原板件。')
             return
-        if self._right_strip_pending is not None or self._strip_pending is not None or (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') in (11, 25, 30, 31, 32, 33):
+        if self._right_strip_pending is not None or self._strip_pending is not None or (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') in (11, 25, 30, 31, 32, 33, 40):
             self.status.set('需先撤除已儲存的固定條，再編輯原板件。')
             return
         if self._corner_preview_active or (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') in (10, 36):
@@ -3701,7 +3758,7 @@ class WirePullSourceControls:
                      or (strip_version == 37 and key in {
                          'right_shared_opening_cover_a', 'right_shared_opening_cover_b', 'right_shared_opening_u_strip'}))
         if key not in ('box_body','head','tail','lid') and key != check_part and not right_key and (
-                strip_version not in (11, 25, 30, 31, 32, 33) or key not in {p.part_key for p in geometry.parts}):
+                strip_version not in (11, 25, 30, 31, 32, 33, 40) or key not in {p.part_key for p in geometry.parts}):
             return False
         import fold_designer_bridge as bridge
 
@@ -3915,7 +3972,7 @@ class WirePullSourceControls:
                 raise ValueError('請先取消獨立蓋板預覽或撤除蓋板。')
             if self._strip_pending is not None:
                 raise ValueError('請先確認或取消固定條預覽。')
-            if (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') in (11, 25, 30, 31, 32, 33):
+            if (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') in (11, 25, 30, 31, 32, 33, 40):
                 raise ValueError('需先撤除已儲存的固定條，再編輯原板件。')
             if (self._corner_preview_active
                     or (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') in (10, 36)):

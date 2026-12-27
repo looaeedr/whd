@@ -91,6 +91,100 @@ def test_main_opens_strip_two_covers_and_shared_screws_without_allowing_dxf(tmp_
 @pytest.mark.requires_tk_display
 @pytest.mark.skipif(sys.platform.startswith('linux') and not os.environ.get('DISPLAY'),
                     reason='requires native Tk display')
+def test_main_saves_reopens_and_withdraws_explicit_left_strip_profiles(tmp_path, monkeypatch):
+    import gui
+
+    original_snapshot = make(25., 3.)
+    original = write_project(tmp_path / 'profile-source.p6fold',
+                             {'schema': PROJECT_SCHEMA, 'snapshot': original_snapshot})
+    errors = []
+    callbacks = []
+    root = tk.Tk()
+    root.report_callback_exception = lambda *_args: callbacks.append(_args[-1])
+    monkeypatch.setattr(messagebox, 'showerror', lambda *args, **_kwargs: errors.append(args[1]))
+    try:
+        host = gui.Phase6PrimaryApplication(root)
+        root.update()
+        designer = host.fold_designer_app
+
+        def open_project(path):
+            monkeypatch.setattr(filedialog, 'askopenfilename', lambda **_kwargs: str(path))
+            designer.project_file_menu.invoke(0)
+            root.update()
+
+        open_project(original)
+        controls = designer._wire_pull_source_controls
+        assert host.project_controller.committed_snapshot() == original_snapshot
+        controls._select(('box_body', 'left'))
+        controls._confirm_face()
+        root.update()
+        assert controls._mesh_selected_face == controls._confirmed_face == ('box_body', 'left')
+        cases = (('L 左折', 48., 12., 'left_shared_opening_l_strip', 1),
+                 ('L 右折', 48., 12., 'left_shared_opening_l_strip', 1),
+                 ('平板', 50., None, 'left_shared_opening_flat_strip', 0))
+        for index, (label, seat, leg, part_key, fold_count) in enumerate(cases):
+            controls.strip_axis.set('左右')
+            controls.strip_fields['seam'].set('130')
+            controls.strip_fields['thickness'].set('2')
+            controls.strip_profile.set(label)
+            controls.strip_profile_fields['seat'].set(str(seat))
+            controls.strip_profile_fields['leg'].set('' if leg is None else str(leg))
+            for row, (u, angle) in zip(controls.strip_screw_fields, ((117, 0), (143, 90))):
+                for key, value in (('u', u), ('v', 180), ('slot_width', 9),
+                                   ('slot_length', 13), ('angle', angle), ('diameter', 5.3)):
+                    row[key].set(str(value))
+
+            controls.strip_preview_button.invoke()
+            root.update()
+            assert controls._strip_pending is not None, controls.status.get()
+            controls.strip_confirm_button.invoke()
+            root.update()
+            candidate = host.project_controller.committed_snapshot()
+            assert candidate['wire_pull_standard']['version'] == 40
+            check = api.project_wire_pull_left_shared_opening_strip_check_view(candidate)
+            assert check.strip.part_key == part_key
+            assert len(check.strip.render_data.fold_guides) == fold_count
+
+            saved_path = tmp_path / f'profile-{index}.p6fold'
+            monkeypatch.setattr(filedialog, 'asksaveasfilename', lambda **_kwargs: str(saved_path))
+            designer.project_file_menu.invoke(2)
+            root.update()
+            reopened = read_project(saved_path)['snapshot']
+            assert reopened == candidate
+            open_project(saved_path)
+            assert host.project_controller.committed_snapshot() == candidate
+            assert controls.strip_profile.get() == label
+
+            sentinel_dir = tmp_path / f'protected-{index}'
+            sentinel_dir.mkdir()
+            sentinel = sentinel_dir / 'existing.dxf'
+            sentinel.write_bytes(b'previous DXF bytes')
+            old = sentinel.read_bytes(), sentinel.stat().st_mtime_ns
+            monkeypatch.setattr(filedialog, 'asksaveasfilename',
+                                lambda **_kwargs: pytest.fail('CHECK reached DXF file chooser'))
+            monkeypatch.setattr(filedialog, 'askdirectory',
+                                lambda **_kwargs: pytest.fail('CHECK reached DXF directory chooser'))
+            designer.output_export_button.invoke()
+            root.update()
+            assert 'WIRE_PULL_SHARED_OPENING_STRIP_PROFILE_CHECK_ONLY' in errors[-1]
+            assert (sentinel.read_bytes(), sentinel.stat().st_mtime_ns) == old
+
+            controls.strip_remove_button.invoke()
+            root.update()
+            assert controls._strip_pending is not None, controls.status.get()
+            controls.strip_confirm_button.invoke()
+            root.update()
+            assert host.project_controller.committed_snapshot() == original_snapshot
+        assert len(errors) >= len(cases)
+        assert all('WIRE_PULL_SHARED_OPENING_STRIP_PROFILE_CHECK_ONLY' in error for error in errors)
+        assert not callbacks
+    finally:
+        root.destroy()
+
+
+@pytest.mark.requires_tk_display
+@pytest.mark.skipif(sys.platform.startswith('linux') and not os.environ.get('DISPLAY'),
+                    reason='requires native Tk display')
 def test_main_operator_creates_cancels_saves_and_withdraws_folded_strip(tmp_path, monkeypatch):
     _exercise_strip_main(tmp_path, monkeypatch, vertical=False)
 

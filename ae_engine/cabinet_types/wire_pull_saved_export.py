@@ -98,6 +98,9 @@ def _read_for_saved_export(path, expected=None):
         from .wire_pull_shared_opening_strip_project import _saved_export_rows
         proposal, renders, physical, rows = _saved_export_rows(snapshot)
         return digest, proposal, renders, snapshot, physical, None, rows
+    if isinstance(standard, dict) and standard.get('version') == 40:
+        from .wire_pull_shared_opening_strip_profile_project import BLOCKER
+        raise ValueError(BLOCKER)
     if isinstance(standard, dict) and standard.get('version') == 14:
         proposal, renders, physical, rows = _saved_independent_cover_rows(snapshot)
         return digest, proposal, renders, snapshot, physical, None, rows
