@@ -23,6 +23,26 @@ def is_wire_pull_project_snapshot(snapshot):
     return KEY in snapshot or canonical_family_name(snapshot) == FAMILY
 
 
+def _hole_addition_record(addition):
+    # Keep the original four-field record exactly for legacy groups. Explicit
+    # UV is a new, discriminated source, never inferred from two XY numbers.
+    common = dict(group_id=addition.group_id, kind=addition.kind, face_id=addition.face_id)
+    if addition.face_uv is None:
+        return dict(common, xy=list(addition.xy))
+    return dict(common, xy=None, face_uv=list(addition.face_uv))
+
+
+def _hole_addition_from_record(record):
+    keys = ('group_id', 'kind', 'face_id', 'xy')
+    side = isinstance(record, dict) and 'face_uv' in record
+    values = dict(_strict_record(record, (*keys, 'face_uv') if side else keys))
+    point_key = 'face_uv' if side else 'xy'
+    if side and values['xy'] is not None or not isinstance(values[point_key], (tuple, list)):
+        raise ValueError('WIRE_PULL_PROJECT_SOURCE_INVALID')
+    values[point_key] = tuple(values[point_key])
+    return HoleAddition(**values)
+
+
 def _strict_record(value, keys):
     if not isinstance(value, dict) or set(value) != set(keys):
         raise ValueError('WIRE_PULL_PROJECT_SOURCE_INVALID')
@@ -138,7 +158,7 @@ def _source_snapshot(spec, proposal, *, physical=None, rear_fixed_holes=None):
         'spec': spec_data, 'options': hole_options,
         'manual': [[key, list(features)] for key, features in proposal.manual],
         'overrides': [[key, list(point)] for key, point in proposal.overrides],
-        'additions': [{**asdict(a), 'xy': list(a.xy)} for a in proposal.additions],
+        'additions': [_hole_addition_record(a) for a in proposal.additions],
         'removed': list(proposal.removed), 'sizes': [asdict(s) for s in proposal.sizes],
         'identity': _identity(
             spec, proposal, physical=physical,
@@ -348,11 +368,7 @@ def _restore_project(snapshot, *, include_rear_fixed_holes=True, return_fixed_ho
     else:
         options = dict(_strict_record(raw_options, option_keys - {'fixed_layout'}))
     options['defaults'] = _typed(HoleDefaults, options['defaults'])
-    additions = []
-    for record in raw['additions']:
-        row = dict(_strict_record(record, (f.name for f in fields(HoleAddition))))
-        row['xy'] = tuple(row['xy'])
-        additions.append(HoleAddition(**row))
+    additions = [_hole_addition_from_record(record) for record in raw['additions']]
     proposal = propose(spec, HoleOptions(**options), manual=raw['manual'],
                        overrides=raw['overrides'], additions=additions,
                        removed=raw['removed'], sizes=tuple(_typed(HoleSizeOverride, r) for r in raw['sizes']))
@@ -461,6 +477,52 @@ def project_wire_pull_left_split_openings(snapshot):
     from .wire_pull_holes import left_split_openings
     proposal, _, _ = _restore_project(_decode(snapshot))
     return left_split_openings(_bare_proposal(proposal))
+
+
+def edit_side_wall_anchor_source(snapshot, *, expected_snapshot, operation, identity, group_id, face_uv=None):
+    """Transaction on the original P1 body only, with explicit selected face UV."""
+    from ..project_feature_codec import _decode
+    from .wire_pull_holes import _side_source
+    if expected_snapshot is None or _decode(snapshot) != _decode(expected_snapshot):
+        raise ValueError('WIRE_PULL_PROJECT_SOURCE_CHANGED')
+    decoded = _decode(snapshot)
+    row = decoded.get(KEY)
+    if not isinstance(row, dict) or type(row.get('version')) is not int or row['version'] != 1:
+        raise ValueError('WIRE_PULL_SIDE_ANCHOR_PROJECT_VERSION_UNSUPPORTED')
+    if identity not in (('box_body','left'), ('box_body','right')):
+        raise ValueError('WIRE_PULL_SIDE_ANCHOR_FACE_REQUIRED')
+    proposal, _, physical = _restore_project(decoded)
+    if physical is not None or not proposal.options.anchor:
+        raise ValueError('WIRE_PULL_SIDE_ANCHOR_SOURCE_UNSUPPORTED')
+    if not isinstance(group_id, str) or not group_id.startswith('added:') or not group_id[6:]:
+        raise ValueError('WIRE_PULL_HOLE_ADDITION_INVALID')
+    if operation in ('add','move') and (not isinstance(face_uv, tuple) or len(face_uv) != 2
+            or any(isinstance(v,bool) or not isinstance(v,(int,float)) or not isfinite(v) for v in face_uv)):
+        raise ValueError('WIRE_PULL_HOLE_ADDITION_POSITION_INVALID')
+    additions = proposal.additions
+    moves = dict(proposal.overrides)
+    removed = proposal.removed
+    active = {a.group_id:a for a in additions if _side_source(a) and a.group_id not in removed}
+    if operation == 'add':
+        if group_id in {a.group_id for a in additions}:
+            raise ValueError('WIRE_PULL_HOLE_ADDITION_DUPLICATE')
+        additions += (HoleAddition(group_id,'anchor',identity[1],None,face_uv),)
+    elif operation in ('move','remove'):
+        if group_id not in active or active[group_id].face_id != identity[1]:
+            raise ValueError('WIRE_PULL_SIDE_ANCHOR_SOURCE_CHANGED')
+        if operation == 'move':
+            moves[group_id] = face_uv
+        else:
+            if face_uv is not None:
+                raise ValueError('WIRE_PULL_SIDE_ANCHOR_SOURCE_INVALID')
+            removed += (group_id,)
+    else:
+        raise ValueError('WIRE_PULL_SIDE_ANCHOR_OPERATION_INVALID')
+    updated = propose(proposal.spec, proposal.options, manual=proposal.manual,
+                      additions=additions, overrides=tuple(moves.items()), removed=removed, sizes=proposal.sizes)
+    result = build_wire_pull_project_snapshot(proposal.spec, updated)
+    _restore_project(result)
+    return result
 
 
 def edit_wire_pull_left_split_openings_source(

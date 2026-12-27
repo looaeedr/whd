@@ -9,6 +9,35 @@ DUAL_FASTENER_CHECK_GUIDANCE = (
 )
 
 
+_SIDE_ANCHOR_ERRORS = {
+    'WIRE_PULL_PROJECT_SOURCE_CHANGED': '專案來源已變更，請重新開啟專案。',
+    'WIRE_PULL_FIXED_GROUP_SOURCE_STALE': '專案來源已變更，請重新開啟專案。',
+    'WIRE_PULL_SIDE_ANCHOR_PROJECT_VERSION_UNSUPPORTED': '此功能目前只支援標準型原箱身，請先確認或撤除其他蓋板。',
+    'WIRE_PULL_SIDE_ANCHOR_SOURCE_UNSUPPORTED': '此來源不支援側面壁虎孔，請核對啟用設定及實際板件。',
+    'WIRE_PULL_SIDE_ANCHOR_FACE_REQUIRED': '請選左側或右側。',
+    'WIRE_PULL_SIDE_ANCHOR_SOURCE_CHANGED': '壁虎孔來源已變更，請重新選取孔組。',
+    'WIRE_PULL_HOLE_ADDITION_POSITION_INVALID': '孔位格式無效，請輸入所選板面的有效 U/V 座標。',
+    'WIRE_PULL_HOLE_ADDITION_DUPLICATE': '孔組識別已存在，請重新預覽。',
+    'WIRE_PULL_HOLE_DIRECTION_UNSUPPORTED': '所選板面方向不支援此孔組，請重新選面。',
+}
+
+
+def side_anchor_error_text(error: Exception) -> str:
+    detail = str(error)
+    _LOG.warning('Wire-pull side wall anchor rejected: %s', detail)
+    if detail in ('請先確認或取消目前的尺寸／蓋板變更。', '請先確認或取消其他預覽。', '請選左側或右側。'):
+        return detail
+    if detail in _SIDE_ANCHOR_ERRORS:
+        return _SIDE_ANCHOR_ERRORS[detail]
+    if 'FACE_MATERIAL_INSUFFICIENT' in detail:
+        return '壁虎孔超出所選板面可用材料，請調整 U/V 座標。'
+    if 'EXISTING_CUTTING_OR_MATERIAL' in detail or 'EXISTING_MARKING_OR_BLIND_HOLE' in detail or 'OVERLAP' in detail:
+        return '孔位與既有開口、孔或打標衝突，請調整孔位。'
+    if detail.startswith('could not convert string to float:'):
+        return '請輸入所選板面的有效 U/V 數字。'
+    return '側面壁虎孔預覽未完成，請核對來源、孔組及 U/V 座標。'
+
+
 def dual_fastener_check_export_text(error: Exception) -> str | None:
     """Describe the next operator action only for the saved dual-pair CHECK."""
     if error.args != ('WIRE_PULL_DUAL_ENDCAP_FASTENER_CUT_CHECK_ONLY',):

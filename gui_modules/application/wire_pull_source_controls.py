@@ -5,6 +5,7 @@ committed state; the common resolver owns material, faces, joints and mesh.
 """
 from copy import deepcopy
 from dataclasses import replace
+from uuid import uuid4
 import tkinter as tk
 from tkinter import messagebox, ttk
 
@@ -13,7 +14,7 @@ from gui_modules.application.wire_pull_operator_copy import (
     DUAL_FASTENER_CHECK_GUIDANCE, fixed_group_error_text, folded_cover_error_text,
     folded_pair_withdrawal_error_text, opposed_seal_error_text,
     strip_error_text, withdrawal_error_text, part_fold_error_text,
-    three_cover_source_error_text,
+    three_cover_source_error_text, side_anchor_error_text,
 )
 
 
@@ -72,6 +73,35 @@ class WirePullSourceControls:
             command=self._front_seal_changed,
         )
         self.front_seal_button.pack(anchor='w')
+        self._side_anchor_frame = ttk.LabelFrame(self.frame, text='左右側壁虎孔｜原板 U/V (mm)')
+        self._side_anchor_frame.pack(fill='x')
+        self.side_anchor_face = tk.StringVar(self.frame, value='左側')
+        row = ttk.Frame(self._side_anchor_frame); row.pack(anchor='w')
+        ttk.Label(row, text='實體面').pack(side='left')
+        self.side_anchor_face_picker = ttk.Combobox(row, textvariable=self.side_anchor_face,
+                                                     values=('左側','右側'), state='readonly', width=7)
+        self.side_anchor_face_picker.pack(side='left')
+        self.side_anchor_face_picker.bind('<<ComboboxSelected>>', lambda _: self._side_anchor_face_changed())
+        self.side_anchor_fields = {axis:tk.StringVar(self.frame) for axis in ('U','V')}
+        self._side_anchor_entries = []
+        for axis, variable in self.side_anchor_fields.items():
+            ttk.Label(row, text=axis).pack(side='left')
+            entry = ttk.Entry(row, textvariable=variable, width=7); entry.pack(side='left')
+            self._side_anchor_entries.append(entry)
+        self.side_anchor_add_button = ttk.Button(row, text='預覽新增', command=lambda: self._stage_side_anchor('add'))
+        self.side_anchor_add_button.pack(side='left')
+        groups = ttk.Frame(self._side_anchor_frame); groups.pack(anchor='w')
+        self.side_anchor_group = tk.StringVar(self.frame)
+        self.side_anchor_group_picker = ttk.Combobox(groups, textvariable=self.side_anchor_group, state='readonly', width=20)
+        self.side_anchor_group_picker.pack(side='left')
+        self.side_anchor_group_picker.bind('<<ComboboxSelected>>', lambda _: self._show_side_anchor_group())
+        self.side_anchor_move_button = ttk.Button(groups, text='預覽移動', command=lambda: self._stage_side_anchor('move'))
+        self.side_anchor_remove_button = ttk.Button(groups, text='預覽撤除', command=lambda: self._stage_side_anchor('remove'))
+        self.side_anchor_move_button.pack(side='left'); self.side_anchor_remove_button.pack(side='left')
+        self._side_anchor_widgets = (self.side_anchor_face_picker, self.side_anchor_group_picker,
+                                     *self._side_anchor_entries, self.side_anchor_add_button,
+                                     self.side_anchor_move_button, self.side_anchor_remove_button)
+        self._side_anchor_pending = None
         self.rear_opening_enabled = tk.BooleanVar(self.frame)
         self.rear_face_bounds = tk.StringVar(self.frame)
         self.status = tk.StringVar(self.frame)
@@ -1766,6 +1796,9 @@ class WirePullSourceControls:
                 self.left_face_bounds.set('單後蓋來源：原板編輯鎖定')
         self._edited_opening_face = None
         self._preview = None
+        self._side_anchor_pending = None
+        self.side_anchor_face.set('')
+        self._side_anchor_face_changed()
         self._fold_check_pending = None
         self._corner_preview_active = False
         self._head_corner_pending = None
@@ -2639,7 +2672,70 @@ class WirePullSourceControls:
                 or getattr(self.designer, '_wire_pull_source_controls', None) is not self):
             raise ValueError('WIRE_PULL_FIXED_GROUP_SOURCE_STALE')
 
+    def _side_anchor_face_changed(self):
+        self.side_anchor_group.set('')
+        for var in self.side_anchor_fields.values():
+            var.set('')
+
+    def _refresh_side_anchor_groups(self, proposal, snapshot):
+        active = tuple(a.group_id for a in proposal.additions
+                       if a.kind == 'anchor' and a.face_uv is not None and a.group_id not in proposal.removed)
+        self.side_anchor_group_picker.configure(values=active)
+        if self.side_anchor_group.get() not in active:
+            self.side_anchor_group.set('')
+        eligible = (snapshot or {}).get('wire_pull_standard', {}).get('version') == 1 and proposal.options.anchor
+        for widget in self._side_anchor_widgets:
+            widget.state(('!disabled',) if eligible else ('disabled',))
+
+    def _show_side_anchor_group(self):
+        proposal = self._preview[0] if self._preview is not None else self._committed_proposal
+        group = self.side_anchor_group.get()
+        if not group:
+            return
+        addition = next((a for a in proposal.additions if a.group_id == group), None)
+        if addition is None:
+            return
+        self.side_anchor_face.set('左側' if addition.face_id == 'left' else '右側')
+        space, point = api.wire_pull_hole_group_position(proposal, group)
+        if space != 'UV':
+            raise ValueError('WIRE_PULL_SIDE_ANCHOR_SOURCE_CHANGED')
+        for var, value in zip(self.side_anchor_fields.values(), point):
+            var.set(str(value))
+
+    def _stage_side_anchor(self, operation):
+        try:
+            self._require_current_source()
+            if self._dirty or self._dirty_fields or self._pending_part_fold_edit is not None or self._cover_transaction():
+                raise ValueError('請先確認或取消目前的尺寸／蓋板變更。')
+            if self._preview is not None and self._preview[1] != self._side_anchor_pending:
+                raise ValueError('請先確認或取消其他預覽。')
+            base = self._preview[1] if self._preview is not None else self.controller.committed_snapshot()
+            if api.wire_pull_hole_addition_position_space('anchor', {'左側':'left','右側':'right'}.get(self.side_anchor_face.get())) != 'UV':
+                raise ValueError('請選左側或右側。')
+            identity = ('box_body', {'左側':'left','右側':'right'}[self.side_anchor_face.get()])
+            group = 'added:side-anchor:'+uuid4().hex if operation == 'add' else self.side_anchor_group.get()
+            point = None if operation == 'remove' else tuple(float(v.get()) for v in self.side_anchor_fields.values())
+            snapshot = api.edit_wire_pull_side_wall_anchor_source(base, expected_snapshot=base,
+                        operation=operation, identity=identity, group_id=group, face_uv=point)
+            proposal, _ = api.restore_wire_pull_project_snapshot(snapshot)
+            result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=snapshot))
+            self._preview = (proposal,snapshot,result)
+            self._side_anchor_pending = deepcopy(snapshot)
+            self._draft_removed = tuple(proposal.removed)
+            self._dirty = False
+            self._display(proposal,result)
+            self._refresh_fixed_group_list(proposal,snapshot=snapshot)
+            if operation != 'remove':
+                self.side_anchor_group.set(group)
+                self._show_side_anchor_group()
+            self.status.set('Engine 預覽側面壁虎孔；尚未確認。')
+            return True
+        except (ValueError, TypeError, OverflowError) as exc:
+            self.status.set(side_anchor_error_text(exc))
+            return False
+
     def _refresh_fixed_group_list(self, proposal, *, snapshot=None):
+        self._refresh_side_anchor_groups(proposal, snapshot or self._source_snapshot or self.controller.committed_snapshot())
         if proposal.spec.rear_flat_cover_thickness_mm is not None:
             source = snapshot or self._source_snapshot or self.controller.committed_snapshot()
             try:
@@ -3855,6 +3951,7 @@ class WirePullSourceControls:
         self.designer._phase6_input_snapshot.update(deepcopy(snapshot))
         self._committed_proposal, self._committed_result = proposal, result
         self._preview = None
+        self._side_anchor_pending = None
         self._pending_part_fold_edit = None
         self._dirty_fields.clear()
         self._dirty = False
