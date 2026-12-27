@@ -14,6 +14,15 @@ from gui_modules.project.export_actions import export_selected_dxf
 from phase6_project_file import read_project
 from tests.test_issue3415_primary_marking_menu_roundtrip import _actual_editor_confirm
 from tests.test_issue3414_scoped_marking_proto import _raw_write, _real_source, _resize
+from tests.test_issue3414_manual_copy_engine import (
+    test_box_body_piece_donor_is_scoped_to_existing_endcap_targets as _assert_box_body_piece_donor_target_scope,
+)
+
+
+@pytest.mark.parametrize("target_part_key", ("door", "base_plate", "box_body:back"))
+def test_saved_box_body_piece_copy_rejects_non_endcap_targets(target_part_key):
+    """Canonical ordinary-copy owner for the bounded body-piece target guard."""
+    _assert_box_body_piece_donor_target_scope(target_part_key)
 
 
 @pytest.mark.parametrize(("same_project", "shape"), [

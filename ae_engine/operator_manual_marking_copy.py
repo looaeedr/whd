@@ -247,6 +247,21 @@ def _read_copy_source_owner(snapshot, geometry, key, version_id, *, source_owner
     from .receiving_upper_inner_side_frame_marking import is_upper_side_frame_marking_key
     from .receiving_upper_inner_top_frame_owner import TOP_FRAME_KEY
     from .receiving_upper_inner_panel_owner import UPPER_PANEL_KEY
+    from .physical_part_identity import is_box_body_physical_piece_key
+    if is_box_body_physical_piece_key(key):
+        if version_id is not None or source_owner_receipt is not None:
+            raise ValueError("MANUAL_COPY_PHYSICAL_OWNER_UNRESOLVED")
+        from .operator_box_body_piece_marking import open_box_body_piece_marking_modal_source
+        from .physical_sheet_editor_context import resolve_box_body_piece_manufacturing_witness
+
+        draft, receipt = open_box_body_piece_marking_modal_source(snapshot, geometry, key)
+        physical_key, _render = resolve_box_body_piece_manufacturing_witness(geometry, key)
+        if (draft.physical_key != physical_key or receipt.part_key != key
+                or receipt.owner_id != draft.owner_id
+                or receipt.source_sha256 != draft.source_sha256
+                or receipt.output_capability != "verified_normal"):
+            raise ValueError("MANUAL_COPY_PHYSICAL_OWNER_UNRESOLVED")
+        return receipt, tuple(draft.saved_marks)
     if source_owner_receipt is not None and key in (TOP_FRAME_KEY, UPPER_PANEL_KEY):
         if version_id is not None:
             raise ValueError("MANUAL_COPY_QUANTITY_VERSION_UNAVAILABLE")
@@ -356,9 +371,11 @@ def _open_ordinary_saved_copy_source(
     from .receiving_upper_inner_top_frame_owner import TOP_FRAME_KEY
     from .receiving_upper_inner_side_frame_marking import is_upper_side_frame_marking_key
     from .custom_part_catalog import is_custom_part
+    from .physical_part_identity import is_box_body_physical_piece_key
     if (not is_custom_part(source_part_key)
             and not is_c_divider_source_guard_key(source_part_key)
             and not is_upper_side_frame_marking_key(source_part_key)
+            and not is_box_body_physical_piece_key(source_part_key)
             and source_part_key not in ("head", "tail", "door", "base_plate", UPPER_PANEL_KEY, TOP_FRAME_KEY)):
         raise ValueError("MANUAL_COPY_EXPLICIT_ORDINARY_SOURCE_REQUIRED")
     path, raw = _file_identity(source_project_path, source_project_sha256, "SOURCE")
@@ -367,6 +384,15 @@ def _open_ordinary_saved_copy_source(
         saved, source_part_key, resolve_saved_geometry, source_version_id,
         source_owner_receipt=source_owner_receipt,
     )
+    from .physical_part_identity import is_box_body_physical_piece_key
+    if (is_box_body_physical_piece_key(source_part_key)
+            and "box_body_structure" not in saved):
+        # Project Open persists this owner under workspace. The existing
+        # BoxBody marking receipt consumes the same decoded structure at root.
+        workspace = saved.get("workspace") or {}
+        structure = workspace.get("box_body_structure") if isinstance(workspace, Mapping) else None
+        if isinstance(structure, Mapping):
+            saved = {**saved, "box_body_structure": structure}
     receipt, marks = _read_copy_source_owner(
         saved, source_geometry, source_part_key, source_version_id,
         source_owner_receipt=source_owner_receipt,
@@ -1057,6 +1083,10 @@ def _verify_ordinary_saved_copy_sources(*, source_group_id, source, target):
     from .receiving_upper_inner_panel_owner import UPPER_PANEL_KEY
     from .receiving_upper_inner_side_frame_marking import is_upper_side_frame_marking_key
     from .custom_part_catalog import is_custom_part
+    from .physical_part_identity import is_box_body_physical_piece_key
+    box_body_source = is_box_body_physical_piece_key(source["source_part_key"])
+    if box_body_source and target["target_part_key"] not in ("head", "tail"):
+        raise ValueError("MANUAL_COPY_BOX_BODY_ENDCAP_TARGET_REQUIRED")
     if is_custom_part(target["target_part_key"]):
         from .manufacturing_legacy_export_guard import has_submitted_nfb_in_current_snapshot
         if source["source_part_key"] != "door":
@@ -1130,6 +1160,15 @@ def _verify_ordinary_saved_copy_sources(*, source_group_id, source, target):
         )
     source_file, source_receipt, source_marks = _open_ordinary_saved_copy_source(**source)
     target_file, target_receipt = _open_ordinary_saved_copy_target(**target)
+    if box_body_source:
+        from .operator_selected_marking_receipt import SelectedPhysicalMarkingReceipt
+        opened = target.get("target_opened_receipt")
+        if (not isinstance(opened, SelectedPhysicalMarkingReceipt)
+                or opened.part_key != target["target_part_key"]
+                or opened.output_capability != "verified_normal"
+                or opened.owner_id != target_receipt.owner_id
+                or opened.source_sha256 != target_receipt.source_sha256):
+            raise ValueError("MANUAL_COPY_TARGET_EDITOR_SESSION_STALE")
     if source["source_part_key"] in (UPPER_PANEL_KEY, TOP_FRAME_KEY) and target["target_part_key"] in ("head", "tail"):
         opened = target["target_opened_receipt"]
         if (opened.owner_id != target_receipt.owner_id
@@ -1292,6 +1331,32 @@ def list_saved_endcap_marking_copy_candidates(source):
     if not keys or len(keys) != len(set(keys)):
         raise ValueError("MANUAL_COPY_SOURCE_GROUP_AMBIGUOUS")
     return tuple(candidates)
+
+
+def list_saved_box_body_piece_marking_copy_parts(
+    *, source_snapshot, source_project_path, source_project_sha256, target_part_key,
+):
+    """List valid saved physical BoxBody ink only for existing endcap targets."""
+    from .operator_saved_endcap_copy_inputs import resolve_saved_ordinary_copy_geometry
+
+    # Validate the claimed Project once before treating any per-piece refusal
+    # as an ordinary absence of a copyable source.
+    path, raw = _file_identity(source_project_path, source_project_sha256, "SOURCE")
+    _bound_project_snapshot(raw, source_snapshot, "SOURCE")
+    if target_part_key not in ("head", "tail"):
+        return ()
+    result = []
+    for key in ("box_body:left_side", "box_body:back", "box_body:right_side"):
+        try:
+            _open_ordinary_saved_copy_source(
+                source_snapshot=source_snapshot, source_project_path=path,
+                source_project_sha256=source_project_sha256, source_part_key=key,
+                resolve_saved_geometry=resolve_saved_ordinary_copy_geometry,
+            )
+        except ValueError:
+            continue
+        result.append(key)
+    return tuple(result)
 
 
 def list_saved_custom_marking_copy_parts(

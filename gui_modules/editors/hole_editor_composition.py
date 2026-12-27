@@ -1924,12 +1924,22 @@ def _install_manual_marking_actions(s):
                     target_opening_snapshot=copy_opening_snapshot,
                     target_part_key=s.part_key, target_version_id=copy_version,
                 )
+                box_body_parts = api.list_saved_box_body_piece_marking_copy_parts(
+                    source_snapshot=source_data, source_project_path=source_path,
+                    source_project_sha256=source_sha, target_part_key=s.part_key,
+                )
                 source_role = None
-                if custom_parts:
+                if custom_parts or box_body_parts:
                     choices = [(label, None) for label in (
                         "封頭", "封尾", "門板", "底板", "C 水平中隔", "上層內門面板",
                         "上層內門左側框", "上層內門右側框",
                     )] + ([("上層內門上框", None)] if offer_top_frame_source else []) + [(f"自訂板件：{' '.join(name.split())}（{key}）", key) for key, name in custom_parts]
+                    body_labels = {
+                        "box_body:left_side": "箱身左側片",
+                        "box_body:back": "箱身後片",
+                        "box_body:right_side": "箱身右側片",
+                    }
+                    choices.extend((body_labels[key], key) for key in box_body_parts)
                     choice = simpledialog.askinteger(
                         "選擇來源板件", "選擇已存來源板件：\n" + "\n".join(
                             f"{i}. {label}" for i, (label, _) in enumerate(choices, 1)
@@ -2066,8 +2076,7 @@ def _install_manual_marking_actions(s):
                     resolve_saved_geometry=api.resolve_saved_ordinary_copy_geometry,
                     **({"target_opened_receipt": s.manual_marking_draft.witness}
                        if custom_copy_target else
-                       {"target_opened_receipt": s.manual_marking_draft}
-                       if derived_copy_target or top_frame_to_head or top_frame_to_tail else {}),
+                       {"target_opened_receipt": s.manual_marking_draft}),
                 ))
                 group, _ = api.verify_saved_endcap_marking_copy(**verified_copy_args(receipt))
             else:

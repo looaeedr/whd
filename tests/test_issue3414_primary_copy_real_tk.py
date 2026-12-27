@@ -19,6 +19,15 @@ from tests.test_issue3413_primary_group_real_tk import (
     _actual_editor_confirm, _real_part,
 )
 from tests.test_issue2517_baseplate_alias_snapshot_finalscene_dxf_parity import _configured
+from tests.test_issue3414_box_body_piece_marking_native import (
+    test_three_piece_drawing_double_click_save_reopen_and_dxf as _run_saved_box_body_piece_copy_main,
+)
+
+
+@pytest.mark.requires_tk_display
+def test_primary_true_main_saved_box_body_piece_copy_to_endcap(tmp_path, monkeypatch):
+    """Canonical Main owner for real split-piece donor selection and DXF reopen."""
+    _run_saved_box_body_piece_copy_main(tmp_path, monkeypatch)
 
 
 def test_primary_true_canvas_target_selected_saved_group_copy_undo_reopen_normal_dxf(
