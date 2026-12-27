@@ -671,7 +671,7 @@ def test_external_box_piece_donor_to_explicit_receiving_bay(tmp_path):
                   target_snapshot=saved, target_live_snapshot=live, opened_target=opened)
     rows = api.list_external_box_piece_scoped_copy_candidates(source=source, target=target)
     pieces = {r[0] for r in rows}
-    assert "box_body:left_side" in pieces and "box_body:right_side" not in pieces
+    assert pieces == {"box_body:left_side"}
     key, group, *_ = next(r for r in rows if r[0] == "box_body:left_side")
     ports = dict(source=source, target=target, source_part_key=key, source_group_id=group)
     mark, current = api.verify_external_box_piece_scoped_copy(**ports)
@@ -699,6 +699,8 @@ def test_external_box_piece_donor_to_explicit_receiving_bay(tmp_path):
             api.verify_external_box_piece_scoped_copy(**dict(ports, source=bad))
     with pytest.raises(ValueError, match="PHYSICAL|EXPLICIT|SOURCE_GROUP"):
         api.verify_external_box_piece_scoped_copy(**dict(ports, source_part_key="door"))
+    with pytest.raises(ValueError, match="EXPLICIT_BOX_BODY_PHYSICAL_SOURCE_REQUIRED"):
+        api.verify_external_box_piece_scoped_copy(**dict(ports, source_part_key="box_body:back"))
     with pytest.raises(ValueError, match="SOURCE_GROUP"):
         api.verify_external_box_piece_scoped_copy(**dict(ports, source_group_id="wrong"))
     with pytest.raises(ValueError, match="OWNER_STALE"):
@@ -789,5 +791,22 @@ def test_external_box_piece_source_picker_scoped_receiving_save_reopen(tmp_path,
         assert set(before_outputs)==set(outputs)
         for key in outputs:
             assert non_marking_tags(before_outputs[key]) == non_marking_tags(outputs[key])
+        from gui_modules.project.export_actions import export_selected_dxf
+        main_dir=tmp_path/"main-export"; main_dir.mkdir()
+        for role in ("z", "head", "tail", "door", "base_plate", "ib", "ib_door"):
+            getattr(host,f"export_{role}_var").set(role=="base_plate")
+        monkeypatch.setattr(messagebox,"showinfo",lambda *a,**kw:None)
+        monkeypatch.setattr(filedialog,"askdirectory",lambda **kw:str(main_dir))
+        export_selected_dxf(host);root.update()
+        main_files=tuple(sorted(main_dir.glob("*.dxf"))); assert len(main_files)==2 and not errors,errors
+        main_outputs={f"visible_bay_{i}:base_plate":p for i,p in enumerate(main_files,1)}
+        _assert_two_distinct_marks(main_outputs,((),(reopened_clone,)))
+        def all_tags(path):
+            doc=ezdxf.readfile(path); assert doc.units==4 and not doc.audit().errors
+            return tuple((e.dxftype(), tuple((tag.code, tag.value) for tag in TagCollector.dxftags(e) if tag.code not in (5,330))) for e in doc.modelspace())
+        for i, main_path in enumerate(main_files,1):
+            direct_path=next(p for k,p in outputs.items() if f"_bay_{i}:base_plate" in k)
+            assert all_tags(main_path)==all_tags(direct_path)
+
         assert target.read_bytes()==initial and donor_path.read_bytes()==donor_bytes and all(sha256(p.read_bytes()).hexdigest()==h for p,h in originals.items())
     finally:root.destroy()

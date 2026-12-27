@@ -1647,9 +1647,8 @@ def _open_external_box_piece_scoped_target(*, target_project_path, target_projec
 
 
 def _open_external_scoped_box_piece(*, source_snapshot, source_project_path, source_project_sha256, source_part_key):
-    from .physical_part_identity import is_box_body_physical_piece_key
     from .operator_saved_endcap_copy_inputs import resolve_saved_ordinary_copy_geometry
-    if not is_box_body_physical_piece_key(source_part_key):
+    if source_part_key != "box_body:left_side":
         raise ValueError("MANUAL_COPY_EXPLICIT_BOX_BODY_PHYSICAL_SOURCE_REQUIRED")
     return _open_ordinary_saved_copy_source(
         source_snapshot=source_snapshot, source_project_path=source_project_path,
@@ -1674,13 +1673,14 @@ def list_external_box_piece_scoped_copy_candidates(*, source, target):
     """Read-only external saved BoxBody literal strokes for a valid selected scoped BasePlate."""
     from math import hypot
     target_path, current, target_seal = _open_external_box_piece_scoped_target(**target)
-    target_binding = (target_path, target["target_project_sha256"], current.owner_id, target_seal)
+    target_binding = (target_path, target["target_project_sha256"], current.owner_id, target_seal,
+                      tuple(current._selection.location))
     path, raw = _file_identity(source["source_project_path"], source["source_project_sha256"], "SOURCE")
     _bound_project_snapshot(raw, source["source_snapshot"], "SOURCE")
     if Path(path).samefile(target_path):
         raise ValueError("MANUAL_COPY_SAME_PHYSICAL_PROJECT")
     rows = []
-    for piece in ("box_body:left_side", "box_body:back", "box_body:right_side"):
+    for piece in ("box_body:left_side",):
         try:
             _, receipt, marks = _open_external_scoped_box_piece(**source, source_part_key=piece)
         except ValueError:
@@ -1711,7 +1711,8 @@ def list_external_box_piece_scoped_copy_candidates(*, source, target):
 def verify_external_box_piece_scoped_copy(*, source, target, source_part_key, source_group_id):
     """Recheck exact external donor, explicit selected Bay, and literal selection without writes."""
     target_path, current, target_seal = _open_external_box_piece_scoped_target(**target)
-    target_binding = (target_path, target["target_project_sha256"], current.owner_id, target_seal)
+    target_binding = (target_path, target["target_project_sha256"], current.owner_id, target_seal,
+                      tuple(current._selection.location))
     path, receipt, marks = _open_external_scoped_box_piece(**source, source_part_key=source_part_key)
     if Path(path).samefile(target_path):
         raise ValueError("MANUAL_COPY_SAME_PHYSICAL_PROJECT")
@@ -1731,5 +1732,22 @@ def verify_external_box_piece_scoped_copy(*, source, target, source_part_key, so
 
 def place_external_box_piece_scoped_copy(*, target_features, target_position, **ports):
     """Stage the verified existing literal in the receiving editor's own material validator."""
+    from .manufacturing_contracts import freeze_manufacturing_value, thaw_manufacturing_value
+    from .project_feature_codec import restore_quantity_feature_from_manufacturing_transport
+    from .operator_physical_sheet_marking import validate_physical_sheet_marking_draft
+
     mark, current = verify_external_box_piece_scoped_copy(**ports)
-    return _place_verified_scoped_literal(mark, current, target_features, target_position)
+    existing = tuple(target_features)
+    placed = _place_verified_scoped_literal(mark, current, existing, target_position)
+    # Reuse the established Engine request feature transport used by Primary.
+    # A newly authored mark is persisted in that representation, so the saved
+    # direct writer and the reopened Main writer receive the same literal.
+    # Recheck the canonical mark against the exact scoped target material.
+    canonical = restore_quantity_feature_from_manufacturing_transport(
+        thaw_manufacturing_value(freeze_manufacturing_value(placed)),
+    )
+    try:
+        validate_physical_sheet_marking_draft(current, (*existing, canonical))
+    except ValueError as error:
+        raise ManualCopyPlacementRejected(str(error)) from error
+    return canonical
