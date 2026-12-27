@@ -22,12 +22,28 @@ from tests.test_issue2517_baseplate_alias_snapshot_finalscene_dxf_parity import 
 from tests.test_issue3414_box_body_piece_marking_native import (
     test_three_piece_drawing_double_click_save_reopen_and_dxf as _run_saved_box_body_piece_copy_main,
 )
+from tests.test_issue3414_box_body_piece_copy_vault_targets import (
+    assert_receiving_target_remains_ineligible as _assert_receiving_target_ineligible,
+    test_true_main_actual_piece_donor as _run_saved_piece_copy_to_vault_ordinary_target,
+)
 
 
 @pytest.mark.requires_tk_display
 def test_primary_true_main_saved_box_body_piece_copy_to_endcap(tmp_path, monkeypatch):
-    """Canonical Main owner for real split-piece donor selection and DXF reopen."""
+    """Canonical Main owner for split-piece copying to certified ordinary targets."""
     _run_saved_box_body_piece_copy_main(tmp_path, monkeypatch)
+    door_case = tmp_path / "vault-door-target"
+    door_case.mkdir()
+    _run_saved_piece_copy_to_vault_ordinary_target(
+        "box_body:left_side", "door", "箱身左側片", door_case, monkeypatch,
+    )
+    base_case = tmp_path / "vault-base-target"
+    base_case.mkdir()
+    _run_saved_piece_copy_to_vault_ordinary_target(
+        "box_body:back", "base_plate", "箱身後片", base_case, monkeypatch,
+    )
+    _assert_receiving_target_ineligible(tmp_path, "door")
+    _assert_receiving_target_ineligible(tmp_path, "base_plate")
 
 
 def test_primary_true_canvas_target_selected_saved_group_copy_undo_reopen_normal_dxf(
