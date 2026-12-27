@@ -12,6 +12,7 @@ from tkinter import messagebox, ttk
 from ae_engine import manufacturing_api as api
 from gui_modules.application.wire_pull_operator_copy import (
     DUAL_FASTENER_CHECK_GUIDANCE, fixed_group_error_text, folded_cover_error_text,
+    head_tail_fastener_manufacturing_source_error_text,
     folded_pair_withdrawal_error_text, opposed_seal_error_text,
     strip_error_text, withdrawal_error_text, part_fold_error_text,
     three_cover_source_error_text, side_anchor_error_text,
@@ -4850,7 +4851,8 @@ class WirePullSourceControls:
         except (OSError, ValueError, TypeError, OverflowError, KeyError, RuntimeError) as exc:
             if self._head_fastener_manufacturing_pending is not None:
                 self.cancel_head_fastener_manufacturing_preview(announce=False)
-            self.status.set(str(exc))
+            presented = head_tail_fastener_manufacturing_source_error_text(exc)
+            self.status.set(str(exc) if presented is None else presented)
             return False
 
     def _head_fastener_manufacturing_source_is_current(self, pending):
@@ -4870,7 +4872,10 @@ class WirePullSourceControls:
             return False
         if not self._head_fastener_manufacturing_source_is_current(pending):
             self.cancel_head_fastener_manufacturing_preview(announce=False)
-            self.status.set('WIRE_PULL_HEAD_TAIL_FASTENER_MANUFACTURING_SOURCE_CHANGED')
+            presented = head_tail_fastener_manufacturing_source_error_text(
+                ValueError('WIRE_PULL_HEAD_TAIL_FASTENER_MANUFACTURING_SOURCE_CHANGED')
+            )
+            self.status.set(presented)
             return False
         identity = pending['identity']
         label = '封頭' if identity == _HEAD_FACE else '封尾'
@@ -4919,7 +4924,8 @@ class WirePullSourceControls:
         except (OSError, ValueError, TypeError, OverflowError, KeyError, RuntimeError) as exc:
             if self._head_fastener_manufacturing_pending is not None:
                 self.cancel_head_fastener_manufacturing_preview(announce=False)
-            self.status.set(str(exc))
+            presented = head_tail_fastener_manufacturing_source_error_text(exc)
+            self.status.set(str(exc) if presented is None else presented)
             return False
 
     def cancel_head_fastener_manufacturing_preview(self, *, announce=True):

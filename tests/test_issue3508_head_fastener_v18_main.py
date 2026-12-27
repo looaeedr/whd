@@ -65,8 +65,10 @@ def test_main_explicit_head_manufacturing_confirm_save_open_uses_composed_export
     errors, infos, confirm_calls, pickers = [], [], [], []
     mutate_after_consent = [False]
     consent_results = [False, True, True]
+    askyesno_calls = [0]
 
     def askyesno(title, message, **_kwargs):
+        askyesno_calls[0] += 1
         confirm_calls.append((title, message))
         if mutate_after_consent[0]:
             mutate_after_consent[0] = False
@@ -157,6 +159,55 @@ def test_main_explicit_head_manufacturing_confirm_save_open_uses_composed_export
         assert source_path.read_bytes() == original_bytes
         assert _fingerprints(old_dxf) == old_dxfs
 
+        # A real CHECK call that changes the saved source before returning is
+        # rejected by the post-preview guard with the same operator guidance.
+        original_band_check = api.project_wire_pull_head_tail_fastener_band_check
+
+        def check_then_rewrite_source(*args, **kwargs):
+            result = original_band_check(*args, **kwargs)
+            source_path.write_bytes(original_bytes + b' ')
+            return result
+
+        monkeypatch.setattr(
+            api, 'project_wire_pull_head_tail_fastener_band_check', check_then_rewrite_source,
+        )
+        controls.head_fastener_manufacturing_preview_button.invoke()
+        root.update()
+        monkeypatch.setattr(
+            api, 'project_wire_pull_head_tail_fastener_band_check', original_band_check,
+        )
+        assert controls.status.get() == (
+            '封頭／封尾固定帶加工來源已變更，請重新開啟專案並重新預覽確認。'
+        )
+        assert 'WIRE_PULL_HEAD_TAIL_FASTENER_MANUFACTURING_SOURCE_CHANGED' not in controls.status.get()
+        assert controls._head_fastener_manufacturing_pending is None
+        assert host.project_controller.committed_snapshot() == v17
+        assert source_path.read_bytes() == original_bytes + b' '
+        assert _fingerprints(old_dxf) == old_dxfs
+        source_path.write_bytes(original_bytes)
+        os.utime(source_path, ns=(source_path.stat().st_atime_ns, original_mtime))
+
+        # A stale source between preview and opening the consent dialog must
+        # be presented in Traditional Chinese without showing the dialog.
+        controls.head_fastener_manufacturing_preview_button.invoke()
+        root.update()
+        assert controls._head_fastener_manufacturing_pending is not None
+        source_path.write_bytes(original_bytes + b' ')
+        dialog_calls_before_stale_confirm = askyesno_calls[0]
+        controls.head_fastener_manufacturing_confirm_button.invoke()
+        root.update()
+        assert controls.status.get() == (
+            '封頭／封尾固定帶加工來源已變更，請重新開啟專案並重新預覽確認。'
+        )
+        assert 'WIRE_PULL_HEAD_TAIL_FASTENER_MANUFACTURING_SOURCE_CHANGED' not in controls.status.get()
+        assert askyesno_calls[0] == dialog_calls_before_stale_confirm
+        assert controls._head_fastener_manufacturing_pending is None
+        assert host.project_controller.committed_snapshot() == v17
+        assert source_path.read_bytes() == original_bytes + b' '
+        assert _fingerprints(old_dxf) == old_dxfs
+        source_path.write_bytes(original_bytes)
+        os.utime(source_path, ns=(source_path.stat().st_atime_ns, original_mtime))
+
         # A source rewrite while the consent dialog is active is caught by the
         # post-dialog hash/epoch/snapshot/Joint guard before Engine v18 is called.
         controls.head_fastener_manufacturing_preview_button.invoke()
@@ -164,10 +215,41 @@ def test_main_explicit_head_manufacturing_confirm_save_open_uses_composed_export
         mutate_after_consent[0] = True
         controls.head_fastener_manufacturing_confirm_button.invoke()
         root.update()
-        assert 'WIRE_PULL_HEAD_TAIL_FASTENER_MANUFACTURING_SOURCE_CHANGED' in controls.status.get()
+        assert controls.status.get() == (
+            '封頭／封尾固定帶加工來源已變更，請重新開啟專案並重新預覽確認。'
+        )
+        assert 'WIRE_PULL_HEAD_TAIL_FASTENER_MANUFACTURING_SOURCE_CHANGED' not in controls.status.get()
         assert host.project_controller.committed_snapshot() == v17
         assert source_path.read_bytes() == original_bytes + b' '
         assert _fingerprints(old_dxf) == old_dxfs
+        source_path.write_bytes(original_bytes)
+        os.utime(source_path, ns=(source_path.stat().st_atime_ns, original_mtime))
+
+        # A source rewrite after the real Engine resolve is still rejected
+        # before the candidate can become committed project state.
+        controls.head_fastener_manufacturing_preview_button.invoke()
+        root.update()
+        original_resolve = api.resolve_manufacturing_request
+
+        def resolve_then_rewrite_source(*args, **kwargs):
+            result = original_resolve(*args, **kwargs)
+            source_path.write_bytes(original_bytes + b' ')
+            return result
+
+        monkeypatch.setattr(api, 'resolve_manufacturing_request', resolve_then_rewrite_source)
+        controls.head_fastener_manufacturing_confirm_button.invoke()
+        root.update()
+        monkeypatch.setattr(api, 'resolve_manufacturing_request', original_resolve)
+        assert controls.status.get() == (
+            '封頭／封尾固定帶加工來源已變更，請重新開啟專案並重新預覽確認。'
+        )
+        assert 'WIRE_PULL_HEAD_TAIL_FASTENER_MANUFACTURING_SOURCE_CHANGED' not in controls.status.get()
+        assert host.project_controller.committed_snapshot() == v17
+        assert source_path.read_bytes() == original_bytes + b' '
+        assert _fingerprints(old_dxf) == old_dxfs
+        stale_resolve_calls = [row for row in confirm_calls if row[0] == 'Engine v18 API']
+        assert len(stale_resolve_calls) == 1
+        confirm_calls[:] = [row for row in confirm_calls if row[0] != 'Engine v18 API']
         source_path.write_bytes(original_bytes)
         os.utime(source_path, ns=(source_path.stat().st_atime_ns, original_mtime))
 
