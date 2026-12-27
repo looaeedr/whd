@@ -4684,6 +4684,8 @@ from .operator_manual_marking_copy import (
     list_ordinary_marking_copy_versions, list_saved_endcap_marking_copy_groups,
     list_saved_scoped_marking_copy_candidates, verify_saved_scoped_marking_copy,
     place_saved_scoped_marking_copy, supports_scoped_marking_copy,
+    list_external_box_piece_scoped_copy_candidates, verify_external_box_piece_scoped_copy,
+    place_external_box_piece_scoped_copy,
     list_saved_endcap_marking_copy_candidates, list_saved_custom_marking_copy_parts,
     list_saved_box_body_piece_marking_copy_parts,
     list_saved_upper_side_frame_marking_copy_owners, list_saved_upper_top_frame_marking_copy_owners,

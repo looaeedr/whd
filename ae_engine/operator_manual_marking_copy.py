@@ -1593,13 +1593,16 @@ def verify_saved_scoped_marking_copy(*, project_path, project_sha256, saved_snap
 
 def place_saved_scoped_marking_copy(*, target_features, target_position, **ports):
     """Stage one literal stroke via the same placement validator as other copies."""
+    mark, target = verify_saved_scoped_marking_copy(**ports)
+    return _place_verified_scoped_literal(mark, target, target_features, target_position)
+
+
+def _place_verified_scoped_literal(mark, target, target_features, target_position):
     from .operator_physical_sheet_marking import (
         move_physical_sheet_round_mark, move_physical_sheet_straight_mark,
         validate_physical_sheet_marking_draft,
     )
     from .sheetmetal_geometry import Vec2
-
-    mark, target = verify_saved_scoped_marking_copy(**ports)
     if not isinstance(target_position, Vec2):
         raise ValueError("MANUAL_COPY_TARGET_POSITION_REQUIRED")
     existing = tuple(target_features)
@@ -1617,3 +1620,134 @@ def place_saved_scoped_marking_copy(*, target_features, target_position, **ports
         )
     except ValueError as error:
         raise ManualCopyPlacementRejected(str(error)) from error
+
+
+def _open_external_box_piece_scoped_target(*, target_project_path, target_project_sha256,
+                                            target_snapshot, target_live_snapshot, opened_target):
+    """Bind the currently open physical Bay to saved bytes and independently replayed stock."""
+    from .manufacturing_contracts import freeze_manufacturing_value
+    from .operator_physical_sheet_marking import PhysicalSheetMarkingDraft
+
+    if not isinstance(opened_target, PhysicalSheetMarkingDraft) or opened_target._selection is None:
+        raise ValueError("SCOPED_COPY_TARGET_EDITOR_REQUIRED")
+    path, raw = _file_identity(target_project_path, target_project_sha256, "TARGET")
+    saved = _bound_project_snapshot(raw, target_snapshot, "TARGET")
+    original, original_seal = _open_scoped_copy_owner(saved, opened_target.owner_id)
+    current, current_seal = _open_scoped_copy_owner(target_live_snapshot, opened_target.owner_id)
+    if (original_seal != current_seal or
+            freeze_manufacturing_value(original.saved_marks) != freeze_manufacturing_value(current.saved_marks)):
+        raise ValueError("SCOPED_COPY_LIVE_SOURCE_CHANGED")
+    if (opened_target._selection.location != current._selection.location
+            or opened_target._source != current._source
+            or opened_target.saved_marks != current.saved_marks
+            or opened_target.allowed_tools != current.allowed_tools
+            or opened_target._selection.saved_seal != current._selection.saved_seal):
+        raise ValueError("MANUAL_COPY_TARGET_EDITOR_SESSION_STALE")
+    return path, current, current_seal
+
+
+def _open_external_scoped_box_piece(*, source_snapshot, source_project_path, source_project_sha256, source_part_key):
+    from .operator_saved_endcap_copy_inputs import resolve_saved_ordinary_copy_geometry
+    if source_part_key != "box_body:left_side":
+        raise ValueError("MANUAL_COPY_EXPLICIT_BOX_BODY_PHYSICAL_SOURCE_REQUIRED")
+    return _open_ordinary_saved_copy_source(
+        source_snapshot=source_snapshot, source_project_path=source_project_path,
+        source_project_sha256=source_project_sha256, source_part_key=source_part_key,
+        resolve_saved_geometry=resolve_saved_ordinary_copy_geometry,
+    )
+
+
+def _external_scoped_literal_key(mark, path, receipt, file_sha, target_binding):
+    from .operator_physical_sheet_marking import is_manual_straight_mark
+    if not (is_manual_straight_mark(mark) or is_manual_round_mark(mark)):
+        return None
+    key = _ordinary_saved_copy_key(mark)
+    if key is None:
+        return None
+    payload = json.dumps((path, file_sha, receipt.part_key, receipt.owner_id,
+                          receipt.source_sha256, key, target_binding), separators=(",", ":"))
+    return "box-scoped-copy:" + sha256(payload.encode("utf-8")).hexdigest()
+
+
+def list_external_box_piece_scoped_copy_candidates(*, source, target):
+    """Read-only external saved BoxBody literal strokes for a valid selected scoped BasePlate."""
+    from math import hypot
+    target_path, current, target_seal = _open_external_box_piece_scoped_target(**target)
+    target_binding = (target_path, target["target_project_sha256"], current.owner_id, target_seal,
+                      tuple(current._selection.location))
+    path, raw = _file_identity(source["source_project_path"], source["source_project_sha256"], "SOURCE")
+    _bound_project_snapshot(raw, source["source_snapshot"], "SOURCE")
+    if Path(path).samefile(target_path):
+        raise ValueError("MANUAL_COPY_SAME_PHYSICAL_PROJECT")
+    rows = []
+    for piece in ("box_body:left_side",):
+        try:
+            _, receipt, marks = _open_external_scoped_box_piece(**source, source_part_key=piece)
+        except ValueError:
+            continue
+        if receipt.owner_id == current.owner_id:
+            continue
+        for mark in marks:
+            key = _external_scoped_literal_key(mark, path, receipt, source["source_project_sha256"], target_binding)
+            if key is None:
+                continue
+            if is_manual_round_mark(mark):
+                if "circle" not in current.allowed_tools:
+                    continue
+                row = (piece, key, "circle", mark.offset.x, mark.offset.y, mark.diameter)
+            else:
+                if "line" not in current.allowed_tools:
+                    continue
+                a, b = mark.points
+                row = (piece, key, "line", (a.x + b.x) / 2, (a.y + b.y) / 2, hypot(b.x - a.x, b.y - a.y))
+            rows.append(row)
+    if len({(row[0], row[1]) for row in rows}) != len(rows):
+        raise ValueError("MANUAL_COPY_SOURCE_GROUP_AMBIGUOUS")
+    _file_identity(path, source["source_project_sha256"], "SOURCE")
+    _file_identity(target_path, target["target_project_sha256"], "TARGET")
+    return tuple(rows)
+
+
+def verify_external_box_piece_scoped_copy(*, source, target, source_part_key, source_group_id):
+    """Recheck exact external donor, explicit selected Bay, and literal selection without writes."""
+    target_path, current, target_seal = _open_external_box_piece_scoped_target(**target)
+    target_binding = (target_path, target["target_project_sha256"], current.owner_id, target_seal,
+                      tuple(current._selection.location))
+    path, receipt, marks = _open_external_scoped_box_piece(**source, source_part_key=source_part_key)
+    if Path(path).samefile(target_path):
+        raise ValueError("MANUAL_COPY_SAME_PHYSICAL_PROJECT")
+    if receipt.owner_id == current.owner_id:
+        raise ValueError("MANUAL_COPY_SAME_PHYSICAL_OWNER")
+    matches = [mark for mark in marks if source_group_id and _external_scoped_literal_key(
+        mark, path, receipt, source["source_project_sha256"], target_binding,
+    ) == source_group_id]
+    if len(matches) != 1:
+        raise ValueError("MANUAL_COPY_SOURCE_GROUP_AMBIGUOUS")
+    if ("circle" if is_manual_round_mark(matches[0]) else "line") not in current.allowed_tools:
+        raise ValueError("PHYSICAL_SHEET_MARKING_TOOL_UNSUPPORTED")
+    _file_identity(path, source["source_project_sha256"], "SOURCE")
+    _file_identity(target_path, target["target_project_sha256"], "TARGET")
+    return matches[0], current
+
+
+def place_external_box_piece_scoped_copy(*, target_features, target_position, **ports):
+    """Stage the verified existing literal in the receiving editor's own material validator."""
+    from .manufacturing_contracts import freeze_manufacturing_value, thaw_manufacturing_value
+    from .project_feature_codec import restore_quantity_feature_from_manufacturing_transport
+    from .operator_physical_sheet_marking import validate_physical_sheet_marking_draft
+
+    mark, current = verify_external_box_piece_scoped_copy(**ports)
+    existing = tuple(target_features)
+    placed = _place_verified_scoped_literal(mark, current, existing, target_position)
+    # Reuse the established Engine request feature transport used by Primary.
+    # A newly authored mark is persisted in that representation, so the saved
+    # direct writer and the reopened Main writer receive the same literal.
+    # Recheck the canonical mark against the exact scoped target material.
+    canonical = restore_quantity_feature_from_manufacturing_transport(
+        thaw_manufacturing_value(freeze_manufacturing_value(placed)),
+    )
+    try:
+        validate_physical_sheet_marking_draft(current, (*existing, canonical))
+    except ValueError as error:
+        raise ManualCopyPlacementRejected(str(error)) from error
+    return canonical

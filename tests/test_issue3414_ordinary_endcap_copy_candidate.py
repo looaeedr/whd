@@ -738,3 +738,8 @@ def test_vault_version_copy_gui(tmp_path, monkeypatch, target_previously_marked,
         assert sha256(saved.read_bytes()).hexdigest() == digest
     finally:
         root.destroy()
+
+
+def test_saved_external_box_piece_copy_to_scoped_receiving_bay(tmp_path):
+    from tests.test_issue3414_scoped_marking_proto import test_external_box_piece_donor_to_explicit_receiving_bay
+    test_external_box_piece_donor_to_explicit_receiving_bay(tmp_path)
