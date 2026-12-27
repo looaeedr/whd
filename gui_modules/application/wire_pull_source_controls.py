@@ -1295,19 +1295,9 @@ class WirePullSourceControls:
                 raise ValueError('WIRE_PULL_MIXED_L_SIDE_REQUIRED')
             return ('L', side, float(self.l_seat.get()), float(self.l_leg.get()))
         direction = self.strip_axis.get()
-        screw_rows = tuple(tuple((int if field == 'angle' else float)(fields[field].get())
-                                 for field in ('u', 'v', 'slot_width', 'slot_length', 'angle', 'diameter'))
-                           for fields in self.strip_screw_fields)
         profile_form = {'平板': 'flat', 'L 左折': 'left_l', 'L 右折': 'right_l'}.get(
             self.strip_profile.get())
-        if profile_form is not None:
-            seam = float(self.strip_fields['seam'].get())
-            thickness = float(self.strip_fields['thickness'].get())
-            seat = float(self.strip_profile_fields['seat'].get())
-            leg_text = self.strip_profile_fields['leg'].get().strip()
-            leg = float(leg_text) if leg_text else None
-            return ('profile', profile_form, direction, seam, thickness, screw_rows, seat, leg)
-        if direction == '混合':
+        if profile_form is None and direction == '混合':
             rows = []
             for group in self.mixed_strip_rows.get().split(';'):
                 if not group.strip():
@@ -1322,6 +1312,16 @@ class WirePullSourceControls:
                     {'自動': None, 'U': 'u', 'V': 'v'}[self.mixed_strip_priority.get()], tuple(rows))
         if direction not in ('左右','上下'):
             raise ValueError('請先選擇分割方向。')
+        screw_rows = tuple(tuple((int if field == 'angle' else float)(fields[field].get())
+                                 for field in ('u', 'v', 'slot_width', 'slot_length', 'angle', 'diameter'))
+                           for fields in self.strip_screw_fields)
+        if profile_form is not None:
+            seam = float(self.strip_fields['seam'].get())
+            thickness = float(self.strip_fields['thickness'].get())
+            seat = float(self.strip_profile_fields['seat'].get())
+            leg_text = self.strip_profile_fields['leg'].get().strip()
+            leg = float(leg_text) if leg_text else None
+            return ('profile', profile_form, direction, seam, thickness, screw_rows, seat, leg)
         return (
             direction, float(self.strip_fields['seam'].get()), float(self.strip_fields['thickness'].get()),
             screw_rows,
