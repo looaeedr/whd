@@ -965,7 +965,7 @@ def open_multi_settings(parent, *, get_snapshot, get_switch, switch_mode,
                             if not current_state.get("can_undo"):
                                 raise ValueError("目前沒有可復原的 NFB 提交")
                             if not messagebox.askyesno(
-                                "NFB Undo", "確定復原上一次 NFB 交易？",
+                                "復原上次 NFB 操作", "確定復原上一次 NFB 交易？",
                                 parent=win,
                             ):
                                 return

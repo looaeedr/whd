@@ -896,7 +896,7 @@ def test_ac07_ac43_native_two_bay_copy_cancel_overwrite_independence_and_reopen(
         monkeypatch.setattr(
             view.messagebox, "askyesno",
             lambda _title, msg, *, parent: (
-                True if "Undo" in _title and parent is window else
+                True if _title == "復原上次 NFB 操作" and parent is window else
                 (_ for _ in ()).throw(AssertionError("unexpected operator prompt"))
             ),
         )
@@ -1067,7 +1067,7 @@ def test_ac35_ac45_ac56_native_restore_cancel_undo_and_legacy_export_guard(
         # legacy manufacturing restrictions without changing sibling/brand.
         assert _buttons(host)["復原上次 NFB 操作"].instate(("!disabled",))
         _buttons(host)["復原上次 NFB 操作"].invoke()
-        assert len(messages) == 3 and "Undo" in messages[-1][0]
+        assert len(messages) == 3 and messages[-1][0] == "復原上次 NFB 操作"
         assert adapter.layout == initially
         with pytest.raises(ValueError, match="不得忽略 NFB"):
             _assert_legacy_nfb_export_scope_safe(
