@@ -73,13 +73,17 @@ class WirePullSourceControls:
             command=self._front_seal_changed,
         )
         self.front_seal_button.pack(anchor='w')
-        self._side_anchor_frame = ttk.LabelFrame(self.frame, text='左右側壁虎孔｜原板 U/V (mm)')
+        self._side_anchor_frame = ttk.LabelFrame(self.frame, text='實體板面壁虎孔｜原板 U/V (mm)')
         self._side_anchor_frame.pack(fill='x')
         self.side_anchor_face = tk.StringVar(self.frame, value='左側')
+        # Display names map to explicit physical identities, never geometric calculations.
+        self._uv_anchor_faces = {'左側': ('box_body', 'left'), '右側': ('box_body', 'right'),
+                                 '封頭外側': ('head', 'outer'), '封尾外側': ('tail', 'outer'),
+                                 '蓋板外側': ('lid', 'outer')}
         row = ttk.Frame(self._side_anchor_frame); row.pack(anchor='w')
         ttk.Label(row, text='實體面').pack(side='left')
         self.side_anchor_face_picker = ttk.Combobox(row, textvariable=self.side_anchor_face,
-                                                     values=('左側','右側'), state='readonly', width=7)
+                                                     values=tuple(self._uv_anchor_faces), state='readonly', width=10)
         self.side_anchor_face_picker.pack(side='left')
         self.side_anchor_face_picker.bind('<<ComboboxSelected>>', lambda _: self._side_anchor_face_changed())
         self.side_anchor_fields = {axis:tk.StringVar(self.frame) for axis in ('U','V')}
@@ -2695,7 +2699,11 @@ class WirePullSourceControls:
         addition = next((a for a in proposal.additions if a.group_id == group), None)
         if addition is None:
             return
-        self.side_anchor_face.set('左側' if addition.face_id == 'left' else '右側')
+        identity = (addition.part_key if addition.part_key is not None else 'box_body', addition.face_id)
+        label = next((text for text, key in self._uv_anchor_faces.items() if key == identity), None)
+        if label is None:
+            raise ValueError('WIRE_PULL_SIDE_ANCHOR_SOURCE_CHANGED')
+        self.side_anchor_face.set(label)
         space, point = api.wire_pull_hole_group_position(proposal, group)
         if space != 'UV':
             raise ValueError('WIRE_PULL_SIDE_ANCHOR_SOURCE_CHANGED')
@@ -2710,12 +2718,12 @@ class WirePullSourceControls:
             if self._preview is not None and self._preview[1] != self._side_anchor_pending:
                 raise ValueError('請先確認或取消其他預覽。')
             base = self._preview[1] if self._preview is not None else self.controller.committed_snapshot()
-            if api.wire_pull_hole_addition_position_space('anchor', {'左側':'left','右側':'right'}.get(self.side_anchor_face.get())) != 'UV':
-                raise ValueError('請選左側或右側。')
-            identity = ('box_body', {'左側':'left','右側':'right'}[self.side_anchor_face.get()])
+            identity = self._uv_anchor_faces.get(self.side_anchor_face.get())
+            if identity is None:
+                raise ValueError('WIRE_PULL_ANCHOR_FACE_REQUIRED')
             group = 'added:side-anchor:'+uuid4().hex if operation == 'add' else self.side_anchor_group.get()
             point = None if operation == 'remove' else tuple(float(v.get()) for v in self.side_anchor_fields.values())
-            snapshot = api.edit_wire_pull_side_wall_anchor_source(base, expected_snapshot=base,
+            snapshot = api.edit_wire_pull_anchor_face_source(base, expected_snapshot=base,
                         operation=operation, identity=identity, group_id=group, face_uv=point)
             proposal, _ = api.restore_wire_pull_project_snapshot(snapshot)
             result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=snapshot))
@@ -2728,7 +2736,7 @@ class WirePullSourceControls:
             if operation != 'remove':
                 self.side_anchor_group.set(group)
                 self._show_side_anchor_group()
-            self.status.set('Engine 預覽側面壁虎孔；尚未確認。')
+            self.status.set('Engine 預覽實體板面壁虎孔；尚未確認。')
             return True
         except (ValueError, TypeError, OverflowError) as exc:
             self.status.set(side_anchor_error_text(exc))

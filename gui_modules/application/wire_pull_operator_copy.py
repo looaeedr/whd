@@ -12,9 +12,13 @@ DUAL_FASTENER_CHECK_GUIDANCE = (
 _SIDE_ANCHOR_ERRORS = {
     'WIRE_PULL_PROJECT_SOURCE_CHANGED': '專案來源已變更，請重新開啟專案。',
     'WIRE_PULL_FIXED_GROUP_SOURCE_STALE': '專案來源已變更，請重新開啟專案。',
-    'WIRE_PULL_SIDE_ANCHOR_PROJECT_VERSION_UNSUPPORTED': '此功能目前只支援標準型原箱身，請先確認或撤除其他蓋板。',
-    'WIRE_PULL_SIDE_ANCHOR_SOURCE_UNSUPPORTED': '此來源不支援側面壁虎孔，請核對啟用設定及實際板件。',
+    'WIRE_PULL_SIDE_ANCHOR_PROJECT_VERSION_UNSUPPORTED': '此功能目前只支援標準型原有板件，請先確認或撤除其他蓋板。',
+    'WIRE_PULL_SIDE_ANCHOR_SOURCE_UNSUPPORTED': '此來源不支援實體板面的壁虎孔，請核對啟用設定及實際板件。',
     'WIRE_PULL_SIDE_ANCHOR_FACE_REQUIRED': '請選左側或右側。',
+    'WIRE_PULL_ANCHOR_FACE_REQUIRED': '請重新選取支援的實體板面。',
+    'WIRE_PULL_HOLE_ADDITION_OWNER_UNSUPPORTED': '壁虎孔的實體板件來源不符，請核對板件及選面。',
+    'WIRE_PULL_HOLE_ADDITION_FACE_UNSUPPORTED': '所選板面不支援此壁虎孔，請重新選面。',
+    'WIRE_PULL_PROJECT_SOURCE_INVALID': '壁虎孔保存來源無效，請重新開啟有效專案。',
     'WIRE_PULL_SIDE_ANCHOR_SOURCE_CHANGED': '壁虎孔來源已變更，請重新選取孔組。',
     'WIRE_PULL_HOLE_ADDITION_POSITION_INVALID': '孔位格式無效，請輸入所選板面的有效 U/V 座標。',
     'WIRE_PULL_HOLE_ADDITION_DUPLICATE': '孔組識別已存在，請重新預覽。',
@@ -24,7 +28,7 @@ _SIDE_ANCHOR_ERRORS = {
 
 def side_anchor_error_text(error: Exception) -> str:
     detail = str(error)
-    _LOG.warning('Wire-pull side wall anchor rejected: %s', detail)
+    _LOG.warning('Wire-pull wall anchor rejected: %s', detail)
     if detail in ('請先確認或取消目前的尺寸／蓋板變更。', '請先確認或取消其他預覽。', '請選左側或右側。'):
         return detail
     if detail in _SIDE_ANCHOR_ERRORS:
@@ -35,7 +39,7 @@ def side_anchor_error_text(error: Exception) -> str:
         return '孔位與既有開口、孔或打標衝突，請調整孔位。'
     if detail.startswith('could not convert string to float:'):
         return '請輸入所選板面的有效 U/V 數字。'
-    return '側面壁虎孔預覽未完成，請核對來源、孔組及 U/V 座標。'
+    return '壁虎孔預覽未完成，請核對來源、孔組及 U/V 座標。'
 
 
 def dual_fastener_check_export_text(error: Exception) -> str | None:
