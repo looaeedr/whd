@@ -112,12 +112,12 @@ class WirePullHoleDefaultsControls:
         self.confirm_button.configure(state="disabled")
         self.cancel_button.configure(state="disabled")
         supported = (proposal is not None and snapshot is not None
-                     and snapshot.get("wire_pull_standard", {}).get("version") in (1, 3))
+                     and snapshot.get("wire_pull_standard", {}).get("version") in (1, 3, 15))
         for widget in (*self.entries.values(), *self.anchor_face_controls.values(),
                        self.preview_button, self.reset_button):
             widget.configure(state="normal" if supported else "disabled")
         if not supported:
-            self.mode_text.set("只支援主畫面已開啟的標準原板或已確認後蓋配對孔專案。")
+            self.mode_text.set("只支援主畫面已開啟的標準原板、已確認後蓋配對孔或後蓋封印專案。")
             return
         for key, value in self._values(proposal).items():
             self.fields[key].set(str(value))
@@ -134,7 +134,7 @@ class WirePullHoleDefaultsControls:
         if (self.controller.has_draft or self.source._dirty or self.source._preview is not None
                 or current != self._source_snapshot
                 or self.source._source_snapshot != self._source_snapshot
-                or current.get("wire_pull_standard", {}).get("version") not in (1, 3)):
+                or current.get("wire_pull_standard", {}).get("version") not in (1, 3, 15)):
             raise ValueError("WIRE_PULL_HOLE_DEFAULTS_SOURCE_CHANGED")
         return current
 
@@ -245,7 +245,7 @@ class WirePullHoleDefaultsControls:
     def _message(exc):
         text = str(exc)
         if "VERSION_UNSUPPORTED" in text:
-            return "只支援標準原板 v1 專案。"
+            return "只支援標準原板、已確認後蓋配對孔或後蓋封印專案。"
         if "CONFLICT" in text or "INVALID" in text or "REQUIRED" in text:
             return "選面或距離設定不合法、板料不足或孔位衝突，未套用設定。"
         return "專案來源已變更或預覽失效。請重新讀取來源後再操作。"

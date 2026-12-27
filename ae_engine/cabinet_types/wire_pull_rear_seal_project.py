@@ -33,9 +33,17 @@ def configure(snapshot, *, expected_snapshot, identity, rail_direction,
         old = None
     if not enabled and old is None:
         raise ValueError('WIRE_PULL_REAR_SEAL_PROJECT_REQUIRED')
+    if enabled and rail_offset_mm is None:
+        # A blank operator field uses this project's confirmed default, not
+        # the factory default. _solve independently validates the entire v3
+        # source and this resolved offset before any geometry is accepted.
+        try:
+            rail_offset_mm = source[KEY]['options']['defaults']['seal_offset']
+        except (KeyError, TypeError) as exc:
+            raise ValueError(_CHANGED) from exc
     inputs = ({key: old[key] for key in _INPUT} if not enabled else
               dict(rail_direction=rail_direction,
-                   rail_offset_mm=100.0 if rail_offset_mm is None else rail_offset_mm,
+                   rail_offset_mm=rail_offset_mm,
                    opposite_diagonal=opposite_diagonal))
     # Disabling retains the exact recipe already replayed by validate above.
     # An enabled/new recipe must still be solved independently.
@@ -43,10 +51,29 @@ def configure(snapshot, *, expected_snapshot, identity, rail_direction,
         base, _, _ = _solve(source, expected_snapshot=source, identity=identity, **inputs)
     else:
         base = source
+    return _with_validated_recipe(base, inputs, enabled)
+
+
+def _with_validated_recipe(base, inputs, enabled):
     row = {**inputs, 'enabled': enabled, 'base_sha256': _digest(base)}
     result = deepcopy(base)
     result[KEY].update(version=VERSION, **{RECORD: {**row, 'record_sha256': _digest(row)}})
     return result
+
+
+def replay_hole_defaults(snapshot, *, defaults, anchor_faces):
+    # Replay the authenticated v3 owner, not the geometry or hole records
+    # from the old sealed project. Preserve the explicit seal placement and
+    # enabled state; even a disabled recipe must still be physically valid.
+    from .wire_pull_project import propose_wire_pull_hole_defaults
+
+    base, _, _, enabled = validate(snapshot)
+    inputs = {key: snapshot[KEY][RECORD][key] for key in _INPUT}
+    proposal, edited = propose_wire_pull_hole_defaults(
+        base, expected_snapshot=base, defaults=defaults, anchor_faces=anchor_faces)
+    validated, _, _ = _solve(edited, expected_snapshot=edited,
+                             identity=('box_body', 'rear'), **inputs)
+    return proposal, _with_validated_recipe(validated, inputs, enabled)
 
 
 def validate(snapshot):

@@ -225,8 +225,11 @@ def propose_wire_pull_hole_defaults(snapshot, *, expected_snapshot, defaults,
         raise ValueError('WIRE_PULL_PROJECT_SOURCE_CHANGED')
     row = decoded.get(KEY) if isinstance(decoded, dict) else None
     if (not isinstance(row, dict) or type(row.get('version')) is not int
-            or row['version'] not in (1, 3)):
+            or row['version'] not in (1, 3, 15)):
         raise ValueError('WIRE_PULL_HOLE_DEFAULTS_PROJECT_VERSION_UNSUPPORTED')
+    if row['version'] == 15:
+        from .wire_pull_rear_seal_project import replay_hole_defaults
+        return replay_hole_defaults(decoded, defaults=defaults, anchor_faces=anchor_faces)
     original, _renders, physical, saved_fixed = _restore_project(
         decoded, return_fixed_holes=True,
     )
