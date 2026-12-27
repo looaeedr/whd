@@ -1906,10 +1906,31 @@ def edit_wire_pull_part_fold_source(snapshot, part_key, axis, operator_rows, *, 
     )
 
 
-def make_wire_pull_hole_addition(group_id, kind, face_id, xy):
-    """Construct an explicit group source; the existing proposal validates it."""
+def make_wire_pull_hole_addition(group_id, kind, face_id, xy=None, *, face_uv=None):
+    """Construct a group from explicit legacy world XY or side-anchor face UV."""
     from .cabinet_types.wire_pull_holes import HoleAddition
-    return HoleAddition(group_id, kind, face_id, xy)
+    if (xy is None) == (face_uv is None):
+        raise ValueError("WIRE_PULL_HOLE_ADDITION_POSITION_INVALID")
+    return HoleAddition(group_id, kind, face_id, xy, face_uv)
+
+
+def edit_wire_pull_side_wall_anchor_source(snapshot, *, expected_snapshot, operation, identity, group_id, face_uv=None):
+    """Preview an immutable edit to a selected side's confirmed wall-anchor source."""
+    from .cabinet_types.wire_pull_project import edit_side_wall_anchor_source
+    return edit_side_wall_anchor_source(snapshot, expected_snapshot=expected_snapshot, operation=operation,
+                                        identity=identity, group_id=group_id, face_uv=face_uv)
+
+
+def wire_pull_hole_addition_position_space(kind, face_id):
+    """Coordinate label for an operator input; the proposal validates its source."""
+    from .cabinet_types.wire_pull_holes import addition_position_space
+    return addition_position_space(kind, face_id)
+
+
+def wire_pull_hole_group_position(proposal, group_id):
+    """Read the group's current position and explicit coordinate label."""
+    from .cabinet_types.wire_pull_holes import group_position
+    return group_position(proposal, group_id)
 
 
 def make_wire_pull_hole_size_override(group_id, part_key, *, diameter=None,

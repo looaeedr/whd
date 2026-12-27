@@ -62,11 +62,36 @@ class HoleMember:
 
 @dataclass(frozen=True)
 class HoleAddition:
-    """Operator-owned stable group ID; one record adds the whole pair."""
+    """A stable explicit group: legacy world XY or selected-face flat UV.
+
+    The UV source is only for a manually added left/right wall anchor.
+    Existing XY records and all factory-generated groups remain unchanged.
+    """
     group_id: str
     kind: str
     face_id: str
-    xy: tuple[float, float]
+    xy: tuple[float, float] | None
+    face_uv: tuple[float, float] | None = None
+
+
+def addition_position_space(kind, face_id):
+    return "UV" if (kind == "anchor" and face_id in ("left", "right")) else "XY"
+
+
+def _side_source(addition):
+    return addition_position_space(addition.kind, addition.face_id) == "UV"
+
+
+def group_position(proposal, group_id):
+    """Project the current group input in the same coordinate space it owns."""
+    matches = [m for m in proposal.members if m.group_id == group_id and m.part_key == "box_body"]
+    if len(matches) != 1:
+        raise ValueError("WIRE_PULL_HOLE_GROUP_SOURCE_REQUIRED")
+    member = matches[0]
+    side = any(a.group_id == group_id and _side_source(a) for a in proposal.additions)
+    if side:
+        return "UV", (member.feature.offset.x, member.feature.offset.y)
+    return "XY", member.world[:2]
 
 
 @dataclass(frozen=True)
@@ -200,7 +225,12 @@ def _member(group, kind, part, face, xy, diameter, *, slot_rotation=None):
     # front/rear only, and the two paired world points are deliberately distinct.
     if face.outward_normal not in ((0,0,1),(0,0,-1)):
         raise ValueError("WIRE_PULL_HOLE_DIRECTION_UNSUPPORTED")
-    p=(xy[0],xy[1],face.world_origin[2]); u,v=_uv(face,p)
+    p=(xy[0],xy[1],face.world_origin[2])
+    return _member_at_world(group, kind, part, face, p, diameter, slot_rotation=slot_rotation)
+
+
+def _member_at_world(group, kind, part, face, p, diameter, *, slot_rotation=None):
+    u,v=_uv(face,p)
     kw=dict(anchor=FeatureAnchor.ABSOLUTE_FINISHED_FACE,offset=Vec2(u,v),
             layer="CUTTING",source_type="WIRE_PULL_"+kind.upper(),
             source_params=(("group_id",group),("face_id",face.face_id)))
@@ -833,17 +863,28 @@ def _build(spec, options, *, manual=(), overrides=(), additions=(), removed=(), 
     # Additional groups are explicit sources, never guessed new support faces.
     for a in additions:
         face=_face(body,a.face_id)
-        if (a.kind=="anchor" and face.face_id!="rear") or (a.kind!="anchor" and face not in tuple(f for f,_ in supports)):
+        side = _side_source(a)
+        if (a.kind=="anchor" and not side and face.face_id!="rear") or (a.kind!="anchor" and face not in tuple(f for f,_ in supports)):
             raise ValueError("WIRE_PULL_HOLE_ADDITION_FACE_UNSUPPORTED")
-        if not isinstance(a.xy,tuple) or len(a.xy)!=2 or any(isinstance(v,bool) or not isinstance(v,(int,float)) or not isfinite(v) for v in a.xy):
+        if side and a.xy is not None or not side and a.face_uv is not None:
+            raise ValueError("WIRE_PULL_HOLE_ADDITION_POSITION_INVALID")
+        point = a.face_uv if side else a.xy
+        if not isinstance(point,tuple) or len(point)!=2 or any(isinstance(v,bool) or not isinstance(v,(int,float)) or not isfinite(v) for v in point):
             raise ValueError("WIRE_PULL_HOLE_ADDITION_POSITION_INVALID")
         used.add(a.group_id)
         if not getattr(options,a.kind) or a.group_id in removed_ids:
             continue
-        if a.kind=="anchor":
-            members.append(_member(a.group_id,a.kind,body,face,xy(a.group_id,*a.xy),16.))
+        if side:
+            # The selected real side face owns its UV input and any subsequent
+            # override. This never changes rear XY or pair move semantics.
+            if face.outward_normal != ((-1,0,0) if a.face_id == "left" else (1,0,0)):
+                raise ValueError("WIRE_PULL_HOLE_DIRECTION_UNSUPPORTED")
+            world = _world(face, *xy(a.group_id, *point))
+            members.append(_member_at_world(a.group_id,"anchor",body,face,world,16.))
+        elif a.kind=="anchor":
+            members.append(_member(a.group_id,a.kind,body,face,xy(a.group_id,*point),16.))
         else:
-            pair(a.group_id,a.kind,face,*a.xy,0 if a.kind=="fixed" else None)
+            pair(a.group_id,a.kind,face,*point,0 if a.kind=="fixed" else None)
     def dormant_kind(key):
         # Disabling a category hides only its derived members. Retain explicit
         # operator edit sources, so re-enable can replay them. Unrecognized
@@ -969,7 +1010,7 @@ def propose(spec, options=HoleOptions(), *, manual=(), overrides=(), additions=(
                   and (":OVERLAP:" in c or ":EXISTING_" in c) for c in plan.conflicts)]
     relevant.sort(key=lambda k:(k not in moved,groups[k].kind!="seal",k))
     for key in relevant[:4]:
-        member=groups[key]; x,y=member.world[:2]
+        member=groups[key]; _, (x,y)=group_position(plan,key)
         directions=((0,1),(0,-1)) if member.kind!="anchor" else ((0,1),(0,-1),(1,0),(-1,0))
         for distance in (5.,10.,15.,20.,30.,40.,60.,80.,100.):
             for dx,dy in directions:
