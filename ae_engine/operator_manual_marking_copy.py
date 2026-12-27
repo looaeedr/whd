@@ -1030,6 +1030,21 @@ def _require_c_copy_ordinary_part(key, version_id, snapshots, error):
             raise ValueError(error)
 
 
+def _require_box_body_copy_ordinary_vault_target(target):
+    """Keep split BoxBody donors on the verified single-sheet Vault lane."""
+    key = target["target_part_key"]
+    if key not in ("door", "base_plate"):
+        return
+    snapshots = (target["target_snapshot"], target["target_live_snapshot"])
+    _require_c_copy_ordinary_part(
+        key, target.get("target_version_id"), snapshots,
+        "MANUAL_COPY_BOX_BODY_ORDINARY_TARGET_REQUIRED",
+    )
+    from .cabinet_types.policy import canonical_family_name
+    if any(canonical_family_name(snapshot) != "金庫型" for snapshot in snapshots):
+        raise ValueError("MANUAL_COPY_BOX_BODY_VAULT_TARGET_REQUIRED")
+
+
 def _supports_saved_receipted_copy_to_vault_endcap(snapshot, receipt, part_key, *, version_id=None):
     """Bounded picker capability for a verified ordinary Vault endcap."""
     from .cabinet_types.policy import canonical_family_name
@@ -1085,8 +1100,10 @@ def _verify_ordinary_saved_copy_sources(*, source_group_id, source, target):
     from .custom_part_catalog import is_custom_part
     from .physical_part_identity import is_box_body_physical_piece_key
     box_body_source = is_box_body_physical_piece_key(source["source_part_key"])
-    if box_body_source and target["target_part_key"] not in ("head", "tail"):
+    if box_body_source and target["target_part_key"] not in ("head", "tail", "door", "base_plate"):
         raise ValueError("MANUAL_COPY_BOX_BODY_ENDCAP_TARGET_REQUIRED")
+    if box_body_source and target["target_part_key"] in ("door", "base_plate"):
+        _require_box_body_copy_ordinary_vault_target(target)
     if is_custom_part(target["target_part_key"]):
         from .manufacturing_legacy_export_guard import has_submitted_nfb_in_current_snapshot
         if source["source_part_key"] != "door":
@@ -1335,16 +1352,66 @@ def list_saved_endcap_marking_copy_candidates(source):
 
 def list_saved_box_body_piece_marking_copy_parts(
     *, source_snapshot, source_project_path, source_project_sha256, target_part_key,
+    target_snapshot=None, target_project_path=None, target_project_sha256=None,
+    target_live_snapshot=None, target_live_geometry=None, target_opened_receipt=None,
+    target_version_id=None,
 ):
-    """List valid saved physical BoxBody ink only for existing endcap targets."""
+    """List saved physical BoxBody ink for existing endcap or verified ordinary targets.
+
+    Head/Tail keep the original picker contract. Door/BasePlate require the
+    exact opened ordinary editor receipt and a saved/live target context so
+    this read-only projection cannot advertise an ineligible destination.
+    """
     from .operator_saved_endcap_copy_inputs import resolve_saved_ordinary_copy_geometry
 
     # Validate the claimed Project once before treating any per-piece refusal
     # as an ordinary absence of a copyable source.
     path, raw = _file_identity(source_project_path, source_project_sha256, "SOURCE")
     _bound_project_snapshot(raw, source_snapshot, "SOURCE")
-    if target_part_key not in ("head", "tail"):
+    if target_part_key not in ("head", "tail", "door", "base_plate"):
         return ()
+    if target_part_key in ("door", "base_plate"):
+        target_inputs = (
+            target_snapshot, target_project_path, target_project_sha256,
+            target_live_snapshot, target_opened_receipt,
+        )
+        if any(value is None for value in target_inputs):
+            return ()
+        try:
+            if target_live_geometry is None:
+                target_live_geometry = resolve_saved_ordinary_copy_geometry(
+                    target_live_snapshot, target_part_key,
+                )
+            _require_box_body_copy_ordinary_vault_target({
+                "target_part_key": target_part_key,
+                "target_version_id": target_version_id,
+                "target_snapshot": target_snapshot,
+                "target_live_snapshot": target_live_snapshot,
+                "target_opened_receipt": target_opened_receipt,
+                "target_project_path": target_project_path,
+                "target_project_sha256": target_project_sha256,
+            })
+            _, current_receipt = _open_ordinary_saved_copy_target(
+                target_snapshot=target_snapshot,
+                target_project_path=target_project_path,
+                target_project_sha256=target_project_sha256,
+                target_part_key=target_part_key,
+                resolve_saved_geometry=resolve_saved_ordinary_copy_geometry,
+                target_live_snapshot=target_live_snapshot,
+                target_live_geometry=target_live_geometry,
+                target_version_id=target_version_id,
+                target_opened_receipt=target_opened_receipt,
+            )
+            from .operator_selected_marking_receipt import SelectedPhysicalMarkingReceipt
+            opened = target_opened_receipt
+            if (not isinstance(opened, SelectedPhysicalMarkingReceipt)
+                    or opened.part_key != target_part_key
+                    or opened.output_capability != "verified_normal"
+                    or opened.owner_id != current_receipt.owner_id
+                    or opened.source_sha256 != current_receipt.source_sha256):
+                return ()
+        except (ValueError, TypeError, KeyError, OSError, RuntimeError):
+            return ()
     result = []
     for key in ("box_body:left_side", "box_body:back", "box_body:right_side"):
         try:

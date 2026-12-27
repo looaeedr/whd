@@ -59,7 +59,12 @@ def _read(snapshot, geometry, part_key):
     seal = _source_sha256(snapshot, selected)
     record = _root_store(snapshot)["records"].get(owner)
     if record is not None and record["source_sha256"] != seal:
-        raise ValueError("ROOT_MARKING_SOURCE_STALE")
+        from .operator_box_body_piece_legacy_seal import matches_legacy_box_body_piece_seal
+        if not matches_legacy_box_body_piece_seal(snapshot, selected, record["source_sha256"]):
+            raise ValueError("ROOT_MARKING_SOURCE_STALE")
+        # Preserve the exact persisted digest; this is verified comparison
+        # evidence, not a re-sign or a replacement of the physical stock.
+        seal = record["source_sha256"]
     marks = () if record is None else _validate_selected_marks(
         selected, record["features"], allow_shapes=True,
     )
