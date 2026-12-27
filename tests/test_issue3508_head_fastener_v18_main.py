@@ -201,6 +201,7 @@ def test_main_explicit_head_manufacturing_confirm_save_open_uses_composed_export
         )
         assert 'WIRE_PULL_HEAD_TAIL_FASTENER_MANUFACTURING_SOURCE_CHANGED' not in controls.status.get()
         assert askyesno_calls[0] == dialog_calls_before_stale_confirm
+        assert not [row for row in confirm_calls if row[0] == 'Engine v18 API']
         assert controls._head_fastener_manufacturing_pending is None
         assert host.project_controller.committed_snapshot() == v17
         assert source_path.read_bytes() == original_bytes + b' '
@@ -219,6 +220,7 @@ def test_main_explicit_head_manufacturing_confirm_save_open_uses_composed_export
             '封頭／封尾固定帶加工來源已變更，請重新開啟專案並重新預覽確認。'
         )
         assert 'WIRE_PULL_HEAD_TAIL_FASTENER_MANUFACTURING_SOURCE_CHANGED' not in controls.status.get()
+        assert not [row for row in confirm_calls if row[0] == 'Engine v18 API']
         assert host.project_controller.committed_snapshot() == v17
         assert source_path.read_bytes() == original_bytes + b' '
         assert _fingerprints(old_dxf) == old_dxfs
