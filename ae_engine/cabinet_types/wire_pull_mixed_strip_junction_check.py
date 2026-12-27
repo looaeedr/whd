@@ -16,7 +16,8 @@ from .wire_pull_holes import _face, _uv, _world, confirm_topology, left_opening_
 from .wire_pull_left_pair_check import _feature, _validate_overlay_pair, build_cover_slot_feature
 from .wire_pull_project import KEY, _resolved_geometry, _restore_project, _side_flat_cover_contact_skins
 from .wire_pull_shared_opening_strip_check import (
-    StripScrewPair, StripScrewPlacement, _cover, _folded_strip, _strip_from_profile, _require_strip_outside_body_boundary,
+    StripScrewPair, StripScrewPlacement, _cover, _folded_strip, _strip_from_profile,
+    _validate_l_material_profile, _require_strip_outside_body_boundary,
     _require_through_cuts, _screw_features, _strip_end_contacts, _terminal_boundary_region,
 )
 from .wire_pull_topology import GAP_MM, PhysicalPart, TOL, _number, resolve as resolve_topology
@@ -278,21 +279,12 @@ def _apply_body_pairs(physical, proposal, host, body, covers, footprints, rows, 
 
 def resolve_l_primary(snapshot, *, expected_snapshot, identity, profile, body_screw_rows=()):
     """Replace only the primary in a validated U layout. No persisted L identity."""
-    from ..contracts import FoldProfileSegment
     from .wire_pull_mixed_strip_project import _same_source
 
     _same_source(snapshot, expected_snapshot)
     if identity != ('box_body', 'left'):
         raise ValueError('WIRE_PULL_MIXED_L_FACE_REQUIRED')
-    if (type(profile) is not tuple or len(profile) != 2
-            or any(type(seg) is not FoldProfileSegment or seg.formed_length is not None
-                   for seg in profile)
-            or tuple((seg.phase6_key, seg.core) for seg in profile) not in (
-                (('left_leg', None), ('seat', 'W')), (('seat', 'W'), ('right_leg', None)))
-            or profile[0].angle != -90. or profile[1].angle is not None):
-        raise ValueError('WIRE_PULL_MIXED_L_PROFILE_REQUIRED')
-    for seg in profile:
-        _number(seg.length, seg.phase6_key)
+    _validate_l_material_profile(profile)
     return _replace_primary(snapshot, identity, profile, body_screw_rows, style='l')
 
 

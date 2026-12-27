@@ -1,0 +1,236 @@
+{
+  "schema": "phase6-fold-project-v1",
+  "snapshot": {
+    "model": "拉線箱",
+    "wire_pull_standard": {
+      "version": 1,
+      "spec": {
+        "width": 637,
+        "height": 411,
+        "depth": 223,
+        "thickness": 2.0,
+        "left_return_material_mm": 25.0,
+        "right_return_material_mm": 25.0,
+        "head_form": "folded",
+        "tail_form": "folded",
+        "head_clearance_mm": 0.0,
+        "tail_clearance_mm": 0.0,
+        "model_name": "拉線箱",
+        "head_left_material_mm": 15.0,
+        "head_right_material_mm": 15.0,
+        "head_bottom_material_mm": 15.0,
+        "tail_left_material_mm": 15.0,
+        "tail_right_material_mm": 15.0,
+        "tail_bottom_material_mm": 15.0
+      },
+      "options": {
+        "defaults": {
+          "fixed_pitch": 500.0,
+          "seal_offset": 100.0,
+          "anchor_break": 1000.0,
+          "anchor_near": 100.0,
+          "anchor_far": 150.0,
+          "anchor_extra": 1800.0
+        },
+        "fixed": true,
+        "seal": true,
+        "anchor": true,
+        "opposite_diagonal": false
+      },
+      "manual": [
+        [
+          "box_body",
+          [
+            {
+              "__phase6_type__": "ProfileFeature",
+              "points": [
+                {
+                  "__phase6_type__": "Vec2",
+                  "x": 0.0,
+                  "y": 0.0
+                },
+                {
+                  "__phase6_type__": "Vec2",
+                  "x": 100.0,
+                  "y": 0.0
+                },
+                {
+                  "__phase6_type__": "Vec2",
+                  "x": 100.0,
+                  "y": 140.0
+                },
+                {
+                  "__phase6_type__": "Vec2",
+                  "x": 0.0,
+                  "y": 140.0
+                }
+              ],
+              "anchor": "absolute_finished_face",
+              "offset": {
+                "__phase6_type__": "Vec2",
+                "x": 80.0,
+                "y": 125.0
+              },
+              "layer": "CUTTING",
+              "source_type": "WIRE_PULL:box_body:left:side_opening",
+              "source_params": [],
+              "rotation_deg": 0,
+              "layered_profiles": []
+            }
+          ]
+        ]
+      ],
+      "overrides": [],
+      "additions": [],
+      "removed": [],
+      "sizes": [],
+      "identity": {
+        "parts": [
+          [
+            "box_body",
+            [
+              "front_left_return",
+              "left",
+              "rear",
+              "right",
+              "front_right_return"
+            ]
+          ],
+          [
+            "head",
+            [
+              "outer"
+            ]
+          ],
+          [
+            "tail",
+            [
+              "outer"
+            ]
+          ],
+          [
+            "lid",
+            [
+              "outer"
+            ]
+          ]
+        ],
+        "holes": [
+          [
+            "fixed:front_left_return:bottom",
+            "fixed",
+            "box_body",
+            "front_left_return"
+          ],
+          [
+            "fixed:front_left_return:bottom",
+            "fixed",
+            "lid",
+            "outer"
+          ],
+          [
+            "fixed:front_left_return:top",
+            "fixed",
+            "box_body",
+            "front_left_return"
+          ],
+          [
+            "fixed:front_left_return:top",
+            "fixed",
+            "lid",
+            "outer"
+          ],
+          [
+            "fixed:front_right_return:bottom",
+            "fixed",
+            "box_body",
+            "front_right_return"
+          ],
+          [
+            "fixed:front_right_return:bottom",
+            "fixed",
+            "lid",
+            "outer"
+          ],
+          [
+            "fixed:front_right_return:top",
+            "fixed",
+            "box_body",
+            "front_right_return"
+          ],
+          [
+            "fixed:front_right_return:top",
+            "fixed",
+            "lid",
+            "outer"
+          ],
+          [
+            "seal:front_left_return",
+            "seal",
+            "box_body",
+            "front_left_return"
+          ],
+          [
+            "seal:front_left_return",
+            "seal",
+            "lid",
+            "outer"
+          ],
+          [
+            "seal:front_right_return",
+            "seal",
+            "box_body",
+            "front_right_return"
+          ],
+          [
+            "seal:front_right_return",
+            "seal",
+            "lid",
+            "outer"
+          ],
+          [
+            "anchor:bl",
+            "anchor",
+            "box_body",
+            "rear"
+          ],
+          [
+            "anchor:br",
+            "anchor",
+            "box_body",
+            "rear"
+          ],
+          [
+            "anchor:tl",
+            "anchor",
+            "box_body",
+            "rear"
+          ],
+          [
+            "anchor:tr",
+            "anchor",
+            "box_body",
+            "rear"
+          ]
+        ],
+        "corner_rules": [
+          [
+            "head",
+            [
+              "ENDCAP_TOP_INSERT_STRUCTURAL_CONTACT_V1@1",
+              "VAULT_ENDCAP_FIXED_POLICY_V1@1:bottom_left,bottom_right"
+            ]
+          ],
+          [
+            "tail",
+            [
+              "ENDCAP_TOP_INSERT_STRUCTURAL_CONTACT_V1@1",
+              "VAULT_ENDCAP_FIXED_POLICY_V1@1:bottom_left,bottom_right"
+            ]
+          ]
+        ]
+      }
+    }
+  },
+  "final_geometry": {}
+}
