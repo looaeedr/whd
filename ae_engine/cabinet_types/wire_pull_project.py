@@ -18,6 +18,7 @@ from .wire_pull_holes import (
 
 KEY = 'wire_pull_standard'
 FAMILY = '拉線箱'
+_UNSET_ANCHOR_FACES = object()
 
 
 def is_wire_pull_project_snapshot(snapshot):
@@ -160,6 +161,11 @@ def _source_snapshot(spec, proposal, *, physical=None, rear_fixed_holes=None):
     if rear_fixed_holes is not None and cover is None:
         raise ValueError('WIRE_PULL_REAR_FIXED_HOLES_COVER_SOURCE_REQUIRED')
     hole_options = asdict(proposal.options)
+    if proposal.options.anchor_faces is None:
+        # Legacy v1 source remains byte-for-byte stable and means rear only.
+        hole_options.pop('anchor_faces')
+    else:
+        hole_options['anchor_faces'] = [list(identity) for identity in proposal.options.anchor_faces]
     if proposal.options.fixed_layout == FIXED_LAYOUT_LEGACY:
         # Keep legacy archives canonical, including exact identity/source hashes.
         del hole_options["fixed_layout"]
@@ -203,7 +209,8 @@ def build_wire_pull_project_snapshot(spec, proposal):
     return _source_snapshot(spec, proposal)
 
 
-def propose_wire_pull_hole_defaults(snapshot, *, expected_snapshot, defaults):
+def propose_wire_pull_hole_defaults(snapshot, *, expected_snapshot, defaults,
+                                    anchor_faces=_UNSET_ANCHOR_FACES):
     """Return an immutable six-default edit for an existing standard project.
 
     The original project remains the source until its caller confirms the
@@ -229,9 +236,17 @@ def propose_wire_pull_hole_defaults(snapshot, *, expected_snapshot, defaults):
         checked_defaults = _typed(HoleDefaults, dict(defaults))
     else:
         raise ValueError('WIRE_PULL_HOLE_DEFAULTS_REQUIRED')
+    option_changes = {'defaults': checked_defaults}
+    if anchor_faces is not _UNSET_ANCHOR_FACES:
+        if not isinstance(anchor_faces, (tuple, list)):
+            raise ValueError('WIRE_PULL_ANCHOR_FACE_SELECTION_INVALID')
+        try:
+            option_changes['anchor_faces'] = tuple(tuple(identity) for identity in anchor_faces)
+        except TypeError as exc:
+            raise ValueError('WIRE_PULL_ANCHOR_FACE_SELECTION_INVALID') from exc
     proposal = propose(
         original.spec,
-        replace(original.options, defaults=checked_defaults),
+        replace(original.options, **option_changes),
         manual=original.manual,
         overrides=original.overrides,
         additions=original.additions,
@@ -415,12 +430,25 @@ def _restore_project(snapshot, *, include_rear_fixed_holes=True, return_fixed_ho
     option_keys = {f.name for f in fields(HoleOptions)}
     raw_options = raw['options']
     if isinstance(raw_options, dict) and 'fixed_layout' in raw_options:
-        options = dict(_strict_record(raw_options, option_keys))
+        allowed_options = option_keys - {'anchor_faces'}
+        if set(raw_options) == option_keys:
+            allowed_options = option_keys
+        options = dict(_strict_record(raw_options, allowed_options))
         if options['fixed_layout'] != FIXED_LAYOUT_SPAN_TIERS:
             raise ValueError('WIRE_PULL_FIXED_LAYOUT_INVALID')
     else:
-        options = dict(_strict_record(raw_options, option_keys - {'fixed_layout'}))
+        allowed_options = option_keys - {'fixed_layout', 'anchor_faces'}
+        if isinstance(raw_options, dict) and 'anchor_faces' in raw_options:
+            allowed_options = option_keys - {'fixed_layout'}
+        options = dict(_strict_record(raw_options, allowed_options))
     options['defaults'] = _typed(HoleDefaults, options['defaults'])
+    if 'anchor_faces' in options:
+        if not isinstance(options['anchor_faces'], (tuple, list)):
+            raise ValueError('WIRE_PULL_PROJECT_SOURCE_INVALID')
+        try:
+            options['anchor_faces'] = tuple(tuple(identity) for identity in options['anchor_faces'])
+        except TypeError as exc:
+            raise ValueError('WIRE_PULL_PROJECT_SOURCE_INVALID') from exc
     additions = [_hole_addition_from_record(record) for record in raw['additions']]
     proposal = propose(spec, HoleOptions(**options), manual=raw['manual'],
                        overrides=raw['overrides'], additions=additions,
@@ -553,8 +581,16 @@ def _edit_wall_anchor_source(snapshot, *, expected_snapshot, operation, identity
     if physical is not None or not proposal.options.anchor:
         raise ValueError('WIRE_PULL_SIDE_ANCHOR_SOURCE_UNSUPPORTED')
     is_uv = coordinate_space == 'UV'
-    if (not isinstance(group_id, str) or not group_id
-            or (operation == 'add' or is_uv) and (not group_id.startswith('added:') or not group_id[6:])):
+    if not isinstance(group_id, str) or not group_id:
+        raise ValueError('WIRE_PULL_HOLE_ADDITION_INVALID')
+    auto_face_names = {('box_body', 'rear'): 'rear', ('box_body', 'left'): 'left',
+                       ('box_body', 'right'): 'right', ('head', 'outer'): 'head',
+                       ('tail', 'outer'): 'tail', ('lid', 'outer'): 'lid'}
+    auto_name = auto_face_names.get(identity)
+    is_auto_group = (auto_name is not None and group_id.startswith(f'anchor:auto:{auto_name}:'))
+    if operation == 'add' and (not group_id.startswith('added:') or not group_id[6:]):
+        raise ValueError('WIRE_PULL_HOLE_ADDITION_INVALID')
+    if is_uv and not group_id.startswith('added:') and not group_id.startswith('anchor:auto:'):
         raise ValueError('WIRE_PULL_HOLE_ADDITION_INVALID')
     if operation in ('add','move') and (not isinstance(coordinate, tuple) or len(coordinate) != 2
             or any(isinstance(v,bool) or not isinstance(v,(int,float)) or not isfinite(v) for v in coordinate)):
@@ -565,6 +601,10 @@ def _edit_wall_anchor_source(snapshot, *, expected_snapshot, operation, identity
     if is_uv:
         active = {a.group_id for a in additions if _side_source(a)
                   and a.group_id not in removed and addition_owner(a) == identity}
+        if is_auto_group:
+            active.update(m.group_id for m in proposal.members
+                          if m.kind == 'anchor' and (m.part_key, m.face_id) == identity
+                          and m.group_id == group_id)
     else:
         active = {m.group_id for m in proposal.members
                   if m.kind == 'anchor' and (m.part_key, m.face_id) == identity}

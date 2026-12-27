@@ -1175,10 +1175,17 @@ def build_wire_pull_project_snapshot(spec, proposal):
     return build(spec, proposal)
 
 
-def propose_wire_pull_hole_defaults(snapshot, *, expected_snapshot, defaults):
+_WIRE_PULL_ANCHOR_FACES_UNSET = object()
+
+
+def propose_wire_pull_hole_defaults(snapshot, *, expected_snapshot, defaults,
+                                    anchor_faces=_WIRE_PULL_ANCHOR_FACES_UNSET):
     """Return a detached, stale-source-guarded standard hole-default edit."""
     from .cabinet_types.wire_pull_project import propose_wire_pull_hole_defaults as propose_defaults
-    return propose_defaults(snapshot, expected_snapshot=expected_snapshot, defaults=defaults)
+    kwargs = {}
+    if anchor_faces is not _WIRE_PULL_ANCHOR_FACES_UNSET:
+        kwargs['anchor_faces'] = anchor_faces
+    return propose_defaults(snapshot, expected_snapshot=expected_snapshot, defaults=defaults, **kwargs)
 
 
 def edit_wire_pull_rear_fixed_left_opening_source(snapshot, *, identity, bounds):
