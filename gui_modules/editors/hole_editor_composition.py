@@ -1927,6 +1927,11 @@ def _install_manual_marking_actions(s):
                 box_body_parts = api.list_saved_box_body_piece_marking_copy_parts(
                     source_snapshot=source_data, source_project_path=source_path,
                     source_project_sha256=source_sha, target_part_key=s.part_key,
+                    target_snapshot=target_data, target_project_path=target_path,
+                    target_project_sha256=target_sha,
+                    target_live_snapshot=copy_opening_snapshot,
+                    target_opened_receipt=s.manual_marking_draft,
+                    target_version_id=copy_version,
                 )
                 source_role = None
                 if custom_parts or box_body_parts:
