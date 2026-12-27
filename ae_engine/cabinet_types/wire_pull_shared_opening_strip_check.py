@@ -82,6 +82,36 @@ def _folded_strip(face, center, span_min, span_max, fw, t, *, along_u=False, fea
                                along_u=along_u, features=features, key=key)
 
 
+def _validate_l_material_profile(profile, *, error_code='WIRE_PULL_MIXED_L_PROFILE_REQUIRED'):
+    """Validate the existing authored two-segment L strip material contract."""
+    if (type(profile) is not tuple or len(profile) != 2
+            or any(type(seg) is not FoldProfileSegment or seg.formed_length is not None
+                   for seg in profile)
+            or tuple((seg.phase6_key, seg.core) for seg in profile) not in (
+                (('left_leg', None), ('seat', 'W')),
+                (('seat', 'W'), ('right_leg', None)))
+            or profile[0].angle != -90. or profile[1].angle is not None):
+        raise ValueError(error_code)
+    for segment in profile:
+        _number(segment.length, segment.phase6_key)
+    return profile
+
+
+def _validate_explicit_strip_profile(profile):
+    """Accept only a flat seat or the existing left/right L material profile."""
+    if type(profile) is not tuple:
+        raise ValueError('WIRE_PULL_SHARED_STRIP_PROFILE_REQUIRED')
+    if len(profile) == 2:
+        return _validate_l_material_profile(
+            profile, error_code='WIRE_PULL_SHARED_STRIP_PROFILE_REQUIRED')
+    if (len(profile) != 1 or type(profile[0]) is not FoldProfileSegment
+            or profile[0].formed_length is not None or profile[0].angle is not None
+            or profile[0].core != 'W' or profile[0].phase6_key != 'seat'):
+        raise ValueError('WIRE_PULL_SHARED_STRIP_PROFILE_REQUIRED')
+    _number(profile[0].length, 'seat')
+    return profile
+
+
 def _strip_from_profile(face, center, span_min, span_max, fw, t, x, *, along_u, features, key):
     length = _number(span_max - span_min, 'strip_span')
     y = (FoldProfileSegment(length, phase6_key='span'),)
@@ -219,9 +249,11 @@ def _strip_end_contacts(body, strip, host, opening, *, along_u=False):
 
 
 def resolve_left_shared_opening_strip_check(snapshot, *, identity, strip_thickness_mm,
-                                             cover_thickness_mm, seam_u=None, seam_v=None, screws=()):
+                                             cover_thickness_mm, seam_u=None, seam_v=None, screws=(),
+                                             profile=None):
     return _resolve_shared_opening_strip_check(snapshot, identity=identity, strip_thickness_mm=strip_thickness_mm,
-        cover_thickness_mm=cover_thickness_mm, seam_u=seam_u, seam_v=seam_v, screws=screws, side='left')
+        cover_thickness_mm=cover_thickness_mm, seam_u=seam_u, seam_v=seam_v, screws=screws,
+        profile=profile, side='left')
 
 
 def resolve_right_shared_opening_strip_check(snapshot, *, identity, strip_thickness_mm,
@@ -232,7 +264,8 @@ def resolve_right_shared_opening_strip_check(snapshot, *, identity, strip_thickn
 
 
 def _resolve_shared_opening_strip_check(snapshot, *, identity, strip_thickness_mm,
-                                         cover_thickness_mm, seam_u=None, seam_v=None, screws=(), side):
+                                         cover_thickness_mm, seam_u=None, seam_v=None, screws=(),
+                                         profile=None, side):
     if identity != ('box_body', side) or snapshot.get(KEY, {}).get('version') != 1:
         raise ValueError('WIRE_PULL_SHARED_OPENING_STRIP_SOURCE_REQUIRED')
     if (seam_u is None) == (seam_v is None):
@@ -265,8 +298,16 @@ def _resolve_shared_opening_strip_check(snapshot, *, identity, strip_thickness_m
     span_min,span_max = (u0,u1) if along_u else (v0,v1)
     if seam-fw < limit_min+TOL or seam+fw > limit_max-TOL or fw <= GAP_MM/2+TOL:
         raise ValueError('WIRE_PULL_SHARED_OPENING_STRIP_TOO_NARROW')
-    strip = _folded_strip(host,seam,span_min,span_max,fw,strip_t,along_u=along_u,
-                          key=side+'_shared_opening_u_strip')
+    strip_key = side+'_shared_opening_u_strip'
+    if profile is None:
+        strip = _folded_strip(host,seam,span_min,span_max,fw,strip_t,along_u=along_u,
+                              key=strip_key)
+    else:
+        material_profile = _validate_explicit_strip_profile(profile)
+        strip_key = side + ('_shared_opening_l_strip' if len(material_profile) == 2
+                            else '_shared_opening_flat_strip')
+        strip = _strip_from_profile(host,seam,span_min,span_max,fw,strip_t,material_profile,
+                                    along_u=along_u,features=(),key=strip_key)
     o0,p0,o1,p1 = outer.source_outer_bounds_uv_mm
     host_u0,host_v0,*_ = host.flat_bounds
     if along_u:
@@ -312,7 +353,12 @@ def _resolve_shared_opening_strip_check(snapshot, *, identity, strip_thickness_m
         contacts.append(contact)
     features,pairs=_screw_features(host,strip,covers,contacts,screws)
     if pairs:
-        cut_strip=_folded_strip(host,seam,span_min,span_max,fw,strip_t,along_u=along_u,features=features[0],key=strip.part_key)
+        if profile is None:
+            cut_strip=_folded_strip(host,seam,span_min,span_max,fw,strip_t,along_u=along_u,
+                                    features=features[0],key=strip.part_key)
+        else:
+            cut_strip=_strip_from_profile(host,seam,span_min,span_max,fw,strip_t,material_profile,
+                                          along_u=along_u,features=features[0],key=strip.part_key)
         cut_covers=tuple(_cover(host,key,spec,footprint,t,features=features[i+1])
                          for i,(key,footprint,t) in enumerate(zip(cover_keys,cover_boxes,cover_ts)))
         _require_through_cuts(strip,cut_strip,strip_t,features[0])
