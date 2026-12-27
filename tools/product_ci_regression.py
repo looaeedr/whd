@@ -545,7 +545,7 @@ _ISSUE2517_EXPLICIT_FOLLOWUP_OWNERS = {
     "tests/test_issue2517_primary_endcap_marking_relief_source.py": 3,
     "tests/test_issue2517_saved_vault_tail_no_designer.py": 3,
     "tests/test_issue2517_native_pair_fix_probe.py": 3,
-    "tests/test_issue2517_primary_quantity_project_reopen.py": 4,
+    "tests/test_issue2517_primary_quantity_project_reopen.py": 15,
     "tests/test_issue2517_primary_saved_corner_source.py": 6,
     "tests/test_issue2517_vault_receiving_endcap_corner_native.py": 6,
     # #2517: keep existing lanes stable when adding verified lifecycle/owner tests.
@@ -663,7 +663,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_rear_left_project.py": 2,
     "tests/test_issue3508_rear_left_export.py": 17,
     "tests/test_issue3508_rear_left_main.py": 4,
-    "tests/test_issue3508_right_flat_cover_main.py": 4,
+    "tests/test_issue3508_right_flat_cover_main.py": 1,
     "tests/test_issue3508_rear_marking_corner.py": 4,
     "tests/test_issue3508_rear_opening.py": 6,
     "tests/test_issue3508_rear_opening_gui.py": 8,
