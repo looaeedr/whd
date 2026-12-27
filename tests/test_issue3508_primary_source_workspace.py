@@ -205,3 +205,124 @@ def test_native_side_wall_anchor_uv_add_move_and_reopen(tmp_path, monkeypatch):
         controls.side_anchor_group.set(made[0].group_id);controls.side_anchor_group_picker.event_generate('<<ComboboxSelected>>');controls.side_anchor_remove_button.invoke();root.update();assert not any(m.group_id==made[0].group_id for m in controls._preview[0].members)
         controls.cancel_button.invoke();root.update();assert controls._committed_proposal==direct and saved_path.read_bytes()==saved and not errors
     finally:root.destroy()
+
+
+@pytest.mark.requires_tk_display
+@pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="requires Tk display")
+def test_three_outer_anchors_real_main(tmp_path,monkeypatch):
+    from collections import Counter
+    from dataclasses import replace
+    from hashlib import sha256
+    import ezdxf
+    from ezdxf.lldxf.tagwriter import TagCollector
+    import gui
+    from ae_engine import WirePullBoxSpec
+    from ae_engine.cabinet_types.wire_pull_holes import HoleDefaults, HoleOptions
+    from ae_engine.sheetmetal_feature_core import CircleFeature, FeatureAnchor
+    from ae_engine.sheetmetal_geometry import Vec2
+    from phase6_project_file import PROJECT_SCHEMA, write_project
+    spec=WirePullBoxSpec(637.,1200.,223.,3.)
+    manual_hole=CircleFeature(4.,FeatureAnchor.ABSOLUTE_FINISHED_FACE,Vec2(400.,600.),source_type='MANUAL_TEST')
+    manual_mark=replace(manual_hole,layer='MARKING',diameter=2.,offset=Vec2(420.,620.))
+    options=HoleOptions(HoleDefaults(480.,110.,1000.,100.,150.,1800.))
+    initial=api.propose_wire_pull_holes(spec,options,manual=(('box_body',(manual_hole,manual_mark)),))
+    source=write_project(tmp_path/'original.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':api.build_wire_pull_project_snapshot(spec,initial)})
+    before=source.read_bytes()
+    snapshot=read_project(source)['snapshot']
+    original,_=api.restore_wire_pull_project_snapshot(snapshot)
+    root=tk.Tk();root.geometry('1400x900+0+0')
+    errors=[]
+    root.report_callback_exception=lambda *a:errors.append(a[-1])
+    monkeypatch.setattr(messagebox,'showerror',lambda *a,**kw:errors.append(a[1]))
+    monkeypatch.setattr(messagebox,'showinfo',lambda *a,**kw:None)
+    try:
+        host=gui.Phase6PrimaryApplication(root);root.update()
+        app=host.fold_designer_app;controller=host.project_controller
+        def open_main(path):
+            monkeypatch.setattr(filedialog,'askopenfilename',lambda **kw:str(path))
+            app.project_file_menu.invoke(0);root.update()
+            assert not errors,errors
+            return app._wire_pull_source_controls
+        controls=open_main(source)
+        assert controller.committed_snapshot()==snapshot
+        items=list(controls.side_anchor_face_picker.cget('values'))
+        labels={owner:next((v for v in items if word in v),None)
+                for owner,word in [('head','封頭'),('tail','封尾'),('lid','蓋')]}
+        assert all(labels.values()) and len(set(labels.values()))==3,(items,labels)
+        points={'head':(327.5,130.5),'tail':(327.5,120.5),'lid':(317.5,599.)}
+        def select_owner(owner):
+            controls.side_anchor_face.set(labels[owner])
+            controls.side_anchor_face_picker.event_generate('<<ComboboxSelected>>');root.update()
+        def point(uv):
+            for field,v in zip(controls.side_anchor_fields.values(),uv):field.set(str(v))
+        select_owner('head');point((15.,130.5));controls.side_anchor_add_button.invoke();root.update()
+        assert controls._preview is None and source.read_bytes()==before and controller.committed_snapshot()==snapshot
+        assert '板料' in controls.status.get() or '材' in controls.status.get(),controls.status.get()
+        made=[]
+        for owner,uv in points.items():
+            select_owner(owner);point(uv);controls.side_anchor_add_button.invoke();root.update()
+            assert controls._preview is not None,controls.status.get()
+            p=controls._preview[0];assert not p.conflicts
+            a=p.additions[-1]
+            m=next(m for m in p.members if m.group_id==a.group_id)
+            assert (a.part_key,a.face_id,a.face_uv,a.xy)==(owner,'outer',uv,None)
+            assert (m.part_key,m.face_id,m.feature.diameter)==(owner,'outer',16.)
+            made.append(a)
+            assert controller.committed_snapshot()==snapshot and source.read_bytes()==before
+        assert p.members[:len(original.members)]==original.members and p.manual==original.manual
+        monkeypatch.setattr(filedialog,'askdirectory',lambda **kw:pytest.fail('unsaved preview opened DXF chooser'))
+        app.output_export_button.invoke();root.update()
+        assert errors and 'UNSAVED_EDIT' in str(errors[-1]);errors.clear()
+        assert source.read_bytes()==before
+        for owner,a in zip(points,made):
+            controls.side_anchor_group.set(a.group_id)
+            controls.side_anchor_group_picker.event_generate('<<ComboboxSelected>>');root.update()
+            assert controls.side_anchor_face.get()==labels[owner]
+            assert tuple(float(v.get()) for v in controls.side_anchor_fields.values())==points[owner]
+        controls.side_anchor_group.set(made[1].group_id)
+        controls.side_anchor_group_picker.event_generate('<<ComboboxSelected>>');root.update()
+        point((347.5,120.5));controls.side_anchor_move_button.invoke();root.update()
+        expected=api.propose_wire_pull_holes(original.spec,original.options,manual=original.manual,
+            additions=tuple(made),overrides=((made[1].group_id,(347.5,120.5)),))
+        assert controls._preview[0]==expected and controller.committed_snapshot()==snapshot
+        controls.confirm_button.invoke();root.update()
+        committed=controller.committed_snapshot();assert committed==api.build_wire_pull_project_snapshot(expected.spec,expected)
+        p=tmp_path/'main-saved.p6fold'
+        monkeypatch.setattr(filedialog,'asksaveasfilename',lambda **kw:str(p))
+        app.project_file_menu.invoke(2);root.update();assert read_project(p)['snapshot']==committed
+        saved=p.read_bytes()
+        controls=open_main(p);assert controls._committed_proposal==expected
+        assert not controls.side_anchor_group.get() and not controls.side_anchor_face.get()
+        common=api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=committed))
+        assert app._phase6_committed_source_result.geometry==common.geometry
+        gui_out=tmp_path/'main-true-dxf';gui_out.mkdir()
+        monkeypatch.setattr(filedialog,'askdirectory',lambda **kw:str(gui_out))
+        app.output_export_button.invoke();root.update()
+        assert set(f.name for f in gui_out.glob('*.dxf'))=={'box_body.dxf','head.dxf','tail.dxf','lid.dxf'},errors
+        direct_out=tmp_path/'direct-true-dxf'
+        api.save_wire_pull_saved_project_dxf(p,direct_out,expected_source_sha256=sha256(saved).hexdigest())
+        def tags(f):
+            doc=ezdxf.readfile(f);assert doc.units==4 and not doc.audit().errors
+            return Counter((e.dxftype(),tuple((t.code,t.value) for t in TagCollector.dxftags(e,dxfversion=doc.dxfversion) if t.code not in (5,330))) for e in doc.modelspace())
+        for f in gui_out.glob('*.dxf'):assert tags(f)==tags(direct_out/f.name)
+        witnesses={f.name:(sha256(f.read_bytes()).hexdigest(),f.stat().st_mtime_ns) for f in gui_out.glob('*.dxf')}
+        controls.side_anchor_group.set(made[0].group_id);controls.side_anchor_group_picker.event_generate('<<ComboboxSelected>>');root.update()
+        controls.side_anchor_remove_button.invoke();root.update()
+        assert not any(m.group_id==made[0].group_id for m in controls._preview[0].members)
+        controls.cancel_button.invoke();root.update()
+        assert controls._committed_proposal==expected and p.read_bytes()==saved and not errors
+        assert {f.name:(sha256(f.read_bytes()).hexdigest(),f.stat().st_mtime_ns) for f in gui_out.glob('*.dxf')}==witnesses
+        assert source.read_bytes()==before
+    finally:root.destroy()
+
+
+def test_anchor_owner_error_is_localized_and_specific(caplog):
+    from gui_modules.application.wire_pull_operator_copy import side_anchor_error_text
+    message=side_anchor_error_text(ValueError('WIRE_PULL_ANCHOR_FACE_REQUIRED'))
+    assert '板面' in message and '選' in message and 'WIRE_PULL' not in message
+    message=side_anchor_error_text(ValueError('WIRE_PULL_HOLE_ADDITION_OWNER_UNSUPPORTED'))
+    assert '板件' in message and ('重新' in message or '核對' in message) and 'WIRE_PULL' not in message
+    assert 'WIRE_PULL_HOLE_ADDITION_OWNER_UNSUPPORTED' in caplog.text
+    assert '左側或右側' in side_anchor_error_text(ValueError('WIRE_PULL_SIDE_ANCHOR_FACE_REQUIRED'))
+    assert '側面' not in side_anchor_error_text(ValueError('UNRECOGNIZED_ANCHOR_SOURCE'))
+    assert '板面可用材料' in side_anchor_error_text(ValueError('WIRE_PULL_HOLE_CONFLICT:added:test:head:FACE_MATERIAL_INSUFFICIENT'))

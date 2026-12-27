@@ -13,6 +13,7 @@ from .policy import canonical_family_name, resolve_standard_cabinet_topology
 from .wire_pull_holes import (
     FIXED_LAYOUT_LEGACY, FIXED_LAYOUT_SPAN_TIERS,
     HoleDefaults, HoleOptions, HoleAddition, HoleSizeOverride, propose, confirm,
+    addition_owner, UV_ANCHOR_NORMALS,
 )
 
 KEY = 'wire_pull_standard'
@@ -27,6 +28,9 @@ def _hole_addition_record(addition):
     # Keep the original four-field record exactly for legacy groups. Explicit
     # UV is a new, discriminated source, never inferred from two XY numbers.
     common = dict(group_id=addition.group_id, kind=addition.kind, face_id=addition.face_id)
+    owner, _ = addition_owner(addition)
+    if addition.part_key is not None:
+        common['part_key'] = owner
     if addition.face_uv is None:
         return dict(common, xy=list(addition.xy))
     return dict(common, xy=None, face_uv=list(addition.face_uv))
@@ -35,12 +39,20 @@ def _hole_addition_record(addition):
 def _hole_addition_from_record(record):
     keys = ('group_id', 'kind', 'face_id', 'xy')
     side = isinstance(record, dict) and 'face_uv' in record
-    values = dict(_strict_record(record, (*keys, 'face_uv') if side else keys))
+    owned = isinstance(record, dict) and 'part_key' in record
+    fields = (*keys, 'face_uv', 'part_key') if owned else ((*keys, 'face_uv') if side else keys)
+    values = dict(_strict_record(record, fields))
     point_key = 'face_uv' if side else 'xy'
-    if side and values['xy'] is not None or not isinstance(values[point_key], (tuple, list)):
+    if (side and values['xy'] is not None or not isinstance(values[point_key], (tuple, list))
+            or owned and values['part_key'] not in ('head', 'tail', 'lid')):
         raise ValueError('WIRE_PULL_PROJECT_SOURCE_INVALID')
     values[point_key] = tuple(values[point_key])
-    return HoleAddition(**values)
+    addition = HoleAddition(**values)
+    try:
+        addition_owner(addition)
+    except ValueError as exc:
+        raise ValueError('WIRE_PULL_PROJECT_SOURCE_INVALID') from exc
+    return addition
 
 
 def _strict_record(value, keys):
@@ -479,8 +491,9 @@ def project_wire_pull_left_split_openings(snapshot):
     return left_split_openings(_bare_proposal(proposal))
 
 
-def edit_side_wall_anchor_source(snapshot, *, expected_snapshot, operation, identity, group_id, face_uv=None):
-    """Transaction on the original P1 body only, with explicit selected face UV."""
+def _edit_uv_wall_anchor_source(snapshot, *, expected_snapshot, operation, identity,
+                                group_id, face_uv, allowed_faces, face_error):
+    """Single immutable source owner, restricted to supported original plates."""
     from ..project_feature_codec import _decode
     from .wire_pull_holes import _side_source
     if expected_snapshot is None or _decode(snapshot) != _decode(expected_snapshot):
@@ -489,8 +502,8 @@ def edit_side_wall_anchor_source(snapshot, *, expected_snapshot, operation, iden
     row = decoded.get(KEY)
     if not isinstance(row, dict) or type(row.get('version')) is not int or row['version'] != 1:
         raise ValueError('WIRE_PULL_SIDE_ANCHOR_PROJECT_VERSION_UNSUPPORTED')
-    if identity not in (('box_body','left'), ('box_body','right')):
-        raise ValueError('WIRE_PULL_SIDE_ANCHOR_FACE_REQUIRED')
+    if not isinstance(identity, tuple) or identity not in allowed_faces:
+        raise ValueError(face_error)
     proposal, _, physical = _restore_project(decoded)
     if physical is not None or not proposal.options.anchor:
         raise ValueError('WIRE_PULL_SIDE_ANCHOR_SOURCE_UNSUPPORTED')
@@ -506,9 +519,11 @@ def edit_side_wall_anchor_source(snapshot, *, expected_snapshot, operation, iden
     if operation == 'add':
         if group_id in {a.group_id for a in additions}:
             raise ValueError('WIRE_PULL_HOLE_ADDITION_DUPLICATE')
-        additions += (HoleAddition(group_id,'anchor',identity[1],None,face_uv),)
+        owner, face_id = identity
+        additions += (HoleAddition(group_id, 'anchor', face_id, None, face_uv,
+                                   part_key=None if owner == 'box_body' else owner),)
     elif operation in ('move','remove'):
-        if group_id not in active or active[group_id].face_id != identity[1]:
+        if group_id not in active or addition_owner(active[group_id]) != identity:
             raise ValueError('WIRE_PULL_SIDE_ANCHOR_SOURCE_CHANGED')
         if operation == 'move':
             moves[group_id] = face_uv
@@ -523,6 +538,19 @@ def edit_side_wall_anchor_source(snapshot, *, expected_snapshot, operation, iden
     result = build_wire_pull_project_snapshot(proposal.spec, updated)
     _restore_project(result)
     return result
+
+
+def edit_side_wall_anchor_source(snapshot, *, expected_snapshot, operation, identity, group_id, face_uv=None):
+    return _edit_uv_wall_anchor_source(snapshot, expected_snapshot=expected_snapshot, operation=operation,
+        identity=identity, group_id=group_id, face_uv=face_uv,
+        allowed_faces=(('box_body','left'), ('box_body','right')),
+        face_error='WIRE_PULL_SIDE_ANCHOR_FACE_REQUIRED')
+
+
+def edit_anchor_face_source(snapshot, *, expected_snapshot, operation, identity, group_id, face_uv=None):
+    return _edit_uv_wall_anchor_source(snapshot, expected_snapshot=expected_snapshot, operation=operation,
+        identity=identity, group_id=group_id, face_uv=face_uv,
+        allowed_faces=tuple(UV_ANCHOR_NORMALS), face_error='WIRE_PULL_ANCHOR_FACE_REQUIRED')
 
 
 def edit_wire_pull_left_split_openings_source(

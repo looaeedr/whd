@@ -64,32 +64,65 @@ class HoleMember:
 class HoleAddition:
     """A stable explicit group: legacy world XY or selected-face flat UV.
 
-    The UV source is only for a manually added left/right wall anchor.
-    Existing XY records and all factory-generated groups remain unchanged.
+    A selected-face UV source may name one of the original physical plates.
+    Old rear XY and body-side UV records retain their original owner encoding.
     """
     group_id: str
     kind: str
     face_id: str
     xy: tuple[float, float] | None
     face_uv: tuple[float, float] | None = None
+    part_key: str | None = None
 
 
-def addition_position_space(kind, face_id):
-    return "UV" if (kind == "anchor" and face_id in ("left", "right")) else "XY"
+_BODY_UV_ANCHOR_NORMALS = {("box_body", "left"): (-1, 0, 0),
+                           ("box_body", "right"): (1, 0, 0)}
+_OUTER_UV_ANCHOR_NORMALS = {("head", "outer"): (0, 1, 0),
+                            ("tail", "outer"): (0, -1, 0),
+                            ("lid", "outer"): (0, 0, 1)}
+UV_ANCHOR_NORMALS = {**_BODY_UV_ANCHOR_NORMALS, **_OUTER_UV_ANCHOR_NORMALS}
+
+
+def addition_owner(addition):
+    """Resolve the discriminated source identity, never infer an outer owner."""
+    if not isinstance(addition.face_id, str) or (addition.part_key is not None and not isinstance(addition.part_key, str)):
+        raise ValueError("WIRE_PULL_HOLE_ADDITION_OWNER_UNSUPPORTED")
+    identity = (addition.part_key, addition.face_id)
+    if addition.part_key is None:
+        if addition.face_id == "outer":
+            raise ValueError("WIRE_PULL_HOLE_ADDITION_OWNER_UNSUPPORTED")
+        return ("box_body", addition.face_id)
+    if (addition.kind != "anchor" or identity not in _OUTER_UV_ANCHOR_NORMALS
+            or addition.xy is not None or addition.face_uv is None):
+        raise ValueError("WIRE_PULL_HOLE_ADDITION_OWNER_UNSUPPORTED")
+    return identity
+
+
+def addition_position_space(kind, face_id, part_key=None):
+    if not isinstance(face_id, str) or (part_key is not None and not isinstance(part_key, str)):
+        return "XY"
+    identity = ("box_body" if part_key is None else part_key, face_id)
+    return "UV" if kind == "anchor" and identity in UV_ANCHOR_NORMALS else "XY"
 
 
 def _side_source(addition):
-    return addition_position_space(addition.kind, addition.face_id) == "UV"
+    return addition_position_space(addition.kind, addition.face_id, addition.part_key) == "UV"
 
 
 def group_position(proposal, group_id):
     """Project the current group input in the same coordinate space it owns."""
-    matches = [m for m in proposal.members if m.group_id == group_id and m.part_key == "box_body"]
+    addition = next((a for a in proposal.additions if a.group_id == group_id), None)
+    uv = addition is not None and _side_source(addition)
+    if uv:
+        owner, face_id = addition_owner(addition)
+        matches = [m for m in proposal.members if m.group_id == group_id
+                   and (m.part_key, m.face_id) == (owner, face_id)]
+    else:
+        matches = [m for m in proposal.members if m.group_id == group_id and m.part_key == "box_body"]
     if len(matches) != 1:
         raise ValueError("WIRE_PULL_HOLE_GROUP_SOURCE_REQUIRED")
     member = matches[0]
-    side = any(a.group_id == group_id and _side_source(a) for a in proposal.additions)
-    if side:
+    if uv:
         return "UV", (member.feature.offset.x, member.feature.offset.y)
     return "XY", member.world[:2]
 
@@ -862,9 +895,13 @@ def _build(spec, options, *, manual=(), overrides=(), additions=(), removed=(), 
                 members.append(_member(group,"anchor",body,rear,center,16.))
     # Additional groups are explicit sources, never guessed new support faces.
     for a in additions:
-        face=_face(body,a.face_id)
+        identity = addition_owner(a)
+        owner, face_id = identity
+        part = topology.part(owner)
+        face = _face(part, face_id)
         side = _side_source(a)
-        if (a.kind=="anchor" and not side and face.face_id!="rear") or (a.kind!="anchor" and face not in tuple(f for f,_ in supports)):
+        if (a.kind == "anchor" and identity not in UV_ANCHOR_NORMALS and identity != ("box_body", "rear")
+                or a.kind != "anchor" and (owner != "box_body" or face not in tuple(f for f,_ in supports))):
             raise ValueError("WIRE_PULL_HOLE_ADDITION_FACE_UNSUPPORTED")
         if side and a.xy is not None or not side and a.face_uv is not None:
             raise ValueError("WIRE_PULL_HOLE_ADDITION_POSITION_INVALID")
@@ -875,12 +912,12 @@ def _build(spec, options, *, manual=(), overrides=(), additions=(), removed=(), 
         if not getattr(options,a.kind) or a.group_id in removed_ids:
             continue
         if side:
-            # The selected real side face owns its UV input and any subsequent
-            # override. This never changes rear XY or pair move semantics.
-            if face.outward_normal != ((-1,0,0) if a.face_id == "left" else (1,0,0)):
+            # Selected physical MountFace owns its UV input and override.
+            # Keep the actual world transform and require the recognized orientation.
+            if face.outward_normal != UV_ANCHOR_NORMALS[identity]:
                 raise ValueError("WIRE_PULL_HOLE_DIRECTION_UNSUPPORTED")
             world = _world(face, *xy(a.group_id, *point))
-            members.append(_member_at_world(a.group_id,"anchor",body,face,world,16.))
+            members.append(_member_at_world(a.group_id,"anchor",part,face,world,16.))
         elif a.kind=="anchor":
             members.append(_member(a.group_id,a.kind,body,face,xy(a.group_id,*point),16.))
         else:
@@ -929,13 +966,17 @@ def _build(spec, options, *, manual=(), overrides=(), additions=(), removed=(), 
                 raise ValueError("WIRE_PULL_HOLE_SIZE_OVERRIDE_KIND_MISMATCH")
             feature=replace(m.feature,points=_slot(edit.slot_width,edit.slot_length))
         members[i]=replace(m,feature=feature)
-    added_kinds={a.group_id:a.kind for a in additions}
+    added_by_group = {a.group_id:a for a in additions}
     for group,part_key in set(by_member)-found:
-        kind=added_kinds.get(group) or dormant_kind(group)
+        addition = added_by_group.get(group)
+        kind = addition.kind if addition is not None else dormant_kind(group)
         if kind is None and group in used and group in removed_ids:
             kind=group.split(":")[0]
-        if (kind not in ("fixed","seal","anchor") or part_key not in
-                (("box_body",) if kind=="anchor" else ("box_body","lid"))
+        if kind == "anchor":
+            owners = (addition_owner(addition)[0],) if addition is not None else ("box_body",)
+        else:
+            owners = ("box_body", "lid")
+        if (kind not in ("fixed","seal","anchor") or part_key not in owners
                 or (group not in removed_ids and getattr(options,kind))):
             conflicts.append("WIRE_PULL_HOLE_SIZE_OVERRIDE_SOURCE_CHANGED")
     # Canonical existing feature renderer preserves manual CUTTING and MARKING.
@@ -1003,6 +1044,8 @@ def propose(spec, options=HoleOptions(), *, manual=(), overrides=(), additions=(
     if not plan.conflicts or any("FACE_MATERIAL_INSUFFICIENT" in c for c in plan.conflicts):
         return plan
     alternatives=[]
+    # Existing alternatives are limited to body groups. A conflict on a
+    # separate physical outer plate is refused, never relocated to another face.
     groups={m.group_id:m for m in plan.members if m.part_key=="box_body"}
     moved=dict(plan.overrides)
     # A narrow support cannot be repaired by sliding its holes along the rail.
