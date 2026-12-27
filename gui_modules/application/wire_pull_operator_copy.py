@@ -53,6 +53,20 @@ def dual_fastener_check_export_text(error: Exception) -> str | None:
     _LOG.warning('Wire-pull dual fastener export rejected: %s', error)
     return DUAL_FASTENER_CHECK_GUIDANCE
 
+
+HEAD_TAIL_FASTENER_MANUFACTURING_SOURCE_CHANGED = (
+    '封頭／封尾固定帶加工來源已變更，請重新開啟專案並重新預覽確認。'
+)
+
+
+def head_tail_fastener_manufacturing_source_error_text(error: Exception) -> str | None:
+    """Translate only the stale-source rejection and preserve other diagnostics."""
+    detail = str(error)
+    if detail != 'WIRE_PULL_HEAD_TAIL_FASTENER_MANUFACTURING_SOURCE_CHANGED':
+        return None
+    _LOG.warning('Wire-pull head/tail fastener manufacturing source rejected: %s', detail)
+    return HEAD_TAIL_FASTENER_MANUFACTURING_SOURCE_CHANGED
+
 _STRIP_ERRORS = {
     'WIRE_PULL_SHARED_OPENING_STRIP_SOURCE_REQUIRED': '請先選取已存檔的右側開口面。',
     'WIRE_PULL_SHARED_OPENING_STRIP_COMMON_CUT_REQUIRED': '右側必須有單一已存檔開口。',

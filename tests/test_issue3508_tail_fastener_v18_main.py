@@ -163,7 +163,10 @@ def test_main_explicit_tail_manufacturing_confirm_save_open_uses_composed_export
         mutate_after_consent[0] = True
         controls.head_fastener_manufacturing_confirm_button.invoke()
         root.update()
-        assert 'WIRE_PULL_HEAD_TAIL_FASTENER_MANUFACTURING_SOURCE_CHANGED' in controls.status.get()
+        assert controls.status.get() == (
+            '封頭／封尾固定帶加工來源已變更，請重新開啟專案並重新預覽確認。'
+        )
+        assert 'WIRE_PULL_HEAD_TAIL_FASTENER_MANUFACTURING_SOURCE_CHANGED' not in controls.status.get()
         assert host.project_controller.committed_snapshot() == v17
         assert source_path.read_bytes() == original_bytes + b' '
         assert _fingerprints(old_dxf) == old_dxfs
