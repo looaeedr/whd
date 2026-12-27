@@ -328,11 +328,28 @@ def _assert_two_distinct_marks(outputs, features_by_bay):
         doc = ezdxf.readfile(path)
         assert doc.header["$INSUNITS"] == 4
         assert doc.layers.get("MARKING").dxf.linetype == "CONTINUOUS"
-        expected = [[(p.x, p.y) for p in points] for feature in features for _, points, _ in feature.layered_profiles]
-        actual = [list(e.get_points("xy")) for e in doc.modelspace() if e.dxf.layer == "MARKING"]
+        expected = []
+        for feature in features:
+            if api.is_manual_round_mark(feature):
+                expected.append(("CIRCLE", (feature.offset.x, feature.offset.y, feature.diameter / 2)))
+            else:
+                expected.extend(("LWPOLYLINE", [(p.x, p.y) for p in points]) for _, points, _ in feature.layered_profiles)
+        actual = []
+        for entity in doc.modelspace():
+            if entity.dxf.layer != "MARKING":
+                continue
+            if entity.dxftype() == "CIRCLE":
+                actual.append(("CIRCLE", (entity.dxf.center.x, entity.dxf.center.y, entity.dxf.radius)))
+            else:
+                assert entity.dxftype() == "LWPOLYLINE"
+                actual.append(("LWPOLYLINE", list(entity.get_points("xy"))))
         assert len(actual) == len(expected)
-        for row, want in zip(actual, expected):
-            assert row == [pytest.approx(point, abs=1e-8) for point in want]
+        for (kind, row), (wanted_kind, want) in zip(actual, expected):
+            assert kind == wanted_kind
+            if kind == "CIRCLE":
+                assert row == pytest.approx(want, abs=1e-8)
+            else:
+                assert row == [pytest.approx(point, abs=1e-8) for point in want]
         both.append(actual)
     assert both[0] != both[1]
 
@@ -671,7 +688,7 @@ def test_external_box_piece_donor_to_explicit_receiving_bay(tmp_path):
                   target_snapshot=saved, target_live_snapshot=live, opened_target=opened)
     rows = api.list_external_box_piece_scoped_copy_candidates(source=source, target=target)
     pieces = {r[0] for r in rows}
-    assert pieces == {"box_body:left_side"}
+    assert pieces == {"box_body:left_side", "box_body:back"}
     key, group, *_ = next(r for r in rows if r[0] == "box_body:left_side")
     ports = dict(source=source, target=target, source_part_key=key, source_group_id=group)
     mark, current = api.verify_external_box_piece_scoped_copy(**ports)
@@ -699,8 +716,10 @@ def test_external_box_piece_donor_to_explicit_receiving_bay(tmp_path):
             api.verify_external_box_piece_scoped_copy(**dict(ports, source=bad))
     with pytest.raises(ValueError, match="PHYSICAL|EXPLICIT|SOURCE_GROUP"):
         api.verify_external_box_piece_scoped_copy(**dict(ports, source_part_key="door"))
-    with pytest.raises(ValueError, match="EXPLICIT_BOX_BODY_PHYSICAL_SOURCE_REQUIRED"):
+    with pytest.raises(ValueError, match="SOURCE_GROUP"):
         api.verify_external_box_piece_scoped_copy(**dict(ports, source_part_key="box_body:back"))
+    with pytest.raises(ValueError, match="SOURCE_GROUP_MISSING"):
+        api.verify_external_box_piece_scoped_copy(**dict(ports, source_part_key="box_body:right_side"))
     with pytest.raises(ValueError, match="SOURCE_GROUP"):
         api.verify_external_box_piece_scoped_copy(**dict(ports, source_group_id="wrong"))
     with pytest.raises(ValueError, match="OWNER_STALE"):
@@ -708,8 +727,84 @@ def test_external_box_piece_donor_to_explicit_receiving_bay(tmp_path):
     assert target_path.read_bytes() == target_bytes and donor_path.read_bytes() == donor_bytes
 
 
+def _three_marked_box_donor(tmp_path):
+    from pathlib import Path
+    from ae_engine.operator_box_body_piece_marking import prepare_box_body_piece_marking_commit
+    from ae_engine.operator_root_marking_store import ROOT_MARKING_STORE_KEY
+
+    original = Path(__file__).parent / "fixtures" / "issue3414_saved_box_body_piece_marking_donor.p6fold"
+    snap = read_project(original)["snapshot"]
+    normalized = {**snap, "box_body_structure": snap["workspace"]["box_body_structure"]}
+    key = "box_body:right_side"
+    geometry = api.resolve_saved_ordinary_copy_geometry(snap, key)
+    opened, modal = api.open_box_body_piece_marking_modal_source(normalized, geometry, key)
+    assert not opened.saved_marks
+    centre = modal.context.render_data.material.representative_point()
+    circle = api.create_physical_sheet_mark(modal, (), tool="circle", centre=Vec2(centre.x, centre.y), diameter=5.)
+    structure, ledger = prepare_box_body_piece_marking_commit(normalized, geometry, opened, (circle,))
+    extended = deepcopy(snap)
+    extended["workspace"]["box_body_structure"] = structure
+    extended[ROOT_MARKING_STORE_KEY] = ledger
+    return _raw_write(tmp_path / "three-marked-donor.p6fold", extended)
+
+
+def test_external_all_three_box_piece_donors_to_selected_receiving_bay(tmp_path):
+    from hashlib import sha256
+    from tests.test_issue1502_current_csv_multi_bay_once import _provider
+    from tests.test_issue3414_box_body_piece_marking_export import _raw
+    import ezdxf
+
+    donor_path = _three_marked_box_donor(tmp_path)
+    donor_bytes = donor_path.read_bytes()
+    source = dict(source_project_path=donor_path, source_project_sha256=sha256(donor_bytes).hexdigest(),
+                  source_snapshot=read_project(donor_path)["snapshot"])
+    target_path = _raw_write(tmp_path / "target.p6fold", _real_source())
+    target_bytes = target_path.read_bytes()
+    saved = read_project(target_path)["snapshot"]
+    a, b = _ids(saved)
+    opened = api.open_physical_sheet_marking("base_plate", snapshot=saved, selection=(0, 1), expected_owner=b)
+    target = dict(target_project_path=target_path, target_project_sha256=sha256(target_bytes).hexdigest(),
+                  target_snapshot=saved, target_live_snapshot=deepcopy(saved), opened_target=opened)
+    pieces = ("box_body:left_side", "box_body:back", "box_body:right_side")
+    assert api.list_saved_box_body_piece_marking_copy_parts(**source, target_part_key="head") == pieces
+    rows = api.list_external_box_piece_scoped_copy_candidates(source=source, target=target)
+    assert tuple(r[0] for r in rows) == pieces
+    assert tuple(r[2] for r in rows) == ("line", "line", "circle")
+    keys = {row[0]: row[1] for row in rows}
+    assert len(set(keys.values())) == 3
+    provider, _ = _provider(saved)
+    before = api.export_current_receiving_multibay_dxf(saved, physical_bay_geometry_provider=provider,
+                 flags={"base_plate": True}, output_dir=tmp_path / "before", pre_commit_guard=lambda: None)
+    guide = next(p for p in opened.context.render_data.scene.primitives if isinstance(p, LinePrimitive) and p.layer == "BEND")
+    position = Vec2((guide.p1.x + guide.p2.x)/2 + 35, (guide.p1.y + guide.p2.y)/2)
+    for i, piece in enumerate(pieces):
+        ports = dict(source=source, target=target, source_part_key=piece, source_group_id=keys[piece])
+        mark, current = api.verify_external_box_piece_scoped_copy(**ports)
+        assert current.owner_id == b
+        for other in pieces:
+            if other != piece:
+                with pytest.raises(ValueError, match="SOURCE_GROUP"):
+                    api.verify_external_box_piece_scoped_copy(**dict(ports, source_part_key=other))
+        clone = api.place_external_box_piece_scoped_copy(**ports, target_features=(), target_position=position)
+        assert clone != mark
+        store = api.SCOPED_BASE_PLATE_MARKS
+        committed = api.commit_physical_sheet_marking(current, opened, (clone,)).scoped_store
+        final = read_project(_raw_write(tmp_path / f"selected-{i}.p6fold", {**saved, store: committed}))["snapshot"]
+        assert a not in final[store] and final[store][b]["features"] == [clone]
+        provider, _ = _provider(final)
+        after = api.export_current_receiving_multibay_dxf(final, physical_bay_geometry_provider=provider,
+                    flags={"base_plate": True}, output_dir=tmp_path / f"after-{i}", pre_commit_guard=lambda: None)
+        _assert_two_distinct_marks(after, ((), (clone,)))
+        assert set(after) == set(before)
+        for key in after:
+            doc = ezdxf.readfile(after[key]); assert doc.units == 4 and not doc.audit().errors
+            assert _raw(after[key], {"CUTTING", "BEND", "BLIND_HOLE"}) == _raw(before[key], {"CUTTING", "BEND", "BLIND_HOLE"})
+    assert donor_path.read_bytes() == donor_bytes and target_path.read_bytes() == target_bytes
+
+
 @pytest.mark.requires_tk_display
-def test_external_box_piece_source_picker_scoped_receiving_save_reopen(tmp_path, monkeypatch):
+def test_external_box_piece_source_picker_scoped_receiving_save_reopen(tmp_path, monkeypatch, source_piece="box_body:left_side"):
+
     import tkinter as tk
     import gui
     from pathlib import Path
@@ -719,6 +814,8 @@ def test_external_box_piece_source_picker_scoped_receiving_save_reopen(tmp_path,
     from tests.test_issue3413_primary_group_real_tk import _actual_editor_confirm
     from tests.test_issue1502_current_csv_multi_bay_once import _provider
     donor_path = Path(__file__).parent / "fixtures" / "issue3414_saved_box_body_piece_marking_donor.p6fold"
+    if source_piece == "box_body:right_side":
+        donor_path = _three_marked_box_donor(tmp_path)
     donor_bytes = donor_path.read_bytes()
     donor_copy = tmp_path / "donor.p6fold"; donor_copy.write_bytes(donor_bytes)
     target = _raw_write(tmp_path / "target.p6fold", _real_source())
@@ -744,7 +841,12 @@ def test_external_box_piece_source_picker_scoped_receiving_save_reopen(tmp_path,
         load(target)
         opening_ledger=deepcopy(app._phase6_input_snapshot.get(store_key,{}))
         def choose(title,prompt,**kw):
-            choices.append(prompt); return 1
+            choices.append(prompt)
+            if title == "選擇箱身實體打標":
+                label = {"box_body:left_side": "箱身左側片", "box_body:back": "箱身後片", "box_body:right_side": "箱身右側片"}[source_piece]
+                row = next(row for row in prompt.splitlines() if label in row)
+                return int(row.split(".", 1)[0])
+            return 1
         def donor_file(**kwargs):
             opened_files.append(True); return str(donor_copy)
         monkeypatch.setattr(simpledialog,"askinteger",choose)

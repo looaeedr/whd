@@ -428,3 +428,10 @@ def test_marking_copy_operator_error_text_keeps_technical_diagnostics_in_log(cap
 def test_primary_scoped_receiving_box_piece_external_copy(tmp_path, monkeypatch):
     from tests.test_issue3414_scoped_marking_proto import test_external_box_piece_source_picker_scoped_receiving_save_reopen
     test_external_box_piece_source_picker_scoped_receiving_save_reopen(tmp_path, monkeypatch)
+
+
+@pytest.mark.requires_tk_display
+@pytest.mark.parametrize("source_piece", ("box_body:back", "box_body:right_side"))
+def test_primary_scoped_receiving_other_box_piece_external_copy(tmp_path, monkeypatch, source_piece):
+    from tests.test_issue3414_scoped_marking_proto import test_external_box_piece_source_picker_scoped_receiving_save_reopen
+    test_external_box_piece_source_picker_scoped_receiving_save_reopen(tmp_path, monkeypatch, source_piece)
