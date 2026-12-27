@@ -20,8 +20,41 @@ from tests.test_issue3412_manual_marking_first_sheet import actual_sheet
 from tests.test_issue3413_manual_group_engine import _group
 
 
-@pytest.mark.parametrize("target_part_key", ("door", "base_plate", "box_body:back"))
-def test_box_body_piece_donor_is_scoped_to_existing_endcap_targets(target_part_key):
+@pytest.mark.parametrize("target_part_key", ("door", "base_plate", "box_body:back", "ib_door"))
+def test_box_body_piece_donor_rejects_unsupported_targets(target_part_key, tmp_path):
+    if target_part_key in ("door", "base_plate"):
+        from hashlib import sha256
+        from pathlib import Path
+
+        from phase6_project_file import read_project
+
+        source_path = Path(__file__).parent / "fixtures" / "issue3414_saved_box_body_piece_marking_donor.p6fold"
+        source_snapshot = read_project(source_path)["snapshot"]
+        source_sha256 = sha256(source_path.read_bytes()).hexdigest()
+        assert api.list_saved_box_body_piece_marking_copy_parts(
+            source_snapshot=source_snapshot,
+            source_project_path=source_path,
+            source_project_sha256=source_sha256,
+            target_part_key=target_part_key,
+        ) == ()
+
+        target_path = Path(__file__).parent / "fixtures" / "vault_overlay_w400_t2_fw25.p6fold"
+        target_snapshot = read_project(target_path)["snapshot"]
+        target_sha256 = sha256(target_path.read_bytes()).hexdigest()
+        target_geometry = api.resolve_saved_ordinary_copy_geometry(target_snapshot, target_part_key)
+        assert api.list_saved_box_body_piece_marking_copy_parts(
+            source_snapshot=source_snapshot,
+            source_project_path=source_path,
+            source_project_sha256=source_sha256,
+            target_part_key=target_part_key,
+            target_snapshot=target_snapshot,
+            target_project_path=target_path,
+            target_project_sha256=target_sha256,
+            target_live_snapshot=target_snapshot,
+            target_live_geometry=target_geometry,
+            target_opened_receipt=None,
+        ) == ()
+        return
     with pytest.raises(ValueError, match="MANUAL_COPY_BOX_BODY_ENDCAP_TARGET_REQUIRED"):
         api.verify_saved_endcap_marking_copy(
             source_group_id="saved-group",
