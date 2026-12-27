@@ -1467,6 +1467,19 @@ def resolve_wire_pull_right_shared_opening_strip_check(snapshot, *, identity, se
         strip_thickness_mm=strip_thickness_mm, cover_thickness_mm=cover_thickness_mm, screws=screws)
 
 
+def resolve_wire_pull_left_shared_opening_strip_check(
+        snapshot, *, expected_snapshot, identity, strip_thickness_mm, cover_thickness_mm,
+        seam_u=None, seam_v=None, profile=None, screws=()):
+    """Return a detached left shared-opening strip CHECK without persistence or DXF authority."""
+    if snapshot != expected_snapshot:
+        raise ValueError('WIRE_PULL_SHARED_STRIP_PROJECT_SOURCE_CHANGED')
+    from .cabinet_types.wire_pull_shared_opening_strip_check import resolve_left_shared_opening_strip_check
+    return resolve_left_shared_opening_strip_check(
+        snapshot, identity=identity, seam_u=seam_u, seam_v=seam_v,
+        strip_thickness_mm=strip_thickness_mm, cover_thickness_mm=cover_thickness_mm,
+        profile=profile, screws=screws)
+
+
 def project_wire_pull_right_shared_opening_strip_workspace(snapshot, *, expected_snapshot, identity, seam_u,
                                                     strip_thickness_mm, cover_thickness_mm=None, cover_thickness_by_id_mm=None, screws=(), screw_rows=None):
     """Read-only right-side CHECK assembly projection; never a saved/export source."""
