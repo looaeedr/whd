@@ -8,6 +8,7 @@ import pytest
 from ae_engine import WirePullBoxSpec, manufacturing_api as api
 from ae_engine.sheetmetal_feature_core import CircleFeature, FeatureAnchor
 from ae_engine.sheetmetal_geometry import Vec2
+from ae_engine.cabinet_types.wire_pull_holes import FIXED_LAYOUT_SPAN_TIERS, HoleDefaults
 from phase6_project_file import PROJECT_SCHEMA, read_project, write_project
 
 
@@ -19,6 +20,68 @@ def _source():
         spec, flat_bounds=(400, 150, 500, 210), manual=(("box_body", (old, mark)),),
     )
     return api.build_wire_pull_project_snapshot(spec, proposal), old, mark
+
+
+def test_six_hole_defaults_engine_transaction_preserves_all_manual_owners_and_factory_override():
+    spec = WirePullBoxSpec(637, 411, 223, 3)
+    options = api.wire_pull_new_project_hole_options()
+    topology = api.resolve_standard_cabinet_topology(spec)
+    manual = []
+    for part in topology.parts:
+        point = part.render_data.material.representative_point()
+        feature = CircleFeature(
+            4., FeatureAnchor.ABSOLUTE_FINISHED_FACE,
+            Vec2(point.x, point.y), source_type="MANUAL_DEFAULTS_TEST",
+        )
+        manual.append((part.part_key, (feature,)))
+    base = api.propose_wire_pull_holes(spec, options, manual=tuple(manual))
+    anchor = next(m for m in base.members if m.kind == "anchor" and m.face_id == "rear")
+    override = (anchor.group_id, (anchor.world[0] + 20., anchor.world[1]))
+    original = api.propose_wire_pull_holes(
+        spec, options, manual=tuple(manual), overrides=(override,),
+    )
+    assert not original.conflicts
+    snapshot = api.build_wire_pull_project_snapshot(spec, original)
+    changed = {
+        "fixed_pitch": 350., "seal_offset": 120., "anchor_break": 900.,
+        "anchor_near": 125., "anchor_far": 175., "anchor_extra": 900.,
+    }
+
+    proposal, candidate = api.propose_wire_pull_hole_defaults(
+        snapshot, expected_snapshot=snapshot, defaults=changed,
+    )
+
+    assert snapshot == api.build_wire_pull_project_snapshot(spec, original)
+    assert proposal.options.fixed_layout == FIXED_LAYOUT_SPAN_TIERS
+    assert proposal.options.defaults == HoleDefaults(**changed)
+    assert proposal.manual == original.manual == tuple(manual)
+    assert proposal.overrides == original.overrides == (override,)
+    assert proposal.additions == original.additions
+    assert proposal.removed == original.removed
+    assert proposal.sizes == original.sizes
+    assert tuple(m for m in proposal.members if m.kind == "fixed") == tuple(
+        m for m in original.members if m.kind == "fixed"
+    ), "span-tier mode does not use fixed_pitch for its geometry"
+    assert candidate["wire_pull_standard"]["options"]["fixed_layout"] == FIXED_LAYOUT_SPAN_TIERS
+    restored, _ = api.restore_wire_pull_project_snapshot(candidate)
+    assert restored == proposal
+
+    factory, reset = api.propose_wire_pull_hole_defaults(
+        candidate, expected_snapshot=candidate,
+        defaults=api.wire_pull_default_hole_options().defaults,
+    )
+    assert factory.options.defaults == api.wire_pull_default_hole_options().defaults
+    assert factory.options.fixed_layout == FIXED_LAYOUT_SPAN_TIERS
+    assert factory.manual == proposal.manual and factory.overrides == proposal.overrides
+    assert reset["wire_pull_standard"]["options"]["fixed_layout"] == FIXED_LAYOUT_SPAN_TIERS
+
+    stale = deepcopy(snapshot)
+    stale["unrelated"] = True
+    with pytest.raises(ValueError, match="WIRE_PULL_PROJECT_SOURCE_CHANGED"):
+        api.propose_wire_pull_hole_defaults(snapshot, expected_snapshot=stale, defaults=changed)
+    bad = dict(changed, anchor_extra=float("nan"))
+    with pytest.raises(ValueError):
+        api.propose_wire_pull_hole_defaults(snapshot, expected_snapshot=snapshot, defaults=bad)
 
 
 def test_four_scoped_contexts_and_edit_save_reload(tmp_path):

@@ -64,6 +64,8 @@ class WirePullSourceControls:
                     widget.state(('!disabled',))
         self._opening_override_widgets = []
         self._opening_manual_override = tk.BooleanVar(self.frame, value=False)
+        from gui_modules.application.wire_pull_hole_defaults_controls import WirePullHoleDefaultsControls
+        self._hole_defaults_controls = WirePullHoleDefaultsControls(self)
         ttk.Checkbutton(self.frame, text="進階：手動開口 U/V（預設用 FW）",
                         variable=self._opening_manual_override,
                         command=self._sync_opening_override_visibility).pack(anchor="w")
@@ -2074,6 +2076,7 @@ class WirePullSourceControls:
                            self.cover_button,self.left_cover_button,self.right_cover_button):
                 widget.state(('!disabled',))
             self.status.set('已還原確認的專案來源。')
+        self._hole_defaults_controls.restore(self.proposal, snapshot)
 
     def _seal_title(self):
         return {'left':'左','right':'右','rear':'後'}[self._seal_side]
@@ -2672,7 +2675,11 @@ class WirePullSourceControls:
         except (ValueError,TypeError,KeyError) as exc:
             self.status.set(opposed_seal_error_text(exc) if opposed else str(exc));return False
 
-    def _require_current_source(self):
+    def _require_current_source(self, *, allow_hole_defaults_pending=False):
+        defaults_controls = getattr(self, '_hole_defaults_controls', None)
+        if (not allow_hole_defaults_pending and defaults_controls is not None
+                and defaults_controls._pending is not None):
+            raise ValueError('WIRE_PULL_HOLE_DEFAULTS_UNSAVED_PREVIEW')
         snapshot = self.controller.committed_snapshot()
         if (self._source_snapshot is None
                 or self._source_epoch != self.controller.project_load_epoch

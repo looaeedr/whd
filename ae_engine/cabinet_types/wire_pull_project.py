@@ -203,6 +203,47 @@ def build_wire_pull_project_snapshot(spec, proposal):
     return _source_snapshot(spec, proposal)
 
 
+def propose_wire_pull_hole_defaults(snapshot, *, expected_snapshot, defaults):
+    """Return an immutable six-default edit for an existing standard project.
+
+    The original project remains the source until its caller confirms the
+    candidate. Existing manual features and all other hole-source records are
+    replayed through the same canonical proposal owner.
+    """
+    from ..project_feature_codec import _decode
+
+    decoded = _decode(snapshot)
+    expected = _decode(expected_snapshot)
+    if decoded != expected:
+        raise ValueError('WIRE_PULL_PROJECT_SOURCE_CHANGED')
+    row = decoded.get(KEY) if isinstance(decoded, dict) else None
+    if (not isinstance(row, dict) or type(row.get('version')) is not int
+            or row['version'] != 1):
+        raise ValueError('WIRE_PULL_HOLE_DEFAULTS_PROJECT_VERSION_UNSUPPORTED')
+    original, _renders, physical = _restore_project(decoded)
+    if physical is not None:
+        raise ValueError('WIRE_PULL_HOLE_DEFAULTS_PROJECT_VERSION_UNSUPPORTED')
+    if isinstance(defaults, HoleDefaults):
+        checked_defaults = defaults
+    elif isinstance(defaults, Mapping):
+        checked_defaults = _typed(HoleDefaults, dict(defaults))
+    else:
+        raise ValueError('WIRE_PULL_HOLE_DEFAULTS_REQUIRED')
+    proposal = propose(
+        original.spec,
+        replace(original.options, defaults=checked_defaults),
+        manual=original.manual,
+        overrides=original.overrides,
+        additions=original.additions,
+        removed=original.removed,
+        sizes=original.sizes,
+    )
+    if proposal.conflicts:
+        raise ValueError('WIRE_PULL_HOLE_DEFAULTS_CONFLICT:' + '|'.join(proposal.conflicts))
+    candidate = build_wire_pull_project_snapshot(proposal.spec, proposal)
+    return proposal, candidate
+
+
 def _restore_project(snapshot, *, include_rear_fixed_holes=True, return_fixed_holes=False,
                      allow_rear_seal_check=False):
     _strict_record(snapshot, ('model', KEY))

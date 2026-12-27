@@ -22,6 +22,10 @@ def _validate_live_relief_for_save(host):
 def _block_head_corner_preview_save(host):
     designer = getattr(host, "fold_designer_app", None)
     controls = getattr(designer, "_wire_pull_source_controls", None)
+    defaults_controls = getattr(controls, "_hole_defaults_controls", None)
+    if defaults_controls is not None and defaults_controls._pending is not None:
+        messagebox.showerror("存檔失敗", "孔位距離仍在預覽，請先取消或確認後再存檔。", parent=host.root)
+        return True
     if getattr(controls, "_right_strip_pending", None) is not None:
         messagebox.showerror("存檔失敗", "右側雙蓋與固定條僅供預覽；請先取消預覽。", parent=host.root)
         return True

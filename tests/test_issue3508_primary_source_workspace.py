@@ -504,3 +504,207 @@ def test_six_anchor_faces_real_main_mixed(tmp_path,monkeypatch):
         assert tags(out/'box_body.dxf')!=tags(before/'box_body.dxf') and tags(out/'lid.dxf')!=tags(before/'lid.dxf')
         assert source.read_bytes()==original_bytes
     finally:root.destroy()
+
+@pytest.mark.requires_tk_display
+@pytest.mark.skipif(os.name != 'nt' and not os.environ.get('DISPLAY'), reason='requires Tk display')
+def test_primary_main_hole_defaults_preview_cancel_confirm_save_open_and_export(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from hashlib import sha256
+    import ezdxf
+    import gui
+    from ae_engine import WirePullBoxSpec
+    from ae_engine.cabinet_types.wire_pull_holes import FIXED_LAYOUT_SPAN_TIERS, HoleDefaults
+    from ae_engine.sheetmetal_feature_core import CircleFeature, FeatureAnchor
+    from ae_engine.sheetmetal_geometry import Vec2
+    from phase6_project_file import PROJECT_SCHEMA, write_project
+
+    from tests.test_issue3508_manual_hole_editor_source import _rear_anchor_legacy_snapshot
+    legacy_snapshot = _rear_anchor_legacy_snapshot()
+    legacy, _ = api.restore_wire_pull_project_snapshot(legacy_snapshot)
+    spec = legacy.spec
+    manual = dict(legacy.manual)
+    face_snapshot = legacy_snapshot
+    for owner, uv in (('head', (327.5, 130.5)), ('tail', (327.5, 120.5)), ('lid', (317.5, 599.))):
+        face_snapshot = api.edit_wire_pull_anchor_face_source(
+            face_snapshot, expected_snapshot=face_snapshot, operation='add',
+            identity=(owner, 'outer'), group_id='added:main-defaults-' + owner, face_uv=uv,
+        )
+    outer_legacy, _ = api.restore_wire_pull_project_snapshot(face_snapshot)
+    rear_anchor = next(member for member in outer_legacy.members if member.kind == 'anchor' and member.face_id == 'rear')
+    factory_override = (rear_anchor.group_id, (rear_anchor.world[0] + 20., rear_anchor.world[1]))
+    proposal = api.propose_wire_pull_holes(
+        spec, replace(outer_legacy.options, fixed_layout=FIXED_LAYOUT_SPAN_TIERS),
+        manual=tuple(manual.items()), additions=outer_legacy.additions,
+        overrides=(*outer_legacy.overrides, factory_override), removed=outer_legacy.removed, sizes=outer_legacy.sizes,
+    )
+    assert not proposal.conflicts
+    assert proposal.options.defaults == HoleDefaults(480., 110., 1000., 100., 150., 1800.)
+    assert {member.face_id for member in proposal.members if member.kind == 'anchor' and member.part_key == 'box_body'} == {'rear', 'left', 'right'}
+    assert {(member.part_key, member.face_id) for member in proposal.members if member.kind == 'anchor'} >= {
+        ('box_body', 'rear'), ('box_body', 'left'), ('box_body', 'right'),
+        ('head', 'outer'), ('tail', 'outer'), ('lid', 'outer'),
+    }
+    initial = api.build_wire_pull_project_snapshot(spec, proposal)
+    source_file = Path(write_project(tmp_path / 'source.p6fold', {
+        'schema': PROJECT_SCHEMA, 'snapshot': initial,
+    }))
+    source_bytes = source_file.read_bytes()
+    original_hash = sha256(source_bytes).hexdigest()
+    existing_output = tmp_path / 'existing-formal-dxf'
+    api.save_wire_pull_saved_project_dxf(
+        source_file, existing_output, expected_source_sha256=original_hash,
+    )
+    original_dxf_fingerprints = {
+        path.name: (sha256(path.read_bytes()).hexdigest(), path.stat().st_mtime_ns)
+        for path in existing_output.glob('*.dxf')
+    }
+
+    root = tk.Tk()
+    root.geometry('1400x900+0+0')
+    errors = []
+    root.report_callback_exception = lambda *args: errors.append(args[-1])
+    monkeypatch.setattr(messagebox, 'showerror', lambda *args, **kwargs: errors.append(args[1]))
+    monkeypatch.setattr(messagebox, 'showinfo', lambda *args, **kwargs: None)
+    try:
+        host = gui.Phase6PrimaryApplication(root)
+        root.update()
+        app = host.fold_designer_app
+        controller = host.project_controller
+        monkeypatch.setattr(filedialog, 'askopenfilename', lambda **kwargs: str(source_file))
+        app.project_file_menu.invoke(0)
+        root.update()
+        assert not errors, errors
+        assert controller.committed_snapshot() == initial
+        initial_toplevels = tuple(child for child in root.winfo_children() if isinstance(child, tk.Toplevel))
+        if not app.parameter_settings_window.winfo_viewable():
+            app.parameter_lock_button.invoke()
+            root.update()
+        controls = app._wire_pull_source_controls._hole_defaults_controls
+        original_result = app._phase6_committed_source_result
+        original_triangles = tuple(t for part in original_result.geometry.parts for t in part.formed_world_triangles)
+        assert tuple(child for child in root.winfo_children() if isinstance(child, tk.Toplevel)) == initial_toplevels
+        assert controls.frame.winfo_exists() and controls.frame.winfo_viewable()
+        assert set(controls.fields) == {
+            'fixed_pitch', 'seal_offset', 'anchor_break', 'anchor_near', 'anchor_far', 'anchor_extra',
+        }
+        assert all(entry.winfo_exists() for entry in controls.entries.values())
+        assert '600／1300／1900' in controls.mode_text.get()
+        assert '不以該值重算' in controls.mode_text.get()
+        assert controller.committed_snapshot()['wire_pull_standard']['options']['fixed_layout'] == FIXED_LAYOUT_SPAN_TIERS
+
+        changed = {
+            'fixed_pitch': 350., 'seal_offset': 120., 'anchor_break': 900.,
+            'anchor_near': 125., 'anchor_far': 175., 'anchor_extra': 900.,
+        }
+        for key, value in changed.items():
+            controls.fields[key].set(str(value))
+        assert controls.preview_button.invoke() == 1
+        root.update()
+        assert controls._pending is not None
+        candidate_result = controls._pending[4]
+        assert app._phase6_preview_source_result is candidate_result
+        assert candidate_result.geometry != original_result.geometry
+        assert app._phase6_committed_source_result is original_result
+        candidate_triangles = tuple(t for part in candidate_result.geometry.parts for t in part.formed_world_triangles)
+        assert tuple(app.final_scene_view.last_cutting_mesh) == candidate_triangles
+        assert controller.committed_snapshot() == initial and source_file.read_bytes() == source_bytes
+        export_pickers = []
+        monkeypatch.setattr(filedialog, 'askdirectory', lambda **kwargs: export_pickers.append(kwargs) or str(existing_output))
+        app.output_export_button.invoke()
+        root.update()
+        assert not export_pickers and errors and '孔位距離仍在預覽' in str(errors[-1])
+        assert {path.name: (sha256(path.read_bytes()).hexdigest(), path.stat().st_mtime_ns)
+                for path in existing_output.glob('*.dxf')} == original_dxf_fingerprints
+        errors.clear()
+        save_pickers = []
+        monkeypatch.setattr(filedialog, 'asksaveasfilename', lambda **kwargs: save_pickers.append(kwargs) or str(tmp_path / 'blocked-save.p6fold'))
+        app.project_file_menu.invoke(2)
+        root.update()
+        assert not save_pickers and errors and '孔位距離仍在預覽' in str(errors[-1])
+        assert not (tmp_path / 'blocked-save.p6fold').exists() and source_file.read_bytes() == source_bytes
+        errors.clear()
+        controls.cancel_button.invoke()
+        root.update()
+        assert controls._pending is None and controller.committed_snapshot() == initial
+        assert app._phase6_preview_source_result is None
+        assert app._phase6_committed_source_result is original_result
+        assert tuple(app.final_scene_view.last_cutting_mesh) == original_triangles
+        assert {key: float(value.get()) for key, value in controls.fields.items()} == {
+            key: getattr(proposal.options.defaults, key) for key in changed
+        }
+        controls.fields['anchor_far'].set('nan')
+        assert controls.preview_button.invoke() == 0
+        root.update()
+        assert controls._pending is None and controller.committed_snapshot() == initial
+        assert app._phase6_preview_source_result is None and tuple(app.final_scene_view.last_cutting_mesh) == original_triangles
+        assert source_file.read_bytes() == source_bytes
+
+        controls.reset_button.invoke()
+        root.update()
+        factory = api.wire_pull_default_hole_options().defaults
+        assert {key: float(value.get()) for key, value in controls.fields.items()} == {
+            key: getattr(factory, key) for key in changed
+        }
+        assert controller.committed_snapshot() == initial
+        for key, value in changed.items():
+            controls.fields[key].set(str(value))
+        controls.preview_button.invoke()
+        root.update()
+        assert controls._pending is not None and controller.committed_snapshot() == initial
+        controls.confirm_button.invoke()
+        root.update()
+        assert not errors, errors
+        committed = controller.committed_snapshot()
+        updated, _ = api.restore_wire_pull_project_snapshot(committed)
+        assert updated.options.defaults == HoleDefaults(**changed)
+        assert updated.options.fixed_layout == FIXED_LAYOUT_SPAN_TIERS
+        assert app._phase6_committed_source_result is not original_result
+        assert updated.manual == proposal.manual
+        assert updated.overrides == proposal.overrides
+        assert updated.additions == proposal.additions
+        assert updated.removed == proposal.removed and updated.sizes == proposal.sizes
+        assert {(member.part_key, member.face_id) for member in updated.members if member.kind == 'anchor'} >= {
+            ('box_body', 'rear'), ('box_body', 'left'), ('box_body', 'right'),
+            ('head', 'outer'), ('tail', 'outer'), ('lid', 'outer'),
+        }
+        assert controller.resolve_committed_source_geometry().geometry == app._phase6_committed_source_result.geometry
+        assert source_file.read_bytes() == source_bytes
+
+        saved_file = tmp_path / 'saved.p6fold'
+        monkeypatch.setattr(filedialog, 'asksaveasfilename', lambda **kwargs: str(saved_file))
+        app.project_file_menu.invoke(2)
+        root.update()
+        assert not errors and read_project(saved_file)['snapshot'] == committed
+        monkeypatch.setattr(filedialog, 'askopenfilename', lambda **kwargs: str(saved_file))
+        app.project_file_menu.invoke(0)
+        root.update()
+        assert not errors and controller.committed_snapshot() == committed
+        controls = app._wire_pull_source_controls._hole_defaults_controls
+        assert {key: float(value.get()) for key, value in controls.fields.items()} == changed
+        assert source_file.read_bytes() == source_bytes
+        assert sha256(source_file.read_bytes()).hexdigest() == original_hash
+
+        output = tmp_path / 'formal-four-dxf'
+        from tests.test_issue3508_rear_opening_gui import _assert_main_formal_four_dxfs
+        _assert_main_formal_four_dxfs(root, app, monkeypatch, output)
+        assert {path.name for path in output.glob('*.dxf')} == {
+            'box_body.dxf', 'head.dxf', 'tail.dxf', 'lid.dxf',
+        }
+        for path in output.glob('*.dxf'):
+            document = ezdxf.readfile(path)
+            assert document.units == 4 and not document.audit().errors
+        api_output = tmp_path / 'api-four-dxf'
+        api.save_wire_pull_saved_project_dxf(
+            saved_file, api_output,
+            expected_source_sha256=sha256(saved_file.read_bytes()).hexdigest(),
+        )
+        from collections import Counter
+        from ezdxf.lldxf.tagwriter import TagCollector
+        def semantic_entities(path):
+            document = ezdxf.readfile(path)
+            assert document.units == 4 and not document.audit().errors
+            return Counter((entity.dxftype(), tuple((tag.code, tag.value) for tag in TagCollector.dxftags(entity, dxfversion=document.dxfversion) if tag.code not in (5, 330))) for entity in document.modelspace())
+        for path in output.glob('*.dxf'):
+            assert semantic_entities(api_output / path.name) == semantic_entities(path)
+    finally:
+        root.destroy()
