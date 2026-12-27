@@ -503,3 +503,49 @@ def test_remove_confirmed_rear_cover_keeps_unrelated_source(tmp_path, with_left)
         document = ezdxf.readfile(output)
         assert document.units == 4 and not document.audit().errors
     assert saved.read_bytes() == original_bytes
+
+
+def test_v3_hole_defaults_replays_rear_cover_pairs_and_owners(tmp_path):
+    from copy import deepcopy
+    import pytest
+    source_bytes = V3_FIXTURE.read_bytes()
+    source = read_project(V3_FIXTURE)["snapshot"]
+    old, _ = api.restore_wire_pull_project_snapshot(source)
+    defaults = dict(source["wire_pull_standard"]["options"]["defaults"])
+    defaults["anchor_near"] = 110.
+    proposal, candidate = api.propose_wire_pull_hole_defaults(
+        source, expected_snapshot=source, defaults=defaults,
+    )
+    before, after = source["wire_pull_standard"], candidate["wire_pull_standard"]
+    assert after["version"] == 3 and proposal.spec == old.spec
+    for field in ("spec", "manual", "overrides", "additions", "removed", "sizes",
+                  "rear_flat_cover", "rear_fixed_holes"):
+        assert after[field] == before[field]
+    assert proposal.options.defaults.anchor_near == 110.
+    old_anchors = {m.group_id: m for m in old.members if m.kind == "anchor"}
+    new_anchors = {m.group_id: m for m in proposal.members if m.kind == "anchor"}
+    assert old_anchors.keys() == new_anchors.keys() and len(new_anchors) == 4
+    assert all(abs(a.world[0]-new_anchors[k].world[0]) == 10.
+               and abs(a.world[1]-new_anchors[k].world[1]) == 10.
+               and a.world[2] == new_anchors[k].world[2] for k,a in old_anchors.items())
+    assert tuple(m for m in old.members if m.kind != "anchor") == tuple(
+        m for m in proposal.members if m.kind != "anchor"
+    )
+    saved = write_project(tmp_path / "v3-defaults.p6fold", {
+        "schema": PROJECT_SCHEMA, "snapshot": candidate,
+    })
+    reopened = read_project(saved)["snapshot"]
+    assert reopened == candidate
+    assert api.restore_wire_pull_project_snapshot(reopened)[0] == proposal
+    assert api.inspect_wire_pull_saved_export(saved).manufacturing_blocker is None
+    stale = deepcopy(source)
+    stale["wire_pull_standard"]["options"]["defaults"]["anchor_near"] = 111.
+    with pytest.raises(ValueError, match="WIRE_PULL_PROJECT_SOURCE_CHANGED"):
+        api.propose_wire_pull_hole_defaults(source, expected_snapshot=stale, defaults=defaults)
+    with pytest.raises(ValueError):
+        api.propose_wire_pull_hole_defaults(source, expected_snapshot=source,
+                                            defaults=dict(defaults, anchor_break=float("nan")))
+    unconfirmed = read_project(FIXTURE)["snapshot"]
+    with pytest.raises(ValueError, match="WIRE_PULL_HOLE_DEFAULTS_PROJECT_VERSION_UNSUPPORTED"):
+        api.propose_wire_pull_hole_defaults(unconfirmed, expected_snapshot=unconfirmed, defaults=defaults)
+    assert V3_FIXTURE.read_bytes() == source_bytes

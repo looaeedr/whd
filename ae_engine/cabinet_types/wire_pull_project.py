@@ -225,10 +225,15 @@ def propose_wire_pull_hole_defaults(snapshot, *, expected_snapshot, defaults,
         raise ValueError('WIRE_PULL_PROJECT_SOURCE_CHANGED')
     row = decoded.get(KEY) if isinstance(decoded, dict) else None
     if (not isinstance(row, dict) or type(row.get('version')) is not int
-            or row['version'] != 1):
+            or row['version'] not in (1, 3)):
         raise ValueError('WIRE_PULL_HOLE_DEFAULTS_PROJECT_VERSION_UNSUPPORTED')
-    original, _renders, physical = _restore_project(decoded)
-    if physical is not None:
+    original, _renders, physical, saved_fixed = _restore_project(
+        decoded, return_fixed_holes=True,
+    )
+    has_rear_pairs = row['version'] == 3
+    if has_rear_pairs != (physical is not None and saved_fixed is not None):
+        raise ValueError('WIRE_PULL_HOLE_DEFAULTS_PROJECT_VERSION_UNSUPPORTED')
+    if not has_rear_pairs and physical is not None:
         raise ValueError('WIRE_PULL_HOLE_DEFAULTS_PROJECT_VERSION_UNSUPPORTED')
     if isinstance(defaults, HoleDefaults):
         checked_defaults = defaults
@@ -245,7 +250,7 @@ def propose_wire_pull_hole_defaults(snapshot, *, expected_snapshot, defaults,
         except TypeError as exc:
             raise ValueError('WIRE_PULL_ANCHOR_FACE_SELECTION_INVALID') from exc
     proposal = propose(
-        original.spec,
+        _bare_proposal(original).spec,
         replace(original.options, **option_changes),
         manual=original.manual,
         overrides=original.overrides,
@@ -255,7 +260,24 @@ def propose_wire_pull_hole_defaults(snapshot, *, expected_snapshot, defaults,
     )
     if proposal.conflicts:
         raise ValueError('WIRE_PULL_HOLE_DEFAULTS_CONFLICT:' + '|'.join(proposal.conflicts))
-    candidate = build_wire_pull_project_snapshot(proposal.spec, proposal)
+    if not has_rear_pairs:
+        candidate = build_wire_pull_project_snapshot(proposal.spec, proposal)
+        return proposal, candidate
+
+    # The incoming v3 fixed-pair record has already been revalidated. Reuse
+    # the original bare plate proposal, installed-cover owner and paired-hole
+    # solver; never transplant stale positions or infer a different cover.
+    from .wire_pull_holes import _propose_rear_flat_cover_fixed_holes_check_from_source
+    physical = _resolve_rear_flat_cover_physical(
+        proposal, original.spec.rear_flat_cover_thickness_mm,
+    )
+    proposal = replace(proposal, spec=original.spec)
+    check = _propose_rear_flat_cover_fixed_holes_check_from_source(
+        proposal, physical, ('box_body', 'rear'),
+    )
+    candidate = _source_snapshot(
+        original.spec, proposal, physical=check.geometry, rear_fixed_holes=check,
+    )
     return proposal, candidate
 
 
