@@ -16,6 +16,7 @@ _SIDE_ANCHOR_ERRORS = {
     'WIRE_PULL_SIDE_ANCHOR_SOURCE_UNSUPPORTED': '此來源不支援實體板面的壁虎孔，請核對啟用設定及實際板件。',
     'WIRE_PULL_SIDE_ANCHOR_FACE_REQUIRED': '請選左側或右側。',
     'WIRE_PULL_ANCHOR_FACE_REQUIRED': '請重新選取支援的實體板面。',
+    'WIRE_PULL_REAR_ANCHOR_FACE_REQUIRED': '請選取原箱身後側壁虎孔的實體板面。',
     'WIRE_PULL_HOLE_ADDITION_OWNER_UNSUPPORTED': '壁虎孔的實體板件來源不符，請核對板件及選面。',
     'WIRE_PULL_HOLE_ADDITION_FACE_UNSUPPORTED': '所選板面不支援此壁虎孔，請重新選面。',
     'WIRE_PULL_PROJECT_SOURCE_INVALID': '壁虎孔保存來源無效，請重新開啟有效專案。',
@@ -26,20 +27,23 @@ _SIDE_ANCHOR_ERRORS = {
 }
 
 
-def side_anchor_error_text(error: Exception) -> str:
+def side_anchor_error_text(error: Exception, *, coordinate_space='UV') -> str:
     detail = str(error)
     _LOG.warning('Wire-pull wall anchor rejected: %s', detail)
     if detail in ('請先確認或取消目前的尺寸／蓋板變更。', '請先確認或取消其他預覽。', '請選左側或右側。'):
         return detail
+    coordinate_label = '世界 X/Y' if coordinate_space == 'XY' else 'U/V'
+    if detail == 'WIRE_PULL_HOLE_ADDITION_POSITION_INVALID':
+        return f'孔位格式無效，請輸入所選板面的有效 {coordinate_label} 座標。'
     if detail in _SIDE_ANCHOR_ERRORS:
         return _SIDE_ANCHOR_ERRORS[detail]
     if 'FACE_MATERIAL_INSUFFICIENT' in detail:
-        return '壁虎孔超出所選板面可用材料，請調整 U/V 座標。'
+        return f'壁虎孔超出所選板面可用材料，請調整 {coordinate_label} 座標。'
     if 'EXISTING_CUTTING_OR_MATERIAL' in detail or 'EXISTING_MARKING_OR_BLIND_HOLE' in detail or 'OVERLAP' in detail:
         return '孔位與既有開口、孔或打標衝突，請調整孔位。'
     if detail.startswith('could not convert string to float:'):
-        return '請輸入所選板面的有效 U/V 數字。'
-    return '壁虎孔預覽未完成，請核對來源、孔組及 U/V 座標。'
+        return f'請輸入所選板面的有效 {coordinate_label} 數字。'
+    return f'壁虎孔預覽未完成，請核對來源、孔組及 {coordinate_label} 座標。'
 
 
 def dual_fastener_check_export_text(error: Exception) -> str | None:

@@ -491,9 +491,13 @@ def project_wire_pull_left_split_openings(snapshot):
     return left_split_openings(_bare_proposal(proposal))
 
 
-def _edit_uv_wall_anchor_source(snapshot, *, expected_snapshot, operation, identity,
-                                group_id, face_uv, allowed_faces, face_error):
-    """Single immutable source owner, restricted to supported original plates."""
+def _edit_wall_anchor_source(snapshot, *, expected_snapshot, operation, identity,
+                             group_id, coordinate, coordinate_space, allowed_faces, face_error):
+    """Single immutable source transaction using the existing physical proposal.
+
+    Rear XY preserves the legacy world-coordinate source, including factory
+    groups; UV edits are restricted to explicit selected-face additions.
+    """
     from ..project_feature_codec import _decode
     from .wire_pull_holes import _side_source
     if expected_snapshot is None or _decode(snapshot) != _decode(expected_snapshot):
@@ -507,28 +511,37 @@ def _edit_uv_wall_anchor_source(snapshot, *, expected_snapshot, operation, ident
     proposal, _, physical = _restore_project(decoded)
     if physical is not None or not proposal.options.anchor:
         raise ValueError('WIRE_PULL_SIDE_ANCHOR_SOURCE_UNSUPPORTED')
-    if not isinstance(group_id, str) or not group_id.startswith('added:') or not group_id[6:]:
+    is_uv = coordinate_space == 'UV'
+    if (not isinstance(group_id, str) or not group_id
+            or (operation == 'add' or is_uv) and (not group_id.startswith('added:') or not group_id[6:])):
         raise ValueError('WIRE_PULL_HOLE_ADDITION_INVALID')
-    if operation in ('add','move') and (not isinstance(face_uv, tuple) or len(face_uv) != 2
-            or any(isinstance(v,bool) or not isinstance(v,(int,float)) or not isfinite(v) for v in face_uv)):
+    if operation in ('add','move') and (not isinstance(coordinate, tuple) or len(coordinate) != 2
+            or any(isinstance(v,bool) or not isinstance(v,(int,float)) or not isfinite(v) for v in coordinate)):
         raise ValueError('WIRE_PULL_HOLE_ADDITION_POSITION_INVALID')
     additions = proposal.additions
     moves = dict(proposal.overrides)
     removed = proposal.removed
-    active = {a.group_id:a for a in additions if _side_source(a) and a.group_id not in removed}
+    if is_uv:
+        active = {a.group_id for a in additions if _side_source(a)
+                  and a.group_id not in removed and addition_owner(a) == identity}
+    else:
+        active = {m.group_id for m in proposal.members
+                  if m.kind == 'anchor' and (m.part_key, m.face_id) == identity}
     if operation == 'add':
         if group_id in {a.group_id for a in additions}:
             raise ValueError('WIRE_PULL_HOLE_ADDITION_DUPLICATE')
         owner, face_id = identity
-        additions += (HoleAddition(group_id, 'anchor', face_id, None, face_uv,
+        additions += (HoleAddition(group_id, 'anchor', face_id,
+                                   None if is_uv else coordinate,
+                                   coordinate if is_uv else None,
                                    part_key=None if owner == 'box_body' else owner),)
     elif operation in ('move','remove'):
-        if group_id not in active or addition_owner(active[group_id]) != identity:
+        if group_id not in active:
             raise ValueError('WIRE_PULL_SIDE_ANCHOR_SOURCE_CHANGED')
         if operation == 'move':
-            moves[group_id] = face_uv
+            moves[group_id] = coordinate
         else:
-            if face_uv is not None:
+            if coordinate is not None:
                 raise ValueError('WIRE_PULL_SIDE_ANCHOR_SOURCE_INVALID')
             removed += (group_id,)
     else:
@@ -541,16 +554,23 @@ def _edit_uv_wall_anchor_source(snapshot, *, expected_snapshot, operation, ident
 
 
 def edit_side_wall_anchor_source(snapshot, *, expected_snapshot, operation, identity, group_id, face_uv=None):
-    return _edit_uv_wall_anchor_source(snapshot, expected_snapshot=expected_snapshot, operation=operation,
-        identity=identity, group_id=group_id, face_uv=face_uv,
+    return _edit_wall_anchor_source(snapshot, expected_snapshot=expected_snapshot, operation=operation,
+        identity=identity, group_id=group_id, coordinate=face_uv, coordinate_space='UV',
         allowed_faces=(('box_body','left'), ('box_body','right')),
         face_error='WIRE_PULL_SIDE_ANCHOR_FACE_REQUIRED')
 
 
 def edit_anchor_face_source(snapshot, *, expected_snapshot, operation, identity, group_id, face_uv=None):
-    return _edit_uv_wall_anchor_source(snapshot, expected_snapshot=expected_snapshot, operation=operation,
-        identity=identity, group_id=group_id, face_uv=face_uv,
+    return _edit_wall_anchor_source(snapshot, expected_snapshot=expected_snapshot, operation=operation,
+        identity=identity, group_id=group_id, coordinate=face_uv, coordinate_space='UV',
         allowed_faces=tuple(UV_ANCHOR_NORMALS), face_error='WIRE_PULL_ANCHOR_FACE_REQUIRED')
+
+
+def edit_rear_wall_anchor_source(snapshot, *, expected_snapshot, operation, identity, group_id, world_xy=None):
+    """Preserve original rear world XY records and actual factory/manual groups."""
+    return _edit_wall_anchor_source(snapshot, expected_snapshot=expected_snapshot, operation=operation,
+        identity=identity, group_id=group_id, coordinate=world_xy, coordinate_space='XY',
+        allowed_faces=(('box_body','rear'),), face_error='WIRE_PULL_REAR_ANCHOR_FACE_REQUIRED')
 
 
 def edit_wire_pull_left_split_openings_source(

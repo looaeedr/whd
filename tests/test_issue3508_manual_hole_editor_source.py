@@ -416,3 +416,85 @@ def test_outer_anchor_typed_owner_dormant_size_and_strict_record():
     assert api.wire_pull_hole_addition_position_space('anchor','left')=='UV'
     with pytest.raises(ValueError,match='SIDE_ANCHOR_FACE_REQUIRED'):
         api.edit_wire_pull_side_wall_anchor_source(s,expected_snapshot=s,operation='add',identity=('head','outer'),group_id='added:legacy-wrapper',face_uv=(327.5,130.5))
+
+
+def _rear_anchor_legacy_snapshot():
+    from ae_engine.cabinet_types.wire_pull_holes import HoleDefaults,HoleOptions
+    spec=WirePullBoxSpec(637.,1200.,223.,3.)
+    hole=CircleFeature(4.,FeatureAnchor.ABSOLUTE_FINISHED_FACE,Vec2(400.,600.),source_type='MANUAL_TEST')
+    mark=replace(hole,layer='MARKING',diameter=2.,offset=Vec2(420.,620.))
+    options=HoleOptions(HoleDefaults(480.,110.,1000.,100.,150.,1800.))
+    additions=(
+        api.make_wire_pull_hole_addition('added:mixed-rear','anchor','rear',(0.,0.)),
+        api.make_wire_pull_hole_addition('added:mixed-seal','seal','front_left_return',(-303.,450.)),
+        api.make_wire_pull_hole_addition('added:mixed-left','anchor','left',face_uv=(132.,600.)),
+        api.make_wire_pull_hole_addition('added:mixed-right','anchor','right',face_uv=(977.,600.)),
+    )
+    plan=api.propose_wire_pull_holes(spec,options,manual=(('box_body',(hole,mark)),),additions=additions)
+    assert not plan.conflicts
+    return api.build_wire_pull_project_snapshot(spec,plan)
+
+
+def test_rear_world_xy_source_transaction(tmp_path):
+    from collections import Counter
+    import ezdxf
+    from ezdxf.lldxf.tagwriter import TagCollector
+    src=write_project(tmp_path/'original.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':_rear_anchor_legacy_snapshot()})
+    raw=src.read_bytes();s0=read_project(src)['snapshot']
+    old,_=api.restore_wire_pull_project_snapshot(s0)
+    edit=api.edit_wire_pull_rear_wall_anchor_source
+    def tx(s,op,gid,xy=None,identity=('box_body','rear'),expected=None):
+        return edit(s,expected_snapshot=s if expected is None else expected,operation=op,identity=identity,group_id=gid,world_xy=xy)
+    s=tx(s0,'move','anchor:bl',(-198.5,-430.))
+    s=tx(s,'move','added:mixed-rear',(20.,30.))
+    s=tx(s,'add','added:root-rear-new',(100.,0.))
+    s=tx(s,'remove','anchor:tr')
+    restored,_=api.restore_wire_pull_project_snapshot(s)
+    direct=api.propose_wire_pull_holes(old.spec,old.options,manual=old.manual,additions=(*old.additions,
+        api.make_wire_pull_hole_addition('added:root-rear-new','anchor','rear',(100.,0.))),
+        overrides=(*old.overrides,('anchor:bl',(-198.5,-430.)),('added:mixed-rear',(20.,30.))),
+        removed=(*old.removed,'anchor:tr'),sizes=old.sizes)
+    assert restored==direct and not direct.conflicts
+    assert s['wire_pull_standard']['additions'][:len(old.additions)]==s0['wire_pull_standard']['additions']
+    assert set(s['wire_pull_standard']['additions'][-1])=={'group_id','kind','face_id','xy'}
+    negatives=[
+        lambda:tx(s,'move','added:mixed-left',(0.,0.)),
+        lambda:tx(s,'move','fixed:front_left_return:bottom',(0.,0.)),
+        lambda:tx(s,'move','added:mixed-seal',(0.,0.)),
+        lambda:tx(s,'move','anchor:tr',(0.,0.)),
+        lambda:tx(s,'move','anchor:bl',(0.,0.),identity=('head','outer')),
+        lambda:tx(s,'move','anchor:bl',(0.,0.),expected=s0),
+        lambda:tx(s,'add','added:root-rear-new',(150.,0.)),
+        lambda:tx(s,'add','anchor:unknown',(150.,0.)),
+        lambda:tx(s,'move','anchor:bl',(100.,0.)),
+        lambda:tx(s,'move','anchor:bl',(1000.,0.)),
+        lambda:tx(s,'move','anchor:bl',(True,0.)),
+        lambda:tx(s,'remove','anchor:bl',(0.,0.)),
+    ]
+    for bad in negatives:
+        with pytest.raises(ValueError):bad()
+    disabled=api.propose_wire_pull_holes(direct.spec,replace(direct.options,anchor=False),manual=direct.manual,
+        additions=direct.additions,overrides=direct.overrides,removed=direct.removed,sizes=direct.sizes)
+    assert not disabled.conflicts and not any(m.kind=='anchor' for m in disabled.members)
+    ds=api.build_wire_pull_project_snapshot(direct.spec,disabled)
+    with pytest.raises(ValueError):tx(ds,'add','added:disabled',(120.,0.))
+    dp,_=api.restore_wire_pull_project_snapshot(ds)
+    enabled=api.propose_wire_pull_holes(dp.spec,direct.options,manual=dp.manual,additions=dp.additions,
+        overrides=dp.overrides,removed=dp.removed,sizes=dp.sizes)
+    assert enabled==direct
+    path=write_project(tmp_path/'rear.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':s})
+    assert read_project(path)['snapshot']==s
+    p,_=api.restore_wire_pull_project_snapshot(read_project(path)['snapshot']);assert p==direct
+    def formal(path,folder):
+        rec=api.inspect_wire_pull_saved_export(path);assert rec.manufacturing_blocker is None
+        api.save_wire_pull_saved_project_dxf(path,folder,expected_source_sha256=rec.source_sha256)
+    b=tmp_path/'original';a=tmp_path/'new';formal(src,b);formal(path,a)
+    def tags(f):
+        d=ezdxf.readfile(f);assert d.units==4 and not d.audit().errors
+        return Counter((e.dxftype(),tuple((v.code,v.value) for v in TagCollector.dxftags(e,dxfversion=d.dxfversion) if v.code not in (5,330))) for e in d.modelspace())
+    assert all(tags(b/f)==tags(a/f) for f in ('head.dxf','tail.dxf','lid.dxf'))
+    assert tags(b/'box_body.dxf')!=tags(a/'box_body.dxf')
+    witness={f.name:(sha256(f.read_bytes()).hexdigest(),f.stat().st_mtime_ns) for f in a.glob('*.dxf')}
+    with pytest.raises(ValueError):
+        api.save_wire_pull_saved_project_dxf(path,a,expected_source_sha256='0'*64)
+    assert {f.name:(sha256(f.read_bytes()).hexdigest(),f.stat().st_mtime_ns) for f in a.glob('*.dxf')}==witness and src.read_bytes()==raw

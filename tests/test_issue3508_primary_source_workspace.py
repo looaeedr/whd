@@ -326,3 +326,181 @@ def test_anchor_owner_error_is_localized_and_specific(caplog):
     assert '左側或右側' in side_anchor_error_text(ValueError('WIRE_PULL_SIDE_ANCHOR_FACE_REQUIRED'))
     assert '側面' not in side_anchor_error_text(ValueError('UNRECOGNIZED_ANCHOR_SOURCE'))
     assert '板面可用材料' in side_anchor_error_text(ValueError('WIRE_PULL_HOLE_CONFLICT:added:test:head:FACE_MATERIAL_INSUFFICIENT'))
+
+
+@pytest.mark.requires_tk_display
+@pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="requires Tk display")
+def test_rear_world_xy_real_main(tmp_path,monkeypatch):
+    from collections import Counter
+    from hashlib import sha256
+    import ezdxf,gui
+    from ezdxf.lldxf.tagwriter import TagCollector
+    from phase6_project_file import PROJECT_SCHEMA,write_project
+    from tests.test_issue3508_manual_hole_editor_source import _rear_anchor_legacy_snapshot
+    source=write_project(tmp_path/'original.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':_rear_anchor_legacy_snapshot()})
+    initial=read_project(source)['snapshot'];old_bytes=source.read_bytes()
+    original,_=api.restore_wire_pull_project_snapshot(initial)
+    root=tk.Tk();root.geometry('1400x900+0+0')
+    errors=[]
+    root.report_callback_exception=lambda *a:errors.append(a[-1])
+    monkeypatch.setattr(messagebox,'showerror',lambda *a,**kw:errors.append(a[1]))
+    monkeypatch.setattr(messagebox,'showinfo',lambda *a,**kw:None)
+    try:
+        host=gui.Phase6PrimaryApplication(root);root.update()
+        app=host.fold_designer_app;controller=host.project_controller
+        def open_real(path):
+            monkeypatch.setattr(filedialog,'askopenfilename',lambda **kw:str(path))
+            app.project_file_menu.invoke(0);root.update();assert not errors,errors
+            return app._wire_pull_source_controls
+        c=open_real(source);assert controller.committed_snapshot()==initial
+        labels=list(c.side_anchor_face_picker.cget('values'))
+        rear=next((v for v in labels if ('後' in v or '背' in v) and '封尾' not in v),None)
+        assert rear is not None,labels
+        def select_rear():
+            c.side_anchor_face.set(rear)
+            c.side_anchor_face_picker.event_generate('<<ComboboxSelected>>');root.update()
+        def group(id):
+            c.side_anchor_group.set(id)
+            c.side_anchor_group_picker.event_generate('<<ComboboxSelected>>');root.update()
+        def point(xy):
+            for var,v in zip(c.side_anchor_fields.values(),xy):var.set(str(v))
+        c.side_anchor_face.set('左側')
+        c.side_anchor_face_picker.event_generate('<<ComboboxSelected>>');root.update()
+        assert c.side_anchor_space.get()=='原板 U/V'
+        assert tuple(v.get() for v in c.side_anchor_axis_labels.values())==('U','V')
+        group('added:mixed-left')
+        assert tuple(float(v.get()) for v in c.side_anchor_fields.values())==(132.,600.)
+        select_rear()
+        assert c.side_anchor_space.get()=='世界 X/Y'
+        assert tuple(v.get() for v in c.side_anchor_axis_labels.values())==('X','Y')
+        assert {'anchor:bl','anchor:br','anchor:tl','anchor:tr','added:mixed-rear'} <= set(c.side_anchor_group_picker.cget('values'))
+        group('anchor:bl')
+        assert tuple(float(v.get()) for v in c.side_anchor_fields.values())==(-218.5,-450.)
+        point((-198.5,-430.));c.side_anchor_move_button.invoke();root.update()
+        assert c._preview is not None and not c._preview[0].conflicts,c.status.get()
+        assert api.wire_pull_hole_group_position(c._preview[0],'anchor:bl')==('XY',(-198.5,-430.))
+        group('added:mixed-rear')
+        assert tuple(float(v.get()) for v in c.side_anchor_fields.values())==(0.,0.)
+        point((20.,30.));c.side_anchor_move_button.invoke();root.update()
+        assert api.wire_pull_hole_group_position(c._preview[0],'added:mixed-rear')==('XY',(20.,30.))
+        select_rear();point((100.,0.));c.side_anchor_add_button.invoke();root.update()
+        p=c._preview[0];a=p.additions[-1]
+        assert (a.kind,a.face_id,a.xy,a.face_uv,a.part_key)==('anchor','rear',(100.,0.),None,None)
+        group('anchor:tr');c.side_anchor_remove_button.invoke();root.update()
+        assert not any(m.group_id=='anchor:tr' for m in c._preview[0].members)
+        direct=api.propose_wire_pull_holes(original.spec,original.options,manual=original.manual,
+            additions=(*original.additions,a),overrides=(*original.overrides,('anchor:bl',(-198.5,-430.)),('added:mixed-rear',(20.,30.))),removed=(*original.removed,'anchor:tr'),sizes=original.sizes)
+        assert c._preview[0]==direct and source.read_bytes()==old_bytes and controller.committed_snapshot()==initial
+        monkeypatch.setattr(filedialog,'askdirectory',lambda **kw:pytest.fail('unconfirmed preview touched export chooser'))
+        app.output_export_button.invoke();root.update();assert errors and 'UNSAVED_EDIT' in str(errors[-1]);errors.clear()
+        c.confirm_button.invoke();root.update()
+        s=controller.committed_snapshot();assert s==api.build_wire_pull_project_snapshot(direct.spec,direct)
+        assert s['wire_pull_standard']['additions'][:len(original.additions)]==initial['wire_pull_standard']['additions']
+        assert set(s['wire_pull_standard']['additions'][-1])=={'group_id','kind','face_id','xy'}
+        saved=tmp_path/'rear-main.p6fold'
+        monkeypatch.setattr(filedialog,'asksaveasfilename',lambda **kw:str(saved));app.project_file_menu.invoke(2);root.update()
+        data=saved.read_bytes();c=open_real(saved);assert c._committed_proposal==direct
+        assert read_project(saved)['snapshot']==s and source.read_bytes()==old_bytes
+        # Rear source stays selected World XY after Save/Open and group lookup.
+        select_rear();group('anchor:bl')
+        assert tuple(float(v.get()) for v in c.side_anchor_fields.values())==(-198.5,-430.)
+        gui_dir=tmp_path/'gui';gui_dir.mkdir()
+        monkeypatch.setattr(filedialog,'askdirectory',lambda **kw:str(gui_dir));app.output_export_button.invoke();root.update()
+        assert set(p.name for p in gui_dir.glob('*.dxf'))=={'box_body.dxf','head.dxf','tail.dxf','lid.dxf'}
+        api_dir=tmp_path/'api';api.save_wire_pull_saved_project_dxf(saved,api_dir,expected_source_sha256=sha256(data).hexdigest())
+        def tags(path):
+            d=ezdxf.readfile(path);assert d.units==4 and not d.audit().errors
+            return Counter((e.dxftype(),tuple((v.code,v.value) for v in TagCollector.dxftags(e,dxfversion=d.dxfversion) if v.code not in (5,330))) for e in d.modelspace())
+        for f in gui_dir.glob('*.dxf'):assert tags(f)==tags(api_dir/f.name)
+        existing={f.name:(sha256(f.read_bytes()).hexdigest(),f.stat().st_mtime_ns) for f in gui_dir.glob('*.dxf')}
+        group('added:mixed-rear');c.side_anchor_remove_button.invoke();root.update()
+        assert not any(m.group_id=='added:mixed-rear' for m in c._preview[0].members)
+        c.cancel_button.invoke();root.update()
+        assert c._committed_proposal==direct and saved.read_bytes()==data and not errors
+        assert {f.name:(sha256(f.read_bytes()).hexdigest(),f.stat().st_mtime_ns) for f in gui_dir.glob('*.dxf')}==existing
+    finally:root.destroy()
+
+
+def test_rear_anchor_operator_world_xy_errors(caplog):
+    from gui_modules.application.wire_pull_operator_copy import side_anchor_error_text
+    for error in ('WIRE_PULL_HOLE_ADDITION_POSITION_INVALID',
+                  'WIRE_PULL_HOLE_CONFLICT:anchor:bl:box_body:FACE_MATERIAL_INSUFFICIENT',
+                  'could not convert string to float: x', 'UNKNOWN_REAR_ANCHOR_ERROR'):
+        assert '世界 X/Y' in side_anchor_error_text(ValueError(error),coordinate_space='XY')
+        assert 'U/V' in side_anchor_error_text(ValueError(error))
+    assert '後側' in side_anchor_error_text(ValueError('WIRE_PULL_REAR_ANCHOR_FACE_REQUIRED'),coordinate_space='XY')
+    assert 'WIRE_PULL_REAR_ANCHOR_FACE_REQUIRED' in caplog.text
+
+
+@pytest.mark.requires_tk_display
+@pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="requires Tk display")
+def test_six_anchor_faces_real_main_mixed(tmp_path,monkeypatch):
+    from collections import Counter
+    from hashlib import sha256
+    import ezdxf,gui
+    from ezdxf.lldxf.tagwriter import TagCollector
+    from phase6_project_file import PROJECT_SCHEMA,write_project
+    from tests.test_issue3508_manual_hole_editor_source import _rear_anchor_legacy_snapshot
+    snapshot=_rear_anchor_legacy_snapshot()
+    for owner,uv in [('head',(327.5,130.5)),('tail',(327.5,120.5)),('lid',(317.5,599.))]:
+        snapshot=api.edit_wire_pull_anchor_face_source(snapshot,expected_snapshot=snapshot,operation='add',
+                    identity=(owner,'outer'),group_id='added:mixed-'+owner,face_uv=uv)
+    source=write_project(tmp_path/'original-six.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':snapshot})
+    original_bytes=source.read_bytes();source_sha=sha256(original_bytes).hexdigest()
+    snap=read_project(source)['snapshot'];proposal,_=api.restore_wire_pull_project_snapshot(snap)
+    expected={('box_body','rear'),('box_body','left'),('box_body','right'),('head','outer'),('tail','outer'),('lid','outer')}
+    actual={(m.part_key,m.face_id) for m in proposal.members if m.kind=='anchor'}
+    assert actual==expected
+    root=tk.Tk();root.geometry('1400x900+0+0')
+    errors=[]
+    root.report_callback_exception=lambda *a:errors.append(a[-1])
+    monkeypatch.setattr(messagebox,'showerror',lambda *a,**kw:errors.append(a[1]))
+    monkeypatch.setattr(messagebox,'showinfo',lambda *a,**kw:None)
+    try:
+        host=gui.Phase6PrimaryApplication(root);root.update()
+        app=host.fold_designer_app;controller=host.project_controller
+        def open_real(path):
+            monkeypatch.setattr(filedialog,'askopenfilename',lambda **kw:str(path))
+            app.project_file_menu.invoke(0);root.update()
+            assert not errors,errors
+            return app._wire_pull_source_controls
+        controls=open_real(source);assert controller.committed_snapshot()==snap
+        assert len(tuple(controls.side_anchor_face_picker.cget('values')))==6
+        for member in (m for m in proposal.members if m.kind=='anchor'):
+            controls.side_anchor_group.set(member.group_id)
+            controls.side_anchor_group_picker.event_generate('<<ComboboxSelected>>');root.update()
+            assert controls._wall_anchor_faces[controls.side_anchor_face.get()]==(member.part_key,member.face_id)
+            space,point=api.wire_pull_hole_group_position(proposal,member.group_id)
+            assert tuple(float(v.get()) for v in controls.side_anchor_fields.values())==point
+            assert controls.side_anchor_space.get()==('世界 X/Y' if space=='XY' else '原板 U/V')
+        def move(group,point):
+            controls.side_anchor_group.set(group)
+            controls.side_anchor_group_picker.event_generate('<<ComboboxSelected>>');root.update()
+            for var,v in zip(controls.side_anchor_fields.values(),point):var.set(str(v))
+            controls.side_anchor_move_button.invoke();root.update()
+            assert controls._preview is not None and not controls._preview[0].conflicts,controls.status.get()
+        move('anchor:bl',(-198.5,-430.))
+        move('added:mixed-lid',(337.5,599.))
+        direct=api.propose_wire_pull_holes(proposal.spec,proposal.options,manual=proposal.manual,
+            additions=proposal.additions,overrides=(*proposal.overrides,('anchor:bl',(-198.5,-430.)),('added:mixed-lid',(337.5,599.))),removed=proposal.removed,sizes=proposal.sizes)
+        assert controls._preview[0]==direct and controller.committed_snapshot()==snap and source.read_bytes()==original_bytes
+        controls.confirm_button.invoke();root.update()
+        saved=tmp_path/'six-moved.p6fold'
+        monkeypatch.setattr(filedialog,'asksaveasfilename',lambda **kw:str(saved));app.project_file_menu.invoke(2);root.update()
+        ss=read_project(saved)['snapshot'];assert ss==api.build_wire_pull_project_snapshot(direct.spec,direct)
+        assert ss['wire_pull_standard']['additions']==snap['wire_pull_standard']['additions']
+        controls=open_real(saved);assert controls._committed_proposal==direct
+        out=tmp_path/'main';out.mkdir()
+        monkeypatch.setattr(filedialog,'askdirectory',lambda **kw:str(out));app.output_export_button.invoke();root.update()
+        assert not errors and set(f.name for f in out.glob('*.dxf'))=={'box_body.dxf','head.dxf','tail.dxf','lid.dxf'}
+        cross=tmp_path/'api';before=tmp_path/'before'
+        api.save_wire_pull_saved_project_dxf(saved,cross,expected_source_sha256=sha256(saved.read_bytes()).hexdigest())
+        api.save_wire_pull_saved_project_dxf(source,before,expected_source_sha256=source_sha)
+        def tags(f):
+            doc=ezdxf.readfile(f);assert doc.units==4 and not doc.audit().errors
+            return Counter((e.dxftype(),tuple((v.code,v.value) for v in TagCollector.dxftags(e,dxfversion=doc.dxfversion) if v.code not in(5,330))) for e in doc.modelspace())
+        assert all(tags(f)==tags(cross/f.name) for f in out.glob('*.dxf'))
+        assert tags(out/'head.dxf')==tags(before/'head.dxf') and tags(out/'tail.dxf')==tags(before/'tail.dxf')
+        assert tags(out/'box_body.dxf')!=tags(before/'box_body.dxf') and tags(out/'lid.dxf')!=tags(before/'lid.dxf')
+        assert source.read_bytes()==original_bytes
+    finally:root.destroy()
