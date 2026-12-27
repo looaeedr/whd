@@ -287,6 +287,9 @@ def _restore_project(snapshot, *, include_rear_fixed_holes=True, return_fixed_ho
     if snapshot['model'] != FAMILY:
         raise ValueError('WIRE_PULL_PROJECT_FAMILY_INVALID')
     raw = snapshot[KEY]
+    if isinstance(raw, dict) and raw.get('version') == 40:
+        from .wire_pull_shared_opening_strip_profile_project import BLOCKER
+        raise ValueError(BLOCKER)
     if isinstance(raw, dict) and raw.get('version') == 32:
         from .wire_pull_flat_primary_project import BLOCKER
         raise ValueError(BLOCKER)
@@ -1118,6 +1121,10 @@ def normalize_wire_pull_project_snapshot(snapshot):
         from .wire_pull_shared_opening_strip_project import project_view
         project_view(snapshot)
         return deepcopy(snapshot)
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 40:
+        from .wire_pull_shared_opening_strip_profile_project import validate
+        validate(snapshot)
+        return deepcopy(snapshot)
     if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 10:
         from .wire_pull_head_corner_project import project_view
         project_view(snapshot)
@@ -1275,6 +1282,9 @@ def resolve_committed_manufacturing(request, snapshot):
             or (request.canonical_part_keys and request.canonical_part_keys != PART_KEYS)):
         raise ValueError("WIRE_PULL_COMMON_REQUEST_SOURCE_CONFLICT")
     source = _decode(snapshot)
+    if type(source[KEY]['version']) is int and source[KEY]['version'] == 40:
+        from .wire_pull_shared_opening_strip_profile_project import workspace_view
+        return workspace_view(source)[1]
     if type(source[KEY]['version']) is int and source[KEY]['version'] == 11:
         # A same-version strip CHECK can have the same workspace warning.
         # Qualify its exact source before exposing the existing workspace.

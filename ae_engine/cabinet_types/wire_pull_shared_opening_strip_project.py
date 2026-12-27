@@ -90,8 +90,14 @@ def _assembled_source(snapshot):
     from .wire_pull_holes import confirm_topology
     from .wire_pull_project import project_wire_pull_opening_controls
 
-    base, row = _base(snapshot)
-    check = _replay(base, row)
+    if (isinstance(snapshot, dict) and isinstance(snapshot.get(KEY), dict)
+            and snapshot[KEY].get('version') == 40):
+        from .wire_pull_shared_opening_strip_profile_project import validate
+        base, check = validate(snapshot)
+        row = snapshot[KEY]['left_shared_opening_strip_profile_check']
+    else:
+        base, row = _base(snapshot)
+        check = _replay(base, row)
     proposal, bounds = project_wire_pull_opening_controls(base)
     original = confirm_topology(proposal.spec,proposal,manual=proposal.manual)
     parts = (*original.parts,*check.covers,check.strip)

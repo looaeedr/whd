@@ -1588,8 +1588,14 @@ def withdraw_wire_pull_right_shared_strip_check_source(snapshot, *, expected_sna
 
 def confirm_wire_pull_left_shared_opening_strip_check(
         snapshot, *, expected_snapshot, identity, strip_thickness_mm, cover_thickness_mm, screws,
-        seam_u=None, seam_v=None):
+        seam_u=None, seam_v=None, profile=None):
     """Confirm a detached strip layout without granting manufacturing admission."""
+    if profile is not None:
+        from .cabinet_types.wire_pull_shared_opening_strip_profile_project import confirm
+        return confirm(snapshot, expected_snapshot=expected_snapshot, identity=identity,
+                       seam_u=seam_u, seam_v=seam_v,
+                       strip_thickness_mm=strip_thickness_mm,
+                       cover_thickness_mm=cover_thickness_mm, screws=screws, profile=profile)
     from .cabinet_types.wire_pull_shared_opening_strip_project import confirm
     return confirm(snapshot, expected_snapshot=expected_snapshot, identity=identity, seam_u=seam_u, seam_v=seam_v,
                    strip_thickness_mm=strip_thickness_mm, cover_thickness_mm=cover_thickness_mm, screws=screws)
@@ -1610,20 +1616,60 @@ def confirm_wire_pull_operator_left_shared_opening_strip_check(
     )
 
 
+def confirm_wire_pull_operator_left_shared_opening_strip_profile_check(
+        snapshot, *, expected_snapshot, identity, strip_thickness_mm, screw_rows,
+        profile_form, seat_mm, leg_mm=None, seam_u=None, seam_v=None):
+    """Confirm an explicit flat or L material profile as a source-only CHECK."""
+    from .contracts import FoldProfileSegment
+    from .cabinet_types.wire_pull_shared_opening_strip_check import StripScrewPlacement
+
+    if profile_form == 'flat':
+        profile = (FoldProfileSegment(seat_mm, core='W', phase6_key='seat'),)
+    elif profile_form == 'left_l':
+        if leg_mm is None:
+            raise ValueError('WIRE_PULL_SHARED_STRIP_PROFILE_REQUIRED')
+        profile = (FoldProfileSegment(leg_mm, -90., phase6_key='left_leg'),
+                   FoldProfileSegment(seat_mm, core='W', phase6_key='seat'))
+    elif profile_form == 'right_l':
+        if leg_mm is None:
+            raise ValueError('WIRE_PULL_SHARED_STRIP_PROFILE_REQUIRED')
+        profile = (FoldProfileSegment(seat_mm, -90., core='W', phase6_key='seat'),
+                   FoldProfileSegment(leg_mm, phase6_key='right_leg'))
+    else:
+        raise ValueError('WIRE_PULL_SHARED_STRIP_PROFILE_REQUIRED')
+    if snapshot != expected_snapshot:
+        raise ValueError('WIRE_PULL_SHARED_STRIP_PROJECT_SOURCE_CHANGED')
+    proposal, _ = project_wire_pull_opening_controls(snapshot)
+    screws = tuple(StripScrewPlacement(**row) for row in screw_rows)
+    return confirm_wire_pull_left_shared_opening_strip_check(
+        snapshot, expected_snapshot=expected_snapshot, identity=identity,
+        seam_u=seam_u, seam_v=seam_v, strip_thickness_mm=strip_thickness_mm,
+        cover_thickness_mm=proposal.spec.thickness, screws=screws, profile=profile)
+
+
 def project_wire_pull_left_shared_opening_strip_check_view(snapshot):
     """Replay the confirmed source through the same Engine geometry owner."""
+    if snapshot.get('wire_pull_standard', {}).get('version') == 40:
+        from .cabinet_types.wire_pull_shared_opening_strip_profile_project import project_view
+        return project_view(snapshot)
     from .cabinet_types.wire_pull_shared_opening_strip_project import project_view
     return project_view(snapshot)
 
 
-def withdraw_wire_pull_left_shared_opening_strip_check(snapshot):
+def withdraw_wire_pull_left_shared_opening_strip_check(snapshot, *, expected_snapshot=None):
     """Return the exact original pre-strip box source."""
+    if snapshot.get('wire_pull_standard', {}).get('version') == 40:
+        from .cabinet_types.wire_pull_shared_opening_strip_profile_project import withdraw
+        return withdraw(snapshot, expected_snapshot=expected_snapshot)
     from .cabinet_types.wire_pull_shared_opening_strip_project import withdraw
     return withdraw(snapshot)
 
 
 def project_wire_pull_left_shared_opening_strip_workspace(snapshot):
     """Use confirmed CHECK data in the regular workbench view."""
+    if snapshot.get('wire_pull_standard', {}).get('version') == 40:
+        from .cabinet_types.wire_pull_shared_opening_strip_profile_project import workspace_view
+        return workspace_view(snapshot)
     from .cabinet_types.wire_pull_shared_opening_strip_project import workspace_view
     return workspace_view(snapshot)
 
