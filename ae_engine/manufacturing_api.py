@@ -1175,6 +1175,12 @@ def build_wire_pull_project_snapshot(spec, proposal):
     return build(spec, proposal)
 
 
+def propose_wire_pull_hole_defaults(snapshot, *, expected_snapshot, defaults):
+    """Return a detached, stale-source-guarded standard hole-default edit."""
+    from .cabinet_types.wire_pull_project import propose_wire_pull_hole_defaults as propose_defaults
+    return propose_defaults(snapshot, expected_snapshot=expected_snapshot, defaults=defaults)
+
+
 def edit_wire_pull_rear_fixed_left_opening_source(snapshot, *, identity, bounds):
     """Return a validated left opening edit for a confirmed rear-pair source."""
     from .cabinet_types.wire_pull_project import edit_rear_fixed_left_opening_source

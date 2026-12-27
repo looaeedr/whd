@@ -1094,7 +1094,9 @@ def _export_primary_wire_pull_saved_dxf(self, designer, source):
         pending_seal = getattr(controls, '_left_seal_pending', None)
         opposed_seal_source = (version in (28, 29) or (version == 6 and pending_seal is not None
                                   and pending_seal[1].get('wire_pull_standard', {}).get('version') == 28))
-        if getattr(controls, "_dirty", False) or getattr(controls, "_preview", None) is not None:
+        defaults_controls = getattr(controls, "_hole_defaults_controls", None)
+        if (getattr(controls, "_dirty", False) or getattr(controls, "_preview", None) is not None
+                or (defaults_controls is not None and defaults_controls._pending is not None)):
             raise ValueError("WIRE_PULL_PRIMARY_UNSAVED_EDIT")
         project_path = getattr(controller, "project_path", None)
         if not project_path or snapshot is None:
@@ -1122,6 +1124,8 @@ def _export_primary_wire_pull_saved_dxf(self, designer, source):
             )
         elif dual_guidance is not None:
             messagebox.showerror("正式 DXF 出圖來源不可用", dual_guidance, parent=parent)
+        elif getattr(getattr(controls, "_hole_defaults_controls", None), "_pending", None) is not None:
+            messagebox.showerror("正式 DXF 出圖來源不可用", "孔位距離仍在預覽。請先取消或確認後再出圖。", parent=parent)
         elif opposed_seal_source:
             messagebox.showerror("正式 DXF 出圖來源不可用", opposed_seal_error_text(exc), parent=parent)
         elif version in (26, 30, 31, 32, 33) or exc.args == ("WIRE_PULL_MIXED_U_STRIP_CHECK_ONLY",):
@@ -1160,7 +1164,9 @@ def _export_primary_wire_pull_saved_dxf(self, designer, source):
                 or getattr(designer, "_phase6_committed_source_result", None) is not source
                 or getattr(designer, "_phase6_input_snapshot", None) != committed_snapshot):
             raise ValueError("WIRE_PULL_PRIMARY_PROJECT_SWITCHED")
-        if getattr(controls, "_dirty", False) or getattr(controls, "_preview", None) is not None:
+        defaults_controls = getattr(controls, "_hole_defaults_controls", None)
+        if (getattr(controls, "_dirty", False) or getattr(controls, "_preview", None) is not None
+                or (defaults_controls is not None and defaults_controls._pending is not None)):
             raise ValueError("WIRE_PULL_PRIMARY_UNSAVED_EDIT")
         controls._require_current_source()
 

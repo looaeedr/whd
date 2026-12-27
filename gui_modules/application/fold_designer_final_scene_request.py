@@ -11,7 +11,9 @@ from phase6_final_scene_view import build_wire_pull_committed_view_request
 
 def build_final_scene_view_request(self, adapter_factory):
     """Compatibility delegate for final-scene request construction."""
-    source = getattr(self, "_phase6_committed_source_result", None)
+    source = getattr(self, "_phase6_preview_source_result", None)
+    if source is None:
+        source = getattr(self, "_phase6_committed_source_result", None)
     if source is not None:
         key = self.designer_workspace.active_part
         if self._phase6_3d_display_mode == "assembly":
