@@ -37,6 +37,9 @@ class HoleOptions:
     opposite_diagonal: bool = False
     # Legacy persisted snapshots omit this key and retain their exact pitch.
     fixed_layout: str = FIXED_LAYOUT_LEGACY
+    # None preserves the legacy rear-only automatic anchor source. An explicit
+    # tuple is the Engine-owned set of original physical faces to generate.
+    anchor_faces: tuple[tuple[str, str], ...] | None = None
 
 
 def _fixed_division_count(span, options):
@@ -112,9 +115,15 @@ def _side_source(addition):
 def group_position(proposal, group_id):
     """Project the current group input in the same coordinate space it owns."""
     addition = next((a for a in proposal.additions if a.group_id == group_id), None)
-    uv = addition is not None and _side_source(addition)
+    auto_identity = None
+    if isinstance(group_id, str):
+        parts = group_id.split(":")
+        if len(parts) == 4 and parts[:2] == ["anchor", "auto"]:
+            auto_identity = next(((owner, face_id) for name, owner, face_id in _AUTO_ANCHOR_FACE_OWNERS
+                                  if name == parts[2]), None)
+    uv = (addition is not None and _side_source(addition)) or auto_identity is not None
     if uv:
-        owner, face_id = addition_owner(addition)
+        owner, face_id = addition_owner(addition) if addition is not None else auto_identity
         matches = [m for m in proposal.members if m.group_id == group_id
                    and (m.part_key, m.face_id) == (owner, face_id)]
     else:
@@ -242,6 +251,36 @@ def _anchor_points(bounds, d):
     if extra_x: points.extend((("bottom-mid",xm,y0),("top-mid",xm,y1)))
     if extra_y: points.extend((("left-mid",x0,ym),("right-mid",x1,ym)))
     return points
+
+
+_AUTO_ANCHOR_FACE_OWNERS = (
+    ("rear", "box_body", "rear"),
+    ("left", "box_body", "left"),
+    ("right", "box_body", "right"),
+    ("head", "head", "outer"),
+    ("tail", "tail", "outer"),
+    ("lid", "lid", "outer"),
+)
+
+
+def _formed_face_plane_bounds(part, face):
+    """Measure the real formed skin in the MountFace's own world datum."""
+    origin = face.world_origin
+    normal = face.outward_normal
+    points = []
+    for triangle in part.world_triangles:
+        if all(abs(sum((point[i] - origin[i]) * normal[i] for i in range(3))) <= TOL
+               for point in triangle):
+            points.extend(triangle)
+    if not points:
+        raise ValueError("WIRE_PULL_ANCHOR_FACE_SOURCE_REQUIRED:" + face.face_id)
+    projected = [
+        (sum((point[i] - origin[i]) * face.u_direction[i] for i in range(3)),
+         sum((point[i] - origin[i]) * face.v_direction[i] for i in range(3)))
+        for point in points
+    ]
+    return tuple((min(point[axis] for point in projected),
+                  max(point[axis] for point in projected)) for axis in (0, 1))
 
 
 def _slot(width, length):
@@ -824,6 +863,16 @@ def _build(spec, options, *, manual=(), overrides=(), additions=(), removed=(), 
     for v in vars(options.defaults).values(): _positive(v)
     if any(type(v) is not bool for v in (options.fixed,options.seal,options.anchor,options.opposite_diagonal)):
         raise ValueError("WIRE_PULL_HOLE_ENABLE_INVALID")
+    if options.anchor_faces is not None:
+        valid_identities = tuple((owner, face_id) for _name, owner, face_id in _AUTO_ANCHOR_FACE_OWNERS)
+        if (not isinstance(options.anchor_faces, tuple)
+                or any(not isinstance(identity, tuple) or len(identity) != 2
+                       or any(type(value) is not str for value in identity)
+                       for identity in options.anchor_faces)
+                or len(set(options.anchor_faces)) != len(options.anchor_faces)
+                or tuple(identity for identity in valid_identities if identity in options.anchor_faces)
+                != options.anchor_faces):
+            raise ValueError("WIRE_PULL_ANCHOR_FACE_SELECTION_INVALID")
     if options.fixed_layout not in (FIXED_LAYOUT_LEGACY, FIXED_LAYOUT_SPAN_TIERS):
         raise ValueError("WIRE_PULL_FIXED_LAYOUT_INVALID")
     d=options.defaults
@@ -888,11 +937,33 @@ def _build(spec, options, *, manual=(), overrides=(), additions=(), removed=(), 
             pair(f"seal:{face.face_id}","seal",face,sum(b[0])/2,
                  b[1][1]-d.seal_offset if top else b[1][0]+d.seal_offset)
     if options.anchor:
-        for label,x,y in _anchor_points(_rear_bounds(body,rear),d):
-            group="anchor:"+label
-            center=xy(group,x,y)
-            if group not in removed_ids:
-                members.append(_member(group,"anchor",body,rear,center,16.))
+        selected_anchor_faces = ((("box_body", "rear"),) if options.anchor_faces is None
+                                 else options.anchor_faces)
+        by_face = {(owner, face_id): (name, topology.part(owner), _face(topology.part(owner), face_id))
+                   for name, owner, face_id in _AUTO_ANCHOR_FACE_OWNERS}
+        for identity in selected_anchor_faces:
+            selected, part, face = by_face[identity]
+            bounds = (_rear_bounds(body, face) if selected == "rear"
+                      else _formed_face_plane_bounds(part, face))
+            for label, x, y in _anchor_points(bounds, d):
+                group = "anchor:" + label if selected == "rear" else "anchor:auto:" + selected + ":" + label
+                used.add(group)
+                if group in removed_ids:
+                    continue
+                if selected == "rear":
+                    center = moves.get(group, (x, y))
+                    members.append(_member(group, "anchor", part, face, center, 16.))
+                else:
+                    default_world = tuple(face.world_origin[i] + x * face.u_direction[i]
+                                          + y * face.v_direction[i] for i in range(3))
+                    default_uv = _uv(face, default_world)
+                    uv = moves.get(group, default_uv)
+                    if (not isinstance(uv, tuple) or len(uv) != 2
+                            or any(isinstance(value, bool) or not isinstance(value, (int, float))
+                                   or not isfinite(value) for value in uv)):
+                        raise ValueError("WIRE_PULL_HOLE_OVERRIDE_INVALID")
+                    world = _world(face, *uv)
+                    members.append(_member_at_world(group, "anchor", part, face, world, 16.))
     # Additional groups are explicit sources, never guessed new support faces.
     for a in additions:
         identity = addition_owner(a)
@@ -933,7 +1004,17 @@ def _build(spec, options, *, manual=(), overrides=(), additions=(), removed=(), 
         if len(parts)==2 and parts[0]=="seal" and parts[1] in {f.face_id for f,_ in supports}:
             return "seal" if not options.seal else None
         if len(parts)==2 and parts[0]=="anchor" and parts[1] in ("bl","br","tl","tr","bottom-mid","top-mid","left-mid","right-mid"):
-            return "anchor" if not options.anchor else None
+            rear_selected = (options.anchor_faces is None
+                             or ("box_body", "rear") in options.anchor_faces)
+            return "anchor" if not options.anchor or not rear_selected else None
+        if (len(parts) == 4 and parts[:2] == ["anchor", "auto"]
+                and parts[2] in {row[0] for row in _AUTO_ANCHOR_FACE_OWNERS}
+                and parts[3] in ("bl", "br", "tl", "tr", "bottom-mid", "top-mid", "left-mid", "right-mid")):
+            selected = set((("box_body", "rear"),) if options.anchor_faces is None
+                           else options.anchor_faces)
+            identity = next(((owner, face_id) for name, owner, face_id in _AUTO_ANCHOR_FACE_OWNERS
+                             if name == parts[2]), None)
+            return "anchor" if not options.anchor or identity not in selected else None
         return None
     if any(not dormant_kind(k) for k in (set(moves)|removed_ids)-used):
         conflicts.append("WIRE_PULL_HOLE_OVERRIDE_SOURCE_CHANGED")

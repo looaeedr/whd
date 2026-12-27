@@ -561,3 +561,308 @@ def test_rear_world_xy_source_transaction(tmp_path):
     with pytest.raises(ValueError):
         api.save_wire_pull_saved_project_dxf(path,a,expected_source_sha256='0'*64)
     assert {f.name:(sha256(f.read_bytes()).hexdigest(),f.stat().st_mtime_ns) for f in a.glob('*.dxf')}==witness and src.read_bytes()==raw
+
+
+def test_auto_anchor_face_selection_uses_each_original_physical_face_and_keeps_rear_factory_groups():
+    spec = WirePullBoxSpec(1000, 1801, 400, 3)
+    options = replace(
+        api.wire_pull_default_hole_options(),
+        anchor_faces=(("box_body", "rear"), ("box_body", "left"), ("box_body", "right"),
+                      ("head", "outer"), ("tail", "outer"), ("lid", "outer")),
+    )
+
+    proposal = api.propose_wire_pull_holes(spec, options)
+
+    assert not proposal.conflicts
+    anchors = tuple(member for member in proposal.members if member.kind == "anchor")
+    counts = {
+        key: sum((member.part_key, member.face_id) == owner for member in anchors)
+        for key, owner in {
+            "rear": ("box_body", "rear"),
+            "left": ("box_body", "left"),
+            "right": ("box_body", "right"),
+            "head": ("head", "outer"),
+            "tail": ("tail", "outer"),
+            "lid": ("lid", "outer"),
+        }.items()
+    }
+    assert counts == {"rear": 6, "left": 6, "right": 6, "head": 4, "tail": 4, "lid": 4}
+    assert {member.group_id for member in anchors if member.part_key == "box_body" and member.face_id == "rear"} == {
+        "anchor:bl", "anchor:br", "anchor:tl", "anchor:tr", "anchor:left-mid", "anchor:right-mid",
+    }
+
+
+def test_legacy_default_remains_rear_only_and_explicit_face_selection_roundtrips_in_source():
+    spec = WirePullBoxSpec(1000, 1200, 400, 3)
+    legacy = api.propose_wire_pull_holes(spec)
+    assert {(member.part_key, member.face_id) for member in legacy.members if member.kind == "anchor"} == {
+        ("box_body", "rear"),
+    }
+    assert len([member for member in legacy.members if member.kind == "anchor"]) == 4
+
+    options = replace(
+        api.wire_pull_default_hole_options(),
+        anchor_faces=(("box_body", "rear"), ("box_body", "left"), ("box_body", "right"),
+                      ("head", "outer"), ("tail", "outer"), ("lid", "outer")),
+    )
+    proposal = api.propose_wire_pull_holes(spec, options)
+    snapshot = api.build_wire_pull_project_snapshot(spec, proposal)
+    restored, _renders = api.restore_wire_pull_project_snapshot(snapshot)
+
+    assert restored == proposal
+    assert snapshot["wire_pull_standard"]["options"]["anchor_faces"] == [
+        ["box_body", "rear"], ["box_body", "left"], ["box_body", "right"],
+        ["head", "outer"], ["tail", "outer"], ["lid", "outer"],
+    ]
+
+
+def test_real_formed_face_tiers_and_disabled_auto_face_preserve_manual_anchor_sources():
+    small = WirePullBoxSpec(637, 1200, 223, 3)
+    all_faces = (("box_body", "rear"), ("box_body", "left"), ("box_body", "right"),
+                 ("head", "outer"), ("tail", "outer"), ("lid", "outer"))
+    options = replace(api.wire_pull_default_hole_options(), anchor_faces=all_faces)
+    initial = api.propose_wire_pull_holes(small, options)
+    owner_counts = {
+        owner: sum((member.part_key, member.face_id) == owner for member in initial.members
+                   if member.kind == "anchor")
+        for owner in (("box_body", "rear"), ("box_body", "left"), ("box_body", "right"),
+                      ("head", "outer"), ("tail", "outer"), ("lid", "outer"))
+    }
+    assert owner_counts == {
+        ("box_body", "rear"): 4, ("box_body", "left"): 4, ("box_body", "right"): 4,
+        ("head", "outer"): 4, ("tail", "outer"): 4, ("lid", "outer"): 4,
+    }
+
+    extra = api.make_wire_pull_hole_addition(
+        "added:operator-head", "anchor", "outer", face_uv=(327.5, 130.5), part_key="head",
+    )
+    with_manual = api.propose_wire_pull_holes(small, options, additions=(extra,))
+    _space, left_uv = api.wire_pull_hole_group_position(initial, "anchor:auto:left:bl")
+    changed_options = replace(options, anchor_faces=(("box_body", "rear"), ("box_body", "left"),
+                              ("box_body", "right"), ("tail", "outer"), ("lid", "outer")))
+    disabled = api.propose_wire_pull_holes(
+        small, changed_options, additions=with_manual.additions,
+        overrides=(("anchor:auto:left:bl", (left_uv[0] + 10., left_uv[1] + 10.)),),
+        removed=("anchor:auto:left:br",),
+    )
+    assert not disabled.conflicts
+    assert not any(member.group_id.startswith("anchor:auto:head:") for member in disabled.members)
+    assert any(member.group_id == "added:operator-head" and member.part_key == "head"
+               for member in disabled.members)
+    assert ("anchor:auto:left:bl", (left_uv[0] + 10., left_uv[1] + 10.)) in disabled.overrides
+    assert "anchor:auto:left:br" in disabled.removed
+
+    reenabled = api.propose_wire_pull_holes(
+        small, options, additions=disabled.additions, overrides=disabled.overrides, removed=disabled.removed,
+    )
+    assert not reenabled.conflicts
+    assert any(member.group_id == "anchor:auto:left:bl" and member.world != next(
+        row for row in initial.members if row.group_id == "anchor:auto:left:bl"
+    ).world for member in reenabled.members)
+    assert not any(member.group_id == "anchor:auto:left:br" for member in reenabled.members)
+
+
+def test_auto_face_factory_groups_are_editable_in_physical_uv_without_cross_face_routing():
+    spec = WirePullBoxSpec(637, 1200, 223, 3)
+    all_faces = (("box_body", "rear"), ("box_body", "left"), ("box_body", "right"),
+                 ("head", "outer"), ("tail", "outer"), ("lid", "outer"))
+    proposal = api.propose_wire_pull_holes(
+        spec, replace(api.wire_pull_default_hole_options(), anchor_faces=all_faces),
+    )
+    source = api.build_wire_pull_project_snapshot(spec, proposal)
+    group = "anchor:auto:left:bl"
+    space, original_uv = api.wire_pull_hole_group_position(proposal, group)
+    assert space == "UV"
+    moved_uv = (original_uv[0] + 10., original_uv[1] + 20.)
+    moved_source = api.edit_wire_pull_side_wall_anchor_source(
+        source, expected_snapshot=source, operation="move", identity=("box_body", "left"),
+        group_id=group, face_uv=moved_uv,
+    )
+    moved, _renders = api.restore_wire_pull_project_snapshot(moved_source)
+    assert api.wire_pull_hole_group_position(moved, group) == ("UV", moved_uv)
+    assert next(member for member in moved.members if member.group_id == group).part_key == "box_body"
+    assert next(member for member in moved.members if member.group_id == group).face_id == "left"
+    assert next(member for member in moved.members if member.group_id == "anchor:auto:right:bl") == next(
+        member for member in proposal.members if member.group_id == "anchor:auto:right:bl"
+    )
+
+    removed_source = api.edit_wire_pull_anchor_face_source(
+        moved_source, expected_snapshot=moved_source, operation="remove", identity=("head", "outer"),
+        group_id="anchor:auto:head:bl",
+    )
+    removed, _renders = api.restore_wire_pull_project_snapshot(removed_source)
+    assert not any(member.group_id == "anchor:auto:head:bl" for member in removed.members)
+    assert any(member.group_id.startswith("anchor:auto:tail:") for member in removed.members)
+    assert moved.additions == removed.additions
+
+    with pytest.raises(ValueError, match="WIRE_PULL_SIDE_ANCHOR_SOURCE_CHANGED"):
+        api.edit_wire_pull_anchor_face_source(
+            moved_source, expected_snapshot=moved_source, operation="move", identity=("tail", "outer"),
+            group_id=group, face_uv=moved_uv,
+        )
+
+
+def test_disabling_legacy_rear_auto_face_keeps_manual_position_and_removal_sources_dormant():
+    spec = WirePullBoxSpec(637, 1200, 223, 3)
+    original = api.propose_wire_pull_holes(spec)
+    group = "anchor:bl"
+    moved_point = (-200., -400.)
+    moved = api.propose_wire_pull_holes(
+        spec, original.options, overrides=((group, moved_point),), removed=("anchor:br",),
+    )
+    no_rear = replace(moved.options, anchor_faces=(("box_body", "left"),))
+    disabled = api.propose_wire_pull_holes(
+        spec, no_rear, overrides=moved.overrides, removed=moved.removed,
+    )
+    assert not disabled.conflicts
+    assert disabled.overrides == moved.overrides and disabled.removed == moved.removed
+    reenabled = api.propose_wire_pull_holes(
+        spec, moved.options, overrides=disabled.overrides, removed=disabled.removed,
+    )
+    assert not reenabled.conflicts
+    assert api.wire_pull_hole_group_position(reenabled, group) == ("XY", moved_point)
+    assert not any(member.group_id == "anchor:br" for member in reenabled.members)
+
+
+def test_auto_anchor_face_selection_rejects_unknown_duplicate_and_small_physical_faces():
+    spec = WirePullBoxSpec(637, 1200, 223, 3)
+    base = api.wire_pull_default_hole_options()
+    for faces in ((("box_body", "front"),), (("box_body", "left"), ("box_body", "left")),
+                  (("box_body", "rear"), ("box_body", "outer"))):
+        with pytest.raises(ValueError, match="WIRE_PULL_ANCHOR_FACE_SELECTION_INVALID"):
+            api.propose_wire_pull_holes(spec, replace(base, anchor_faces=faces))
+
+    small_face = WirePullBoxSpec(200, 300, 180, 3)
+    with pytest.raises(ValueError, match="WIRE_PULL_ANCHOR_MATERIAL_INSUFFICIENT"):
+        api.propose_wire_pull_holes(
+            small_face, replace(base, anchor_faces=(("box_body", "rear"), ("box_body", "left"))),
+        )
+
+
+def test_real_world_tiers_keep_999_1000_1001_and_1800_1801_boundaries_directional():
+    for width, expected_edge in ((999, 100.), (1000, 100.), (1001, 150.)):
+        spec = WirePullBoxSpec(width, 600, 400, 3)
+        proposal = api.propose_wire_pull_holes(
+            spec, replace(api.wire_pull_default_hole_options(), anchor_faces=(("box_body", "rear"),)),
+        )
+        rear = api.resolve_standard_cabinet_topology(spec).part("box_body")
+        face = next(row for row in rear.mounting_faces if row.face_id == "rear")
+        plane_z = face.world_origin[2]
+        skin = [point for tri in rear.world_triangles for point in tri
+                if abs(point[2] - plane_z) <= 1e-6]
+        low, high = min(point[0] for point in skin), max(point[0] for point in skin)
+        xs = [member.world[0] for member in proposal.members if member.kind == "anchor"]
+        assert sorted({round(abs(low - min(xs)), 6), round(abs(max(xs) - high), 6)}) == [expected_edge]
+
+    for height, expected_count in ((1799, 4), (1800, 4), (1801, 6)):
+        spec = WirePullBoxSpec(800, height, 400, 3)
+        proposal = api.propose_wire_pull_holes(
+            spec, replace(api.wire_pull_default_hole_options(), anchor_faces=(("box_body", "rear"),)),
+        )
+        assert len([member for member in proposal.members if member.kind == "anchor"]) == expected_count
+    both = api.propose_wire_pull_holes(
+        WirePullBoxSpec(1801, 1900, 400, 3),
+        replace(api.wire_pull_default_hole_options(), anchor_faces=(("box_body", "rear"),)),
+    )
+    assert len([member for member in both.members if member.kind == "anchor"]) == 8
+    rear = api.resolve_standard_cabinet_topology(WirePullBoxSpec(1801, 1900, 400, 3)).part("box_body")
+    face = next(row for row in rear.mounting_faces if row.face_id == "rear")
+    plane_z = face.world_origin[2]
+    skin = [point for tri in rear.world_triangles for point in tri
+            if abs(point[2] - plane_z) <= 1e-6]
+    center = ((min(point[0] for point in skin) + max(point[0] for point in skin)) / 2,
+              (min(point[1] for point in skin) + max(point[1] for point in skin)) / 2)
+    assert not any(abs(member.world[0] - center[0]) < 1e-6
+                   and abs(member.world[1] - center[1]) < 1e-6
+                   for member in both.members if member.kind == "anchor")
+
+
+def test_all_six_real_formed_planes_match_independent_directional_threshold_oracle():
+    import math
+
+    faces = (("box_body", "rear"), ("box_body", "left"), ("box_body", "right"),
+             ("head", "outer"), ("tail", "outer"), ("lid", "outer"))
+    face_values = {"rear": ("box_body", "rear"), "left": ("box_body", "left"),
+                   "right": ("box_body", "right"), "head": ("head", "outer"),
+                   "tail": ("tail", "outer"), "lid": ("lid", "outer")}
+    options = replace(api.wire_pull_default_hole_options(), anchor_faces=faces)
+
+    def dot(a, b):
+        return sum(x * y for x, y in zip(a, b))
+
+    for width, height in ((999., 1799.), (1000., 1800.), (1001., 1801.),
+                          (1799., 999.), (1800., 1000.), (1801., 1001.)):
+        spec = WirePullBoxSpec(width, height, 400., 3.)
+        topology = api.resolve_standard_cabinet_topology(spec)
+        proposal = api.propose_wire_pull_holes(spec, options)
+        for name, (owner, face_id) in face_values.items():
+            part = topology.part(owner)
+            face = next(row for row in part.mounting_faces if row.face_id == face_id)
+            plane = dot(face.world_origin, face.outward_normal)
+            vertices = [point for triangle in part.world_triangles
+                        if all(abs(dot(point, face.outward_normal) - plane) < 1e-7
+                               for point in triangle)
+                        for point in triangle]
+            assert vertices
+            points = [(dot(point, face.u_direction), dot(point, face.v_direction))
+                      for point in vertices]
+            u0, u1 = min(point[0] for point in points), max(point[0] for point in points)
+            v0, v1 = min(point[1] for point in points), max(point[1] for point in points)
+            u_inset = (proposal.options.defaults.anchor_near
+                       if u1 - u0 <= proposal.options.defaults.anchor_break + 1e-7
+                       else proposal.options.defaults.anchor_far)
+            v_inset = (proposal.options.defaults.anchor_near
+                       if v1 - v0 <= proposal.options.defaults.anchor_break + 1e-7
+                       else proposal.options.defaults.anchor_far)
+            expected = [(u0 + u_inset, v0 + v_inset), (u1 - u_inset, v0 + v_inset),
+                        (u0 + u_inset, v1 - v_inset), (u1 - u_inset, v1 - v_inset)]
+            if u1 - u0 > proposal.options.defaults.anchor_extra + 1e-7:
+                expected.extend(((u0 + u1) / 2, v) for v in (v0 + v_inset, v1 - v_inset))
+            if v1 - v0 > proposal.options.defaults.anchor_extra + 1e-7:
+                expected.extend((u, (v0 + v1) / 2) for u in (u0 + u_inset, u1 - u_inset))
+            actual_members = [member for member in proposal.members if member.kind == "anchor"
+                              and (member.part_key, member.face_id) == (owner, face_id)
+                              and not member.group_id.startswith("added:")]
+            actual = [(dot(member.world, face.u_direction), dot(member.world, face.v_direction))
+                      for member in actual_members]
+            assert len(actual) == len(expected), (width, height, name, (u1 - u0, v1 - v0))
+            assert all(any(math.dist(point, wanted) < 1e-6 for point in actual) for wanted in expected), (
+                width, height, name, actual, expected,
+            )
+            assert all(member.feature.diameter == 16 and member.feature.layer == "CUTTING"
+                       for member in actual_members)
+
+
+def test_selected_faces_save_reload_and_use_the_existing_formal_dxf_writer(tmp_path):
+    import ezdxf
+    from phase6_project_file import PROJECT_SCHEMA, read_project, write_project
+
+    spec = WirePullBoxSpec(637, 1200, 223, 3)
+    faces = (("box_body", "rear"), ("box_body", "left"), ("box_body", "right"),
+             ("head", "outer"), ("tail", "outer"), ("lid", "outer"))
+    proposal = api.propose_wire_pull_holes(
+        spec, replace(api.wire_pull_default_hole_options(), anchor_faces=faces),
+    )
+    source = api.build_wire_pull_project_snapshot(spec, proposal)
+    path = write_project(tmp_path / "six-face-auto.p6fold", {
+        "schema": PROJECT_SCHEMA, "snapshot": source,
+    })
+    reloaded = read_project(path)["snapshot"]
+    restored, _renders = api.restore_wire_pull_project_snapshot(reloaded)
+    assert restored == proposal
+
+    receipt = api.inspect_wire_pull_saved_export(path)
+    assert receipt.manufacturing_blocker is None
+    output = tmp_path / "dxf"
+    paths = api.save_wire_pull_saved_project_dxf(
+        path, output, expected_source_sha256=receipt.source_sha256,
+    )
+    from pathlib import Path
+    assert {Path(row).name for row in paths.values()} == {
+        "box_body.dxf", "head.dxf", "tail.dxf", "lid.dxf",
+    }
+    assert len(paths) == 4
+    for file_path in output.glob("*.dxf"):
+        document = ezdxf.readfile(file_path)
+        assert document.units == 4
+        assert not document.audit().errors

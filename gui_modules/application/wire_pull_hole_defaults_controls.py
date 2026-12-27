@@ -15,6 +15,14 @@ _FIELDS = (
     ("anchor_far", "壁虎第二級距邊"),
     ("anchor_extra", "壁虎增孔門檻"),
 )
+_ANCHOR_FACES = (
+    ("rear", "後壁", "box_body", "rear"),
+    ("left", "左側", "box_body", "left"),
+    ("right", "右側", "box_body", "right"),
+    ("head", "封頭外面", "head", "outer"),
+    ("tail", "封尾外面", "tail", "outer"),
+    ("lid", "蓋板外面", "lid", "outer"),
+)
 
 
 class WirePullHoleDefaultsControls:
@@ -41,12 +49,21 @@ class WirePullHoleDefaultsControls:
             entry.pack(anchor="w")
             self.entries[key] = entry
             self.frame.columnconfigure(column, weight=1)
+        self.anchor_face_vars = {key: tk.BooleanVar(self.frame) for key, _label, _owner, _face in _ANCHOR_FACES}
+        face_row = ttk.Frame(self.frame)
+        face_row.grid(row=2, column=0, columnspan=3, sticky="w", pady=(2, 1))
+        ttk.Label(face_row, text="自動壁虎孔選面").pack(side="left", padx=(0, 4))
+        self.anchor_face_controls = {}
+        for key, label, _owner, _face in _ANCHOR_FACES:
+            control = ttk.Checkbutton(face_row, text=label, variable=self.anchor_face_vars[key])
+            control.pack(side="left", padx=(0, 3))
+            self.anchor_face_controls[key] = control
         self.mode_text = tk.StringVar(self.frame, value="請先在主畫面開啟已存的標準拉線箱原板專案。")
         ttk.Label(self.frame, textvariable=self.mode_text, wraplength=580).grid(
-            row=2, column=0, columnspan=3, sticky="w", pady=(2, 1),
+            row=3, column=0, columnspan=3, sticky="w", pady=(2, 1),
         )
         actions = ttk.Frame(self.frame)
-        actions.grid(row=3, column=0, columnspan=3, sticky="w")
+        actions.grid(row=4, column=0, columnspan=3, sticky="w")
         self.preview_button = ttk.Button(actions, text="預覽距離設定", command=self.preview)
         self.confirm_button = ttk.Button(actions, text="確認設定", command=self.confirm, state="disabled")
         self.cancel_button = ttk.Button(actions, text="取消變更", command=self.cancel, state="disabled")
@@ -55,7 +72,7 @@ class WirePullHoleDefaultsControls:
             button.pack(side="left", padx=(0, 3))
         self.status = tk.StringVar(self.frame, value="設定會先經 Engine 重算，確認後沿用主畫面的儲存與重開。")
         ttk.Label(self.frame, textvariable=self.status, wraplength=580).grid(
-            row=4, column=0, columnspan=3, sticky="w", pady=(2, 0),
+            row=5, column=0, columnspan=3, sticky="w", pady=(2, 0),
         )
         self.restore(None, None)
 
@@ -96,13 +113,18 @@ class WirePullHoleDefaultsControls:
         self.cancel_button.configure(state="disabled")
         supported = (proposal is not None and snapshot is not None
                      and snapshot.get("wire_pull_standard", {}).get("version") == 1)
-        for widget in (*self.entries.values(), self.preview_button, self.reset_button):
+        for widget in (*self.entries.values(), *self.anchor_face_controls.values(),
+                       self.preview_button, self.reset_button):
             widget.configure(state="normal" if supported else "disabled")
         if not supported:
             self.mode_text.set("只支援主畫面已開啟的標準原板 v1 專案。")
             return
         for key, value in self._values(proposal).items():
             self.fields[key].set(str(value))
+        selected = proposal.options.anchor_faces
+        selected = (("box_body", "rear"),) if selected is None else selected
+        for key, _label, owner, face in _ANCHOR_FACES:
+            self.anchor_face_vars[key].set((owner, face) in selected)
         self._show_mode(proposal)
         self.status.set("已讀取專案孔位距離預設。")
 
@@ -122,6 +144,7 @@ class WirePullHoleDefaultsControls:
             values = self._defaults_from_controls(self.fields)
             proposal, candidate = api.propose_wire_pull_hole_defaults(
                 source, expected_snapshot=self._source_snapshot, defaults=values,
+                anchor_faces=self._selected_anchor_faces(),
             )
             result = api.resolve_manufacturing_request(
                 api.ManufacturingResolveRequest(input_snapshot=candidate),
@@ -158,6 +181,7 @@ class WirePullHoleDefaultsControls:
                 raise ValueError("WIRE_PULL_HOLE_DEFAULTS_SOURCE_CHANGED")
             replay, replayed_candidate = api.propose_wire_pull_hole_defaults(
                 source, expected_snapshot=expected, defaults=values,
+                anchor_faces=self._selected_anchor_faces(),
             )
             if replay != proposal or replayed_candidate != candidate:
                 raise ValueError("WIRE_PULL_HOLE_DEFAULTS_SOURCE_CHANGED")
@@ -213,11 +237,15 @@ class WirePullHoleDefaultsControls:
         self.cancel_button.configure(state="disabled")
         self.status.set("已填入六項原廠數值，固定孔模式不變。請預覽後再確認。")
 
+    def _selected_anchor_faces(self):
+        return tuple((owner, face) for key, _label, owner, face in _ANCHOR_FACES
+                     if self.anchor_face_vars[key].get())
+
     @staticmethod
     def _message(exc):
         text = str(exc)
         if "VERSION_UNSUPPORTED" in text:
             return "只支援標準原板 v1 專案。"
         if "CONFLICT" in text or "INVALID" in text or "REQUIRED" in text:
-            return "距離值不合法或與現有孔位衝突，未套用設定。"
+            return "選面或距離設定不合法、板料不足或孔位衝突，未套用設定。"
         return "專案來源已變更或預覽失效。請重新讀取來源後再操作。"
