@@ -20,6 +20,16 @@ from tests.test_issue3412_manual_marking_first_sheet import actual_sheet
 from tests.test_issue3413_manual_group_engine import _group
 
 
+@pytest.mark.parametrize("target_part_key", ("door", "base_plate", "box_body:back"))
+def test_box_body_piece_donor_is_scoped_to_existing_endcap_targets(target_part_key):
+    with pytest.raises(ValueError, match="MANUAL_COPY_BOX_BODY_ENDCAP_TARGET_REQUIRED"):
+        api.verify_saved_endcap_marking_copy(
+            source_group_id="saved-group",
+            source={"source_part_key": "box_body:left_side"},
+            target={"target_part_key": target_part_key},
+        )
+
+
 def _persisted_pair(actual_sheet, tmp_path, *, pattern="solid"):
     original, _render, ctx, _, _ = actual_sheet
     group = _group(actual_sheet, pattern=pattern, dash=2, gap=7)
