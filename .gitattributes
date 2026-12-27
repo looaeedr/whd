@@ -6,3 +6,4 @@ tests/fixtures/issue3414_r5_two_bay_top_frame.p6fold -text -diff
 tests/fixtures/issue3509_right_full_pairs_v39.p6fold -text -diff
 tests/fixtures/issue3509_right_full_pairs_v39.dxf -text -diff
 tests/fixtures/whd3317_w620_marked_fresh_open.p6fold -text -diff
+tests/fixtures/issue3509_left_shared_opening_strip_source.p6fold -text -diff
