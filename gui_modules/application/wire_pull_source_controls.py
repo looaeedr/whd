@@ -73,23 +73,29 @@ class WirePullSourceControls:
             command=self._front_seal_changed,
         )
         self.front_seal_button.pack(anchor='w')
-        self._side_anchor_frame = ttk.LabelFrame(self.frame, text='實體板面壁虎孔｜原板 U/V (mm)')
+        self._side_anchor_frame = ttk.LabelFrame(self.frame, text='實體板面壁虎孔｜座標 (mm)')
         self._side_anchor_frame.pack(fill='x')
         self.side_anchor_face = tk.StringVar(self.frame, value='左側')
         # Display names map to explicit physical identities, never geometric calculations.
-        self._uv_anchor_faces = {'左側': ('box_body', 'left'), '右側': ('box_body', 'right'),
-                                 '封頭外側': ('head', 'outer'), '封尾外側': ('tail', 'outer'),
-                                 '蓋板外側': ('lid', 'outer')}
+        self._wall_anchor_faces = {'左側': ('box_body', 'left'), '右側': ('box_body', 'right'),
+                                   '後側': ('box_body', 'rear'),
+                                   '封頭外側': ('head', 'outer'), '封尾外側': ('tail', 'outer'),
+                                   '蓋板外側': ('lid', 'outer')}
         row = ttk.Frame(self._side_anchor_frame); row.pack(anchor='w')
         ttk.Label(row, text='實體面').pack(side='left')
         self.side_anchor_face_picker = ttk.Combobox(row, textvariable=self.side_anchor_face,
-                                                     values=tuple(self._uv_anchor_faces), state='readonly', width=10)
+                                                     values=tuple(self._wall_anchor_faces), state='readonly', width=10)
         self.side_anchor_face_picker.pack(side='left')
         self.side_anchor_face_picker.bind('<<ComboboxSelected>>', lambda _: self._side_anchor_face_changed())
+        # Keep original control identities for existing UV callers. Only their
+        # displayed coordinate labels change for the rear's World XY source.
         self.side_anchor_fields = {axis:tk.StringVar(self.frame) for axis in ('U','V')}
+        self.side_anchor_axis_labels = {axis:tk.StringVar(self.frame, value=axis) for axis in ('U','V')}
+        self.side_anchor_space = tk.StringVar(self.frame, value='原板 U/V')
+        ttk.Label(row, textvariable=self.side_anchor_space).pack(side='left')
         self._side_anchor_entries = []
         for axis, variable in self.side_anchor_fields.items():
-            ttk.Label(row, text=axis).pack(side='left')
+            ttk.Label(row, textvariable=self.side_anchor_axis_labels[axis]).pack(side='left')
             entry = ttk.Entry(row, textvariable=variable, width=7); entry.pack(side='left')
             self._side_anchor_entries.append(entry)
         self.side_anchor_add_button = ttk.Button(row, text='預覽新增', command=lambda: self._stage_side_anchor('add'))
@@ -2676,14 +2682,28 @@ class WirePullSourceControls:
                 or getattr(self.designer, '_wire_pull_source_controls', None) is not self):
             raise ValueError('WIRE_PULL_FIXED_GROUP_SOURCE_STALE')
 
+    def _wall_anchor_coordinate_space(self, identity):
+        if identity is None:
+            return 'UV'
+        return api.wire_pull_hole_addition_position_space('anchor', identity[1], identity[0])
+
+    def _set_wall_anchor_coordinate_labels(self, space):
+        labels = ('X', 'Y') if space == 'XY' else ('U', 'V')
+        for variable, axis in zip(self.side_anchor_axis_labels.values(), labels):
+            variable.set(axis)
+        self.side_anchor_space.set('世界 X/Y' if space == 'XY' else '原板 U/V')
+
     def _side_anchor_face_changed(self):
         self.side_anchor_group.set('')
+        self._set_wall_anchor_coordinate_labels(
+            self._wall_anchor_coordinate_space(self._wall_anchor_faces.get(self.side_anchor_face.get())))
         for var in self.side_anchor_fields.values():
             var.set('')
 
     def _refresh_side_anchor_groups(self, proposal, snapshot):
-        active = tuple(a.group_id for a in proposal.additions
-                       if a.kind == 'anchor' and a.face_uv is not None and a.group_id not in proposal.removed)
+        # Use actual Engine members rather than assuming only operator-added UV
+        # records are groups. Factory rear anchors already exist in this proposal.
+        active = tuple(dict.fromkeys(m.group_id for m in proposal.members if m.kind == 'anchor'))
         self.side_anchor_group_picker.configure(values=active)
         if self.side_anchor_group.get() not in active:
             self.side_anchor_group.set('')
@@ -2696,21 +2716,23 @@ class WirePullSourceControls:
         group = self.side_anchor_group.get()
         if not group:
             return
-        addition = next((a for a in proposal.additions if a.group_id == group), None)
-        if addition is None:
-            return
-        identity = (addition.part_key if addition.part_key is not None else 'box_body', addition.face_id)
-        label = next((text for text, key in self._uv_anchor_faces.items() if key == identity), None)
+        members = [m for m in proposal.members if m.group_id == group and m.kind == 'anchor']
+        if len(members) != 1:
+            raise ValueError('WIRE_PULL_SIDE_ANCHOR_SOURCE_CHANGED')
+        identity = (members[0].part_key, members[0].face_id)
+        label = next((text for text, key in self._wall_anchor_faces.items() if key == identity), None)
         if label is None:
             raise ValueError('WIRE_PULL_SIDE_ANCHOR_SOURCE_CHANGED')
         self.side_anchor_face.set(label)
         space, point = api.wire_pull_hole_group_position(proposal, group)
-        if space != 'UV':
+        if space != self._wall_anchor_coordinate_space(identity):
             raise ValueError('WIRE_PULL_SIDE_ANCHOR_SOURCE_CHANGED')
+        self._set_wall_anchor_coordinate_labels(space)
         for var, value in zip(self.side_anchor_fields.values(), point):
             var.set(str(value))
 
     def _stage_side_anchor(self, operation):
+        space = 'UV'
         try:
             self._require_current_source()
             if self._dirty or self._dirty_fields or self._pending_part_fold_edit is not None or self._cover_transaction():
@@ -2718,13 +2740,19 @@ class WirePullSourceControls:
             if self._preview is not None and self._preview[1] != self._side_anchor_pending:
                 raise ValueError('請先確認或取消其他預覽。')
             base = self._preview[1] if self._preview is not None else self.controller.committed_snapshot()
-            identity = self._uv_anchor_faces.get(self.side_anchor_face.get())
+            identity = self._wall_anchor_faces.get(self.side_anchor_face.get())
             if identity is None:
                 raise ValueError('WIRE_PULL_ANCHOR_FACE_REQUIRED')
-            group = 'added:side-anchor:'+uuid4().hex if operation == 'add' else self.side_anchor_group.get()
+            space = self._wall_anchor_coordinate_space(identity)
+            prefix = 'added:rear-anchor:' if space == 'XY' else 'added:side-anchor:'
+            group = prefix+uuid4().hex if operation == 'add' else self.side_anchor_group.get()
             point = None if operation == 'remove' else tuple(float(v.get()) for v in self.side_anchor_fields.values())
-            snapshot = api.edit_wire_pull_anchor_face_source(base, expected_snapshot=base,
-                        operation=operation, identity=identity, group_id=group, face_uv=point)
+            if space == 'XY':
+                snapshot = api.edit_wire_pull_rear_wall_anchor_source(base, expected_snapshot=base,
+                            operation=operation, identity=identity, group_id=group, world_xy=point)
+            else:
+                snapshot = api.edit_wire_pull_anchor_face_source(base, expected_snapshot=base,
+                            operation=operation, identity=identity, group_id=group, face_uv=point)
             proposal, _ = api.restore_wire_pull_project_snapshot(snapshot)
             result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=snapshot))
             self._preview = (proposal,snapshot,result)
@@ -2739,7 +2767,7 @@ class WirePullSourceControls:
             self.status.set('Engine 預覽實體板面壁虎孔；尚未確認。')
             return True
         except (ValueError, TypeError, OverflowError) as exc:
-            self.status.set(side_anchor_error_text(exc))
+            self.status.set(side_anchor_error_text(exc, coordinate_space=space))
             return False
 
     def _refresh_fixed_group_list(self, proposal, *, snapshot=None):

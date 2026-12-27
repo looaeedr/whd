@@ -1928,6 +1928,13 @@ def edit_wire_pull_anchor_face_source(snapshot, *, expected_snapshot, operation,
         identity=identity, group_id=group_id, face_uv=face_uv)
 
 
+def edit_wire_pull_rear_wall_anchor_source(snapshot, *, expected_snapshot, operation, identity, group_id, world_xy=None):
+    """Preview an original rear wall-anchor source edit, in existing world XY."""
+    from .cabinet_types.wire_pull_project import edit_rear_wall_anchor_source
+    return edit_rear_wall_anchor_source(snapshot, expected_snapshot=expected_snapshot, operation=operation,
+        identity=identity, group_id=group_id, world_xy=world_xy)
+
+
 def wire_pull_hole_addition_position_space(kind, face_id, part_key=None):
     """Coordinate label for an operator input; the proposal validates its source."""
     from .cabinet_types.wire_pull_holes import addition_position_space
