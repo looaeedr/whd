@@ -19,6 +19,51 @@ from tests.test_issue3414_manual_copy_engine import (
 )
 
 
+def test_saved_box_body_legacy_circle_receipt_keeps_exact_file_and_owner(tmp_path):
+    """A genuine R5 saved donor must survive cross-platform circle serialization."""
+    from copy import deepcopy
+    from hashlib import sha256
+    from pathlib import Path
+
+    fixture = Path(__file__).parent / "fixtures" / "issue3414_saved_box_body_piece_marking_donor.p6fold"
+    path = tmp_path / "original.p6fold"
+    raw = fixture.read_bytes()
+    path.write_bytes(raw)
+    digest = sha256(raw).hexdigest()
+    assert digest == "6d04c7eb4459bf8b297b3860c6d156679b35e990b7078762acad56435d3b3fd3"
+    snapshot = read_project(path)["snapshot"]
+    args = dict(source_snapshot=snapshot, source_project_path=path,
+                source_project_sha256=digest, target_part_key="head")
+    assert api.list_saved_box_body_piece_marking_copy_parts(**args) == (
+        "box_body:left_side", "box_body:back",
+    )
+    with pytest.raises(ValueError, match="MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED"):
+        api.list_saved_box_body_piece_marking_copy_parts(**{**args, "source_project_sha256": "0" * 64})
+
+    stock = {**snapshot, "box_body_structure": snapshot["workspace"]["box_body_structure"]}
+    key = "box_body:left_side"
+    geometry = api.resolve_saved_ordinary_copy_geometry(stock, key)
+    draft, receipt = api.open_box_body_piece_marking_modal_source(stock, geometry, key)
+    saved = api.read_workspace_marking_owner_record(stock, draft.owner_id)
+    assert receipt.output_capability == "verified_normal"
+    assert draft.source_sha256 == receipt.source_sha256 == saved["source_sha256"]
+    assert len(draft.saved_marks) == 1
+    forged = deepcopy(stock)
+    forged[api.ROOT_MARKING_STORE_KEY]["records"][draft.owner_id]["source_sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="ROOT_MARKING_SOURCE_STALE"):
+        api.open_box_body_piece_marking_modal_source(forged, geometry, key)
+
+    changed = deepcopy(stock)
+    changed["h"] += 1.0
+    changed["receiving_layout"]["sets"][0]["bays"][0]["height"] += 1.0
+    if "h" in changed["workspace"]:
+        changed["workspace"]["h"] += 1.0
+    with pytest.raises(ValueError, match="RECEIVING_SIDE_LOCK_BAY_DIMENSIONS_MISMATCH|ROOT_MARKING_SOURCE_STALE"):
+        changed_geometry = api.resolve_saved_ordinary_copy_geometry(changed, key)
+        api.open_box_body_piece_marking_modal_source(changed, changed_geometry, key)
+    assert path.read_bytes() == raw
+
+
 @pytest.mark.parametrize("target_part_key", ("door", "base_plate", "box_body:back", "ib_door"))
 def test_saved_box_body_piece_copy_rejects_non_endcap_targets(target_part_key, tmp_path):
     """Canonical owner keeps incomplete and unsupported body-piece destinations fail-closed."""
