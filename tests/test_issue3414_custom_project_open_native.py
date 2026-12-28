@@ -104,6 +104,15 @@ def test_reused_vault_designer_full_open_replaces_custom_catalog(tmp_path, monke
 
 
 def test_native_saved_custom_copy_picker_main_roundtrip(tmp_path, monkeypatch):
+    _native_saved_custom_copy_picker_main_roundtrip(tmp_path, monkeypatch, "door")
+
+
+@pytest.mark.requires_tk_display
+def test_native_saved_custom_copy_picker_to_verified_head(tmp_path, monkeypatch):
+    _native_saved_custom_copy_picker_main_roundtrip(tmp_path, monkeypatch, "head")
+
+
+def _native_saved_custom_copy_picker_main_roundtrip(tmp_path, monkeypatch, target_key):
     """Actual Main Copy button, native source picker and original confirm/writer."""
     from hashlib import sha256
     from pathlib import Path
@@ -115,7 +124,6 @@ def test_native_saved_custom_copy_picker_main_roundtrip(tmp_path, monkeypatch):
     from tests.test_issue3414_custom_source_owner import _snapshot, _stock
     from tests.test_issue3414_saved_c_divider_marking import _bytes, _raw
     from tests.test_issue3414_top_frame_marking import _dialogs
-    from tests.test_issue3414_upper_side_frame_copy_source import _main_export
     from tests.test_issue3415_primary_marking_menu_roundtrip import _actual_editor_confirm
     from gui import Phase6PrimaryApplication
 
@@ -183,16 +191,26 @@ def test_native_saved_custom_copy_picker_main_roundtrip(tmp_path, monkeypatch):
             monkeypatch.setattr(filedialog, "asksaveasfilename", lambda **kw: str(path))
             assert host.save_phase6_project_as() and path.is_file()
             return path
+        def export(folder):
+            folder.mkdir()
+            for role in ("z", "head", "tail", "door", "base_plate", "ib", "ib_door"):
+                getattr(host, f"export_{role}_var").set(role == target_key)
+            monkeypatch.setattr(filedialog, "askdirectory", lambda **kw: str(folder))
+            from fold_designer_bridge import _phase6_composition
+            _phase6_composition(host.fold_designer_app).export_selected_dxf_from_3d()
+            root.update()
+            assert not errors, errors
+            return {p.name:p for p in folder.glob("*.dxf")}
         load(target_input)
         target_path = save("target")
         load(target_path)
         target_bytes = target_path.read_bytes()
-        before = _main_export(host, root, monkeypatch, tmp_path / "before")
+        before = export(tmp_path / "before")
         old_path, = before.values()
         before_files = _bytes(tmp_path / "before")
-        host.fold_designer_app.activate_part("door")
+        host.fold_designer_app.activate_part(target_key)
         root.update()
-        editor = host.open_part_hole_editor("door")
+        editor = host.open_part_hole_editor(target_key)
         root.update()
         callback = editor._manual_marking_place
         state = dict(zip(callback.__code__.co_freevars,
@@ -247,11 +265,12 @@ def test_native_saved_custom_copy_picker_main_roundtrip(tmp_path, monkeypatch):
         binding = dict(source_snapshot=saved, source_project_path=source_path,
                        source_project_sha256=sha256(original_bytes).hexdigest(),
                        target_snapshot=target_saved, target_opening_snapshot=target_saved,
-                       target_part_key="door")
+                       target_part_key=target_key, target_opened_receipt=state.manual_marking_draft,
+                       target_project_path=target_path, target_project_sha256=sha256(target_path.read_bytes()).hexdigest())
         assert api.list_saved_custom_marking_copy_parts(**binding) == (
             (first, "同名加強板"), (second, "同名加強板"),
         )
-        for delta in ({"target_part_key": "head"}, {"target_version_id": "other"},
+        for delta in ({"target_part_key": "head" if target_key=="door" else "tail"}, {"target_version_id": "other"},
                       {"target_part_key": first}):
             assert not api.list_saved_custom_marking_copy_parts(**{**binding, **delta})
         with pytest.raises(ValueError, match="MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED"):
@@ -288,9 +307,9 @@ def test_native_saved_custom_copy_picker_main_roundtrip(tmp_path, monkeypatch):
         copied_path = save("copied")
         load(copied_path)
         copied_snapshot = read_project(copied_path)["snapshot"]
-        owner = api.resolve_workspace_physical_root_owner(copied_snapshot, "door")
+        owner = api.resolve_workspace_physical_root_owner(copied_snapshot, target_key)
         assert api.read_workspace_marking_owner_record(copied_snapshot, owner)["features"] == (copied,)
-        after = _main_export(host, root, monkeypatch, tmp_path / "after")
+        after = export(tmp_path / "after")
         new_path, = after.values()
         old_doc, new_doc = (ezdxf.readfile(p) for p in (old_path, new_path))
         for doc in (old_doc, new_doc):

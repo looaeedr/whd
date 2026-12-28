@@ -258,6 +258,10 @@ def _read_copy_source_owner(snapshot, geometry, key, version_id, *, source_owner
         from .operator_box_body_piece_marking import open_box_body_piece_marking_modal_source
         from .physical_sheet_editor_context import resolve_box_body_piece_manufacturing_witness
 
+        if "box_body_structure" not in snapshot:
+            nested = snapshot.get("workspace") or {}
+            if isinstance(nested, Mapping) and isinstance(nested.get("box_body_structure"), Mapping):
+                snapshot = {**snapshot, "box_body_structure": nested["box_body_structure"]}
         draft, receipt = open_box_body_piece_marking_modal_source(snapshot, geometry, key)
         physical_key, _render = resolve_box_body_piece_manufacturing_witness(geometry, key)
         if (draft.physical_key != physical_key or receipt.part_key != key
@@ -388,15 +392,6 @@ def _open_ordinary_saved_copy_source(
         saved, source_part_key, resolve_saved_geometry, source_version_id,
         source_owner_receipt=source_owner_receipt,
     )
-    from .physical_part_identity import is_box_body_physical_piece_key
-    if (is_box_body_physical_piece_key(source_part_key)
-            and "box_body_structure" not in saved):
-        # Project Open persists this owner under workspace. The existing
-        # BoxBody marking receipt consumes the same decoded structure at root.
-        workspace = saved.get("workspace") or {}
-        structure = workspace.get("box_body_structure") if isinstance(workspace, Mapping) else None
-        if isinstance(structure, Mapping):
-            saved = {**saved, "box_body_structure": structure}
     receipt, marks = _read_copy_source_owner(
         saved, source_geometry, source_part_key, source_version_id,
         source_owner_receipt=source_owner_receipt,
@@ -701,6 +696,40 @@ def supports_saved_left_side_frame_copy_target(receipt):
     return supports_saved_upper_side_frame_copy_target(receipt) and receipt.part_key == KEYS["left"]
 
 
+def supports_saved_box_body_piece_copy_target(receipt):
+    """Only the current ordinary split-body editor can receive copied ink."""
+    from .operator_selected_marking_receipt import SelectedPhysicalMarkingReceipt
+    return (isinstance(receipt, SelectedPhysicalMarkingReceipt)
+            and receipt.part_key in _BOX_BODY_COPY_PIECES
+            and receipt.output_capability == "verified_normal")
+
+
+def _open_saved_box_body_copy_target(saved, live, geometry, key, opened, version):
+    from .operator_box_body_piece_marking import open_box_body_piece_marking_modal_source
+    from .operator_saved_endcap_copy_inputs import resolve_saved_ordinary_copy_geometry
+    if (version is not None or not supports_saved_box_body_piece_copy_target(opened)
+            or opened.part_key != key):
+        raise ValueError("MANUAL_COPY_TARGET_EDITOR_SESSION_STALE")
+    # The persisted project carries the structure inside the workspace. Live
+    # editor state is authoritative for the current occupancy and its marks.
+    def normalized(snapshot):
+        nested = snapshot.get("workspace") or {}
+        return {**snapshot, "box_body_structure":
+                snapshot.get("box_body_structure", nested.get("box_body_structure"))}
+    saved, live = normalized(saved), normalized(live)
+    if saved["box_body_structure"] != live["box_body_structure"]:
+        raise ValueError("MANUAL_COPY_TARGET_LIVE_OWNER_CHANGED")
+    saved_geometry = resolve_saved_ordinary_copy_geometry(saved, key)
+    saved_draft, saved_receipt = open_box_body_piece_marking_modal_source(saved, saved_geometry, key)
+    live_draft, current = open_box_body_piece_marking_modal_source(live, geometry, key)
+    if (saved_draft != live_draft or opened.owner_id != current.owner_id
+            or opened.source_sha256 != current.source_sha256
+            or opened.context.part_key != key
+            or opened.context.render_data != current.context.render_data):
+        raise ValueError("MANUAL_COPY_TARGET_EDITOR_SESSION_STALE")
+    return current
+
+
 def _open_ordinary_saved_copy_target(
     *, target_snapshot, target_project_path, target_project_sha256,
     target_part_key, resolve_saved_geometry, target_live_snapshot, target_live_geometry,
@@ -718,10 +747,15 @@ def _open_ordinary_saved_copy_target(
     custom_target = is_custom_part(target_part_key)
     derived_target = (is_c_divider_source_guard_key(target_part_key) or target_part_key in (UPPER_PANEL_KEY, TOP_FRAME_KEY)
                       or _is_upper_side_frame_copy_target(target_part_key))
-    if not custom_target and not derived_target and target_part_key not in ("head", "tail", "door", "base_plate"):
+    if not custom_target and not derived_target and target_part_key not in ("head", "tail", "door", "base_plate", *_BOX_BODY_COPY_PIECES):
         raise ValueError("MANUAL_COPY_EXPLICIT_ORDINARY_TARGET_REQUIRED")
     path, raw = _file_identity(target_project_path, target_project_sha256, "TARGET")
     saved = _bound_project_snapshot(raw, target_snapshot, "TARGET")
+    if target_part_key in _BOX_BODY_COPY_PIECES:
+        return path, _open_saved_box_body_copy_target(
+            saved, target_live_snapshot, target_live_geometry, target_part_key,
+            target_opened_receipt, target_version_id,
+        )
     if _is_upper_side_frame_copy_target(target_part_key):
         from . import manufacturing_api as api
         from .receiving_upper_inner_side_frame_marking import (
@@ -1088,113 +1122,74 @@ def supports_saved_top_frame_copy_to_vault_tail(snapshot, receipt, *, version_id
     return _supports_saved_receipted_copy_to_vault_endcap(snapshot, receipt, "tail", version_id=version_id)
 
 
-def _require_c_copy_ordinary_target(target):
-    _require_c_copy_ordinary_part(
-        target["target_part_key"], target.get("target_version_id"),
-        (target["target_snapshot"], target["target_live_snapshot"]),
-        "MANUAL_COPY_C_ORDINARY_TARGET_REQUIRED",
-    )
+def _require_receipted_copy_ordinary_target(target, error):
+    """All previously verified saved donors share the ordinary target contract.
+
+    Head/Tail require the selected normal Vault receipt; the legacy
+    Door/BasePlate route keeps its exact existing scope restrictions.
+    """
+    key = target["target_part_key"]
+    snapshots = (target["target_snapshot"], target["target_live_snapshot"])
+    version_id = target.get("target_version_id")
+    if key in ("head", "tail"):
+        if not all(_supports_saved_receipted_copy_to_vault_endcap(
+            snapshot, target.get("target_opened_receipt"), key, version_id=version_id,
+        ) for snapshot in snapshots):
+            raise ValueError(error)
+    else:
+        _require_c_copy_ordinary_part(key, version_id, snapshots, error)
 
 
-def _verify_ordinary_saved_copy_sources(*, source_group_id, source, target):
+def _open_receipted_ordinary_copy_source(source, error, *, custom_target=False):
+    """Reuse the same normal Vault EndCap receipt contract in the donor direction.
 
+    The exact byte-bound source decoder and existing physical owner reader
+    establish the receipt, including persisted ink. Existing door/base routes
+    retain their original restrictions, including custom target's door-only
+    legacy path. No selected target or caller render confers source authority.
+    """
+    key = source["source_part_key"]
+    version_id = source.get("source_version_id")
+    if key in ("head", "tail"):
+        if version_id is not None:
+            raise ValueError(error)
+        # The saved donor is selected by the explicit key, not a live tab.
+        # A wrong ordinary role with no persisted ink is still out of scope.
+        from .operator_saved_endcap_copy_inputs import resolve_saved_ordinary_copy_geometry
+        try:
+            result = _open_ordinary_saved_copy_source(**{
+                **source, "resolve_saved_geometry": resolve_saved_ordinary_copy_geometry,
+            })
+        except ValueError as exc:
+            if str(exc) in ("MANUAL_COPY_SOURCE_GROUP_MISSING", "MANUAL_COPY_PHYSICAL_OWNER_UNRESOLVED"):
+                raise ValueError(error) from exc
+            raise
+        if not _supports_saved_receipted_copy_to_vault_endcap(
+            source["source_snapshot"], result[1], key, version_id=version_id,
+        ):
+            raise ValueError(error)
+        return result
+    if custom_target and key != "door":
+        raise ValueError(error)
+    _require_c_copy_ordinary_part(key, version_id, (source["source_snapshot"],), error)
+    return _open_ordinary_saved_copy_source(**source)
+
+
+def _is_box_body_copy_receipted_target(key):
+    """Existing proven destination stock owners, not an additional writer."""
+    from .custom_part_catalog import is_custom_part
     from .receiving_saved_c_divider_source import is_c_divider_source_guard_key
     from .receiving_upper_inner_panel_owner import UPPER_PANEL_KEY
-    from .receiving_upper_inner_side_frame_marking import is_upper_side_frame_marking_key
-    from .custom_part_catalog import is_custom_part
-    from .physical_part_identity import is_box_body_physical_piece_key
-    box_body_source = is_box_body_physical_piece_key(source["source_part_key"])
-    if box_body_source and target["target_part_key"] not in ("head", "tail", "door", "base_plate"):
-        raise ValueError("MANUAL_COPY_BOX_BODY_ENDCAP_TARGET_REQUIRED")
-    if box_body_source and target["target_part_key"] in ("door", "base_plate"):
-        _require_box_body_copy_ordinary_vault_target(target)
-    if is_custom_part(target["target_part_key"]):
-        from .manufacturing_legacy_export_guard import has_submitted_nfb_in_current_snapshot
-        if source["source_part_key"] != "door":
-            raise ValueError("MANUAL_COPY_CUSTOM_DOOR_SOURCE_REQUIRED")
-        _require_c_copy_ordinary_part("door", source.get("source_version_id"),
-                                      (source["source_snapshot"],), "MANUAL_COPY_CUSTOM_DOOR_SOURCE_REQUIRED")
-        if any(has_submitted_nfb_in_current_snapshot(snapshot) for snapshot in
-               (source["source_snapshot"], target["target_snapshot"], target["target_live_snapshot"])):
-            raise ValueError("MANUAL_COPY_CUSTOM_NFB_UNSUPPORTED")
-    if is_custom_part(source["source_part_key"]):
-        _require_c_copy_ordinary_part(
-            target["target_part_key"], target.get("target_version_id"),
-            (target["target_snapshot"], target["target_live_snapshot"]),
-            "MANUAL_COPY_CUSTOM_ORDINARY_TARGET_REQUIRED",
-        )
-    if source["source_part_key"] == UPPER_PANEL_KEY:
-        error = "MANUAL_COPY_UPPER_ORDINARY_TARGET_REQUIRED"
-        target_snapshots = (target["target_snapshot"], target["target_live_snapshot"])
-        if target["target_part_key"] in ("head", "tail"):
-            if not all(_supports_saved_receipted_copy_to_vault_endcap(
-                snapshot, target.get("target_opened_receipt"), target["target_part_key"],
-                version_id=target.get("target_version_id"),
-            ) for snapshot in target_snapshots):
-                raise ValueError(error)
-        else:
-            _require_c_copy_ordinary_part(
-                target["target_part_key"], target.get("target_version_id"), target_snapshots, error,
-            )
-    if is_c_divider_source_guard_key(source["source_part_key"]):
-        _require_c_copy_ordinary_target(target)
-    if is_upper_side_frame_marking_key(source["source_part_key"]):
-        _require_c_copy_ordinary_part(
-            target["target_part_key"], target.get("target_version_id"),
-            (target["target_snapshot"], target["target_live_snapshot"]),
-            "MANUAL_COPY_SIDE_FRAME_ORDINARY_TARGET_REQUIRED",
-        )
-    if is_c_divider_source_guard_key(target["target_part_key"]):
-        _require_c_copy_ordinary_part(
-            source["source_part_key"], source.get("source_version_id"),
-            (source["source_snapshot"],), "MANUAL_COPY_C_ORDINARY_SOURCE_REQUIRED",
-        )
-    if target["target_part_key"] == UPPER_PANEL_KEY:
-        _require_c_copy_ordinary_part(
-            source["source_part_key"], source.get("source_version_id"),
-            (source["source_snapshot"],), "MANUAL_COPY_UPPER_ORDINARY_SOURCE_REQUIRED",
-        )
-    if _is_upper_side_frame_copy_target(target["target_part_key"]):
-        _require_c_copy_ordinary_part(
-            source["source_part_key"], source.get("source_version_id"),
-            (source["source_snapshot"],), "MANUAL_COPY_SIDE_FRAME_ORDINARY_SOURCE_REQUIRED",
-        )
     from .receiving_upper_inner_top_frame_owner import TOP_FRAME_KEY
-    if source["source_part_key"] == TOP_FRAME_KEY:
-        error = "MANUAL_COPY_TOP_FRAME_ORDINARY_DOOR_TARGET_REQUIRED"
-        target_snapshots = (target["target_snapshot"], target["target_live_snapshot"])
-        if target["target_part_key"] in ("head", "tail"):
-            if not all(_supports_saved_receipted_copy_to_vault_endcap(
-                snapshot, target.get("target_opened_receipt"), target["target_part_key"],
-                version_id=target.get("target_version_id"),
-            ) for snapshot in target_snapshots):
-                raise ValueError(error)
-        else:
-            _require_c_copy_ordinary_part(
-                target["target_part_key"], target.get("target_version_id"),
-                target_snapshots, error,
-            )
-    if target["target_part_key"] == TOP_FRAME_KEY:
-        _require_c_copy_ordinary_part(
-            source["source_part_key"], source.get("source_version_id"),
-            (source["source_snapshot"],), "MANUAL_COPY_TOP_FRAME_ORDINARY_SOURCE_REQUIRED",
-        )
-    source_file, source_receipt, source_marks = _open_ordinary_saved_copy_source(**source)
-    target_file, target_receipt = _open_ordinary_saved_copy_target(**target)
-    if box_body_source:
-        from .operator_selected_marking_receipt import SelectedPhysicalMarkingReceipt
-        opened = target.get("target_opened_receipt")
-        if (not isinstance(opened, SelectedPhysicalMarkingReceipt)
-                or opened.part_key != target["target_part_key"]
-                or opened.output_capability != "verified_normal"
-                or opened.owner_id != target_receipt.owner_id
-                or opened.source_sha256 != target_receipt.source_sha256):
-            raise ValueError("MANUAL_COPY_TARGET_EDITOR_SESSION_STALE")
-    if source["source_part_key"] in (UPPER_PANEL_KEY, TOP_FRAME_KEY) and target["target_part_key"] in ("head", "tail"):
-        opened = target["target_opened_receipt"]
-        if (opened.owner_id != target_receipt.owner_id
-                or opened.source_sha256 != target_receipt.source_sha256):
-            raise ValueError("MANUAL_COPY_TARGET_EDITOR_SESSION_STALE")
+    return (is_custom_part(key) or is_c_divider_source_guard_key(key)
+            or key in (UPPER_PANEL_KEY, TOP_FRAME_KEY)
+            or _is_upper_side_frame_copy_target(key))
+
+
+def _require_distinct_current_copy_owner(
+    source, target, source_file, source_receipt, source_marks, target_file, target_receipt,
+):
+    """Use the same physical-owner and live-donor guard before listing or copying."""
     same_file = Path(source_file).samefile(target_file)
     same_root = source_receipt.owner_id == target_receipt.owner_id
     if same_file and source["source_part_key"] == target["target_part_key"]:
@@ -1226,6 +1221,105 @@ def _verify_ordinary_saved_copy_sources(*, source_group_id, source, target):
             raise ValueError("MANUAL_COPY_LIVE_DONOR_SOURCE_CHANGED")
         if current_marks != source_marks:
             raise ValueError("MANUAL_COPY_LIVE_DONOR_MARKS_CHANGED")
+
+
+def _verify_ordinary_saved_copy_sources(*, source_group_id, source, target):
+
+    from .receiving_saved_c_divider_source import is_c_divider_source_guard_key
+    from .receiving_upper_inner_panel_owner import UPPER_PANEL_KEY
+    from .receiving_upper_inner_side_frame_marking import is_upper_side_frame_marking_key
+    from .custom_part_catalog import is_custom_part
+    from .physical_part_identity import is_box_body_physical_piece_key
+    box_body_source = is_box_body_physical_piece_key(source["source_part_key"])
+    split_target = target["target_part_key"] in _BOX_BODY_COPY_PIECES
+    split_pair = (box_body_source and split_target
+                  and supports_saved_box_body_piece_copy_target(target.get("target_opened_receipt")))
+    receipted_box_target = box_body_source and (
+        split_pair or _is_box_body_copy_receipted_target(target["target_part_key"]))
+    if box_body_source and not receipted_box_target and target["target_part_key"] not in ("head", "tail", "door", "base_plate"):
+        raise ValueError("MANUAL_COPY_BOX_BODY_ENDCAP_TARGET_REQUIRED")
+    if receipted_box_target:
+        # A caller's cached render cannot confer split-body physical identity.
+        from .operator_saved_endcap_copy_inputs import resolve_saved_ordinary_copy_geometry
+        if source["source_part_key"] not in _BOX_BODY_COPY_PIECES:
+            raise ValueError("MANUAL_COPY_EXPLICIT_BOX_BODY_PHYSICAL_SOURCE_REQUIRED")
+        source = {**source, "resolve_saved_geometry": resolve_saved_ordinary_copy_geometry}
+    if box_body_source and target["target_part_key"] in ("door", "base_plate"):
+        _require_box_body_copy_ordinary_vault_target(target)
+    custom_target = is_custom_part(target["target_part_key"])
+    if custom_target:
+        from .manufacturing_legacy_export_guard import has_submitted_nfb_in_current_snapshot
+        if any(has_submitted_nfb_in_current_snapshot(snapshot) for snapshot in
+               (source["source_snapshot"], target["target_snapshot"], target["target_live_snapshot"])):
+            raise ValueError("MANUAL_COPY_CUSTOM_NFB_UNSUPPORTED")
+    from .receiving_upper_inner_top_frame_owner import TOP_FRAME_KEY
+    key = source["source_part_key"]
+    receipted_error = (
+        "MANUAL_COPY_CUSTOM_ORDINARY_TARGET_REQUIRED" if is_custom_part(key) else
+        "MANUAL_COPY_UPPER_ORDINARY_TARGET_REQUIRED" if key == UPPER_PANEL_KEY else
+        "MANUAL_COPY_C_ORDINARY_TARGET_REQUIRED" if is_c_divider_source_guard_key(key) else
+        "MANUAL_COPY_SIDE_FRAME_ORDINARY_TARGET_REQUIRED" if is_upper_side_frame_marking_key(key) else
+        "MANUAL_COPY_TOP_FRAME_ORDINARY_DOOR_TARGET_REQUIRED" if key == TOP_FRAME_KEY else None
+    )
+    target_key = target["target_part_key"]
+    # Both ends can use their already-supported, independently reopened
+    # physical receipts. A role label alone does not activate this route;
+    # the target reader below rechecks stock, owner, revision and live ink.
+    receipted_pair = (
+        receipted_error is not None and _is_box_body_copy_receipted_target(target_key)
+        and target.get("target_version_id") is None
+        and getattr(target.get("target_opened_receipt"), "part_key", None) == target_key
+    )
+    if receipted_error is not None and not split_target and not receipted_pair:
+        _require_receipted_copy_ordinary_target(target, receipted_error)
+    source_error = (
+        "MANUAL_COPY_CUSTOM_DOOR_SOURCE_REQUIRED" if custom_target else
+        "MANUAL_COPY_C_ORDINARY_SOURCE_REQUIRED" if is_c_divider_source_guard_key(target_key) else
+        "MANUAL_COPY_UPPER_ORDINARY_SOURCE_REQUIRED" if target_key == UPPER_PANEL_KEY else
+        "MANUAL_COPY_SIDE_FRAME_ORDINARY_SOURCE_REQUIRED" if _is_upper_side_frame_copy_target(target_key) else
+        "MANUAL_COPY_TOP_FRAME_ORDINARY_SOURCE_REQUIRED" if target_key == TOP_FRAME_KEY else None
+    )
+    if receipted_pair or split_pair or (split_target and receipted_error is not None):
+        # Existing derived/custom donors must still replay their exact saved
+        # physical owner; the target is opened by its own stock witness.
+        # Their prior source qualification grants no new manufacturing output.
+        source_file, source_receipt, source_marks = _open_ordinary_saved_copy_source(**source)
+    elif split_target:
+        # Other accepted sources remain the original ordinary Vault stock.
+        from .operator_saved_endcap_copy_inputs import resolve_saved_ordinary_copy_geometry
+        if key not in ("head", "tail", "door", "base_plate"):
+            raise ValueError("MANUAL_COPY_BOX_BODY_ORDINARY_SOURCE_REQUIRED")
+        source_file, source_receipt, source_marks = _open_receipted_ordinary_copy_source(
+            {**source, "resolve_saved_geometry": resolve_saved_ordinary_copy_geometry},
+            "MANUAL_COPY_BOX_BODY_ORDINARY_SOURCE_REQUIRED",
+        )
+        if not _supports_saved_receipted_copy_to_vault_endcap(
+                source["source_snapshot"], source_receipt, key,
+                version_id=source.get("source_version_id")):
+            raise ValueError("MANUAL_COPY_BOX_BODY_ORDINARY_SOURCE_REQUIRED")
+    else:
+        source_file, source_receipt, source_marks = (
+            _open_receipted_ordinary_copy_source(source, source_error, custom_target=custom_target)
+            if source_error is not None and not receipted_box_target else _open_ordinary_saved_copy_source(**source)
+        )
+    target_file, target_receipt = _open_ordinary_saved_copy_target(**target)
+    if box_body_source and not receipted_box_target:
+        from .operator_selected_marking_receipt import SelectedPhysicalMarkingReceipt
+        opened = target.get("target_opened_receipt")
+        if (not isinstance(opened, SelectedPhysicalMarkingReceipt)
+                or opened.part_key != target["target_part_key"]
+                or opened.output_capability != "verified_normal"
+                or opened.owner_id != target_receipt.owner_id
+                or opened.source_sha256 != target_receipt.source_sha256):
+            raise ValueError("MANUAL_COPY_TARGET_EDITOR_SESSION_STALE")
+    if receipted_error is not None and target["target_part_key"] in ("head", "tail"):
+        opened = target["target_opened_receipt"]
+        if (opened.owner_id != target_receipt.owner_id
+                or opened.source_sha256 != target_receipt.source_sha256):
+            raise ValueError("MANUAL_COPY_TARGET_EDITOR_SESSION_STALE")
+    _require_distinct_current_copy_owner(
+        source, target, source_file, source_receipt, source_marks, target_file, target_receipt,
+    )
     if not isinstance(source_group_id, str) or not source_group_id:
         raise ValueError("MANUAL_COPY_EXPLICIT_GROUP_ID_REQUIRED")
     matches = [mark for mark in source_marks
@@ -1360,11 +1454,10 @@ def list_saved_box_body_piece_marking_copy_parts(
     target_live_snapshot=None, target_live_geometry=None, target_opened_receipt=None,
     target_version_id=None,
 ):
-    """List saved physical BoxBody ink for existing endcap or verified ordinary targets.
+    """List saved physical BoxBody ink for existing verified destinations.
 
-    Head/Tail keep the original picker contract. Door/BasePlate require the
-    exact opened ordinary editor receipt and a saved/live target context so
-    this read-only projection cannot advertise an ineligible destination.
+    Head/Tail keep their original picker contract. Split-body destinations
+    also exclude the same physical owner and current same-project donor drift.
     """
     from .operator_saved_endcap_copy_inputs import resolve_saved_ordinary_copy_geometry
 
@@ -1372,8 +1465,33 @@ def list_saved_box_body_piece_marking_copy_parts(
     # as an ordinary absence of a copyable source.
     path, raw = _file_identity(source_project_path, source_project_sha256, "SOURCE")
     _bound_project_snapshot(raw, source_snapshot, "SOURCE")
-    if target_part_key not in ("head", "tail", "door", "base_plate"):
+    split_target = target_part_key in _BOX_BODY_COPY_PIECES
+    receipted_target = split_target or _is_box_body_copy_receipted_target(target_part_key)
+    if not receipted_target and target_part_key not in ("head", "tail", "door", "base_plate"):
         return ()
+    current_receipt = None
+    if receipted_target:
+        try:
+            from .custom_part_catalog import is_custom_part
+            from .manufacturing_legacy_export_guard import has_submitted_nfb_in_current_snapshot
+            if (is_custom_part(target_part_key) and any(has_submitted_nfb_in_current_snapshot(s) for s in
+                    (source_snapshot, target_snapshot, target_live_snapshot))):
+                return ()
+            if any(v is None for v in (target_snapshot, target_project_path, target_project_sha256,
+                                       target_live_snapshot, target_opened_receipt)):
+                return ()
+            if target_live_geometry is None and not _is_upper_side_frame_copy_target(target_part_key):
+                target_live_geometry = _resolve_bound_saved_marking_geometry(
+                    target_live_snapshot, target_part_key, resolve_saved_ordinary_copy_geometry, target_version_id)
+            target_file, current_receipt = _open_ordinary_saved_copy_target(
+                target_snapshot=target_snapshot, target_project_path=target_project_path,
+                target_project_sha256=target_project_sha256, target_part_key=target_part_key,
+                resolve_saved_geometry=resolve_saved_ordinary_copy_geometry,
+                target_live_snapshot=target_live_snapshot, target_live_geometry=target_live_geometry,
+                target_version_id=target_version_id, target_opened_receipt=target_opened_receipt,
+            )
+        except (ValueError, TypeError, KeyError, OSError, RuntimeError):
+            return ()
     if target_part_key in ("door", "base_plate"):
         target_inputs = (
             target_snapshot, target_project_path, target_project_sha256,
@@ -1419,11 +1537,20 @@ def list_saved_box_body_piece_marking_copy_parts(
     result = []
     for key in _BOX_BODY_COPY_PIECES:
         try:
-            _open_ordinary_saved_copy_source(
-                source_snapshot=source_snapshot, source_project_path=path,
-                source_project_sha256=source_project_sha256, source_part_key=key,
-                resolve_saved_geometry=resolve_saved_ordinary_copy_geometry,
-            )
+            source = dict(source_snapshot=source_snapshot, source_project_path=path,
+                          source_project_sha256=source_project_sha256, source_part_key=key,
+                          resolve_saved_geometry=resolve_saved_ordinary_copy_geometry)
+            source_file, receipt, marks = _open_ordinary_saved_copy_source(**source)
+            if split_target:
+                _require_distinct_current_copy_owner(
+                    source, dict(target_part_key=target_part_key, target_project_sha256=target_project_sha256,
+                                 target_live_snapshot=target_live_snapshot, target_version_id=target_version_id),
+                    source_file, receipt, marks, target_file, current_receipt,
+                )
+            if receipted_target and "circle" not in current_receipt.allowed_tools:
+                from .operator_manual_marking import is_manual_round_mark
+                if all(is_manual_round_mark(mark) for mark in marks):
+                    continue
         except ValueError:
             continue
         result.append(key)
@@ -1433,6 +1560,7 @@ def list_saved_box_body_piece_marking_copy_parts(
 def list_saved_custom_marking_copy_parts(
     *, source_snapshot, source_project_path, source_project_sha256,
     target_snapshot, target_opening_snapshot, target_part_key, target_version_id=None,
+    target_opened_receipt=None, target_project_path=None, target_project_sha256=None,
 ):
     """Discover only proven saved CustomFold donors for the existing copy lane.
 
@@ -1443,13 +1571,38 @@ def list_saved_custom_marking_copy_parts(
     from .custom_part_catalog import resolve_custom_part_catalog
     from .operator_saved_endcap_copy_inputs import resolve_saved_ordinary_copy_geometry
 
+    split_target = target_part_key in _BOX_BODY_COPY_PIECES
+    receipted_target = split_target or _is_box_body_copy_receipted_target(target_part_key)
     try:
-        _require_c_copy_ordinary_part(
-            target_part_key, target_version_id,
-            (target_snapshot, target_opening_snapshot),
-            "MANUAL_COPY_CUSTOM_ORDINARY_TARGET_REQUIRED",
-        )
-    except ValueError:
+        if not receipted_target:
+            _require_receipted_copy_ordinary_target(dict(
+                target_part_key=target_part_key, target_version_id=target_version_id,
+                target_snapshot=target_snapshot, target_live_snapshot=target_opening_snapshot,
+                target_opened_receipt=target_opened_receipt,
+            ), "MANUAL_COPY_CUSTOM_ORDINARY_TARGET_REQUIRED")
+        if receipted_target or target_part_key in ("head", "tail"):
+            from .custom_part_catalog import is_custom_part
+            from .manufacturing_legacy_export_guard import has_submitted_nfb_in_current_snapshot
+            if (is_custom_part(target_part_key) and any(has_submitted_nfb_in_current_snapshot(s) for s in
+                    (source_snapshot, target_snapshot, target_opening_snapshot))):
+                return ()
+            if any(v is None for v in (target_snapshot, target_opening_snapshot, target_project_path,
+                                       target_project_sha256, target_opened_receipt)):
+                return ()
+            geometry = (None if _is_upper_side_frame_copy_target(target_part_key) else
+                        _resolve_bound_saved_marking_geometry(target_opening_snapshot, target_part_key,
+                            resolve_saved_ordinary_copy_geometry, target_version_id))
+            target_file, current = _open_ordinary_saved_copy_target(
+                target_snapshot=target_snapshot, target_project_path=target_project_path,
+                target_project_sha256=target_project_sha256, target_part_key=target_part_key,
+                resolve_saved_geometry=resolve_saved_ordinary_copy_geometry,
+                target_live_snapshot=target_opening_snapshot, target_live_geometry=geometry,
+                target_opened_receipt=target_opened_receipt, target_version_id=target_version_id,
+            )
+            if (current.owner_id != target_opened_receipt.owner_id
+                    or current.source_sha256 != target_opened_receipt.source_sha256):
+                return ()
+    except (ValueError, TypeError, KeyError, OSError, RuntimeError):
         return ()
     path, raw = _file_identity(source_project_path, source_project_sha256, "SOURCE")
     saved = _bound_project_snapshot(raw, source_snapshot, "SOURCE")
@@ -1457,11 +1610,19 @@ def list_saved_custom_marking_copy_parts(
     result = []
     for key, item in rows.items():
         try:
-            list_saved_endcap_marking_copy_candidates(dict(
+            source = dict(
                 source_snapshot=saved, source_project_path=path,
                 source_project_sha256=source_project_sha256, source_part_key=key,
                 resolve_saved_geometry=resolve_saved_ordinary_copy_geometry,
-            ))
+            )
+            list_saved_endcap_marking_copy_candidates(source)
+            if receipted_target:
+                source_file, source_receipt, marks = _open_ordinary_saved_copy_source(**source)
+                _require_distinct_current_copy_owner(
+                    source, dict(target_part_key=target_part_key, target_project_sha256=target_project_sha256,
+                                 target_live_snapshot=target_opening_snapshot, target_version_id=target_version_id),
+                    source_file, source_receipt, marks, target_file, current,
+                )
         except (ValueError, TypeError, KeyError, OverflowError):
             # A missing/stale/unsupported donor is not an operator choice.
             continue
