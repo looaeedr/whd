@@ -338,6 +338,7 @@ def test_native_ordinary_to_top_frame_copy(tmp_path, monkeypatch, donor_part, do
             from tests.test_issue3414_custom_source_owner import make_saved_receipted_copy_donor
             source,mark=make_saved_receipted_copy_donor(tmp_path,"custom" if donor_part=="custom:1" else "top")
             donor=source["source_project_path"]
+            ds=source["source_snapshot"]
         elif donor_part.startswith("box_body:"):
             donor=tmp_path/"donor.p6fold"
             donor.write_bytes((Path(__file__).parent/"fixtures"/"issue3414_saved_box_body_piece_marking_donor.p6fold").read_bytes())
@@ -496,8 +497,12 @@ def test_native_ordinary_to_top_frame_copy(tmp_path, monkeypatch, donor_part, do
         assert api.resolve_saved_upper_side_frame_occupant(rs, 'inner_door:upper:right_frame') == api.resolve_saved_upper_side_frame_occupant(fs, 'inner_door:upper:right_frame')
         assert not api.open_workspace_owner_marking_draft(s, fresh).saved_marks
         source = dict(source_snapshot=ds, source_project_path=donor,
-                      source_project_sha256=sha256(donor_bytes).hexdigest(), source_part_key=donor_part,
+                      source_project_sha256=sha256(donor_bytes).hexdigest(), source_part_key=KEY if donor_part == 'saved-top' else donor_part,
                       resolve_saved_geometry=api.resolve_saved_ordinary_copy_geometry)
+        if donor_part == 'saved-top':
+            owner, = api.list_saved_upper_top_frame_marking_copy_owners(
+                source_snapshot=ds, source_project_path=donor, source_project_sha256=source['source_project_sha256'])
+            source['source_owner_receipt'] = owner
         choice = api.list_saved_endcap_marking_copy_candidates(source)[0][0]
         binding = dict(target_snapshot=rs, target_project_path=rebound,
                        target_project_sha256=sha256(rebound.read_bytes()).hexdigest(), target_part_key=key,
@@ -512,12 +517,18 @@ def test_native_ordinary_to_top_frame_copy(tmp_path, monkeypatch, donor_part, do
         # a versioned donor, or unverified destination stock.
         for bad_source in ({**source, 'source_part_key': 'tail' if donor_part == 'head' else 'head'},
                            {**source, 'source_part_key': 'custom:17'},
-                           {**source, 'source_part_key': KEY},
+                           {**source, 'source_part_key': 'inner_door:lower:left_frame' if donor_part == 'saved-top' else KEY},
                            {**source, 'source_version_id': 'other'}):
             with pytest.raises(ValueError):
                 api.verify_saved_endcap_marking_copy(source_group_id=choice, source=bad_source,
                                                      target={**binding, 'target_opened_receipt': fresh})
-        with pytest.raises(ValueError, match='MANUAL_COPY_TARGET_EDITOR_SESSION_STALE'):
+        # Derived donors first reject this mismatched target classification;
+        # ordinary donors reach the editor receipt check. Both must fail closed.
+        wrong_target_code = {
+            'custom:1': 'MANUAL_COPY_CUSTOM_ORDINARY_TARGET_REQUIRED',
+            'saved-top': 'MANUAL_COPY_TOP_FRAME_ORDINARY_DOOR_TARGET_REQUIRED',
+        }.get(donor_part, 'MANUAL_COPY_TARGET_EDITOR_SESSION_STALE')
+        with pytest.raises(ValueError, match=wrong_target_code):
             api.verify_saved_endcap_marking_copy(source_group_id=choice, source=source,
                                                target={**binding, 'target_part_key': 'inner_door:upper:left_frame', 'target_opened_receipt': fresh})
         multi = deepcopy(s)

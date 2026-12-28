@@ -1561,6 +1561,7 @@ def list_saved_custom_marking_copy_parts(
     *, source_snapshot, source_project_path, source_project_sha256,
     target_snapshot, target_opening_snapshot, target_part_key, target_version_id=None,
     target_opened_receipt=None, target_project_path=None, target_project_sha256=None,
+    target_live_geometry=None,
 ):
     """Discover only proven saved CustomFold donors for the existing copy lane.
 
@@ -1589,9 +1590,11 @@ def list_saved_custom_marking_copy_parts(
             if any(v is None for v in (target_snapshot, target_opening_snapshot, target_project_path,
                                        target_project_sha256, target_opened_receipt)):
                 return ()
-            geometry = (None if _is_upper_side_frame_copy_target(target_part_key) else
-                        _resolve_bound_saved_marking_geometry(target_opening_snapshot, target_part_key,
-                            resolve_saved_ordinary_copy_geometry, target_version_id))
+            geometry = target_live_geometry
+            if geometry is None and not _is_upper_side_frame_copy_target(target_part_key):
+                geometry = _resolve_bound_saved_marking_geometry(
+                    target_opening_snapshot, target_part_key,
+                    resolve_saved_ordinary_copy_geometry, target_version_id)
             target_file, current = _open_ordinary_saved_copy_target(
                 target_snapshot=target_snapshot, target_project_path=target_project_path,
                 target_project_sha256=target_project_sha256, target_part_key=target_part_key,
