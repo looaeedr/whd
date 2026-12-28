@@ -579,7 +579,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # #3508: end-cap detached overlay Engine and Main CHECK preview.
     "tests/test_issue3508_head_tail_flat_cover_check.py": 12,
     "tests/test_issue3508_head_tail_dual_project.py": 0,
-    "tests/test_issue3508_head_tail_flat_cover_check_main.py": 16,
+    "tests/test_issue3508_head_tail_flat_cover_check_main.py": 13,
     "tests/test_issue3508_head_tail_dual_main_transaction.py": 10,
     # #3508: persisted head/tail fixed-band CHECK Engine replay.
     "tests/test_issue3508_head_tail_fastener_band_project.py": 6,
@@ -619,7 +619,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_right_cover_seal_pairs.py": 17,
     "tests/test_issue3508_opposed_right_seal_check.py": 11,
     "tests/test_issue3508_opposed_right_seal_saved_check.py": 11,
-    "tests/test_issue3508_opposed_right_seal_main.py": 13,
+    "tests/test_issue3508_opposed_right_seal_main.py": 16,
     "tests/test_issue3508_opposed_right_seal_composed.py": 13,
     "tests/test_issue3508_opposed_right_seal_composed_main.py": 11,
     "tests/test_issue3508_right_cover_seal_main.py": 0,
@@ -693,7 +693,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_head_opening_main.py": 17,
     "tests/test_issue3508_tail_opening_main.py": 17,
     "tests/test_issue3508_rear_flat_cover_main.py": 1,
-    "tests/test_issue3508_rear_fixed_pairs_main_gui.py": 5,
+    "tests/test_issue3508_rear_fixed_pairs_main_gui.py": 0,
     "tests/test_issue3508_rear_fixed_pairs_confirm_main.py": 16,
     "tests/test_issue3508_rear_fixed_pairs_left_after_main.py": 15,
     "tests/test_issue3414_upper_side_frame_owner.py": 8,
