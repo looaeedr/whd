@@ -266,3 +266,123 @@ def test_rear_seal_disable_reuses_same_call_validated_recipe(tmp_path, monkeypat
     with pytest.raises(ValueError, match='WIRE_PULL_REAR_SEAL_SOURCE_CHANGED'):
         configure(current, expected_snapshot={}, identity=IDENTITY, enabled=False)
     assert source.read_bytes() == original_bytes
+
+
+def test_rear_seal_blank_uses_saved_hole_default_not_factory_value(tmp_path):
+    """PR-38/39: blank rear rail offset uses the confirmed project default."""
+    import ezdxf
+    from ezdxf.lldxf.tagwriter import TagCollector
+
+    source_bytes = V3_FIXTURE.read_bytes()
+    source = read_project(V3_FIXTURE)['snapshot']
+    defaults = dict(source['wire_pull_standard']['options']['defaults'], seal_offset=110.)
+    _, edited = api.propose_wire_pull_hole_defaults(
+        source, expected_snapshot=source, defaults=defaults)
+    v3_path = write_project(tmp_path/'v3-default110.p6fold',
+                           {'schema':PROJECT_SCHEMA, 'snapshot':edited})
+    edited = read_project(v3_path)['snapshot']
+    args = dict(expected_snapshot=edited, identity=IDENTITY,
+                rail_direction='vertical', opposite_diagonal=False)
+    configure = api.configure_wire_pull_rear_flat_cover_seal_pairs
+    implicit = configure(edited, **args)
+    explicit = configure(edited, rail_offset_mm=110., **args)
+    different = configure(edited, rail_offset_mm=100., **args)
+    assert implicit == explicit
+    assert implicit != different
+    assert implicit['wire_pull_standard']['rear_flat_cover_seal_check']['rail_offset_mm'] == 110.
+    assert different['wire_pull_standard']['rear_flat_cover_seal_check']['rail_offset_mm'] == 100.
+    assert implicit['wire_pull_standard']['rear_fixed_holes'] == edited['wire_pull_standard']['rear_fixed_holes']
+
+    def export(label, snapshot):
+        path = write_project(tmp_path/(label+'.p6fold'),
+                             {'schema':PROJECT_SCHEMA, 'snapshot':snapshot})
+        assert read_project(path)['snapshot'] == snapshot
+        info = api.inspect_wire_pull_saved_export(path, expected_snapshot=snapshot)
+        assert info.manufacturing_blocker is None
+        result = {}
+        for key, output in api.save_wire_pull_saved_project_dxf(
+                path, tmp_path/label, expected_source_sha256=info.source_sha256).items():
+            doc = ezdxf.readfile(output)
+            assert doc.units == 4 and not doc.audit().errors
+            result[key] = sorted(repr([(t.code,t.value) for t in TagCollector.dxftags(e)
+                                      if t.code not in (5,330)]) for e in doc.modelspace())
+        return result
+
+    blank_dxf = export('blank', implicit)
+    explicit_dxf = export('explicit', explicit)
+    different_dxf = export('override', different)
+    assert blank_dxf == explicit_dxf
+    assert {k for k in blank_dxf if blank_dxf[k] != different_dxf[k]} == {'box_body','rear_flat_cover'}
+    off = configure(implicit, expected_snapshot=implicit, identity=IDENTITY, enabled=False)
+    assert off['wire_pull_standard']['rear_flat_cover_seal_check']['rail_offset_mm'] == 110.
+    with pytest.raises(ValueError, match='WIRE_PULL_REAR_SEAL_SOURCE_CHANGED'):
+        configure(edited, **dict(args, expected_snapshot=source))
+    with pytest.raises(ValueError, match='WIRE_PULL_REAR_SEAL_RAIL_OFFSET_INVALID'):
+        configure(edited, rail_offset_mm=0, **args)
+    assert V3_FIXTURE.read_bytes() == source_bytes
+
+
+def test_saved_v15_hole_defaults_replay_enabled_and_disabled_rear_seal(tmp_path):
+    import ezdxf
+    from ezdxf.lldxf.tagwriter import TagCollector
+
+    original_bytes = V3_FIXTURE.read_bytes()
+    v3 = read_project(V3_FIXTURE)['snapshot']
+    configure = api.configure_wire_pull_rear_flat_cover_seal_pairs
+    enabled = configure(v3, expected_snapshot=v3, identity=IDENTITY,
+                        rail_direction='horizontal', rail_offset_mm=16, opposite_diagonal=True)
+    disabled = configure(enabled, expected_snapshot=enabled, identity=IDENTITY, enabled=False)
+    defaults = dict(v3['wire_pull_standard']['options']['defaults'], anchor_near=110.)
+    faces = (('lid','outer'),)
+    expected_proposal, expected_v3 = api.propose_wire_pull_hole_defaults(
+        v3, expected_snapshot=v3, defaults=defaults, anchor_faces=faces)
+    expected_on = configure(expected_v3, expected_snapshot=expected_v3, identity=IDENTITY,
+                            rail_direction='horizontal', rail_offset_mm=16, opposite_diagonal=True)
+    expected_off = configure(expected_on, expected_snapshot=expected_on, identity=IDENTITY, enabled=False)
+
+    def export(label, snapshot):
+        path = write_project(tmp_path/(label+'.p6fold'), {'schema':PROJECT_SCHEMA,'snapshot':snapshot})
+        assert read_project(path)['snapshot'] == snapshot
+        info = api.inspect_wire_pull_saved_export(path, expected_snapshot=snapshot)
+        assert info.manufacturing_blocker is None
+        result = {}
+        for key, p in api.save_wire_pull_saved_project_dxf(
+                path, tmp_path/label, expected_source_sha256=info.source_sha256).items():
+            doc = ezdxf.readfile(p)
+            assert doc.units == 4 and not doc.audit().errors
+            result[key] = sorted(repr([(t.code,t.value) for t in TagCollector.dxftags(e)
+                                      if t.code not in (5,330)]) for e in doc.modelspace())
+        return result
+
+    for flag, old, expected in ((True,enabled,expected_on),(False,disabled,expected_off)):
+        proposal, candidate = api.propose_wire_pull_hole_defaults(
+            old, expected_snapshot=old, defaults=defaults, anchor_faces=faces)
+        assert candidate == expected and proposal == expected_proposal
+        row = candidate['wire_pull_standard']
+        assert row['version'] == 15
+        assert row['rear_flat_cover_seal_check']['enabled'] is flag
+        for field in ('rail_direction','rail_offset_mm','opposite_diagonal'):
+            assert row['rear_flat_cover_seal_check'][field] == old['wire_pull_standard']['rear_flat_cover_seal_check'][field]
+        for field in ('spec','manual','overrides','additions','removed','sizes','rear_flat_cover','rear_fixed_holes'):
+            assert row[field] == old['wire_pull_standard'][field]
+        anchors = tuple(m for m in proposal.members if m.kind=='anchor')
+        assert len(anchors) == 4 and {(m.part_key,m.face_id) for m in anchors} == {('lid','outer')}
+        assert api.restore_wire_pull_project_snapshot(candidate)[0] == proposal
+        before, after = export(f'old-{flag}',old), export(f'new-{flag}',candidate)
+        assert {k for k in before if before[k] != after[k]} == {'box_body','lid'}
+    stale = deepcopy(enabled)
+    stale['wire_pull_standard']['rear_flat_cover_seal_check']['rail_offset_mm'] = 17
+    with pytest.raises(ValueError, match='WIRE_PULL_PROJECT_SOURCE_CHANGED'):
+        api.propose_wire_pull_hole_defaults(enabled, expected_snapshot=stale, defaults=defaults)
+    with pytest.raises(ValueError, match='WIRE_PULL_REAR_SEAL_SOURCE_CHANGED'):
+        api.propose_wire_pull_hole_defaults(stale, expected_snapshot=stale, defaults=defaults)
+    # This otherwise legal v3 automatic anchor lands exactly on the retained
+    # first seal center. A saved disabled recipe is not an excuse to discard it.
+    conflicting = dict(defaults, anchor_break=500., anchor_near=75.5, anchor_far=99.5)
+    valid_v3, _ = api.propose_wire_pull_hole_defaults(
+        v3, expected_snapshot=v3, defaults=conflicting)
+    assert any(m.kind == 'anchor' and m.world[:2] == (-219.,-130.) for m in valid_v3.members)
+    for old in (enabled, disabled):
+        with pytest.raises(ValueError, match='WIRE_PULL_REAR_SEAL_MATERIAL_OR_MARKING_CONFLICT'):
+            api.propose_wire_pull_hole_defaults(old, expected_snapshot=old, defaults=conflicting)
+    assert V3_FIXTURE.read_bytes() == original_bytes
