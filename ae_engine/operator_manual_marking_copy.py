@@ -19,6 +19,10 @@ from .operator_manual_marking import is_manual_round_mark
 from .sheetmetal_feature_core import ProfileFeature
 
 
+# Only the three existing, independently verified side/back physical pieces.
+_BOX_BODY_COPY_PIECES = ("box_body:left_side", "box_body:back", "box_body:right_side")
+
+
 def _file_identity(path, digest, role):
     if not isinstance(path, (str, Path)):
         raise ValueError("MANUAL_COPY_" + role + "_PROJECT_REQUIRED")
@@ -1413,7 +1417,7 @@ def list_saved_box_body_piece_marking_copy_parts(
         except (ValueError, TypeError, KeyError, OSError, RuntimeError):
             return ()
     result = []
-    for key in ("box_body:left_side", "box_body:back", "box_body:right_side"):
+    for key in _BOX_BODY_COPY_PIECES:
         try:
             _open_ordinary_saved_copy_source(
                 source_snapshot=source_snapshot, source_project_path=path,
@@ -1648,7 +1652,7 @@ def _open_external_box_piece_scoped_target(*, target_project_path, target_projec
 
 def _open_external_scoped_box_piece(*, source_snapshot, source_project_path, source_project_sha256, source_part_key):
     from .operator_saved_endcap_copy_inputs import resolve_saved_ordinary_copy_geometry
-    if source_part_key != "box_body:left_side":
+    if source_part_key not in _BOX_BODY_COPY_PIECES:
         raise ValueError("MANUAL_COPY_EXPLICIT_BOX_BODY_PHYSICAL_SOURCE_REQUIRED")
     return _open_ordinary_saved_copy_source(
         source_snapshot=source_snapshot, source_project_path=source_project_path,
@@ -1680,7 +1684,7 @@ def list_external_box_piece_scoped_copy_candidates(*, source, target):
     if Path(path).samefile(target_path):
         raise ValueError("MANUAL_COPY_SAME_PHYSICAL_PROJECT")
     rows = []
-    for piece in ("box_body:left_side",):
+    for piece in _BOX_BODY_COPY_PIECES:
         try:
             _, receipt, marks = _open_external_scoped_box_piece(**source, source_part_key=piece)
         except ValueError:

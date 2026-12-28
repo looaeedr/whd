@@ -743,3 +743,8 @@ def test_vault_version_copy_gui(tmp_path, monkeypatch, target_previously_marked,
 def test_saved_external_box_piece_copy_to_scoped_receiving_bay(tmp_path):
     from tests.test_issue3414_scoped_marking_proto import test_external_box_piece_donor_to_explicit_receiving_bay
     test_external_box_piece_donor_to_explicit_receiving_bay(tmp_path)
+
+
+def test_saved_all_three_external_box_pieces_to_scoped_receiving_bay(tmp_path):
+    from tests.test_issue3414_scoped_marking_proto import test_external_all_three_box_piece_donors_to_selected_receiving_bay
+    test_external_all_three_box_piece_donors_to_selected_receiving_bay(tmp_path)
