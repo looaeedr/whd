@@ -36,6 +36,14 @@ def _host():
     host = SimpleNamespace(
         door_layout_columns=columns,
         door_layout_selected_var=selection,
+        w_var=SimpleNamespace(get=lambda:1000.),
+        h_var=SimpleNamespace(get=lambda:600.),
+        _door_layout_controller_columns=lambda:(
+            manufacturing_api.DoorLayoutColumnState(400.,False,(300.,300.),(False,True)),
+            manufacturing_api.DoorLayoutColumnState(600.,True,(600.,),(True,)),
+        ),
+        _new_door_layout_column=lambda w,hs,**kw: {"width":w,"height_vars":list(hs),
+             "width_auto":kw["width_auto"],"height_auto":list(kw["height_auto"])},
         _remap_door_layout_owned_data=lambda **kwargs:
             events.append(("remap", kwargs)),
         _recompute_door_layout_remainders=lambda **kwargs:
@@ -89,10 +97,10 @@ def test_legal_physical_column_delete_uses_original_engine_remap():
     ) == 0
     gui.remove_door_layout_column(host, 0)
     assert len(host.door_layout_columns) == 1
-    assert host.door_layout_columns[0]["height_vars"] == ["right"]
+    assert host.door_layout_columns[0]["height_vars"] == [600.]
+    assert host.door_layout_columns[0]["width"] == 1000.
     assert events == [
         ("remap", {"operation": "delete_column", "column_index": 0}),
-        ("recompute", {"rebuild": True}),
         ("update", {"recompute": False}),
     ]
     assert selection.changes == ["0:0"]
@@ -101,11 +109,10 @@ def test_legal_physical_column_delete_uses_original_engine_remap():
 def test_legal_physical_row_delete_uses_original_engine_remap():
     host, events, selection = _host()
     gui.remove_door_layout_height(host, 0, 0)
-    assert host.door_layout_columns[0]["height_vars"] == ["auto"]
+    assert host.door_layout_columns[0]["height_vars"] == [600.]
     assert host.door_layout_columns[0]["height_auto"] == [True]
     assert events == [
         ("remap", {"operation": "delete_row", "column_index": 0, "row_index": 0}),
-        ("recompute", {"rebuild": True}),
         ("update", {"recompute": False}),
     ]
     assert selection.changes == ["0:0"]

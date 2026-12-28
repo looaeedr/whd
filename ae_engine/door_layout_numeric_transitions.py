@@ -163,6 +163,30 @@ def _normalized_auto_columns(columns: Sequence[DoorLayoutColumnState]) -> tuple[
     return tuple(normalized)
 
 
+def _resolved_column(width, width_auto, column, total_height):
+    """Use one existing partition solver for authored H, regardless of W ownership."""
+    fixed_heights = [] if column is None else [
+        float(value) for value, is_auto in zip(column.heights, column.height_auto)
+        if not is_auto
+    ]
+    completion = complete_partition(fixed_heights, total_height, tolerance=0.01)
+    auto_flags = tuple(i == completion.auto_index for i in range(len(completion.values)))
+    return DoorLayoutResolvedColumn(
+        width=float(width), width_auto=width_auto,
+        heights=tuple(float(value) for value in completion.values),
+        height_auto=auto_flags, height_completion=completion,
+    )
+
+
+def _authored_auto_width_column(columns):
+    """An automatic width may already own explicitly authored row heights."""
+    auto_columns = tuple(c for c in columns if c.width_auto)
+    authored = tuple(c for c in auto_columns if not all(c.height_auto))
+    if authored and len(auto_columns) != 1:
+        raise ValueError("自動欄的固定高度來源不明確")
+    return authored[0] if authored else None
+
+
 def recompute_door_layout(
     columns: Sequence[DoorLayoutColumnState],
     *,
@@ -179,39 +203,16 @@ def recompute_door_layout(
         total_width,
         tolerance=0.01,
     )
-    resolved = []
-    for column in fixed_columns:
-        fixed_heights = [
-            float(value)
-            for value, is_auto in zip(column.heights, column.height_auto)
-            if not is_auto
-        ]
-        completion = complete_partition(fixed_heights, total_height, tolerance=0.01)
-        auto_flags = [False] * len(completion.values)
-        if completion.auto_index is not None:
-            auto_flags[completion.auto_index] = True
-        resolved.append(
-            DoorLayoutResolvedColumn(
-                width=float(column.width),
-                width_auto=False,
-                heights=tuple(float(value) for value in completion.values),
-                height_auto=tuple(auto_flags),
-                height_completion=completion,
-            )
-        )
-
+    authored_auto = _authored_auto_width_column(columns)
+    if authored_auto is not None and width_completion.auto_index is None:
+        raise ValueError("自動欄已有固定高度，不能消除剩餘欄寬")
+    resolved = [
+        _resolved_column(column.width, False, column, total_height)
+        for column in fixed_columns
+    ]
     if width_completion.auto_index is not None:
-        auto_width = float(width_completion.values[width_completion.auto_index])
-        height_completion = complete_partition([], total_height, tolerance=0.01)
-        resolved.append(
-            DoorLayoutResolvedColumn(
-                width=auto_width,
-                width_auto=True,
-                heights=(total_height,),
-                height_auto=(True,),
-                height_completion=height_completion,
-            )
-        )
+        auto_width = width_completion.values[width_completion.auto_index]
+        resolved.append(_resolved_column(auto_width, True, authored_auto, total_height))
 
     if not resolved:
         raise ValueError("門配置至少需要一欄")
@@ -228,6 +229,45 @@ def recompute_door_layout(
         width_completion=width_completion,
         selected_key=f"{column_index}:{row_index}",
     )
+
+
+def plan_operator_door_grid_deletion(
+    columns, *, total_width, total_height, operation, column_index, row_index=None,
+):
+    """Resolve the surviving partition before any physical source is remapped.
+
+    A removed last fixed row becomes the normal full-height auto remainder;
+    this is the same blank replacement rule used for the last fixed column.
+    Invalid totals, sources or remaining partitions never authorize deletion.
+    """
+    from .operator_settings_transactions import normalize_operator_source_dimension
+    total_width = normalize_operator_source_dimension(total_width, field="w")
+    total_height = normalize_operator_source_dimension(total_height, field="h")
+    columns = list(_normalized_auto_columns(columns))
+    column_index = _physical_cell_index("門片欄位", column_index, len(columns))
+    current = columns[column_index]
+    if operation == "delete_column" and row_index is None:
+        if current.width_auto:
+            return None
+        del columns[column_index]
+        selected = "0:0"
+    elif operation == "delete_row":
+        row_index = _physical_cell_index("門片層數", row_index, len(current.heights))
+        if current.height_auto[row_index]:
+            return None
+        heights = current.heights[:row_index] + current.heights[row_index + 1:]
+        flags = current.height_auto[:row_index] + current.height_auto[row_index + 1:]
+        if not heights:
+            heights, flags = (total_height,), (True,)
+        columns[column_index] = DoorLayoutColumnState(current.width, current.width_auto, heights, flags)
+        selected = f"{column_index}:0"
+    else:
+        raise ValueError("門格刪除操作不正確")
+    result = recompute_door_layout(columns, total_width=total_width, total_height=total_height,
+                                   selected_key=selected)
+    if not result.width_completion.valid or any(not c.height_completion.valid for c in result.columns):
+        raise ValueError("刪除後的門配置仍超過盤體包外尺寸")
+    return result
 
 
 def door_layout_cells(columns, *, total_width: float, total_height: float):
@@ -260,6 +300,20 @@ def validate_width_commit(
     column = columns[column_index]
     expected = total_width - other_fixed
     keep_auto = bool(column.width_auto and abs(current - expected) <= 0.01)
+    # Refuse a width edit that consumes an independently authored automatic
+    # column before the GUI commits flags or mm. A promoted auto column
+    # itself retains its rows as a regular fixed column.
+    authored_auto = _authored_auto_width_column(
+        tuple(c for i, c in enumerate(columns) if i != column_index)
+    )
+    if authored_auto is not None and current <= maximum + 0.01:
+        completion = complete_partition(
+            [float(c.width) for i, c in enumerate(columns)
+             if i != column_index and not c.width_auto] + [current],
+            total_width, tolerance=0.01,
+        )
+        if completion.auto_index is None:
+            raise ValueError("自動欄已有固定高度，不能消除剩餘欄寬")
     return DoorLayoutCommitValidation(
         valid=current <= maximum + 0.01,
         maximum=maximum,

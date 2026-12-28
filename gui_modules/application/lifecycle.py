@@ -325,10 +325,29 @@ def _apply_fold_designer_live_settings(self, values, *, recalculate=True):
     if scheduler is not None:
         scheduler.begin()
     self._settings_sync_guard = True
+    repaired_physical_fields = False
     try:
         for key, var in self._setting_var_map().items():
             if key not in changed:
-                continue
+                if key not in clean or key not in manufacturing_api.PHYSICAL_SNAPSHOT_SOURCE_KEYS:
+                    continue
+                # The committed Settings value may already equal the valid saved
+                # input while the live Tk text is dirty (e.g. an incomplete H).
+                # An explicit valid restore must repair that text. Never use the
+                # previous committed value as a fallback for invalid incoming mm.
+                try:
+                    requested = manufacturing_api.normalize_operator_source_dimension(clean[key], field=key)
+                except (TypeError, ValueError):
+                    continue
+                if requested != current[key]:
+                    continue
+                try:
+                    observed = manufacturing_api.normalize_operator_source_dimension(var.get(), field=key)
+                except (TypeError, ValueError, tk.TclError):
+                    observed = None
+                if observed == requested:
+                    continue
+                repaired_physical_fields = True
             if isinstance(var, tk.BooleanVar):
                 target = bool(current[key])
             else:
@@ -355,13 +374,13 @@ def _apply_fold_designer_live_settings(self, values, *, recalculate=True):
                 target = self._fold_designer_number_text(shrinks[0])
                 if self.base_plate_shrink_same_var.get() != target:
                     self.base_plate_shrink_same_var.set(target)
-        if recalculate and changed and scheduler is not None:
+        if recalculate and (changed or repaired_physical_fields) and scheduler is not None:
             scheduler.mark_dirty("settings")
     finally:
         self._settings_sync_guard = False
         if scheduler is not None:
             scheduler.end()
-    if recalculate and changed and scheduler is None:
+    if recalculate and (changed or repaired_physical_fields) and scheduler is None:
         self._request_phase6_update("geometry")
 
 def _save_fold_designer_defaults(self, context, values, corner_state=None, corner_pair_same=None):
