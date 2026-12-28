@@ -2036,6 +2036,21 @@ headless paths. The existing GUI DoorLayoutController signatures remain
 compatibility forwarding adapters; Tk variables, operator selection and
 presentation effects stay in GUI. No new DXF/CUTTING authorization.
 
+`manufacturing_api.plan_operator_door_grid_deletion(columns, *, total_width,
+total_height, operation, column_index, row_index=None)` preflights the surviving
+partition using the same Engine recomputation before the caller applies the
+existing physical-source remap. Deleting the last fixed row restores the
+ordinary full-height auto remainder, as deleting the last fixed column restores
+the ordinary auto column. Invalid physical totals or surviving partitions reject
+before any source is remapped; deleting an auto row/column is a no-op. This is
+an operator transition, not a new manufacturing writer.
+
+An automatic-width column retains its explicitly authored row heights through
+the same height partition solver. Width edits or recomputations that would
+consume the entire authored automatic column reject before replacing its
+physical rows; promotion of its width preserves the rows. Saved numeric
+column/row values and the existing manufacturing contract are unchanged.
+
 ## Receiving Base Plate operator physical preflight (#2517)
 
 `manufacturing_api.validate_receiving_base_plate_settings(

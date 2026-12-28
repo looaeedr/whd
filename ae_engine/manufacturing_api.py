@@ -3012,6 +3012,13 @@ def recompute_door_layout(columns, *, total_width, total_height, selected_key):
     )
 
 
+def plan_operator_door_grid_deletion(columns, *, total_width, total_height, operation, column_index, row_index=None):
+    """Preflight a real Door-grid deletion before changing physical feature ownership."""
+    from .door_layout_numeric_transitions import plan_operator_door_grid_deletion as plan
+    return plan(columns, total_width=total_width, total_height=total_height, operation=operation,
+                column_index=column_index, row_index=row_index)
+
+
 def door_layout_cells(columns, *, total_width, total_height):
     """Public Engine projection of canonical Door W/H source cells."""
     from .door_layout_numeric_transitions import door_layout_cells as project
