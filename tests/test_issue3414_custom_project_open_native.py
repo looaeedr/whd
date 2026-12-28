@@ -315,7 +315,40 @@ def _native_saved_custom_copy_picker_main_roundtrip(tmp_path, monkeypatch, targe
         for doc in (old_doc, new_doc):
             assert doc.header["$INSUNITS"] == 4 and not doc.audit().errors
         layers = {e.dxf.layer for doc in (old_doc, new_doc) for e in doc.modelspace()} - {"MARKING"}
-        assert _raw(old_path, layers) == _raw(new_path, layers)
+        if target_key == "head":
+            assert _raw(old_path, layers - {"CHECK"}) == _raw(new_path, layers - {"CHECK"})
+            # Quantity CHECK may relocate solely to avoid the new ink; all other
+            # annotations and machining entities must remain exactly unchanged.
+            from shapely.geometry import LineString, Polygon, box
+            def check_rows(doc):
+                q, other = [], []
+                for e in doc.modelspace():
+                    if e.dxf.layer != "CHECK":
+                        continue
+                    attrs = {k:v for k,v in e.dxfattribs().items() if k not in {"handle", "owner"}}
+                    if e.dxftype()=="MTEXT" and e.text=="Q1":
+                        q.append((e, attrs))
+                    else:
+                        other.append((e.dxftype(), attrs, e.text if e.dxftype()=="MTEXT" else None))
+                assert len(q)==1
+                return q[0], other
+            (old_q, old_attrs), old_check = check_rows(old_doc)
+            (new_q, new_attrs), new_check = check_rows(new_doc)
+            assert old_check == new_check
+            assert {k:v for k,v in old_attrs.items() if k!="insert"} == {k:v for k,v in new_attrs.items() if k!="insert"}
+            assert old_q.dxf.attachment_point == new_q.dxf.attachment_point == 5
+            def footprint(q):
+                x,y,_ = q.dxf.insert; h=q.dxf.char_height; w=len(q.text)*h*.8
+                return box(x-w/2,y-h/2,x+w/2,y+h/2)
+            ink, = [e for e in new_doc.modelspace() if e.dxf.layer=="MARKING" and e.dxftype()=="LWPOLYLINE"]
+            obstacle = LineString(list(ink.get_points("xy"))).buffer(1.)
+            if old_q.dxf.insert != new_q.dxf.insert:
+                assert footprint(old_q).intersects(obstacle)
+            assert not footprint(new_q).intersects(obstacle)
+            outlines = [Polygon(list(e.get_points("xy"))) for e in new_doc.modelspace() if e.dxf.layer=="CUTTING" and e.dxftype()=="LWPOLYLINE" and len(e)>=3]
+            assert max(outlines, key=lambda p:p.area).covers(footprint(new_q).buffer(1.))
+        else:
+            assert _raw(old_path, layers) == _raw(new_path, layers)
         original_marks, added = _raw(old_path, {"MARKING"}), _raw(new_path, {"MARKING"})
         assert len(added) == len(original_marks) + 1
         for ink in original_marks:
