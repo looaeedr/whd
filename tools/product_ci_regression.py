@@ -587,7 +587,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_independent_cover_fixed_pairs.py": 4,
     "tests/test_issue3509_wire_pull_split_main.py": 10,
     "tests/test_issue3509_wire_pull_fixed_pairs_main.py": 15,
-    "tests/test_issue3509_three_cover_check_main.py": 6,
+    "tests/test_issue3509_three_cover_check_main.py": 5,
     "tests/test_issue3509_wire_pull_saved_diagnostics_main.py": 12,
     "tests/test_issue3509_independent_cover_saved_export.py": 17,
     "tests/test_issue3509_wire_pull_split_view.py": 14,
@@ -599,7 +599,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # whole selector separately from the new Engine-only persistence test.
     "tests/test_issue3509_right_strip_dual_endcaps_main.py": 0,
     "tests/test_issue3509_right_strip_saved_source.py": 9,
-    "tests/test_issue3509_right_individual_thickness.py": 7,
+    "tests/test_issue3509_right_individual_thickness.py": 17,
     "tests/test_issue3509_right_full_pairs_formal.py": 11,
     # v39 withdrawal: native Main and persisted Engine replay remain separate.
     # New base 6f5bad72: lane 5 = 831.07s, lane 13 = 967.35s; v39 actual passes observed ~408s / ~211s.
@@ -614,14 +614,14 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_left_shared_opening_strip_main.py": 6,
     "tests/test_issue3508_left_fixed_pair_check.py": 14,
     "tests/test_issue3508_left_cover_seal_pairs_check.py": 1,
-    "tests/test_issue3508_left_cover_seal_main.py": 2,
+    "tests/test_issue3508_left_cover_seal_main.py": 3,
     "tests/test_issue3508_left_cover_auto_seal_main.py": 11,
     "tests/test_issue3508_right_cover_seal_pairs.py": 17,
-    "tests/test_issue3508_opposed_right_seal_check.py": 11,
+    "tests/test_issue3508_opposed_right_seal_check.py": 9,
     "tests/test_issue3508_opposed_right_seal_saved_check.py": 11,
     "tests/test_issue3508_opposed_right_seal_main.py": 16,
     "tests/test_issue3508_opposed_right_seal_composed.py": 13,
-    "tests/test_issue3508_opposed_right_seal_composed_main.py": 11,
+    "tests/test_issue3508_opposed_right_seal_composed_main.py": 14,
     "tests/test_issue3508_right_cover_seal_main.py": 0,
     "tests/test_issue3508_rear_cover_seal_project.py": 5,
     "tests/test_issue3508_rear_cover_seal_main.py": 16,
@@ -671,10 +671,10 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_common_resolved_source.py": 1,
     "tests/test_issue3508_manual_hole_editor_source.py": 13,
     "tests/test_issue3508_primary_fixed_group_batch.py": 4,
-    "tests/test_issue3508_primary_source_workspace.py": 7,
+    "tests/test_issue3508_primary_source_workspace.py": 16,
     "tests/test_issue3508_wire_pull_physical_face_selection_engine_api.py": 11,
     "tests/test_issue3508_rear_fixed_pairs_project_persistence.py": 4,
-    "tests/test_issue3508_remove_confirmed_rear_cover_main.py": 6,
+    "tests/test_issue3508_remove_confirmed_rear_cover_main.py": 9,
     "tests/test_issue3511_primary_wire_pull_main_export.py": 11,
     "tests/test_issue3508_primary_part_dimensions_and_angles.py": 13,
     "tests/test_issue3508_head_corner_parameter_main.py": 2,
@@ -716,7 +716,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # 522s and 593s for lanes 16, 3 and 2. Main measured 84s locally;
     # the source replay and physical selection files measured about 19s together.
     # #3662 run 50509541667: existing Main exhausted lane 16 twice; retain the whole file.
-    "tests/test_issue3509_three_cover_main_transaction.py": 2,
+    "tests/test_issue3509_three_cover_main_transaction.py": 5,
     "tests/test_issue3509_three_cover_pick.py": 3,
     "tests/test_issue3509_three_cover_persistence.py": 2,
     "tests/test_issue3509_three_cover_reattach.py": 10,
@@ -734,7 +734,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_v23_selectable_face_contract.py": 4,
     # #3509 v21/v22: keep the two native Tk paths on separate lanes.
     "tests/test_issue3509_three_cover_fixed_pair_native.py": 11,
-    "tests/test_issue3509_three_cover_saved_main_native.py": 6,
+    "tests/test_issue3509_three_cover_saved_main_native.py": 3,
     "tests/test_issue3509_three_cover_fixed_pair_project.py": 14,
     "tests/test_issue3509_three_cover_formal_composed.py": 9,
     "tests/test_issue3509_three_cover_selective_preview.py": 7,
