@@ -157,7 +157,7 @@ def test_native_checkbox_commits_retirement_before_idle(tmp_path, monkeypatch):
 
 
 # Reuse the real Main Save As/Open fixture, not its C-specific tests.
-from tests.test_issue3414_saved_c_divider_source import actual_sources
+from tests.test_issue3414_saved_c_divider_marking import actual_sources
 
 
 def test_actual_saved_upper_panel_matches_primary(actual_sources, tmp_path):
@@ -287,17 +287,14 @@ def test_upper_panel_owner_and_ink_survive_independent_lower_panel(tmp_path):
     assert not api.open_workspace_owner_marking_draft(restored, new).saved_marks
 
 
-# The existing source fixture for a subsequent real Tk application closes its grab.
-from tests.test_issue3414_saved_c_divider_marking import actual_sources as closed_actual_sources
-
 @pytest.mark.requires_tk_display
-def test_main_live_checkbox_add_lower_preserves_upper_marking(closed_actual_sources,tmp_path,monkeypatch):
+def test_main_live_checkbox_add_lower_preserves_upper_marking(actual_sources,tmp_path,monkeypatch):
     import tkinter as tk
     from gui import BoxCalculatorGUI
     from tkinter import filedialog
     from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
     from tests.test_issue3414_upper_panel_marking import _persist, _raw, _dialogs
-    source,_,geom=closed_actual_sources[0]
+    source,_,geom=actual_sources[0]
     path=tmp_path/'marked.p6fold'
     marked,opened,_,_,mark=_persist(source,geom,path)
     errors=_dialogs(monkeypatch)
@@ -355,11 +352,11 @@ def test_main_live_checkbox_add_lower_preserves_upper_marking(closed_actual_sour
 
 
 @pytest.mark.requires_tk_display
-def test_main_live_checkbox_rejects_divergent_designer_before_commit(closed_actual_sources,tmp_path,monkeypatch):
+def test_main_live_checkbox_rejects_divergent_designer_before_commit(actual_sources,tmp_path,monkeypatch):
     import tkinter as tk
     from gui import BoxCalculatorGUI
     from tests.test_issue3414_upper_panel_marking import _persist, _dialogs
-    source,_,geom=closed_actual_sources[0]
+    source,_,geom=actual_sources[0]
     path=tmp_path/'marked.p6fold'
     _persist(source,geom,path)
     old_bytes=path.read_bytes()
@@ -390,11 +387,11 @@ def test_main_live_checkbox_rejects_divergent_designer_before_commit(closed_actu
 
 
 @pytest.mark.requires_tk_display
-def test_main_live_checkbox_rolls_back_failed_derived_refresh(closed_actual_sources,tmp_path,monkeypatch):
+def test_main_live_checkbox_rolls_back_failed_derived_refresh(actual_sources,tmp_path,monkeypatch):
     import tkinter as tk
     from gui import BoxCalculatorGUI
     from tests.test_issue3414_upper_panel_marking import _persist, _dialogs
-    source,_,geom=closed_actual_sources[0];p=tmp_path/'marked.p6fold';_persist(source,geom,p)
+    source,_,geom=actual_sources[0];p=tmp_path/'marked.p6fold';_persist(source,geom,p)
     raw=p.read_bytes();errors=_dialogs(monkeypatch);root=tk.Tk()
     try:
         host=BoxCalculatorGUI(root);host.load_phase6_project(p,open_designer=True);root.update()
