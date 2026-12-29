@@ -282,7 +282,7 @@ def test_top_frame_factory_holes_and_unproved_sources(actual_sources, tmp_path):
     print('factory CUTTING preserved; removed factory hole, unproved additional feature/NFB, legacy and unsupported lower frames rejected; same-owner Bay resize rejected before Designer sync')
 
 
-@pytest.mark.parametrize("donor_part, donor_label, shape", [("door", "門板", "line"), ("base_plate", "底板", "group")])
+@pytest.mark.parametrize("donor_part, donor_label, shape", [("door", "門板", "line"), ("base_plate", "底板", "group"), pytest.param("head", "封頭", "line", marks=pytest.mark.requires_tk_display), pytest.param("box_body:left_side", "箱身左側片", "line", marks=pytest.mark.requires_tk_display), pytest.param("custom:1", "自訂板件：加強板", "line", marks=pytest.mark.requires_tk_display), pytest.param("saved-top", "上層內門上框", "line", marks=pytest.mark.requires_tk_display)])
 def test_native_ordinary_to_top_frame_copy(tmp_path, monkeypatch, donor_part, donor_label, shape, caplog):
     """Existing saved-copy editor, explicit destination and real selected DXFs."""
     from hashlib import sha256
@@ -334,25 +334,39 @@ def test_native_ordinary_to_top_frame_copy(tmp_path, monkeypatch, donor_part, do
             host.last_hole_editor_canvas.event_generate('<Button-1>', x=round(x), y=round(y))
             root.update()
 
-        donor_input = tmp_path / 'donor-input.p6fold'
-        donor_input.write_bytes((Path(__file__).parent / 'fixtures/vault_overlay_w400_t2_fw25.p6fold').read_bytes())
-        load(donor_input)
-        save('ordinary')
-        window, state = editor(donor_part)
-        state.manual_mark_angle.set('0')
-        if shape == 'line':
-            state.manual_mark_length.set('5')
-            window._manual_marking_controls[0].invoke()
+        if donor_part in ("custom:1", "saved-top"):
+            from tests.test_issue3414_custom_source_owner import make_saved_receipted_copy_donor
+            source,mark=make_saved_receipted_copy_donor(tmp_path,"custom" if donor_part=="custom:1" else "top")
+            donor=source["source_project_path"]
+            ds=source["source_snapshot"]
+        elif donor_part.startswith("box_body:"):
+            donor=tmp_path/"donor.p6fold"
+            donor.write_bytes((Path(__file__).parent/"fixtures"/"issue3414_saved_box_body_piece_marking_donor.p6fold").read_bytes())
+            ds=read_project(donor)["snapshot"]
+            geometry=api.resolve_saved_ordinary_copy_geometry(ds,donor_part)
+            normalized={**ds,"box_body_structure":ds["workspace"]["box_body_structure"]}
+            draft,_=api.open_box_body_piece_marking_modal_source(normalized,geometry,donor_part)
+            mark,=draft.saved_marks
         else:
-            state.manual_group_arm_x.set('5')
-            state.manual_group_arm_y.set('4')
-            state.manual_group_tools['l'].invoke()
-        click(state)
-        mark, = tuple(f for f in state.live_context.feature_list if api.is_manual_mark(f))
-        _actual_editor_confirm(window)
-        root.update()
-        assert not errors and not window.winfo_exists(), errors
-        donor, ds = save('donor')
+            donor_input = tmp_path / 'donor-input.p6fold'
+            donor_input.write_bytes((Path(__file__).parent / 'fixtures/vault_overlay_w400_t2_fw25.p6fold').read_bytes())
+            load(donor_input)
+            save('ordinary')
+            window, state = editor(donor_part)
+            state.manual_mark_angle.set('0')
+            if shape == 'line':
+                state.manual_mark_length.set('5')
+                window._manual_marking_controls[0].invoke()
+            else:
+                state.manual_group_arm_x.set('5')
+                state.manual_group_arm_y.set('4')
+                state.manual_group_tools['l'].invoke()
+            click(state)
+            mark, = tuple(f for f in state.live_context.feature_list if api.is_manual_mark(f))
+            _actual_editor_confirm(window)
+            root.update()
+            assert not errors and not window.winfo_exists(), errors
+            donor, ds = save('donor')
         donor_bytes = donor.read_bytes()
         initial = write_project(tmp_path / 'receiving.p6fold', {
             'schema': PROJECT_SCHEMA, 'snapshot': api.fresh_receiving_mode(
@@ -372,7 +386,16 @@ def test_native_ordinary_to_top_frame_copy(tmp_path, monkeypatch, donor_part, do
         opened = state.manual_marking_draft
         assert state.manual_mark_copy_button.winfo_ismapped(), 'verified top frame copy control hidden'
         monkeypatch.setattr(filedialog, 'askopenfilename', lambda **kw: str(donor))
-        monkeypatch.setattr(simpledialog, 'askstring', lambda *a, **kw: donor_label)
+        def source_label(title,prompt,**kw):
+            if donor_part=="saved-top":
+                assert donor_label in prompt
+            return donor_label
+        monkeypatch.setattr(simpledialog, 'askstring', source_label)
+        if donor_part.startswith("box_body:") or donor_part=="custom:1":
+            def choose_piece(title,prompt,**kw):
+                row=next(line for line in prompt.splitlines() if donor_label in line)
+                return int(row.split(".",1)[0])
+            monkeypatch.setattr(simpledialog,"askinteger",choose_piece)
 
         def place(state, dy=0):
             state.manual_mark_copy_button.invoke()
@@ -474,8 +497,12 @@ def test_native_ordinary_to_top_frame_copy(tmp_path, monkeypatch, donor_part, do
         assert api.resolve_saved_upper_side_frame_occupant(rs, 'inner_door:upper:right_frame') == api.resolve_saved_upper_side_frame_occupant(fs, 'inner_door:upper:right_frame')
         assert not api.open_workspace_owner_marking_draft(s, fresh).saved_marks
         source = dict(source_snapshot=ds, source_project_path=donor,
-                      source_project_sha256=sha256(donor_bytes).hexdigest(), source_part_key=donor_part,
+                      source_project_sha256=sha256(donor_bytes).hexdigest(), source_part_key=KEY if donor_part == 'saved-top' else donor_part,
                       resolve_saved_geometry=api.resolve_saved_ordinary_copy_geometry)
+        if donor_part == 'saved-top':
+            owner, = api.list_saved_upper_top_frame_marking_copy_owners(
+                source_snapshot=ds, source_project_path=donor, source_project_sha256=source['source_project_sha256'])
+            source['source_owner_receipt'] = owner
         choice = api.list_saved_endcap_marking_copy_candidates(source)[0][0]
         binding = dict(target_snapshot=rs, target_project_path=rebound,
                        target_project_sha256=sha256(rebound.read_bytes()).hexdigest(), target_part_key=key,
@@ -488,14 +515,20 @@ def test_native_ordinary_to_top_frame_copy(tmp_path, monkeypatch, donor_part, do
                                            target={**binding, 'target_opened_receipt': fresh})
         # A receipt for the top frame cannot authorize a side frame, another donor kind,
         # a versioned donor, or unverified destination stock.
-        for bad_source in ({**source, 'source_part_key': 'head'},
+        for bad_source in ({**source, 'source_part_key': 'tail' if donor_part == 'head' else 'head'},
                            {**source, 'source_part_key': 'custom:17'},
-                           {**source, 'source_part_key': KEY},
+                           {**source, 'source_part_key': 'inner_door:lower:left_frame' if donor_part == 'saved-top' else KEY},
                            {**source, 'source_version_id': 'other'}):
             with pytest.raises(ValueError):
                 api.verify_saved_endcap_marking_copy(source_group_id=choice, source=bad_source,
                                                      target={**binding, 'target_opened_receipt': fresh})
-        with pytest.raises(ValueError, match='MANUAL_COPY_TARGET_EDITOR_SESSION_STALE'):
+        # Derived donors first reject this mismatched target classification;
+        # ordinary donors reach the editor receipt check. Both must fail closed.
+        wrong_target_code = {
+            'custom:1': 'MANUAL_COPY_CUSTOM_ORDINARY_TARGET_REQUIRED',
+            'saved-top': 'MANUAL_COPY_TOP_FRAME_ORDINARY_DOOR_TARGET_REQUIRED',
+        }.get(donor_part, 'MANUAL_COPY_TARGET_EDITOR_SESSION_STALE')
+        with pytest.raises(ValueError, match=wrong_target_code):
             api.verify_saved_endcap_marking_copy(source_group_id=choice, source=source,
                                                target={**binding, 'target_part_key': 'inner_door:upper:left_frame', 'target_opened_receipt': fresh})
         multi = deepcopy(s)

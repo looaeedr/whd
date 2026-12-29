@@ -30,6 +30,7 @@ _COPY_ERROR_TEXT = {
     "MANUAL_COPY_SAME_PROJECT_REVISION_CHANGED": "專案版本已變更。請重開專案並重新選擇來源。",
     "MANUAL_COPY_TARGET_POSITION_REQUIRED": "尚未選定合法目標位置。請重新選點。",
     "MANUAL_COPY_TARGET_EDITOR_CONFIRM_REQUIRED": "目標繪圖區無法確認打標。請重新開啟合法板件。",
+    "MANUAL_COPY_BOX_BODY_ORDINARY_SOURCE_REQUIRED": "箱身分片只接受已存且通過實體來源驗證的板件打標。請重新選擇來源。",
     "MANUAL_COPY_EXPLICIT_ORDINARY_SOURCE_REQUIRED": "尚未選定支援的來源板件。請重新選擇來源。",
     "MANUAL_COPY_EXPLICIT_ORDINARY_TARGET_REQUIRED": "目標板件不支援此複製方式。請另選目標。",
     "MANUAL_COPY_EXPLICIT_QUANTITY_VERSION_REQUIRED": "尚未選定來源板件的孔型版本。請重新選擇。",
@@ -445,6 +446,7 @@ def _build_sidebar_workspace_state(s):
                     and getattr(s.manual_marking_draft, "output_capability", None) == "verified_normal")
                 or d.manufacturing_api.supports_saved_upper_side_frame_copy_target(s.manual_marking_draft)
                 or d.manufacturing_api.supports_saved_upper_top_frame_copy_target(s.manual_marking_draft)
+                or d.manufacturing_api.supports_saved_box_body_piece_copy_target(s.manual_marking_draft)
                 or d.manufacturing_api.supports_custom_placement_draft(s.manual_marking_draft)):
             # Keep the copy action reachable when the existing tools fill
             # the toolbar.
@@ -1630,7 +1632,8 @@ def _install_manual_marking_actions(s):
     top_frame_to_tail = api.supports_saved_top_frame_copy_to_vault_tail(
         copy_opening_snapshot, s.manual_marking_draft, version_id=copy_version,
     )
-    offer_top_frame_source = s.part_key in ("door", "base_plate") or top_frame_to_head or top_frame_to_tail
+    offer_top_frame_source = (s.part_key in ("door", "base_plate") or top_frame_to_head or top_frame_to_tail
+                              or api.supports_saved_box_body_piece_copy_target(s.manual_marking_draft))
     # A C editor already owns a verified durable receipt. Use the same full
     # current-source transport as its Confirm, never the raw divider preview.
     c_copy_target = api.resolve_saved_c_marking_owner(copy_opening_snapshot, s.part_key) is not None
@@ -1642,7 +1645,9 @@ def _install_manual_marking_actions(s):
     derived_copy_target = (c_copy_target or upper_copy_owner is not None
                            or side_copy_owner is not None or top_copy_owner is not None)
     custom_copy_target = api.supports_custom_placement_draft(s.manual_marking_draft)
-    ordinary_endcap_copy = custom_copy_target or (
+    structural_copy_target = api.supports_saved_box_body_piece_copy_target(s.manual_marking_draft)
+    offer_top_frame_source = offer_top_frame_source or derived_copy_target or custom_copy_target
+    ordinary_endcap_copy = custom_copy_target or structural_copy_target or (
         (derived_copy_target or api.supports_saved_ordinary_copy_part(copy_opening_snapshot, s.part_key))
         and getattr(s.manual_marking_draft, "output_capability", None) == "verified_normal"
     )
@@ -1669,6 +1674,14 @@ def _install_manual_marking_actions(s):
             custom_part_key=s.part_key if custom_copy_target else None,
         )
         if ordinary_endcap_copy:
+            if structural_copy_target:
+                geometry = copy_app._phase6_resolve_manufacturing_geometry()
+                _, current = api.open_box_body_piece_marking_modal_source(live, geometry, s.part_key)
+                opened = s.manual_marking_draft
+                if (current.owner_id != opened.owner_id
+                        or current.source_sha256 != opened.source_sha256):
+                    raise ValueError("MANUAL_COPY_TARGET_EDITOR_SESSION_STALE")
+                return geometry, live
             if custom_copy_target:
                 from gui_modules.application.physical_part_hole_editor import _workspace_marking_geometry
                 geometry = _workspace_marking_geometry(copy_host, s.part_key)
@@ -1962,26 +1975,32 @@ def _install_manual_marking_actions(s):
             source_data = read_project(source_path)["snapshot"]
             target_data = read_project(target_path)["snapshot"]
             if ordinary_endcap_copy:
-                custom_parts = () if custom_copy_target else api.list_saved_custom_marking_copy_parts(
+                picker_snapshot, picker_geometry = copy_opening_snapshot, None
+                if structural_copy_target:
+                    picker_geometry, picker_snapshot = live_copy_target(target_path)
+                custom_parts = api.list_saved_custom_marking_copy_parts(
                     source_snapshot=source_data, source_project_path=source_path,
                     source_project_sha256=source_sha, target_snapshot=target_data,
-                    target_opening_snapshot=copy_opening_snapshot,
+                    target_opening_snapshot=picker_snapshot,
+                    target_live_geometry=picker_geometry,
                     target_part_key=s.part_key, target_version_id=copy_version,
+                    target_opened_receipt=(s.manual_marking_draft.witness if custom_copy_target else s.manual_marking_draft),
+                    target_project_path=target_path, target_project_sha256=target_sha,
                 )
                 box_body_parts = api.list_saved_box_body_piece_marking_copy_parts(
                     source_snapshot=source_data, source_project_path=source_path,
                     source_project_sha256=source_sha, target_part_key=s.part_key,
                     target_snapshot=target_data, target_project_path=target_path,
                     target_project_sha256=target_sha,
-                    target_live_snapshot=copy_opening_snapshot,
-                    target_opened_receipt=s.manual_marking_draft,
+                    target_live_snapshot=picker_snapshot, target_live_geometry=picker_geometry,
+                    target_opened_receipt=(s.manual_marking_draft.witness if custom_copy_target else s.manual_marking_draft),
                     target_version_id=copy_version,
                 )
                 source_role = None
                 if custom_parts or box_body_parts:
-                    choices = [(label, None) for label in (
-                        "封頭", "封尾", "門板", "底板", "C 水平中隔", "上層內門面板",
-                        "上層內門左側框", "上層內門右側框",
+                    choices = [(label, None) for label in ("封頭", "封尾", "門板", "底板")]
+                    choices += [(label, None) for label in (
+                        "C 水平中隔", "上層內門面板", "上層內門左側框", "上層內門右側框",
                     )] + ([("上層內門上框", None)] if offer_top_frame_source else []) + [(f"自訂板件：{' '.join(name.split())}（{key}）", key) for key, name in custom_parts]
                     body_labels = {
                         "box_body:left_side": "箱身左側片",

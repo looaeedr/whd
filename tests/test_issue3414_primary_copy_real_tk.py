@@ -435,3 +435,116 @@ def test_primary_scoped_receiving_box_piece_external_copy(tmp_path, monkeypatch)
 def test_primary_scoped_receiving_other_box_piece_external_copy(tmp_path, monkeypatch, source_piece):
     from tests.test_issue3414_scoped_marking_proto import test_external_box_piece_source_picker_scoped_receiving_save_reopen
     test_external_box_piece_source_picker_scoped_receiving_save_reopen(tmp_path, monkeypatch, source_piece)
+
+@pytest.mark.requires_tk_display
+def test_primary_saved_vault_head_copy_to_unowned_split_body_piece(tmp_path, monkeypatch):
+    _native_copy_to_unowned_split_body_piece(tmp_path,monkeypatch,same_project=False)
+
+
+@pytest.mark.requires_tk_display
+def test_primary_same_project_left_copy_to_right_split_body_piece(tmp_path, monkeypatch):
+    _native_copy_to_unowned_split_body_piece(tmp_path,monkeypatch,same_project=True)
+
+
+@pytest.mark.requires_tk_display
+@pytest.mark.parametrize("donor_kind",("custom","top"))
+def test_primary_saved_receipted_donor_copy_to_unowned_split_body_piece(tmp_path,monkeypatch,donor_kind):
+    _native_copy_to_unowned_split_body_piece(tmp_path,monkeypatch,same_project=False,donor_kind=donor_kind)
+
+
+def _native_copy_to_unowned_split_body_piece(tmp_path, monkeypatch, *, same_project, donor_kind=None):
+    import fold_designer_bridge as bridge
+    from tkinter import simpledialog
+    from gui import Phase6PrimaryApplication
+    from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
+    from tests.test_issue3414_door_to_custom_target import make_saved_vault_endcap_donor
+    from tests.test_issue3414_box_body_piece_marking_export import _raw
+
+    target=tmp_path/"body.p6fold"
+    target.write_bytes((Path(__file__).parent/"fixtures/issue3414_saved_box_body_piece_marking_donor.p6fold").read_bytes())
+    if same_project:
+        source=target
+    elif donor_kind is not None:
+        from tests.test_issue3414_custom_source_owner import make_saved_receipted_copy_donor
+        donor,mark=make_saved_receipted_copy_donor(tmp_path,donor_kind)
+        source=Path(donor["source_project_path"])
+    else:
+        donor, mark=make_saved_vault_endcap_donor(tmp_path,"head")
+        source=Path(donor["source_project_path"])
+    original=source.read_bytes()
+    key="box_body:right_side"
+    errors=[]
+    monkeypatch.setattr(messagebox,"showerror",lambda *a,**kw:errors.append(a))
+    monkeypatch.setattr(messagebox,"showinfo",lambda *a,**kw:None)
+    root=tk.Tk();root.geometry("1400x900+0+0")
+    try:
+        host=Phase6PrimaryApplication(root); app=host.fold_designer_app
+        def load(path):
+            monkeypatch.setattr(filedialog,"askopenfilename",lambda **kw:str(path))
+            app.project_file_menu.invoke(0);root.update()
+            assert str(host.project_controller.project_path)==str(path) and not errors,errors
+        def current():
+            return current_workspace_marking_source(app),app._phase6_resolve_manufacturing_geometry()
+        def export(folder):
+            snapshot,g=current()
+            return api.save_selected_resolved_manufacturing_dxf(snapshot,g,{"box_body":True},
+                     tmp_path/folder,read_current_owner_source=current)
+        load(target)
+        before=export("before")
+        bridge._phase6_show_corner_data(app);bridge._phase6_select_corner_data_part(app,key);root.update()
+        canvas=app.corner_data_canvas
+        for tick in (1000,1050):
+            canvas.event_generate("<ButtonPress-1>",x=80,y=100,time=tick)
+            canvas.event_generate("<ButtonRelease-1>",x=80,y=100,time=tick)
+        root.update()
+        modal=host.last_unified_hole_editor
+        callback=modal._manual_marking_place
+        state=dict(zip(callback.__code__.co_freevars,(c.cell_contents for c in callback.__closure__)))["s"]
+        assert state.manual_marking_draft.part_key==key and state.manual_marking_draft.owner_id is None
+        assert state.manual_mark_copy_button.winfo_ismapped()
+        monkeypatch.setattr(filedialog,"askopenfilename",lambda **kw:str(source))
+        def choose_label(title,prompt,**kw):
+            if donor_kind=="top":
+                assert "上層內門上框" in prompt
+                return "上層內門上框"
+            return "封頭"
+        monkeypatch.setattr(simpledialog,"askstring",choose_label)
+        def pick_integer(title,prompt,**kw):
+            if "選擇來源板件" in title:
+                if donor_kind=="custom":
+                    rows=[line for line in prompt.splitlines() if "自訂板件：加強板" in line]
+                    assert len(rows)==1
+                    return int(rows[0].split(".")[0].strip())
+                rows=[line for line in prompt.splitlines() if "箱身左側片" in line]
+                assert same_project and len(rows)==1 and "箱身右側片" not in prompt
+                return int(rows[0].split(".")[0].strip())
+            return 1
+        monkeypatch.setattr(simpledialog,"askinteger",pick_integer)
+        state.manual_mark_copy_button.invoke();root.update()
+        assert not errors and "點選目標" in state.manual_mark_status.cget("text"),errors
+        centre=state.manual_marking_draft.context.render_data.material.representative_point()
+        x,y=state.canvas_view.transform.world_to_canvas(Vec2(centre.x,centre.y+30))
+        host.last_hole_editor_canvas.event_generate("<Button-1>",x=round(x),y=round(y));root.update()
+        clone,=tuple(row for row in state.live_context.feature_list if api.is_manual_mark(row))
+        source.write_bytes(original+b"\n")
+        _actual_editor_confirm(modal);root.update()
+        assert modal.winfo_exists() and errors
+        source.write_bytes(original);errors.clear()
+        _actual_editor_confirm(modal);root.update()
+        assert not modal.winfo_exists() and not errors,errors
+        dest=tmp_path/"reopened.p6fold"
+        monkeypatch.setattr(filedialog,"asksaveasfilename",lambda **kw:str(dest))
+        app.project_file_menu.invoke(2);root.update();load(dest)
+        draft,_=api.open_box_body_piece_marking_modal_source(*current(),key)
+        assert draft.saved_marks==(clone,) and draft.owner_id
+        after=export("after")
+        assert len(before)==len(after)==3
+        for part in before:
+            p,q=before[part],after[part]
+            for f in p,q:
+                doc=ezdxf.readfile(f);assert doc.units==4 and not doc.audit().errors
+            assert _raw(p,{"CUTTING","BEND","BLIND_HOLE"})==_raw(q,{"CUTTING","BEND","BLIND_HOLE"})
+            assert len(_raw(q,{"MARKING"}))==len(_raw(p,{"MARKING"}))+(part==draft.physical_key)
+        assert source.read_bytes()==original
+    finally:
+        root.destroy()
