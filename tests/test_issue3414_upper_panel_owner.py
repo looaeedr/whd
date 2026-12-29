@@ -285,3 +285,139 @@ def test_upper_panel_owner_and_ink_survive_independent_lower_panel(tmp_path):
     new = api.open_selected_ordinary_marking_modal_source(restored, inventory(restored, (upper, lower)), upper)
     assert new.owner_id != opened.owner_id
     assert not api.open_workspace_owner_marking_draft(restored, new).saved_marks
+
+
+# The existing source fixture for a subsequent real Tk application closes its grab.
+from tests.test_issue3414_saved_c_divider_marking import actual_sources as closed_actual_sources
+
+@pytest.mark.requires_tk_display
+def test_main_live_checkbox_add_lower_preserves_upper_marking(closed_actual_sources,tmp_path,monkeypatch):
+    import tkinter as tk
+    from gui import BoxCalculatorGUI
+    from tkinter import filedialog
+    from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
+    from tests.test_issue3414_upper_panel_marking import _persist, _raw, _dialogs
+    source,_,geom=closed_actual_sources[0]
+    path=tmp_path/'marked.p6fold'
+    marked,opened,_,_,mark=_persist(source,geom,path)
+    errors=_dialogs(monkeypatch)
+    root=tk.Tk();root.geometry('1400x900+0+0')
+    try:
+        host=BoxCalculatorGUI(root)
+        def load(p):
+            host.load_phase6_project(p,open_designer=True);root.update()
+            assert not errors,errors
+        def current():
+            app=host.fold_designer_app
+            return current_workspace_marking_source(app,host=host),app._phase6_resolve_manufacturing_geometry()
+        def export(name):
+            s,g=current()
+            return api.save_selected_resolved_manufacturing_dxf(s,g,{'door':True},tmp_path/name,read_current_owner_source=current)
+        def save(name):
+            p=tmp_path/(name+'.p6fold')
+            monkeypatch.setattr(filedialog,'asksaveasfilename',lambda **kw:str(p))
+            assert host.save_phase6_project_as() and p.is_file()
+            return p,read_project(p)['snapshot']
+        load(path)
+        old=export('before')
+        assert '0:1' in host.door_layout_inner_door_vars
+        host.door_layout_inner_door_vars['0:1'].set(True)
+        assert host._commit_receiving_inner_door_checkbox('0:1') is True
+        print('committed before idle',bay(host.workspace_controller.workspace_snapshot())['door_state']['inner_doors'])
+        root.update()
+        print('committed after idle',bay(host.workspace_controller.workspace_snapshot())['door_state']['inner_doors'])
+        s,g=current()
+        assert {row['cell_key'] for row in bay(s)['door_state']['inner_doors']}=={'0:0','0:1'}
+        assert receipt(s).owner_id==opened.owner_id
+        new=api.open_selected_ordinary_marking_modal_source(s,g,KEY)
+        assert new.owner_id==opened.owner_id and new.source_sha256==opened.source_sha256
+        assert api.open_workspace_owner_marking_draft(s,new).saved_marks==(mark,)
+        live=export('live-before-save')
+        p,both=save('with-lower')
+        assert receipt(both).owner_id==opened.owner_id
+        load(p)
+        changed=export('after')
+        lower='inner_door:lower:panel'
+        assert lower in changed
+        layers=set(['CUTTING','BEND','MARKING','BLIND_HOLE','DATUM'])
+        assert _raw(old[KEY],layers)==_raw(changed[KEY],layers)
+        assert not _raw(changed[lower],{'MARKING'})
+        assert set(live)==set(changed)
+        assert all(_raw(live[k],layers)==_raw(changed[k],layers) for k in live)
+        for group in (old,live,changed):
+            for key,path2 in group.items():
+                doc=ezdxf.readfile(path2)
+                assert doc.units==4 and not doc.audit().errors
+                print(key,Counter(e.dxf.layer for e in doc.modelspace()))
+        assert not errors, errors
+    finally:
+        root.destroy()
+
+
+@pytest.mark.requires_tk_display
+def test_main_live_checkbox_rejects_divergent_designer_before_commit(closed_actual_sources,tmp_path,monkeypatch):
+    import tkinter as tk
+    from gui import BoxCalculatorGUI
+    from tests.test_issue3414_upper_panel_marking import _persist, _dialogs
+    source,_,geom=closed_actual_sources[0]
+    path=tmp_path/'marked.p6fold'
+    _persist(source,geom,path)
+    old_bytes=path.read_bytes()
+    errors=_dialogs(monkeypatch)
+    root=tk.Tk()
+    try:
+        host=BoxCalculatorGUI(root)
+        host.load_phase6_project(path,open_designer=True);root.update()
+        app=host.fold_designer_app
+        original=deepcopy(host.workspace_controller.workspace_snapshot())
+        old_rows=deepcopy(host.receiving_inner_doors)
+        assert app._phase6_input_snapshot['receiving_layout']==original['receiving_layout']
+        changed=api.update_receiving_bay(original['receiving_layout'],set_index=0,bay_index=0,width=900.)
+        app._phase6_input_snapshot['receiving_layout']=changed
+        from fold_designer_bridge import _phase6_receiving_adapter
+        _phase6_receiving_adapter(app,reset=True)
+        old_designer=deepcopy(app._phase6_input_snapshot)
+        host.door_layout_inner_door_vars['0:1'].set(True)
+        with pytest.raises(ValueError,match='來源已變更'):
+            host._commit_receiving_inner_door_checkbox('0:1')
+        assert host.workspace_controller.workspace_snapshot()==original
+        assert host.receiving_inner_doors==old_rows
+        assert host.door_layout_inner_door_vars['0:1'].get() is False
+        assert app._phase6_input_snapshot==old_designer
+        assert path.read_bytes()==old_bytes
+        assert not errors,errors
+    finally: root.destroy()
+
+
+@pytest.mark.requires_tk_display
+def test_main_live_checkbox_rolls_back_failed_derived_refresh(closed_actual_sources,tmp_path,monkeypatch):
+    import tkinter as tk
+    from gui import BoxCalculatorGUI
+    from tests.test_issue3414_upper_panel_marking import _persist, _dialogs
+    source,_,geom=closed_actual_sources[0];p=tmp_path/'marked.p6fold';_persist(source,geom,p)
+    raw=p.read_bytes();errors=_dialogs(monkeypatch);root=tk.Tk()
+    try:
+        host=BoxCalculatorGUI(root);host.load_phase6_project(p,open_designer=True);root.update()
+        app=host.fold_designer_app
+        original=deepcopy(host.workspace_controller.workspace_snapshot())
+        old_source=deepcopy(app._phase6_input_snapshot)
+        old_workspace=deepcopy(app.designer_workspace.snapshot())
+        old_rows=deepcopy(host.receiving_inner_doors)
+        dirty=app.designer_workspace.dirty
+        import fold_designer_bridge as bridge
+        def fail(*a,**kw):
+            assert {r['cell_key'] for r in bay(host.workspace_controller.workspace_snapshot())['door_state']['inner_doors']}=={'0:0','0:1'}
+            assert {r['cell_key'] for r in bay(app._phase6_input_snapshot)['door_state']['inner_doors']}=={'0:0','0:1'}
+            raise ValueError("ACTUAL_REFRESH_FAILURE")
+        monkeypatch.setattr(bridge,'_phase6_sync_authoritative_derived_parts',fail)
+        host.door_layout_inner_door_vars['0:1'].set(True)
+        with pytest.raises(ValueError,match="ACTUAL_REFRESH_FAILURE"):
+            host._commit_receiving_inner_door_checkbox('0:1')
+        assert host.workspace_controller.workspace_snapshot()==original
+        assert app._phase6_input_snapshot==old_source
+        assert app.designer_workspace.snapshot()==old_workspace
+        assert app.designer_workspace.dirty==dirty
+        assert host.receiving_inner_doors==old_rows
+        assert host.door_layout_inner_door_vars['0:1'].get() is False
+        assert p.read_bytes()==raw
+    finally:root.destroy()
