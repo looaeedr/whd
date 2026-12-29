@@ -12,8 +12,8 @@ from phase6_project_file import read_project
 
 
 IDENTITY = ("box_body", "rear")
-FACE_LABEL = "後面（box_body/rear）"
-WRONG_FACE_LABEL = "前面（lid/outer）"
+FACE_LABEL = "後面"
+WRONG_FACE_LABEL = "前面"
 FIXTURE = Path(__file__).parent / "fixtures" / "issue3508_wire_pull_rear_4mm.p6fold"
 V3_FIXTURE = Path(__file__).parent / "fixtures" / "issue3508_wire_pull_rear_fixed_pairs_v3.p6fold"
 EXPECTED_GROUPS = (
@@ -212,3 +212,113 @@ def test_confirmed_saved_rear_cover_uses_normal_atomic_export_and_old_files_surv
     with pytest.raises(ValueError, match="WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED"):
         api.save_wire_pull_saved_project_dxf(FIXTURE, out, expected_source_sha256=unchecked.source_sha256, overwrite=True)
     assert _read_verified_v3_dxfs(out) == previous
+
+
+@pytest.mark.requires_tk_display
+@pytest.mark.skipif(not os.environ.get("DISPLAY") and os.name != "nt", reason="requires a live Tk display")
+def test_main_saved_v3_defaults_preview_cancel_confirm_save_open_and_five_dxf(tmp_path, monkeypatch):
+    from gui import Phase6PrimaryApplication
+    import ezdxf
+    source_bytes = V3_FIXTURE.read_bytes()
+    source_path = tmp_path / "v3-original.p6fold"
+    source_path.write_bytes(source_bytes)
+    snapshot = read_project(source_path)["snapshot"]
+    old_dir = tmp_path / "old-formal"
+    old_dir.mkdir()
+    api.save_wire_pull_saved_project_dxf(source_path, old_dir, expected_source_sha256=sha256(source_bytes).hexdigest())
+    fingerprints = lambda folder: {p.name: (sha256(p.read_bytes()).hexdigest(), p.stat().st_mtime_ns)
+                                   for p in folder.glob("*.dxf")}
+    old_fps = fingerprints(old_dir)
+    assert len(old_fps) == 5
+    root = tk.Tk()
+    root.geometry("1400x900+0+0")
+    errors = []
+    root.report_callback_exception = lambda *args: errors.append(args)
+    monkeypatch.setattr(messagebox, "showerror", lambda *args, **kwargs: errors.append(args))
+    monkeypatch.setattr(messagebox, "showinfo", lambda *args, **kwargs: None)
+    try:
+        host = Phase6PrimaryApplication(root)
+        root.update()
+        app = host.fold_designer_app
+        controller = host.project_controller
+        _open_main_project(app, root, monkeypatch, source_path)
+        assert controller.committed_snapshot() == snapshot and not errors, errors
+        if not app.parameter_settings_window.winfo_viewable():
+            app.parameter_lock_button.invoke()
+            root.update()
+        controls = app._wire_pull_source_controls._hole_defaults_controls
+        assert controls.frame.winfo_viewable() and controls.entries["anchor_near"].instate(["!disabled"])
+        original_result = app._phase6_committed_source_result
+        controls.fields["anchor_near"].set("110")
+        assert controls.preview_button.invoke() == 1
+        root.update()
+        assert controls._pending and controller.committed_snapshot() == snapshot
+        assert app._phase6_committed_source_result is original_result
+        assert controls._pending[4].geometry != original_result.geometry
+        pickers = []
+        monkeypatch.setattr(filedialog, "askdirectory", lambda **kwargs: pickers.append(kwargs) or str(old_dir))
+        app.output_export_button.invoke()
+        root.update()
+        assert not pickers and errors and fingerprints(old_dir) == old_fps
+        errors.clear()
+        controls.cancel_button.invoke()
+        root.update()
+        assert controls._pending is None and controller.committed_snapshot() == snapshot
+        assert float(controls.fields["anchor_near"].get()) == 100.
+        controls.fields["anchor_near"].set("nan")
+        assert controls.preview_button.invoke() == 0
+        root.update()
+        assert not controls._pending and controller.committed_snapshot() == snapshot
+        controls.fields["anchor_near"].set("110")
+        assert controls.preview_button.invoke() == 1
+        root.update()
+        assert controls._pending is not None
+        controls.confirm_button.invoke()
+        root.update()
+        assert not errors, errors
+        candidate = controller.committed_snapshot()
+        assert candidate["wire_pull_standard"]["version"] == 3
+        assert candidate["wire_pull_standard"]["options"]["defaults"]["anchor_near"] == 110.
+        assert candidate["wire_pull_standard"]["rear_fixed_holes"] == snapshot["wire_pull_standard"]["rear_fixed_holes"]
+        assert candidate["wire_pull_standard"]["manual"] == snapshot["wire_pull_standard"]["manual"]
+        saved = tmp_path / "updated-v3.p6fold"
+        _save_as_main_project(app, root, monkeypatch, saved)
+        assert read_project(saved)["snapshot"] == candidate
+        _open_main_project(app, root, monkeypatch, saved)
+        assert controller.committed_snapshot() == candidate and not errors, errors
+        assert float(app._wire_pull_source_controls._hole_defaults_controls.fields["anchor_near"].get()) == 110.
+        new_dir = tmp_path / "new-formal"
+        monkeypatch.setattr(filedialog, "askdirectory", lambda **kwargs: str(new_dir))
+        app.output_export_button.invoke()
+        root.update()
+        assert not errors, errors
+        assert {p.name for p in new_dir.glob("*.dxf")} == set(old_fps)
+        from ezdxf.lldxf.tagwriter import TagCollector
+        def is_anchor(e):
+            return (e.dxftype() == "CIRCLE" and e.dxf.layer == "CUTTING"
+                    and e.dxf.radius == 8.)
+        def tags(doc, skip_anchors=False):
+            return [tuple((tag.code, tag.value) for tag in TagCollector.dxftags(entity)
+                          if tag.code not in (5, 330))
+                    for entity in doc.modelspace() if not (skip_anchors and is_anchor(entity))]
+        # Compare the original modelspace content, not file timestamps or entity
+        # counts. Only the four rear-wall anchor circles may move.
+        for f in new_dir.glob("*.dxf"):
+            doc = ezdxf.readfile(f)
+            assert doc.units == 4 and not doc.audit().errors
+            previous = ezdxf.readfile(old_dir / f.name)
+            if f.stem != "box_body":
+                assert tags(doc) == tags(previous)
+            else:
+                assert tags(doc, True) == tags(previous, True)
+                old_centers = sorted(tuple(e.dxf.center) for e in previous.modelspace() if is_anchor(e))
+                new_centers = sorted(tuple(e.dxf.center) for e in doc.modelspace() if is_anchor(e))
+                assert len(old_centers) == len(new_centers) == 4
+                assert all(abs(a[0]-b[0]) == pytest.approx(10.) and
+                           abs(a[1]-b[1]) == pytest.approx(10.)
+                           for a,b in zip(old_centers,new_centers))
+        assert source_path.read_bytes() == source_bytes
+        assert V3_FIXTURE.read_bytes() == source_bytes
+        assert fingerprints(old_dir) == old_fps
+    finally:
+        root.destroy()

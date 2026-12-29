@@ -22,6 +22,13 @@ def _validate_live_relief_for_save(host):
 def _block_head_corner_preview_save(host):
     designer = getattr(host, "fold_designer_app", None)
     controls = getattr(designer, "_wire_pull_source_controls", None)
+    defaults_controls = getattr(controls, "_hole_defaults_controls", None)
+    if defaults_controls is not None and defaults_controls._pending is not None:
+        messagebox.showerror("存檔失敗", "孔位距離仍在預覽，請先取消或確認後再存檔。", parent=host.root)
+        return True
+    if getattr(controls, "_right_strip_pending", None) is not None:
+        messagebox.showerror("存檔失敗", "右側雙蓋與固定條僅供預覽；請先取消預覽。", parent=host.root)
+        return True
     if not getattr(controls, "_corner_preview_active", False):
         return False
     messagebox.showerror("存檔失敗", "截角 CHECK 只供預覽；請先取消預覽。", parent=host.root)
@@ -135,15 +142,11 @@ def load_phase6_project(self, path, *, open_designer=True):
         # project. Only clear after the new canonical load succeeds.
         _discard_previous_project_designer_caches(previous_designer)
         if not open_designer:
-            # When the existing Main-host helper is used with Primary's root
-            # Designer already open, hydrate that live workspace in place.
-            # Legacy callers with a separate/no Designer retain the historical
-            # main-GUI-only behavior.
-            if not (
-                getattr(self, "_phase6_primary_workspace", False)
-                and previous_designer is not None
-                and getattr(previous_designer, "root", None) is self.root
-            ):
+            # Any still-open Designer must follow the newly loaded project.
+            # Otherwise it retains the old load epoch and its next presence
+            # publication is rejected by the host's stale-source guard.
+            window = getattr(self, "fold_designer_window", None)
+            if previous_designer is None or window is None or not window.winfo_exists():
                 return payload
             designer = previous_designer
         else:
@@ -216,17 +219,66 @@ def load_phase6_project(self, path, *, open_designer=True):
         active = snapshot.get("active_part") or (snapshot.get("workspace") or {}).get("active_part")
         if active in getattr(designer, "available_parts", ()):
             designer.activate_part(active)
-        return designer
+        return designer if open_designer else payload
 
 
 def _source_view_result(host, snapshot):
     from ae_engine import manufacturing_api as api
-    if snapshot.get('wire_pull_standard', {}).get('version') == 8:
+    if snapshot.get('wire_pull_standard', {}).get('version') == 29:
+        _, result, _, dimensions = api.project_wire_pull_opposed_right_seal_manufacturing_workspace(snapshot)
+        return result, dimensions
+    if snapshot.get('wire_pull_standard', {}).get('version') == 28:
+        _, result, _, dimensions = api.project_wire_pull_opposed_right_seal_workspace(snapshot)
+        return result, dimensions
+    if snapshot.get('wire_pull_standard', {}).get('version') == 30:
+        _, result, _, dimensions, _ = api.project_wire_pull_left_mixed_l_primary_workspace(snapshot)
+        return result, dimensions
+    if snapshot.get('wire_pull_standard', {}).get('version') == 32:
+        _, result, _, dimensions, _ = api.project_wire_pull_left_mixed_flat_primary_workspace(snapshot)
+        return result, dimensions
+    if snapshot.get('wire_pull_standard', {}).get('version') == 33:
+        _, result, _, dimensions, _ = api.project_wire_pull_left_mixed_flat_manufacturing_workspace(snapshot)
+        return result, dimensions
+    if snapshot.get('wire_pull_standard', {}).get('version') == 31:
+        _, result, _, dimensions, _ = api.project_wire_pull_left_mixed_l_manufacturing_workspace(snapshot)
+        return result, dimensions
+    if snapshot.get('wire_pull_standard', {}).get('version') == 26:
+        _, result, _, dimensions = api.project_wire_pull_left_mixed_u_strip_manufacturing_workspace(snapshot)
+        return result, dimensions
+    if snapshot.get('wire_pull_standard', {}).get('version') == 25:
+        _, result, _, dimensions = api.project_wire_pull_left_mixed_u_strip_workspace(snapshot)
+        return result, dimensions
+    if snapshot.get('wire_pull_standard', {}).get('version') in (23, 24):
+        _, result, _, dimensions = api.project_wire_pull_dual_endcap_fastener_workspace(snapshot)
+        return result, dimensions
+    if snapshot.get('wire_pull_standard', {}).get('version') in (16, 20):
+        proposal, check = api.project_wire_pull_head_tail_flat_cover_source(snapshot)
+        result = api.resolve_manufacturing_request(
+            api.ManufacturingResolveRequest(input_snapshot=snapshot),
+        )
+        return result, (*check.preview_envelope_dimensions, proposal.spec.thickness)
+    if snapshot.get('wire_pull_standard', {}).get('version') == 35:
+        _, result, _, dimensions = api.project_wire_pull_left_folded_cover_manufacturing_workspace(snapshot)
+        return result, dimensions
+    if snapshot.get('wire_pull_standard', {}).get('version') in (8, 34):
         proposal, result, _ = api.project_wire_pull_folded_cover_check_view(snapshot)
     elif snapshot.get('wire_pull_standard', {}).get('version') == 10:
         proposal, result, _, _ = api.project_wire_pull_head_rear_corner_check_view(snapshot)
+    elif snapshot.get('wire_pull_standard', {}).get('version') == 39:
+        proposal, result, _ = api.project_wire_pull_right_full_pairs_workspace(snapshot)
+    elif snapshot.get('wire_pull_standard', {}).get('version') == 37:
+        proposal, result, _ = api.project_wire_pull_right_shared_strip_check_source(snapshot)
+    elif snapshot.get('wire_pull_standard', {}).get('version') == 36:
+        proposal, result, _, _ = api.project_wire_pull_tail_rear_corner_check_view(snapshot)
     elif snapshot.get('wire_pull_standard', {}).get('version') == 11:
         proposal, result, _ = api.project_wire_pull_left_shared_opening_strip_workspace(snapshot)
+    elif snapshot.get('wire_pull_standard', {}).get('version') in (19, 21, 22, 27):
+        _, result, _, dimensions = api.project_wire_pull_three_independent_covers_workspace(
+            snapshot, include_envelope=True,
+        )
+        return result, dimensions
+    elif snapshot.get('wire_pull_standard', {}).get('version') == 14:
+        proposal, result, _ = api.project_wire_pull_left_independent_covers_workspace(snapshot)
     else:
         proposal, _ = api.restore_wire_pull_project_snapshot(snapshot)
         result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=snapshot))
@@ -316,6 +368,13 @@ def _adopt_primary_source(host, snapshot, path):
             split_editor.close()
         split_editor = designer._wire_pull_split_controls = WirePullSplitControls(host, editor)
     split_editor.restore(committed)
+    from gui_modules.application.wire_pull_mixed_body_pairs_controls import WirePullMixedBodyPairsControls
+    pair_editor = getattr(designer, "_wire_pull_mixed_body_pairs_controls", None)
+    if pair_editor is None or pair_editor.source_controls is not editor:
+        if pair_editor is not None:
+            pair_editor.close()
+        pair_editor = designer._wire_pull_mixed_body_pairs_controls = WirePullMixedBodyPairsControls(host, editor)
+    pair_editor.restore(committed)
     bridge._phase6_show_assembly(designer)
     return designer
 
@@ -329,6 +388,10 @@ def _leave_primary_source(host, *, capture):
     source, workspace, old_model = designer._phase6_parked_editor
     editor = getattr(designer, "_wire_pull_source_controls", None)
     split_editor = getattr(designer, "_wire_pull_split_controls", None)
+    pair_editor = getattr(designer, "_wire_pull_mixed_body_pairs_controls", None)
+    if pair_editor is not None:
+        pair_editor.close()
+        designer._wire_pull_mixed_body_pairs_controls = None
     if split_editor is not None:
         split_editor.close()
         designer._wire_pull_split_controls = None

@@ -231,6 +231,9 @@ def nfb_ui1a_preview(draft, *, bay_width_mm, upper_cell_height_mm,
         raise ValueError("NFB physical layer count invalid")
     width = _positive_preview_mm(bay_width_mm, "NFB Bay width is invalid")
     upper_height = _positive_preview_mm(upper_cell_height_mm, "NFB upper cell height is invalid")
+    # Explicit staged heights can be displayed outside the 1100 mm source
+    # work area; their presence alone is not the legacy nominal-Y authority.
+    is_1100_basis = abs(upper_height - 1100.0) < 1e-6
     if layer_heights_mm is not None:
         from .receiving_shared_settings import validate_setting
         verified_heights = validate_setting(
@@ -241,7 +244,7 @@ def nfb_ui1a_preview(draft, *, bay_width_mm, upper_cell_height_mm,
         ys = tuple(verified_heights[:draft["layer_count"]])
     else:
         ys = (approved_nominal_y_mm(draft["layer_count"])
-              if abs(upper_height-1100.0)<1e-6 else None)
+              if is_1100_basis else None)
     # One live CSV read per effective brand, not one per slot. The original
     # CSV may disappear between selection and preview; stale V5 references
     # must become NEEDS_RESELECTION rather than MODEL_SELECTED.
@@ -296,7 +299,7 @@ def nfb_ui1a_preview(draft, *, bay_width_mm, upper_cell_height_mm,
     from .receiving_nfb_pad_depth_policy import preview_nfb_pad_depth
     pad = preview_nfb_pad_depth(draft)
     return {"status":PREVIEW_ONLY, "can_manufacture":False,
-            "has_absolute_x":False, "is_1100_y_known":ys is not None,
+            "has_absolute_x":False, "is_1100_y_known":is_1100_basis and ys is not None,
             "layers":layers,
             "pad_depth_preview": {
                 "status":pad.status,

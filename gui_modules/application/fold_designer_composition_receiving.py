@@ -657,11 +657,13 @@ def _retain_committed_receiving_bay_preview(cache, key, receipt):
     return receipt
 
 
-def receiving_bay_preview_request(self, namespace, set_index, bay_index, *, preview_layout=None):
+def receiving_bay_preview_request(self, namespace, set_index, bay_index, *, preview_layout=None, selected_export_flags=None):
     """用獨立 request 重建指定連；不更動 live app 或 manufacturing cache。"""
     from types import SimpleNamespace
     from copy import deepcopy
-    from phase6_manufacturing_adapter import build_manufacturing_request, build_scene_payload_for_app
+    from phase6_manufacturing_adapter import (
+        SelectedReceivingBayExportSceneSource, build_manufacturing_request, build_scene_payload_for_app,
+    )
     from phase6_manufacturing_service import resolve
     from phase6_designer_workspace import Phase6DesignerWorkspace
     app = self.app
@@ -714,13 +716,13 @@ def receiving_bay_preview_request(self, namespace, set_index, bay_index, *, prev
     cache_key = (set_index, bay_index)
     virtual_cache = getattr(self, "_receiving_bay_virtual_preview_cache", {})
     virtual_key = (set_index, bay_index, fingerprint)
-    if preview_layout is not None and virtual_key in virtual_cache:
+    if selected_export_flags is None and preview_layout is not None and virtual_key in virtual_cache:
         return virtual_cache[virtual_key]
     cache_witness = manufacturing_api.project_receiving_bay_preview_cache_source_witness(
         snapshot["receiving_layout"], set_index=set_index, bay_index=bay_index,
     )
     prefix = cache_witness.source_prefix
-    if preview_layout is None and cache_key in cache and cache[cache_key][0] == fingerprint:
+    if selected_export_flags is None and preview_layout is None and cache_key in cache and cache[cache_key][0] == fingerprint:
         hit = _retain_committed_receiving_bay_preview(
             cache, cache_key, cache[cache_key],
         )
@@ -745,7 +747,7 @@ def receiving_bay_preview_request(self, namespace, set_index, bay_index, *, prev
         existing_box_body_profile=app.state.profiles_vault.get("箱身", ()),
         existing_box_body_faces=workspace.part_face_features_snapshot().get("box_body", {}),
     )
-    proxy_workspace = Phase6DesignerWorkspace.from_snapshot({
+    projected_snapshot = {
         **snapshot, "existing_parts": workspace.available_parts,
         # The projected Bay is not allowed to erase existing standalone
         # custom physical sheets from the real workspace catalogue.
@@ -755,7 +757,19 @@ def receiving_bay_preview_request(self, namespace, set_index, bay_index, *, prev
         "part_profiles": workspace.part_profiles_snapshot(),
         "part_features": {**workspace.part_features_snapshot(), **snapshot.get("part_features", {})},
         "part_face_features": {**workspace.part_face_features_snapshot(), "box_body": seed.box_body_joint_faces},
-    })
+    }
+    # Main's convenience snapshot can hold JSON-decoded feature dictionaries,
+    # while the shared Workspace keeps the canonical typed owner ledger. A
+    # projected Bay must carry that same ledger into its proxy Workspace so a
+    # saved owner-bound MARKING does not turn a valid physical preview into an
+    # invalid-store error. This transports existing authority; it grants no
+    # edit or export capability to the projected scene.
+    canonical_marking_store = workspace.shared_snapshot().get(
+        manufacturing_api.ROOT_MARKING_STORE_KEY,
+    )
+    if canonical_marking_store is not None:
+        projected_snapshot[manufacturing_api.ROOT_MARKING_STORE_KEY] = canonical_marking_store
+    proxy_workspace = Phase6DesignerWorkspace.from_snapshot(projected_snapshot)
     proxy_workspace.set_box_body_structure_state(seed.box_body_structure_state)
     for key, profiles in seed.endcap_profiles.items():
         proxy_workspace.stash_profiles(key, profiles)
@@ -812,8 +826,14 @@ def receiving_bay_preview_request(self, namespace, set_index, bay_index, *, prev
             self, key, source_payload, render,
         )
 
+    def scene_reader(key):
+        return build_scene_payload_for_app(proxy, key)
+
+    scene_source = scene_reader if selected_export_flags is None else SelectedReceivingBayExportSceneSource(
+        scene_reader, deepcopy(selected_export_flags),
+    )
     request = build_manufacturing_request(
-        proxy, scene_payload_builder=lambda key: build_scene_payload_for_app(proxy, key),
+        proxy, scene_payload_builder=scene_source,
         render_data_provider=render_bay_part,
         part_spec_provider=lambda key, payload: app._part_spec_query_callback(key, feature_payload(key, payload)),
         finished_dimensions_provider=dimensions,
@@ -849,6 +869,9 @@ def receiving_bay_preview_request(self, namespace, set_index, bay_index, *, prev
             str(snapshot["receiving_layout"]["sets"][set_index]["bays"][bay_index]["stable_id"]),
         ),
     )
+    if selected_export_flags is not None:
+        # A scoped export request must never become a full-preview cache entry.
+        return result
     if preview_layout is None:
         _retain_committed_receiving_bay_preview(
             cache, cache_key, (fingerprint, result, bay_offset, prefix),
@@ -2078,7 +2101,7 @@ def open_receiving_multi_settings(self, namespace, *, single=False, embedded_inn
                     # to preview, but never licenses a nominal approved Y.
                     y_label = (
                         f"Y 未定（草稿高度 {y:g} mm，未核准定位）"
-                        if abs(height - 1100.0) >= 1e-6 and y is not None
+                        if not projection["is_1100_y_known"] and y is not None
                         else (f"名義 Y {y:g} mm（僅預覽）" if y is not None
                               else "Y 未定")
                     )

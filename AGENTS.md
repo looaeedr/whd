@@ -52,6 +52,20 @@ whd_schema: WHD_DOC_META_V1
 
 **資料提供者：** GUI 收操作／Project；CADSplit 收原 DXF／CSV／尺寸／孔位／來源關聯與已確認設定。**唯一製造者：** WHD Engine 公開 API＋Family／Policy／Topology。**同源輸出：** 2D／3D／DXF 依 Engine canonical 結果，GUI／CADSplit 只呈現或操作輸出，不能自製幾何。以上是 AI 庫 04 CURRENT 強制規則；未實測雙來源等價 Request、DXF reopen、失敗隔離，不得宣稱 CADSplit 全面打通。
 
+
+**真孔來源再硬化（#3654）**：製造候選不得把無身分的世界座標當 Head/Tail 孔源。公開 `verify_saved_vault_endcap_pivot_world_sources` 強制同一 `AssemblyScenePart` 的 CUTTING 基準孔身分、保存/重開見證、實際 Final Material 穿孔及 `build_joint_world_geometry` 正反 WorldSkin 四點 UV 投影；頭尾、左右、保存後孔源漂移、包外內偽世界軸均拒絕。回傳 `VERIFIED_ENDCAP_SOURCE_ONLY` 且 `manufacturing_authorized=False`；不代表實體銷行程、後鈕片、門縫或正式 DXF 放行。詳見同專案 REFERENCE。
+
+
+**#3654 已存 AssemblyIntent／Joint／CornerType occupancy 來源硬閘門（本次退修）**：唯一信任根是有預期 SHA-256 的真 \`.p6fold\` Save/Open；舊 API caller 提供的 \`AssemblyScenePart\`／板厚／CUTTING／WorldSkin／世界 tuple 都只可比對，不是保存源。本候選可驗的是「未編輯的 legacy 預設」及與真 Engine 對照一致的 **INSERT_OVERLAY**；已存 **INSERT** 須使用 native \`resolve_endcap_occupied_height_offset\` 產生的向內 T 佔用，現有 legacy WorldSkin 少了該來源投影，必須拒絕 \`VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED\`；**WRAP_OVERLAY** 的真料形狀與舊候選不同、孔可能只是畫圈，亦同樣拒絕；自訂／手工 Corner、未證實的保存 Joint 覆寫不得藉讀檔自動 normalization 掩蓋。先讀存檔原 Joint provenance，再用既有 \`edge_relation_for_part\`、\`corner_policy_from_payload\`、\`resolve_endcap_occupied_height_offset\` 核對；不得新增固定 ±2 mm 或 bbox 例外。INSERT_OVERLAY 的採用只代表真孔來源投影，不代表銷長／開闔／加工授權。原合法 DXF、門與封頭尾不動，\`manufacturing_authorized=False\`。
+
+## 金庫型外門 2 mm 後鈕片／Ø6 栓軸／四邊門縫硬閘門 `VAULT_DOOR_PIVOT_FIT_HARD_GATE_V1`
+
+- **已確認機械語意**：外門關閉後正面**外皮**與箱體前框正面外皮齊平；上／下／左／右各留 **3.5 mm**。用 W/H/D/FW 成形包外、真實 Fold/BEND 和 T 算成品門外框／平面，不以展開料外框、中面或原孔位推定門的裝配位置，也不得為了湊孔位移動整片門。
+- **後鈕片不是門板 T**：外門**內側另有 2 mm 後鈕片**，佔掉上門 **Ø8.5**（使用者也允許 Ø8.4）孔徑的一側；配 **Ø6 栓子**，有效孔徑 `8.5−2=6.5`（選 Ø8.4 則6.4），下門孔與封頭／封尾配對孔是 **Ø6.4**。上孔仍為真 Ø8.5 CUTTING，不得改切 Ø6.5。
+- **先對栓軸、不是孔對孔**：世界座標箱體中心原點，X 右／Y 上／Z 前；後鈕片從**內側 −Z**佔上孔時，為將 Ø6 栓子置於剩餘孔寬中央，`Z(上門大孔圓心)=Z(栓軸)−1 mm`，下門孔與封頭／封尾配對孔才應沿栓軸 X/Z 同軸。上孔大圓心與栓軸 **不能直接重合**；原基準封頭尾的 `Z=66` 只是**候選來源數值**，不是通用設計常數或認證加工基準。
+- **Engine 唯一所有權與硬拒絕**：候選只由公開 `ae_engine.manufacturing_api.project_vault_door_pivot_candidate` 計算，接受 Head/Tail 世界孔位候選、真實折邊與門尺寸；**tuple 座標不是實體來源證明**，超出 W/H/D 成形包外（如 H550 卻 Y=±400）立即拒絕；即使坐標在包外內也須另由真實 Head/Tail WorldSkin／CUTTING 特徵回查來源。輸出只可為 `UNVERIFIED_ASSEMBLY_CANDIDATE`、`manufacturing_authorized=False`；頭尾軸不共線、四縫不符、表面不齊平、2 mm 佔孔方向錯、上孔與栓軸誤同心、孔超出材料／直徑不容 Ø6 均須拒絕。 `require_vault_door_pivot_manufacturing_qualification` 對候選一律 fail closed；**禁止把候選座標直接寫回原基準、Project、CUTTING/DXF 或宣稱可加工**。
+- **正式放行證據**：另由真正同源 Engine 外門／封頭／封尾／後鈕片／Ø6 栓子成形實體驗上下穿銷、可轉動／不干涉、真四邊 3.5／正面齊平、Save→Reload、2D／3D 與正式 DXF 真寫出重開；未達成仍為未認證候選，不得讓 GUI/CADSplit 另開計算或略過 gate。詳見 AI 庫 04 CURRENT 的同名條款及 `docs/manufacturing/vault-door-pivot-fit-2mm-6mm-reference.md`。與其他 Family、既有無此候選的 DXF 匯出無關。
+
 ## WHD 3D 一律以成形包外尺寸為基準硬閘門 `WHD_3D_OUTSIDE_DIMENSION_HARD_GATE_V1`
 
 - **所有 3D 處理都必須使用「包外」尺寸基準**：適用全部 Family／實體板件及獨立單片、折後 3D、第一折／第二折、組合定位、接合面／干涉／碰撞、尺寸顯示與 3D 幾何驗收。所謂「包外」是**折彎成形後由外側實體表面量測的尺寸**，不是展開料長、板厚中性面、折線中心距，也**不是** `WRAP` 外側包覆或 `OVERLAY` 貼外；不可因本閘門自動啟用或改變任何 Joint／Corner 模式。
@@ -61,6 +75,12 @@ whd_schema: WHD_DOC_META_V1
 - **折後驗證不可偷換基準**：涉及 V 型斜接、折序、接縫與穿透時，必須根據同一片真實板料及有限 BEND，使角料隨第一、第二折實際移動，再於成形包外的實體座標系檢查兩個切面、剩料、接觸和穿透；不得用各自獨立的靜態折邊、無厚度表面、只改 X/Y 標籤、錯誤補償或展開料長冒充已核對的 3D 包外密合。
 - **來源不明即拒稱驗證完成**：查不到 Engine／CURRENT 07 對該板件的包外、料長、T 或 Fold／BEND 轉換依據時，標 `3D_OUTSIDE_DIMENSION_UNVERIFIED`，具體指出缺項；不得自行猜補償、改尺寸或宣稱 3D 已折後密合。此閘門約束 **3D 建模與驗收的基準**，不額外要求 CAM／實體試折作為模型分析的前提，也不憑文字直接解鎖正式加工 DXF。
 - **唯一語意權威**：`個人AI檔案庫/第二層_專案與SOP/07_Phase6尺寸語意與標準截角母規則.md` §0–2 及 `04_WHD鈑金展開幾何引擎規範.md` 的同源 Engine／FinalScene、實體外包絡規則。此文字閘門不授權 GUI、3D renderer 或測試自行建立第二套補償／幾何公式。
+
+## 同片折彎接合與干涉驗收硬閘門 `WHD_SAME_SHEET_BEND_SOLID_GATE_V1`
+
+- **先確認同片、同一道有限 BEND，再驗成形實體。** 同一物理板件經這道折線相鄰的折面，分別加厚時在正常接合區重合，只是建模中間結果。同一片料的折彎接合須成為連續、只計一次的實體；不得用中間重合面積／體積單獨判退、扣留肉或反推截角。不能用「同片」或「相鄰」一律略過檢查。
+- **缺同源接合或最終碰撞證據，不得驗收／合併所涉幾何變更。** 驗證原 CUTTING、有限 BEND、原切邊及留肉對應，量實體成形包外，分別檢查折端接合區之外的自穿透、同片非相鄰區和不同物理板件的真實干涉；合法貼合另列。真實正反例都要驗，不能只驗中間探針、畫面或整體包框，也不能關閉掃描、放寬容差或把已含厚度的實體再次加厚。
+- **尺寸與執行權威**：AI 庫 CURRENT 07 §5.3、CURRENT 04 同名硬閘門、`phase6-corner-3d-model-integrity` 技能。未驗保持未驗定或既有 CHECK／出口限制。本閘門不新增加工資格、不變更正式 DXF/CNC 出口。
 
 ## WHD 既有板件原樣繪圖硬閘門 `WHD_EXISTING_PART_AS_IS_DRAWING_GATE_V1`
 
@@ -86,7 +106,7 @@ whd_schema: WHD_DOC_META_V1
 - **材料／座標錯誤的專項條件**：對折彎、截角、中隔與側板、裝配、孔位、碰撞，還須核對相應基準檔與座標系（尤其 Z 基準、變換、正反面、折向、避讓關係），以及資料進入 GUI、3D、碰撞檢查和製造輸出的實際路徑；不得以當前畫面／既有錯誤輸出／測試 fixture 反推規格。
 - **Fail closed**：缺任一必要原始碼／CURRENT 文檔、無法核對分支、讀到規格衝突或未取得可重現的正確性判準時，標 `SOURCE_READ_PRECONDITION_FAILED`，先補讀／查證／只讀診斷，**禁止猜測後直接寫產品程式或回歸期待值**。確認來源後直接續作，不用重問已授權的同範圍工作；此閘門不擴充 DC／本機權限，也不跳過 exact SHA CI、`localX` 與人工驗收。
 
-- **預設 `main` 歷史隔離（`MAIN_HISTORICAL_UNMANAGED_EXPLICIT_X_ONLY`）**：`main` 保持原狀，視為非現行歷史分支；**不清理、不縮成 tombstone、不自動合併、鏡像、同步或刪除**。開發／治理的 CURRENT 施工權威是 GitHub `localX`；`X=cleanup/2d-3d-sync` 僅保有正式發布與其受信任發布 gate 的權威。凡 GitHub／Agent／Skill／CI 查詢日常施工規則，必須明確指定 `ref=localX`；未指定 ref、工具默認落到 `main` 或無法確定 HEAD 時，須以 localX 重讀並 fail closed。只有正式發布查核才使用精確 `ref=cleanup/2d-3d-sync`，且此 X ref 不得作為日常產品／治理施工基準。舊 `WHD_DEFAULT_BRANCH_FAIL_CLOSED_V1` 的 `MAIN_MINIMAL_TOMBSTONE_TREE` 要求已退役，不得再次啟動 `main` 清理；使用者另有當次明確指令才可另行規劃 `main` 變更。
+- **GitHub 預設 `localX`、`main` 歷史隔離（`MAIN_HISTORICAL_UNMANAGED_EXPLICIT_X_ONLY`）**：依使用者 2026-12-29 設定，預設分支為 `localX`，但預設分支不取代明確 ref 與施工／發布授權；`main` 保持原狀，視為非現行歷史分支；**不清理、不縮成 tombstone、不自動合併、鏡像、同步或刪除**。開發／治理的 CURRENT 施工權威是 GitHub `localX`；`X=cleanup/2d-3d-sync` 僅保有正式發布與其受信任發布 gate 的權威。凡 GitHub／Agent／Skill／CI 查詢日常施工規則，必須明確指定 `ref=localX`；未指定 ref、工具默認落到 `main` 或無法確定 HEAD 時，須以 localX 重讀並 fail closed。只有正式發布查核才使用精確 `ref=cleanup/2d-3d-sync`，且此 X ref 不得作為日常產品／治理施工基準。舊 `WHD_DEFAULT_BRANCH_FAIL_CLOSED_V1` 的 `MAIN_MINIMAL_TOMBSTONE_TREE` 要求已退役，不得再次啟動 `main` 清理；使用者另有當次明確指令才可另行規劃 `main` 變更。
 - **舊工單交易、工作槽與 lease 控制系統已退役**；不得要求其憑證、工作槽、Preflight receipt 或其他管控才能執行修改、測試、Git commit。
 - **入口及階段分流**：`/派工` 的施工、測試、commit、PR、CI 僅可在 GitHub／排程／雲端進行；同工單 exact SHA CI SUCCESS 後，**預設透過 GitHub PR 合併到遠端 `localX`（`GITHUB_LOCALX_FIRST`）**，不先進 DC。Windows `Z:\localX` 使用既有 Fast-forward 更新腳本並手動 GUI 驗收；`/接手` 需當次明確指令才能 RC 施工。
 - **產品施工通道**：已授權的同 Issue／BUG 修復範圍含施工、PR、exact HEAD CI 與 GitHub 遠端 `localX` 最終合併，不需每張 PR 再問合併許可。合併前核對當前 PR head/base、scope、全部必要 CI、mergeable、base 演進與測試覆蓋；用 `expected_head_sha` 且不得 force/reset。合併後 readback PR merged 與 GitHub HEAD，回報 `GITHUB_LOCALX_MERGED + WINDOWS_LOCALX_SYNC_PENDING`；未取得 Windows 真實 SHA 不得稱同步成功，更不得捏造人工 UAT 成功。GitHub 平台拒絕時不得改用 DC 繞過；正式產品 X 仍限當次 `/推推`。
@@ -274,6 +294,12 @@ Registry HIT 時，Certified JSON 的公式與 metadata 是 canonical 製造答�
 - GitHub CI GREEN、PR merged、CoreELEC 測試都不等於已在 Windows 人工操作。**使用者下達當次 `/推推`，即代表使用者已決定驗收當下的 exact GitHub `localX` 版本並授權正式發布**，不再另外要求 `/驗收通過` 或 Windows 測試回執；不得將此決定虛構為實際 Windows GUI 測試。發布前若 head SHA 改變，必須重新取得涵蓋新版本的使用者 `/推推`；exact PR、CI、X-only 安全檢查與 GitHub Ruleset 仍須全部通過。
 - `/推推` 前能查得的產品／治理範圍和 SHA 應據實回報；GitHub `localX`、CoreELEC、Windows 各自已證實的 SHA 不得混用。Windows 未同步／未測試標 UNKNOWN 或 PENDING，但**不再阻止使用者用 `/推推` 宣告驗收與發布**。不可重複索取第二道驗收口令。
 - 以上政策不變更 `main` 歷史隔離、不准 reset/force-push、不准清除未提交修改、不授權未指定的本機操作。平台層須要求 X PR 通過 `WHD Change Lane Gate` 且禁止直接推送 X；只有文檔或工作流不能替代分支保護。
+
+## 操作畫面繁體中文硬閘門 `WHD_OPERATOR_ZH_TW_DISPLAY_HARD_GATE_V1`
+
+- WHD 各箱型的選單、按鈕、板件／選面名稱、狀態及錯誤提示，新增或改動時須提供臺灣繁體中文；失敗要告知原因及可採取的動作。不可把 Engine 板件／面 ID、錯誤碼或原始例外當成操作畫面的文案；英文診斷留在除錯紀錄。DXF、FW、U/V 等工程縮寫和單位可保留。
+- 翻譯只發生在呈現層；Engine API、選取 ID、存檔、DXF 圖層與製造結果維持原值，選取不得反向用中文名稱辨識實體。
+- 既有 GUI Engine API Ownership Gate 用受信任 base 比對 exact PR diff，拒絕新增的直出例外／內部 ID／英文介面字串。間接或動態文字、WebView 及改動的實際 GUI 入口必須另有操作／驗收測試；已有舊露出不得新增或冒稱已修。沒有繁中正例、原始代碼不得上畫面的反例及原實體 ID 不變證據，不得整合該改動。
 
 ## /推推 最終新版本發布硬閘門 (LOCALX_PUBLISH_OFFICIAL_RELEASE_V1)
 

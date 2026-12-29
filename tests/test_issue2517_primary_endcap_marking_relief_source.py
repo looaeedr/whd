@@ -150,15 +150,127 @@ def test_primary_head_marking_uses_verified_relief_and_rejects_real_relief_chang
             legacy.load_phase6_project(saved, open_designer=False)
             for key in flags:
                 getattr(legacy, f"export_{key}_var").set(key == "head")
+            assert legacy.receiving_dxf_group_mode_var.get() == "ALL"
+            formal = tmp_path / "saved-head-output"
+            formal.mkdir()
+            formal_path = formal / "head.dxf"
+            formal_path.write_bytes(legacy_path.read_bytes())
+
+            def state(path):
+                return (hashlib.sha256(path.read_bytes()).hexdigest(), path.stat().st_mtime_ns)
+
             requested = []
-            monkeypatch.setattr(filedialog, "askdirectory", lambda **kw: requested.append(kw) or str(legacy_out))
+            monkeypatch.setattr(filedialog, "askdirectory", lambda **kw: requested.append(kw) or str(formal))
+            old_formal = state(formal_path)
+            original_saved = saved.read_bytes()
+            monkeypatch.setattr(messagebox, "askyesno", lambda *args, **kw: False)
             export_selected_dxf(legacy)
-            assert not requested
+            assert len(requested) == 1 and not failures and state(formal_path) == old_formal, failures
+
+            monkeypatch.setattr(messagebox, "askyesno", lambda *args, **kw: True)
+            export_selected_dxf(legacy)
+            assert len(requested) == 2 and not failures, failures
+            assert list(formal.iterdir()) == [formal_path]
+            normal = ezdxf.readfile(formal_path)
+            assert normal.units == 4 and not normal.audit().errors
+            shape = max(normal.modelspace().query('LWPOLYLINE[layer=="CUTTING"]'), key=len)
+            xvalues, yvalues = zip(*shape.get_points("xy"))
+            assert (max(xvalues) - min(xvalues), max(yvalues) - min(yvalues)) == pytest.approx((822.0, 400.0))
+            line, = normal.modelspace().query('LWPOLYLINE[layer=="MARKING"]')
+            assert tuple(map(tuple, line.get_points("xy"))) == tuple((p.x, p.y) for p in mark.points)
+
+            old_formal = state(formal_path)
+            def change_saved_file(*args, **kwargs):
+                saved.write_bytes(original_saved + b"\n")
+                return True
+            monkeypatch.setattr(messagebox, "askyesno", change_saved_file)
+            export_selected_dxf(legacy)
+            assert any("VAULT_SAVED_HEAD_EXPORT_SOURCE_CHANGED" in text for _, text in failures)
+            assert state(formal_path) == old_formal
+            failures.clear()
+            saved.write_bytes(original_saved)
+
+            changed = []
+            def replace_approved_target(*args, **kwargs):
+                other = ezdxf.readfile(legacy_path)
+                other.saveas(formal_path)
+                changed.append(state(formal_path))
+                return True
+            monkeypatch.setattr(messagebox, "askyesno", replace_approved_target)
+            export_selected_dxf(legacy)
+            assert any("WHD_DXF_DESTINATION_CHANGED" in text for _, text in failures)
+            assert changed == [state(formal_path)]
+            failures.clear()
+
+            def change_head_corner():
+                legacy.workspace_controller.set_active_part("head")
+                legacy.select_manual_corner("bottom")
+                if not legacy._manual_corner_parameters_unlocked("head"):
+                    legacy.manual_corner_param_lock_button.invoke()
+                root.update()
+                assert legacy._current_manual_corner_part_key() == "head"
+                assert legacy._manual_corner_parameters_editable("head")
+                before_corner = deepcopy(legacy._serialize_manual_corner_state()["head"])
+                legacy.manual_corner_amount_var.set("0.75")
+                legacy.on_manual_corner_parameter_changed()
+                root.update()
+                after_corner = legacy._serialize_manual_corner_state()["head"]
+                assert after_corner != before_corner
+                assert after_corner["bottom_left"]["amount_t"] == 0.75
+                assert getattr(legacy, "fold_designer_app", None) is None
+
+            def reload_saved_head():
+                legacy.load_phase6_project(saved, open_designer=False)
+                for key in flags:
+                    getattr(legacy, f"export_{key}_var").set(key == "head")
+
+            change_head_corner()
+            previous_count = len(requested)
+            monkeypatch.setattr(messagebox, "askyesno", lambda *a, **kw: True)
+            export_selected_dxf(legacy)
+            assert len(requested) == previous_count, "unsaved corner must not reach chooser"
+            assert any("VAULT_SAVED_HEAD_EXPORT_SOURCE_CHANGED" in text for _, text in failures)
+            assert changed == [state(formal_path)]
+            print("unsaved head corner changed to 0.75T; rejected before chooser, old DXF intact", flush=True)
+            failures.clear()
+            reload_saved_head()
+
+            late_calls = []
+            def change_corner_after_approval(*args, **kwargs):
+                change_head_corner()
+                late_calls.append(True)
+                return True
+            monkeypatch.setattr(messagebox, "askyesno", change_corner_after_approval)
+            export_selected_dxf(legacy)
+            assert late_calls == [True]
+            assert any("VAULT_SAVED_HEAD_EXPORT_SOURCE_CHANGED" in text for _, text in failures)
+            assert changed == [state(formal_path)]
+            print("head corner changed during overwrite approval; rejected, old DXF intact", flush=True)
+            failures.clear()
+            reload_saved_head()
+            monkeypatch.setattr(messagebox, "askyesno", lambda *a, **kw: True)
+
+            prior_relief = deepcopy(legacy.assembly_relief_state)
+            assert prior_relief.get("enabled") is True
+            legacy.assembly_relief_state = {**prior_relief, "enabled": False}
+            previous_count = len(requested)
+            export_selected_dxf(legacy)
+            assert len(requested) == previous_count
+            assert any("VAULT_SAVED_HEAD_EXPORT_CONTROLS_CHANGED" in text for _, text in failures)
+            assert changed == [state(formal_path)]
+            failures.clear()
+            legacy.assembly_relief_state = prior_relief
+
+            legacy.export_door_var.set(True)
+            previous_count = len(requested)
+            export_selected_dxf(legacy)
+            assert len(requested) == previous_count
             assert any("ROOT_MARKING_EXISTING_NORMAL_ROUTE_REQUIRED" in text for _, text in failures)
-            assert list(legacy_out.iterdir()) == [legacy_path]
-            assert (hashlib.sha256(legacy_path.read_bytes()).hexdigest(), legacy_path.stat().st_mtime_ns) == before
+            assert changed == [state(formal_path)]
+            assert state(legacy_path) == before
             assert hashlib.sha256(saved.read_bytes()).hexdigest() == saved_sha
             failures.clear()
+            monkeypatch.setattr(messagebox, "askyesno", lambda *args, **kw: True)
         finally:
             legacy_root.destroy()
         for key in flags:

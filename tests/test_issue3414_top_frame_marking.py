@@ -282,8 +282,8 @@ def test_top_frame_factory_holes_and_unproved_sources(actual_sources, tmp_path):
     print('factory CUTTING preserved; removed factory hole, unproved additional feature/NFB, legacy and unsupported lower frames rejected; same-owner Bay resize rejected before Designer sync')
 
 
-@pytest.mark.parametrize("donor_part, donor_label, shape", [("door", "門板", "line"), ("base_plate", "底板", "group")])
-def test_native_ordinary_to_top_frame_copy(tmp_path, monkeypatch, donor_part, donor_label, shape):
+@pytest.mark.parametrize("donor_part, donor_label, shape", [("door", "門板", "line"), ("base_plate", "底板", "group"), pytest.param("head", "封頭", "line", marks=pytest.mark.requires_tk_display), pytest.param("box_body:left_side", "箱身左側片", "line", marks=pytest.mark.requires_tk_display), pytest.param("custom:1", "自訂板件：加強板", "line", marks=pytest.mark.requires_tk_display), pytest.param("saved-top", "上層內門上框", "line", marks=pytest.mark.requires_tk_display)])
+def test_native_ordinary_to_top_frame_copy(tmp_path, monkeypatch, donor_part, donor_label, shape, caplog):
     """Existing saved-copy editor, explicit destination and real selected DXFs."""
     from hashlib import sha256
     from tkinter import simpledialog
@@ -334,25 +334,39 @@ def test_native_ordinary_to_top_frame_copy(tmp_path, monkeypatch, donor_part, do
             host.last_hole_editor_canvas.event_generate('<Button-1>', x=round(x), y=round(y))
             root.update()
 
-        donor_input = tmp_path / 'donor-input.p6fold'
-        donor_input.write_bytes((Path(__file__).parent / 'fixtures/vault_overlay_w400_t2_fw25.p6fold').read_bytes())
-        load(donor_input)
-        save('ordinary')
-        window, state = editor(donor_part)
-        state.manual_mark_angle.set('0')
-        if shape == 'line':
-            state.manual_mark_length.set('5')
-            window._manual_marking_controls[0].invoke()
+        if donor_part in ("custom:1", "saved-top"):
+            from tests.test_issue3414_custom_source_owner import make_saved_receipted_copy_donor
+            source,mark=make_saved_receipted_copy_donor(tmp_path,"custom" if donor_part=="custom:1" else "top")
+            donor=source["source_project_path"]
+            ds=source["source_snapshot"]
+        elif donor_part.startswith("box_body:"):
+            donor=tmp_path/"donor.p6fold"
+            donor.write_bytes((Path(__file__).parent/"fixtures"/"issue3414_saved_box_body_piece_marking_donor.p6fold").read_bytes())
+            ds=read_project(donor)["snapshot"]
+            geometry=api.resolve_saved_ordinary_copy_geometry(ds,donor_part)
+            normalized={**ds,"box_body_structure":ds["workspace"]["box_body_structure"]}
+            draft,_=api.open_box_body_piece_marking_modal_source(normalized,geometry,donor_part)
+            mark,=draft.saved_marks
         else:
-            state.manual_group_arm_x.set('5')
-            state.manual_group_arm_y.set('4')
-            state.manual_group_tools['l'].invoke()
-        click(state)
-        mark, = tuple(f for f in state.live_context.feature_list if api.is_manual_mark(f))
-        _actual_editor_confirm(window)
-        root.update()
-        assert not errors and not window.winfo_exists(), errors
-        donor, ds = save('donor')
+            donor_input = tmp_path / 'donor-input.p6fold'
+            donor_input.write_bytes((Path(__file__).parent / 'fixtures/vault_overlay_w400_t2_fw25.p6fold').read_bytes())
+            load(donor_input)
+            save('ordinary')
+            window, state = editor(donor_part)
+            state.manual_mark_angle.set('0')
+            if shape == 'line':
+                state.manual_mark_length.set('5')
+                window._manual_marking_controls[0].invoke()
+            else:
+                state.manual_group_arm_x.set('5')
+                state.manual_group_arm_y.set('4')
+                state.manual_group_tools['l'].invoke()
+            click(state)
+            mark, = tuple(f for f in state.live_context.feature_list if api.is_manual_mark(f))
+            _actual_editor_confirm(window)
+            root.update()
+            assert not errors and not window.winfo_exists(), errors
+            donor, ds = save('donor')
         donor_bytes = donor.read_bytes()
         initial = write_project(tmp_path / 'receiving.p6fold', {
             'schema': PROJECT_SCHEMA, 'snapshot': api.fresh_receiving_mode(
@@ -372,7 +386,16 @@ def test_native_ordinary_to_top_frame_copy(tmp_path, monkeypatch, donor_part, do
         opened = state.manual_marking_draft
         assert state.manual_mark_copy_button.winfo_ismapped(), 'verified top frame copy control hidden'
         monkeypatch.setattr(filedialog, 'askopenfilename', lambda **kw: str(donor))
-        monkeypatch.setattr(simpledialog, 'askstring', lambda *a, **kw: donor_label)
+        def source_label(title,prompt,**kw):
+            if donor_part=="saved-top":
+                assert donor_label in prompt
+            return donor_label
+        monkeypatch.setattr(simpledialog, 'askstring', source_label)
+        if donor_part.startswith("box_body:") or donor_part=="custom:1":
+            def choose_piece(title,prompt,**kw):
+                row=next(line for line in prompt.splitlines() if donor_label in line)
+                return int(row.split(".",1)[0])
+            monkeypatch.setattr(simpledialog,"askinteger",choose_piece)
 
         def place(state, dy=0):
             state.manual_mark_copy_button.invoke()
@@ -396,7 +419,8 @@ def test_native_ordinary_to_top_frame_copy(tmp_path, monkeypatch, donor_part, do
         donor.write_bytes(donor_bytes + b'\n')
         _actual_editor_confirm(window)
         root.update()
-        assert window.winfo_exists() and any('MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED' in str(e) for e in errors), errors
+        assert window.winfo_exists() and ("跨板打標無法確認", "來源專案儲存後已變更。請重新選擇來源專案。") in errors, errors
+        assert 'MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED' not in str(errors)
         assert target.read_bytes() == target_bytes and _bytes(tmp_path / 'before') == old
         print('late donor change rejected; old DXFs unchanged', errors, flush=True)
         errors.clear()
@@ -448,7 +472,15 @@ def test_native_ordinary_to_top_frame_copy(tmp_path, monkeypatch, donor_part, do
             host._phase6_update_scheduler.mark_dirty('inner_door')
         _actual_editor_confirm(window)
         root.update()
-        assert errors and any('ROOT_MARKING_OWNER_STALE' in str(e) or 'ROOT_MARKING_SELECTION_STALE' in str(e) for e in errors), errors
+        expected = {
+            "ROOT_MARKING_OWNER_STALE": "實體板件身分已變更。請重新選擇板件並開啟繪圖區。",
+            "ROOT_MARKING_SELECTION_STALE": "選取的板件已變更。請重新選擇板件並開啟繪圖區。",
+        }
+        assert any(("跨板打標無法確認", message) in errors
+                   and f"manual marking copy rejected: {code}" in caplog.text
+                   for code, message in expected.items()), errors
+        assert not any(code in str(errors) for code in expected), errors
+        assert window.winfo_exists()
         assert final.read_bytes() == final_bytes and _bytes(tmp_path / 'after') == after_files
         print('native pending copy rejected after same-shape retirement', errors, flush=True)
         errors.clear()
@@ -465,8 +497,12 @@ def test_native_ordinary_to_top_frame_copy(tmp_path, monkeypatch, donor_part, do
         assert api.resolve_saved_upper_side_frame_occupant(rs, 'inner_door:upper:right_frame') == api.resolve_saved_upper_side_frame_occupant(fs, 'inner_door:upper:right_frame')
         assert not api.open_workspace_owner_marking_draft(s, fresh).saved_marks
         source = dict(source_snapshot=ds, source_project_path=donor,
-                      source_project_sha256=sha256(donor_bytes).hexdigest(), source_part_key=donor_part,
+                      source_project_sha256=sha256(donor_bytes).hexdigest(), source_part_key=KEY if donor_part == 'saved-top' else donor_part,
                       resolve_saved_geometry=api.resolve_saved_ordinary_copy_geometry)
+        if donor_part == 'saved-top':
+            owner, = api.list_saved_upper_top_frame_marking_copy_owners(
+                source_snapshot=ds, source_project_path=donor, source_project_sha256=source['source_project_sha256'])
+            source['source_owner_receipt'] = owner
         choice = api.list_saved_endcap_marking_copy_candidates(source)[0][0]
         binding = dict(target_snapshot=rs, target_project_path=rebound,
                        target_project_sha256=sha256(rebound.read_bytes()).hexdigest(), target_part_key=key,
@@ -479,14 +515,20 @@ def test_native_ordinary_to_top_frame_copy(tmp_path, monkeypatch, donor_part, do
                                            target={**binding, 'target_opened_receipt': fresh})
         # A receipt for the top frame cannot authorize a side frame, another donor kind,
         # a versioned donor, or unverified destination stock.
-        for bad_source in ({**source, 'source_part_key': 'head'},
+        for bad_source in ({**source, 'source_part_key': 'tail' if donor_part == 'head' else 'head'},
                            {**source, 'source_part_key': 'custom:17'},
-                           {**source, 'source_part_key': KEY},
+                           {**source, 'source_part_key': 'inner_door:lower:left_frame' if donor_part == 'saved-top' else KEY},
                            {**source, 'source_version_id': 'other'}):
             with pytest.raises(ValueError):
                 api.verify_saved_endcap_marking_copy(source_group_id=choice, source=bad_source,
                                                      target={**binding, 'target_opened_receipt': fresh})
-        with pytest.raises(ValueError, match='MANUAL_COPY_TARGET_EDITOR_SESSION_STALE'):
+        # Derived donors first reject this mismatched target classification;
+        # ordinary donors reach the editor receipt check. Both must fail closed.
+        wrong_target_code = {
+            'custom:1': 'MANUAL_COPY_CUSTOM_ORDINARY_TARGET_REQUIRED',
+            'saved-top': 'MANUAL_COPY_TOP_FRAME_ORDINARY_DOOR_TARGET_REQUIRED',
+        }.get(donor_part, 'MANUAL_COPY_TARGET_EDITOR_SESSION_STALE')
+        with pytest.raises(ValueError, match=wrong_target_code):
             api.verify_saved_endcap_marking_copy(source_group_id=choice, source=source,
                                                target={**binding, 'target_part_key': 'inner_door:upper:left_frame', 'target_opened_receipt': fresh})
         multi = deepcopy(s)
@@ -649,7 +691,8 @@ def test_native_saved_top_frame_copy_to_ordinary_door(
         _actual_editor_confirm(editor)
         root.update()
         assert editor.winfo_exists()
-        assert any("MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED" in str(row) for row in errors), errors
+        assert ("跨板打標無法確認", "來源專案儲存後已變更。請重新選擇來源專案。") in errors, errors
+        assert 'MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED' not in str(errors)
         assert sha256(donor_path.read_bytes()).hexdigest() == changed_donor
         assert target_path.read_bytes() == target_original
         assert _bytes(tmp_path / "before") == before_files
@@ -946,7 +989,8 @@ def test_native_saved_top_frame_copy_to_ordinary_base(
         x, y = state.canvas_view.transform.world_to_canvas(Vec2(point.x, point.y))
         host.last_hole_editor_canvas.event_generate("<Button-1>", x=round(x), y=round(y))
         root.update()
-        assert "MANUAL_COPY_TARGET_EDITOR_SESSION_STALE" in state.manual_mark_status.cget("text")
+        assert "目標板件或編輯狀態已變更" in state.manual_mark_status.cget("text")
+        assert "MANUAL_COPY_TARGET_EDITOR_SESSION_STALE" not in state.manual_mark_status.cget("text")
         assert not tuple(f for f in state.live_context.feature_list if api.is_manual_mark(f))
         assert target_path.read_bytes() == target_original
         assert _bytes(tmp_path / "before-base") == before_files
@@ -968,7 +1012,8 @@ def test_native_saved_top_frame_copy_to_ordinary_base(
         _actual_editor_confirm(editor)
         root.update()
         assert editor.winfo_exists()
-        assert any("MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED" in str(row) for row in errors), errors
+        assert ("跨板打標無法確認", "來源專案儲存後已變更。請重新選擇來源專案。") in errors, errors
+        assert 'MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED' not in str(errors)
         assert target_path.read_bytes() == target_original
         assert _bytes(tmp_path / "before-base") == before_files
         assert _bytes(tmp_path / "donor-dxf") == donor_files
@@ -1167,7 +1212,8 @@ def test_native_top_frame_to_vault_head_copy_keeps_verified_relief(
         donor_path.write_bytes(donor_original+b"\n")
         _actual_editor_confirm(editor)
         root.update()
-        assert editor.winfo_exists() and any("MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED" in str(x) for x in errors)
+        assert editor.winfo_exists() and ("跨板打標無法確認", "來源專案儲存後已變更。請重新選擇來源專案。") in errors
+        assert 'MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED' not in str(errors)
         assert target_path.read_bytes()==target_original and old_dxf.read_bytes()==old_bytes
         errors.clear()
         donor_path.write_bytes(donor_original)
@@ -1365,7 +1411,8 @@ def test_native_top_frame_to_vault_tail_copy_keeps_verified_relief(
         donor_path.write_bytes(donor_original+b"\n")
         _actual_editor_confirm(editor)
         root.update()
-        assert editor.winfo_exists() and any("MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED" in str(x) for x in errors)
+        assert editor.winfo_exists() and ("跨板打標無法確認", "來源專案儲存後已變更。請重新選擇來源專案。") in errors
+        assert 'MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED' not in str(errors)
         assert target_path.read_bytes()==target_original and old_dxf.read_bytes()==old_bytes
         assert hashlib.sha256(target_path.read_bytes()).hexdigest() == target_sha
         assert target_path.stat().st_mtime_ns == target_mtime
@@ -1391,5 +1438,82 @@ def test_native_top_frame_to_vault_tail_copy_keeps_verified_relief(
             added.remove(old_mark)
         assert len(added) == (1 if shape == "line" else 2)
         assert old_dxf.read_bytes()==old_bytes and _bytes(tmp_path/"donor-dxf")==donor_files
+    finally:
+        root.destroy()
+
+
+def test_native_two_bay_saved_top_frame_donor_to_ordinary_door(tmp_path, monkeypatch):
+    """Real Tk picker consumes the one authored, stable owner in a two-Bay donor."""
+    from tkinter import simpledialog
+    from ae_engine.receiving_upper_inner_top_frame_owner import resolve_saved_upper_top_frame_stock
+    from tests.test_issue3414_upper_side_frame_copy_source import _main_export
+    from gui import Phase6PrimaryApplication
+
+    source = read_project(Path(__file__).parent/'fixtures/issue3414_r5_single_bay_top_frame.p6fold')['snapshot']
+    donor_owner = receipt(source)
+    stock = resolve_saved_upper_top_frame_stock(source,KEY,expected_owner=donor_owner)
+    geometry = api.selected_normal_marking_inventory(KEY,stock)
+    marked,_,_,_,mark = _persist(source,geometry,tmp_path/'single-marked.p6fold')
+    marked['receiving_layout'] = api.resize_receiving_operator_topology_with_removed_ids(
+        marked['receiving_layout'],set_index=0,bay_count=2)[0]
+    donor_path = write_project(tmp_path/'two-bay-donor.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':marked})
+    donor = read_project(donor_path)['snapshot']
+    donor_bytes=donor_path.read_bytes()
+    assert api.list_saved_upper_top_frame_marking_copy_owners(
+        source_snapshot=donor,source_project_path=donor_path,
+        source_project_sha256=sha256(donor_bytes).hexdigest())==(donor_owner,)
+    assert receipt(donor,1).owner_id != donor_owner.owner_id
+    errors=_dialogs(monkeypatch)
+    try:
+        root=tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(str(exc))
+    root.geometry("1400x900+0+0")
+    try:
+        host=Phase6PrimaryApplication(root)
+        target=tmp_path/'target-input.p6fold'
+        target.write_bytes((Path(__file__).parent/'fixtures/vault_overlay_w400_t2_fw25.p6fold').read_bytes())
+        host.load_phase6_project(target,open_designer=True)
+        root.update()
+        target_path=tmp_path/'target.p6fold'
+        monkeypatch.setattr(filedialog,'asksaveasfilename',lambda **kw:str(target_path))
+        assert host.save_phase6_project_as()
+        host.load_phase6_project(target_path,open_designer=True)
+        root.update()
+        before=_main_export(host,root,monkeypatch,tmp_path/'before')
+        old_files=_bytes(tmp_path/'before')
+        host.fold_designer_app.activate_part('door')
+        root.update()
+        editor=host.open_part_hole_editor('door')
+        root.update()
+        callback=editor._manual_marking_place
+        state=dict(zip(callback.__code__.co_freevars,(cell.cell_contents for cell in callback.__closure__)))['s']
+        monkeypatch.setattr(filedialog,'askopenfilename',lambda **kw:str(donor_path))
+        monkeypatch.setattr(simpledialog,'askstring',lambda *a,**kw:'上層內門上框')
+        state.manual_mark_copy_button.invoke()
+        root.update()
+        assert not errors and '點選目標' in state.manual_mark_status.cget('text')
+        p=state.manual_marking_draft.context.render_data.material.representative_point()
+        x,y=state.canvas_view.transform.world_to_canvas(Vec2(p.x,p.y))
+        host.last_hole_editor_canvas.event_generate('<Button-1>',x=round(x),y=round(y))
+        root.update()
+        copied,=tuple(m for m in state.live_context.feature_list if api.is_manual_mark(m))
+        assert copied!=mark
+        _actual_editor_confirm(editor)
+        root.update()
+        assert not errors and not editor.winfo_exists()
+        copied_path=tmp_path/'copied.p6fold'
+        monkeypatch.setattr(filedialog,'asksaveasfilename',lambda **kw:str(copied_path))
+        assert host.save_phase6_project_as()
+        host.load_phase6_project(copied_path,open_designer=True)
+        root.update()
+        current=read_project(copied_path)['snapshot']
+        owner=api.resolve_workspace_physical_root_owner(current,'door')
+        assert api.read_workspace_marking_owner_record(current,owner)['features']==(copied,)
+        after=_main_export(host,root,monkeypatch,tmp_path/'after')
+        old,=before.values(); new,=after.values()
+        assert _raw(old,{'CUTTING','BEND','BLIND_HOLE'})==_raw(new,{'CUTTING','BEND','BLIND_HOLE'})
+        assert len(_raw(new,{'MARKING'}))==len(_raw(old,{'MARKING'}))+1
+        assert _bytes(tmp_path/'before')==old_files and donor_path.read_bytes()==donor_bytes
     finally:
         root.destroy()

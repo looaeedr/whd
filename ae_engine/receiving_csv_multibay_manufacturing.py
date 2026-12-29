@@ -200,11 +200,14 @@ def export_current_receiving_multibay_dxf(
     flags, output_dir, overwrite=False,
     group_mode=None, pre_commit_guard=None, nfb_pair_requests=None,
     include_saved_nfb_pairs=False, emit_debug=False, require_bay_identity=False,
+    selected_left_side_frame_marking_witness=None,
+    selected_side_frame_marking_witness=None, owner_guard_sink=None,
+    selected_c_marking_owner=None,
 ):
     """Write once for each CURRENT physical Set/Bay, with no source borrowing.
 
     physical_bay_geometry_provider(set_index,bay_index) must supply freshly
-    resolved LOCAL Bay 2D/3D scene, with the same physical piece identities
+    resolved LOCAL currently selected BayD/3D scene, with the same physical piece identities
     as the already displayed canonical Phase6 assembly. It cannot authorize
     a missing NFB Base Plate, unidentified source, forged EAR/PAD or stale
     left/right world-to-UV marking.
@@ -240,6 +243,44 @@ def export_current_receiving_multibay_dxf(
         raise ValueError("RECEIVING_MULTIBAY_CURRENT_FAMILY_REQUIRED")
     if saved_snapshot.get("active_mode","set_bay")!="set_bay":
         raise ValueError("RECEIVING_MULTIBAY_NOT_QUANTITY_MODE")
+    if (selected_left_side_frame_marking_witness is not None
+            and selected_side_frame_marking_witness is not None):
+        raise ValueError("SIDE_FRAME_MARKING_EXPORT_SCOPE_UNSUPPORTED")
+    from .receiving_selected_c_marking import plan_selected_c_marking_output, apply_selected_c_marking_output
+    c_marking = plan_selected_c_marking_output(
+        saved_snapshot, flags, selected_c_marking_owner, group_mode=group_mode,
+        require_bay_identity=require_bay_identity, guard=pre_commit_guard,
+    )
+    c_marking_output = None
+    if c_marking is not None and (
+        selected_left_side_frame_marking_witness is not None or selected_side_frame_marking_witness is not None
+        or include_saved_nfb_pairs or nfb_pair_requests is not None or emit_debug
+    ):
+        raise ValueError("C_DIVIDER_MARKING_SCOPE_UNSUPPORTED")
+    c_snapshot = deepcopy(saved_snapshot) if c_marking is not None else None
+    c_flags = deepcopy(flags) if c_marking is not None else None
+    supplied_side_frame_witness = (
+        selected_side_frame_marking_witness
+        if selected_side_frame_marking_witness is not None
+        else selected_left_side_frame_marking_witness
+    )
+    if selected_left_side_frame_marking_witness is not None:
+        from .receiving_upper_inner_side_frame_owner import KEYS
+        if getattr(getattr(supplied_side_frame_witness, "owner", None), "part_key", None) != KEYS["left"]:
+            raise ValueError("SIDE_FRAME_MARKING_EXPORT_SCOPE_UNSUPPORTED")
+    from .receiving_upper_inner_side_frame_marking import (
+        plan_selected_side_frame_marking_export,
+        selected_side_frame_marking_export_rows,
+    )
+    current_side_frame_witness = plan_selected_side_frame_marking_export(
+        saved_snapshot, flags, group_mode=group_mode,
+    )
+    if current_side_frame_witness is not None:
+        if (not require_bay_identity
+                or current_side_frame_witness != supplied_side_frame_witness):
+            raise ValueError("SIDE_FRAME_MARKING_EXPORT_WITNESS_STALE")
+    elif supplied_side_frame_witness is not None:
+        raise ValueError("SIDE_FRAME_MARKING_EXPORT_WITNESS_STALE")
     from .operator_scoped_base_plate_marks import (
         plan_scoped_base_plate_normal_output, apply_scoped_base_plate_output,
         verify_scoped_base_plate_dxf,
@@ -261,6 +302,14 @@ def export_current_receiving_multibay_dxf(
             pre_commit_guard()
             if saved_snapshot != original_snapshot or source_flags != original_flags:
                 raise ValueError("SCOPED_MARK_SAVED_SOURCE_CHANGED_DURING_OUTPUT")
+
+    if c_marking is not None:
+        original_scoped_guard = scoped_guard
+
+        def scoped_guard():
+            original_scoped_guard()
+            if saved_snapshot != c_snapshot or flags != c_flags:
+                raise ValueError("C_DIVIDER_MARKING_SOURCE_CHANGED")
 
     layout=normalize_receiving_layout(saved_snapshot.get("receiving_layout"))
     # A persisted marking is tied to a confirmed physical BasePlate. A
@@ -337,6 +386,15 @@ def export_current_receiving_multibay_dxf(
     if not callable(physical_bay_geometry_provider):
         raise TypeError("RECEIVING_MULTIBAY_LIVE_BAY_RESOLVER_REQUIRED")
     output_rows=[]
+    side_frame_rows = selected_side_frame_marking_export_rows(current_side_frame_witness)
+    side_frame_by_sheet = {
+        (row.owner.set_id, row.owner.bay_id, row.owner.part_key): row
+        for row in side_frame_rows
+    }
+    if len(side_frame_by_sheet) != len(side_frame_rows):
+        raise ValueError("SIDE_FRAME_MARKING_EXPORT_SCOPE_UNSUPPORTED")
+    selected_side_frame_marking_seen = set()
+    selected_side_frame_marking_files = {}
     # Preserve canonical BoxBody owner across the verified flat-sheet sink;
     # the grouped composer otherwise sees only detached PartRenderData.
     box_body_owners={}
@@ -350,6 +408,7 @@ def export_current_receiving_multibay_dxf(
         )
         selection=source["_receiving_runtime_selection"]
         actual=physical_bay_geometry_provider(si,bi)
+        bound_bay_geometry = actual
         if require_bay_identity:
             from .manufacturing_export_selection import require_receiving_bound_bay_export_geometry
             actual = require_receiving_bound_bay_export_geometry(actual, layout, set_index=si, bay_index=bi)
@@ -422,7 +481,7 @@ def export_current_receiving_multibay_dxf(
             raise ValueError("RECEIVING_MULTIBAY_SUBMITTED_CSV_NOT_CURRENT")
         selected=replace(actual,parts=selected_logical)
         # The source-facing body SIDE MARKING proves its own flange contact
-        # on THIS Bay. Do not import the marks or EARs of Bay 1 into Bay 2.
+        # on THIS Bay. Do not import the marks or EARs of Bay 1 into currently selected Bay.
         body_selected=bool(flags.get("box_body")) and "box_body" in logical
         if body_selected:
             from .manufacturing_render_data import BoxBodyStructureRenderData
@@ -521,15 +580,37 @@ def export_current_receiving_multibay_dxf(
             part_only=False,
         )
         for key,render in physical_rows:
+            sheet = (layout["sets"][si]["stable_id"], layout["sets"][si]["bays"][bi]["stable_id"], key)
+            selected_side_frame_row = side_frame_by_sheet.get(sheet)
             scoped_row = scoped_marks.get((si, bi))
             if scoped_row is not None and key == "base_plate":
                 if key not in approved:
                     raise ValueError("SCOPED_MARK_BASE_PLATE_NOT_SOURCE_VERIFIED")
                 render = apply_scoped_base_plate_output(saved_snapshot, (si, bi), scoped_row, render)
                 scoped_seen.add((si, bi))
+            if selected_side_frame_row:
+                from .receiving_upper_inner_side_frame_marking import (
+                    apply_selected_side_frame_marking_export,
+                )
+                render = apply_selected_side_frame_marking_export(
+                    saved_snapshot, render, selected_side_frame_row,
+                    set_index=si, bay_index=bi,
+                )
+                if sheet in selected_side_frame_marking_seen:
+                    raise ValueError("SIDE_FRAME_MARKING_EXPORT_SCOPE_UNSUPPORTED")
+                selected_side_frame_marking_seen.add(sheet)
             filename=_resolved_physical_dxf_filename(
                 key,instance_namespace=ns,
             )
+            if (si, bi, key) == c_marking:
+                if c_marking_output is not None:
+                    raise ValueError("C_DIVIDER_MARKING_SCOPE_UNSUPPORTED")
+                render = apply_selected_c_marking_output(
+                    source, selected_c_marking_owner, render, bound_geometry=bound_bay_geometry,
+                )
+                c_marking_output = filename
+            if selected_side_frame_row:
+                selected_side_frame_marking_files[filename] = selected_side_frame_row
             if filename in expected_keys:
                 raise ValueError("RECEIVING_MULTIBAY_OUTPUT_NAMESPACE_COLLISION")
             expected_keys.add(filename)
@@ -596,8 +677,16 @@ def export_current_receiving_multibay_dxf(
                     seg for receipt in uv if receipt.side_piece_id==side
                     for seg in receipt.marking_segments
                 ),owner.scene))
+    if c_marking is not None and c_marking_output is None:
+        raise ValueError("C_DIVIDER_MARKING_SCOPE_UNSUPPORTED")
     if scoped_seen != set(scoped_marks):
         raise ValueError("SCOPED_MARK_SELECTED_PHYSICAL_SHEET_MISSING")
+    if selected_side_frame_marking_seen != set(side_frame_by_sheet):
+        raise ValueError("SIDE_FRAME_MARKING_SELECTED_SHEET_MISSING")
+    if owner_guard_sink is not None and not callable(owner_guard_sink):
+        raise ValueError("PHYSICAL_MARKING_OWNER_GUARD_SINK_INVALID")
+    if owner_guard_sink is not None and current_side_frame_witness is None and c_marking is None:
+        raise ValueError("PHYSICAL_MARKING_OWNER_GUARD_WITNESS_REQUIRED")
     if scoped_marks:
         scoped_guard()
     if not output_rows and nfb_pair_requests is None:
@@ -627,7 +716,25 @@ def export_current_receiving_multibay_dxf(
         staged={}
         for namespace,key,filename,render in output_rows:
             path=Path(staging)/filename
-            if (filename in verified_csv_filenames
+            if filename in selected_side_frame_marking_files:
+                from .receiving_upper_inner_side_frame_marking import (
+                    verify_selected_side_frame_marking_output,
+                )
+                verify_selected_side_frame_marking_output(
+                    saved_snapshot, render, selected_side_frame_marking_files[filename],
+                )
+                # The source-bound receipt and exact scene comparison above
+                # replace the legacy BasePlate-only generic V1 admission for
+                # this one already-normal Bay owner. Reuse the same canonical
+                # DrawingScene serializer and required saved-DXF readback.
+                from .dxf_serialization import save_scene_dxf
+                save_scene_dxf(path,render.scene)
+            elif filename == c_marking_output:
+                # This exact Bay's already-certified stock and original marks
+                # were independently replayed before adding its saved ink.
+                from .dxf_serialization import save_scene_dxf
+                save_scene_dxf(path, render.scene)
+            elif (filename in verified_csv_filenames
                     or filename in verified_formed_filenames):
                 # Generic trial-DXF gate remains enabled everywhere else.
                 # Here a fully source-verified current physical sheet is
@@ -663,6 +770,32 @@ def export_current_receiving_multibay_dxf(
             # Recheck after every true physical CUTTING/BEND DXF has been
             # independently reopened, immediately before the atomic publish.
             pre_commit_guard()
+        if owner_guard_sink is not None and c_marking is not None:
+            from .manufacturing_export import verified_dxf_content_digest
+            scoped_guard()
+            verified_bytes = tuple(
+                (path.name, verified_dxf_content_digest(path)) for path in staged.values()
+            )
+            scoped_guard()
+            owner_guard_sink(scoped_guard, verified_bytes)
+        elif owner_guard_sink is not None:
+            def assert_side_frame_owner_current():
+                if pre_commit_guard is not None:
+                    pre_commit_guard()
+                current = plan_selected_side_frame_marking_export(
+                    saved_snapshot, flags, group_mode=group_mode,
+                )
+                if current != current_side_frame_witness:
+                    raise ValueError("SIDE_FRAME_MARKING_EXPORT_WITNESS_STALE")
+
+            assert_side_frame_owner_current()
+            from .manufacturing_export import verified_dxf_content_digest
+            verified_bytes = tuple(
+                (path.name, verified_dxf_content_digest(path))
+                for path in staged.values()
+            )
+            assert_side_frame_owner_current()
+            owner_guard_sink(assert_side_frame_owner_current, verified_bytes)
         return _atomic_commit_staged_dxfs(
             staged,root,overwrite=overwrite,
             pre_commit_guard=scoped_guard,

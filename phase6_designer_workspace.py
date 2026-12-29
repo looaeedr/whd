@@ -138,6 +138,14 @@ class Phase6DesignerWorkspace:
             self.mark_dirty()
         return changed
 
+    def commit_saved_selected_c_divider_marking(self, expected_owner, opened, marks, *, read_current):
+        changed = self._shared_state.commit_saved_selected_c_divider_marking(
+            expected_owner, opened, marks, read_current=read_current,
+        )
+        if changed:
+            self.mark_dirty()
+        return changed
+
     def commit_saved_upper_panel_marking(self, update, *, read_current):
         changed = self._shared_state.commit_saved_upper_panel_marking(update, read_current=read_current)
         if changed:
@@ -152,6 +160,28 @@ class Phase6DesignerWorkspace:
 
     def commit_saved_upper_side_frame_marking(self, update, *, read_current):
         changed = self._shared_state.commit_saved_upper_side_frame_marking(update, read_current=read_current)
+        if changed:
+            self.mark_dirty()
+        return changed
+
+    def commit_saved_selected_left_side_frame_marking(
+        self, update, *, read_current, expected_owner,
+    ):
+        from ae_engine import manufacturing_api
+        if manufacturing_api.upper_side_frame_marking_side_label(
+            getattr(expected_owner, "part_key", None),
+        ) != "左":
+            raise ValueError("SIDE_FRAME_MARKING_SCOPE_UNSUPPORTED")
+        return self.commit_saved_selected_side_frame_marking(
+            update, read_current=read_current, expected_owner=expected_owner,
+        )
+
+    def commit_saved_selected_side_frame_marking(
+        self, update, *, read_current, expected_owner,
+    ):
+        changed = self._shared_state.commit_saved_selected_side_frame_marking(
+            update, read_current=read_current, expected_owner=expected_owner,
+        )
         if changed:
             self.mark_dirty()
         return changed

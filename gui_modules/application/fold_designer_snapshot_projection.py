@@ -270,6 +270,7 @@ def _snapshot_base_state(self):
                     stored,
                 )
                 snapshot[first_key]=deepcopy(stored[first_key])
+    snapshot.update(manufacturing_api.project_operator_tail_v_review_source(stored))
     # Engine alone decides whether this Family owns a physical BasePlate.
     # Only carry a detached *committed* source; never derive a pattern here.
     snapshot.update(manufacturing_api.project_operator_receiving_base_plate_snapshot_source(

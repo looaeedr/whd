@@ -28,7 +28,7 @@ whd_schema: WHD_DOC_META_V1
 `/派工` 施工及 CI GREEN 後的 `localX` 整合預設只使用 GitHub／雲端，**不因此自動授權 DC**。不要呼叫 `list_devices`、`ping` 探測本機；Windows `Z:\localX` 由使用者以 fast-forward 更新及 GUI 驗收。只有當次明確授權 DC 目的／裝置／路徑／操作且外部核准，才能在指定範圍使用；拒絕不得繞過。
 ## 硬閘門：`DISPATCH_CLOUD_BUILD_GITHUB_LOCALX_ONLY`
 
-施工倉庫固定為 GitHub `looaeedr/whd`，不由預設 `main` 或 CoreELEC checkout 推斷來源；施工階段 `DISCOVERY/BUILD/TEST/COMMIT/PUSH/PR/CI` 僅 `execution_location=GITHUB|SCHEDULER|REMOTE_ACTION`，不可用 DC/RC/local shell。PR base=`localX`、exact SHA CI 成功後，**預設在 GitHub 合併 localX**；不能擅自發布正式 X，也不因缺雲端執行器轉本機施工。
+施工倉庫固定為 GitHub `looaeedr/whd`，GitHub 預設分支為 `localX`，仍須明確核對 exact ref；不由歷史 `main`、未核對的預設 ref 或 CoreELEC checkout 推斷來源；施工階段 `DISCOVERY/BUILD/TEST/COMMIT/PUSH/PR/CI` 僅 `execution_location=GITHUB|SCHEDULER|REMOTE_ACTION`，不可用 DC/RC/local shell。PR base=`localX`、exact SHA CI 成功後，**預設在 GitHub 合併 localX**；不能擅自發布正式 X，也不因缺雲端執行器轉本機施工。
 ## 快速迭代與最終完整交付分離
 
 同一 Bug／功能**先在同一工作批次完成最小修改與相關回歸**，使用合法工作區的 `python tools/quick_test.py --test tests/test_file.py::test_case` 做真正 RED→GREEN；多個已修改測試檔可用 `--auto`，也可搭配 `--test <真實 node-id>`；工具必須把所有修改測試與指定測試合併執行，整檔已覆蓋的指定 case 不重複跑，任何遺失或非法 test node 應阻擋而非降級。無法在 GitHub/授權雲端環境執行時只回報未執行，不得偷進 Windows/DC。確認受影響鏈合格再盡量單次 commit/push PR 觸發 `WHD Product Regression` 的完整必跑測試；新 SHA 修復例外仍完整重驗。具體唯一流程以 `AGENTS.md::BATCHED_FAST_FEEDBACK_THEN_CANONICAL_CI_V1` 為準，不建第二套 SOP；歷史舊專項不再作為施工前置；必要的治理、安全與正式發版閘門及完整製造回歸仍不得削減。

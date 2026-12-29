@@ -60,7 +60,7 @@ def test_main_add_left_after_confirmed_rear_cover(tmp_path, monkeypatch):
         root.update()
         def select_left():
             values = tuple(controls._mesh_face_selector['values'])
-            controls._mesh_face_selector.current(values.index('左側（box_body/left）'))
+            controls._mesh_face_selector.current(values.index('左側'))
             controls._mesh_face_selector.event_generate('<<ComboboxSelected>>')
             root.update()
             if not controls.left_opening_enabled.get():

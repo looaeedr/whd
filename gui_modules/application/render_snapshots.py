@@ -29,6 +29,20 @@ def _collect_live_indicator_groups(layer_var, group_vars, *, label):
         ) from exc
 
 
+def _collect_single_door_indicator_inputs(host, mode, *, thickness):
+    # Only active Tk controls are inputs. The Engine chooses the physical rows
+    # and the opening size for both callers, not this capture adapter.
+    box_groups = (_collect_live_indicator_groups(
+        host.indicator_l_var, host.indicator_layer_g_vars, label="指示燈盒",
+    ) if mode in ("indicator_box", "both") else ())
+    direct_groups = (_collect_live_indicator_groups(
+        host.door_indicator_l_var, host.door_indicator_layer_g_vars, label="門上指示燈",
+    ) if mode in ("indicator", "both") else ())
+    return manufacturing_api.project_operator_single_door_indicator_inputs(
+        mode, thickness=thickness, box_groups=box_groups, direct_groups=direct_groups,
+    )
+
+
 def indicator_box_render_snapshot(host, val):
     layer_groups = _collect_live_indicator_groups(
         host.indicator_l_var, host.indicator_layer_g_vars, label="指示燈盒"
@@ -159,23 +173,9 @@ def single_door_render_snapshot(host):
     mode = manufacturing_api.project_operator_single_door_indicator_mode(
         host.is_indicator_box_var.get(), host.is_door_indicator_var.get(),
     )
-    indicator_hole = None
-    if mode in {"indicator_box", "both"}:
-        groups = _collect_live_indicator_groups(
-            host.indicator_l_var, host.indicator_layer_g_vars, label="指示燈盒"
-        )
-        # The Engine alone determines the actual physical opening and rejects
-        # incompatible group/T sources; never recover by dropping the cutout.
-        indicator_hole = manufacturing_api.indicator_box_opening_size(
-            groups, thickness=door_val["t"]
-        )
-
-    door_indicator = None
-    if mode in {"indicator", "both"}:
-        door_indicator = _collect_live_indicator_groups(
-            host.door_indicator_l_var, host.door_indicator_layer_g_vars,
-            label="門上指示燈",
-        )
+    indicator_hole, door_indicator = _collect_single_door_indicator_inputs(
+        host, mode, thickness=door_val["t"],
+    )
 
     spec = host._single_door_part_spec(
         door_val, indicator_hole=indicator_hole, door_indicator=door_indicator

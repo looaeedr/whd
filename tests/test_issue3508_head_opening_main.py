@@ -163,10 +163,10 @@ def test_main_head_opening_cancel_confirm_save_open_and_formal_export(tmp_path, 
         root.update()
         controls = designer._wire_pull_source_controls
         assert controller.committed_snapshot() == snapshot
-        assert controls.head_face_bounds.get().startswith("Engine head/outer 範圍：")
+        assert controls.head_face_bounds.get().startswith("封頭上面範圍：")
 
         labels = tuple(controls._mesh_face_selector["values"])
-        head_index = labels.index("封頭上面（head/outer）")
+        head_index = labels.index("封頭上面")
         controls._mesh_face_selector.current(head_index)
         controls._mesh_face_selector.event_generate("<<ComboboxSelected>>")
         root.update()

@@ -18,7 +18,10 @@ def _base(snapshot):
     raw = deepcopy(snapshot[KEY])
     if not isinstance(raw, dict) or raw.get('version') != VERSION:
         raise ValueError('WIRE_PULL_SHARED_STRIP_PROJECT_SOURCE_REQUIRED')
-    row = _strict_record(raw.pop(_RECORD, None), _FIELDS)
+    row = raw.pop(_RECORD, None)
+    fields = tuple('seam_v' if field=='seam_u' else field for field in _FIELDS) \
+        if isinstance(row,dict) and 'seam_v' in row else _FIELDS
+    row = _strict_record(row, fields)
     raw['version'] = 1
     base = {'model': snapshot['model'], KEY: raw}
     canonical = normalize_wire_pull_project_snapshot(base)
@@ -36,8 +39,8 @@ def _require_two_covers(screws):
     return tuple(screws)
 
 
-def confirm(snapshot, *, expected_snapshot, identity, seam_u, strip_thickness_mm,
-            cover_thickness_mm, screws):
+def confirm(snapshot, *, expected_snapshot, identity, strip_thickness_mm,
+            cover_thickness_mm, screws, seam_u=None, seam_v=None):
     if snapshot != expected_snapshot:
         raise ValueError('WIRE_PULL_SHARED_STRIP_PROJECT_SOURCE_CHANGED')
     if identity != _HOST:
@@ -49,11 +52,11 @@ def confirm(snapshot, *, expected_snapshot, identity, seam_u, strip_thickness_mm
         if base != snapshot or base[KEY]['version'] != 1:
             raise ValueError('WIRE_PULL_SHARED_STRIP_PROJECT_SOURCE_REQUIRED')
     screws = _require_two_covers(screws)
-    view = resolve_left_shared_opening_strip_check(base, identity=identity, seam_u=seam_u,
+    view = resolve_left_shared_opening_strip_check(base, identity=identity, seam_u=seam_u, seam_v=seam_v,
         strip_thickness_mm=strip_thickness_mm, cover_thickness_mm=cover_thickness_mm, screws=screws)
     source = deepcopy(base)
     source[KEY].update(version=VERSION, **{_RECORD: {
-        'base_sha256': _digest(base), 'seam_u': seam_u,
+        'base_sha256': _digest(base), **({'seam_u': seam_u} if seam_v is None else {'seam_v': seam_v}),
         'strip_thickness_mm': strip_thickness_mm, 'cover_thickness_mm': cover_thickness_mm,
         'screws': [asdict(screw) for screw in screws],
     }})
@@ -64,7 +67,7 @@ def _replay(base, row):
     if not isinstance(row['screws'], list):
         raise ValueError('WIRE_PULL_SHARED_STRIP_TWO_COVER_SCREWS_REQUIRED')
     screws = tuple(StripScrewPlacement(**_strict_record(screw, _SCREW_FIELDS)) for screw in row['screws'])
-    return resolve_left_shared_opening_strip_check(base, identity=_HOST, seam_u=row['seam_u'],
+    return resolve_left_shared_opening_strip_check(base, identity=_HOST, seam_u=row.get('seam_u'), seam_v=row.get('seam_v'),
         strip_thickness_mm=row['strip_thickness_mm'], cover_thickness_mm=row['cover_thickness_mm'],
         screws=_require_two_covers(screws))
 
@@ -80,30 +83,112 @@ def withdraw(snapshot):
     return base
 
 
-def workspace_view(snapshot):
-    """Project the persisted proof into the ordinary view; never grant DXF rights."""
+def _assembled_source(snapshot):
     from dataclasses import replace
     from ..assembly_geometry_primitives import triangle_bounds
     from ..assembly_joint import AssemblyJoint, AssemblyJointRelation, AssemblyJointSource, ResolvedAssemblyGraph
-    from ..manufacturing_contracts import (ManufacturingResolveResult, ManufacturingDiagnosticsResult,
-        ManufacturingMutationResult, ManufacturingEffects, ManufacturingCacheReceipt)
     from .wire_pull_holes import confirm_topology
-    from .wire_pull_project import _resolved_geometry, project_wire_pull_opening_controls
+    from .wire_pull_project import project_wire_pull_opening_controls
 
-    base,row=_base(snapshot)
-    check=_replay(base,row)
-    proposal,bounds=project_wire_pull_opening_controls(base)
-    original=confirm_topology(proposal.spec,proposal,manual=proposal.manual)
-    parts=(*original.parts,*check.covers,check.strip)
-    seat_joints=tuple(AssemblyJoint(
+    if (isinstance(snapshot, dict) and isinstance(snapshot.get(KEY), dict)
+            and snapshot[KEY].get('version') == 40):
+        from .wire_pull_shared_opening_strip_profile_project import validate
+        base, check = validate(snapshot)
+        row = snapshot[KEY]['left_shared_opening_strip_profile_check']
+    else:
+        base, row = _base(snapshot)
+        check = _replay(base, row)
+    proposal, bounds = project_wire_pull_opening_controls(base)
+    original = confirm_topology(proposal.spec,proposal,manual=proposal.manual)
+    parts = (*original.parts,*check.covers,check.strip)
+    seat_joints = tuple(AssemblyJoint(
         cover.part_key+':strip-seat',cover.part_key,check.strip.part_key,
         'inner','seat',AssemblyJointRelation.OVERLAY,
         source=AssemblyJointSource.FAMILY_GEOMETRY,direction='-X',
     ) for cover in check.covers)
-    graph=ResolvedAssemblyGraph(tuple(p.part_key for p in parts),(*original.joints,*seat_joints))
-    assembly=replace(original,parts=parts,joint_graph=graph,
-                     outside_bounds=triangle_bounds(tuple(t for p in parts for t in p.world_triangles)))
-    result=ManufacturingResolveResult(_resolved_geometry(assembly),
-        ManufacturingDiagnosticsResult(warnings=(check.warning_code,)),
+    graph = ResolvedAssemblyGraph(tuple(p.part_key for p in parts),(*original.joints,*seat_joints))
+    assembly = replace(original,parts=parts,joint_graph=graph,
+                       outside_bounds=triangle_bounds(tuple(t for p in parts for t in p.world_triangles)))
+    return row, check, proposal, original, assembly, bounds
+
+
+def _verify_saved_v_terminals(check, original):
+    from .wire_pull_holes import _world
+    from .wire_pull_topology import TOL
+
+    body = original.part(_HOST[0])
+    host = next((face for face in body.mounting_faces if face.face_id==_HOST[1]),None)
+    error = 'WIRE_PULL_SHARED_STRIP_TERMINAL_SOURCE_CHANGED'
+    if host is None or check.identity!=_HOST or len(check.end_contacts)!=2:
+        raise ValueError(error)
+    low,_,high,_ = check.opening_uv
+    for contact,name,coordinate,sign in zip(check.end_contacts,('u_min','u_max'),(low,high),(1.,-1.)):
+        n = tuple(sign*component for component in host.u_direction)
+        expected = _world(host,coordinate,check.seam_v)
+        body_face,strip_face = contact.locator_region,contact.attached_region
+        if (contact.locator_part_id!=body.part_key or contact.attached_part_id!=check.strip.part_key
+                or body_face.part_id!=body.part_key or strip_face.part_id!=check.strip.part_key
+                or body_face.region_id!='left_opening:'+name or strip_face.region_id!='terminal:'+name
+                or body_face.outward_normal!=n or strip_face.outward_normal!=tuple(-v for v in n)
+                or contact.locator_outward_normal!=n or contact.attached_outward_normal!=tuple(-v for v in n)
+                or body_face.provenance.get('mount_face')!='box_body/left'
+                or strip_face.provenance.get('mount_face')!='box_body/left'
+                or not contact.evidence.get('overlap_area',0)>TOL
+                or any(abs(sum((q-p)*v for p,q,v in zip(expected,point,n)))>TOL
+                       for point in (body_face.supporting_plane[0],strip_face.supporting_plane[0],
+                                     contact.contact_plane[0],*contact.overlap_world))):
+            raise ValueError(error)
+
+
+def _saved_export_rows(snapshot):
+    """Only the existing canonical, saved assembly can qualify in this path."""
+    from itertools import combinations
+    from ..assembly_geometry_primitives import triangle_bounds
+    from .wire_pull_saved_export import _validate_physical, _validate_process_shapes, verify_manual_marking_output
+
+    row, check, proposal, original, assembly, _ = _assembled_source(snapshot)
+    if (len(check.end_contacts)!=2 or any(
+            (r['cover_slot_width_mm'],r['cover_slot_length_mm'],r['strip_diameter_mm'])!=(9.,13.,5.3)
+            or r['cover_slot_rotation_deg'] not in (0,90)
+            for r in row['screws'])):
+        raise ValueError('WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY')
+
+    if 'seam_v' in row:
+        _verify_saved_v_terminals(check,original)
+
+    original_parts = {p.part_key for p in original.parts}
+    extras = (*check.covers,check.strip)
+    # The strip and original body have the stronger continuous through-cut
+    # proof in canonical replay. For every other new pair a full-axis separation
+    # is sufficient, including legal tangency at the existing seat planes.
+    bounds = {p.part_key:triangle_bounds(p.world_triangles) for p in assembly.parts}
+    for a,b in combinations(bounds, 2):
+        if {a,b} <= original_parts or {a,b}=={'box_body',check.strip.part_key}:
+            continue
+        if not any(a_hi<=b_lo or b_hi<=a_lo
+                   for (a_lo,a_hi),(b_lo,b_hi) in zip(bounds[a],bounds[b])):
+            raise ValueError('WIRE_PULL_SHARED_STRIP_ASSEMBLY_CLEARANCE_UNPROVEN')
+
+    renders = tuple((p.part_key,p.render_data) for p in assembly.parts)
+    base_rows = _validate_physical(proposal,tuple((p.part_key,p.render_data) for p in original.parts))
+    new_rows = []
+    for part in extras:
+        key,render = part.part_key,part.render_data
+        _validate_process_shapes(render,key)
+        verify_manual_marking_output(render)
+        new_rows.append((key,key+'.dxf',render))
+    return proposal, renders, assembly, (*base_rows,*new_rows)
+
+
+def workspace_view(snapshot):
+    """Project the persisted proof into the ordinary view."""
+    from ..manufacturing_contracts import (ManufacturingResolveResult, ManufacturingDiagnosticsResult,
+        ManufacturingMutationResult, ManufacturingEffects, ManufacturingCacheReceipt)
+    from .wire_pull_project import _resolved_geometry
+
+    _, _, proposal, _, assembly, bounds = _assembled_source(snapshot)
+    warning = 'WIRE_PULL_SHARED_STRIP_SAVED_EXPORT_REQUIRES_VALIDATION'
+    result = ManufacturingResolveResult(_resolved_geometry(assembly),
+        ManufacturingDiagnosticsResult(warnings=(warning,)),
         ManufacturingMutationResult(), ManufacturingEffects(), ManufacturingCacheReceipt())
     return proposal,result,bounds

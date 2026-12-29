@@ -368,7 +368,7 @@ def _endcap_relief_witness(key, render, body, x, y, t, *, rear_check_selections=
     expected = box(*bounds).difference(unary_union((*front.cut_polygons,*rear)))
     if expected.symmetric_difference(Polygon(render.material.exterior)).area > TOL:
         raise ValueError("WIRE_PULL_ENDCAP_CERTIFIED_CUTTING_MISMATCH: "+key)
-    rear_source = ("WIRE_PULL_HEAD_REAR_CORNER_CHECK_ONLY"
+    rear_source = (f"WIRE_PULL_{key.upper()}_REAR_CORNER_CHECK_ONLY"
                    if rear_check_selections is not None
                    else f"{rule.rule_id}@{rule.revision}:bottom_left,bottom_right")
     return (f"{front.rule_id}@{front.rule_revision}", rear_source)
@@ -419,12 +419,12 @@ def _folded_endcap(spec, key, body, inside, t, *, render_transform=None,
     _, (rear_left, rear_right) = _rear_corner_rule(key)
     rear_check = None
     if rear_amount_check is not None:
-        if key != "head":
-            raise ValueError("WIRE_PULL_HEAD_REAR_CORNER_CHECK_PART_REQUIRED")
+        if key not in ("head", "tail"):
+            raise ValueError("WIRE_PULL_ENDCAP_REAR_CORNER_CHECK_PART_REQUIRED")
         # This explicitly is a one-pair CHECK, not a saved/qualified override.
         value = _number(rear_amount_check, "rear_corner_amount_t")
         if value < max(rear_left.amount_t, rear_right.amount_t):
-            raise ValueError("WIRE_PULL_HEAD_REAR_CORNER_CHECK_ADDS_MATERIAL")
+            raise ValueError(f"WIRE_PULL_{key.upper()}_REAR_CORNER_CHECK_ADDS_MATERIAL")
         rear_left, rear_right = (replace(selection, amount_t=value)
                                  for selection in (rear_left, rear_right))
         rear_check = (rear_left, rear_right)
@@ -471,9 +471,11 @@ def _folded_endcap(spec, key, body, inside, t, *, render_transform=None,
 
 
 def resolve(spec, *, render_transform=None, rear_flat_cover=None, left_flat_cover=None,
-            _head_rear_amount_check=None):
+            _head_rear_amount_check=None, _tail_rear_amount_check=None):
     if not isinstance(spec,WirePullBoxSpec):
         raise TypeError("WIRE_PULL_EXPLICIT_SPEC_REQUIRED")
+    if _head_rear_amount_check is not None and _tail_rear_amount_check is not None:
+        raise ValueError("WIRE_PULL_ENDCAP_REAR_CORNER_CHECK_PART_REQUIRED")
     if spec.rear_flat_cover_thickness_mm is not None:
         raise ValueError("WIRE_PULL_REAR_COVER_PROJECT_SOURCE_REQUIRED")
     if spec.left_flat_cover_thickness_mm is not None:
@@ -494,6 +496,8 @@ def resolve(spec, *, render_transform=None, rear_flat_cover=None, left_flat_cove
                              "（需已確認的封頭尾折邊來源）")
     if _head_rear_amount_check is not None and spec.head_form != "folded":
         raise ValueError("WIRE_PULL_HEAD_REAR_CORNER_CHECK_PART_REQUIRED")
+    if _tail_rear_amount_check is not None and spec.tail_form != "folded":
+        raise ValueError("WIRE_PULL_TAIL_REAR_CORNER_CHECK_PART_REQUIRED")
     hc = _number(spec.head_clearance_mm,"head_clearance_mm",allow_zero=True)
     tc = _number(spec.tail_clearance_mm,"tail_clearance_mm",allow_zero=True)
     dims = (w,h,d)
@@ -516,7 +520,10 @@ def resolve(spec, *, render_transform=None, rear_flat_cover=None, left_flat_cove
         if getattr(spec,key+"_form") == "folded":
             caps.append(_folded_endcap(
                 spec,key,body,(xmin,xmax,zmin,zmax),t,render_transform=render_transform,
-                rear_amount_check=_head_rear_amount_check if key == "head" else None,
+                rear_amount_check=(
+                    _head_rear_amount_check if key == "head" else
+                    _tail_rear_amount_check if key == "tail" else None
+                ),
             ))
         else:
             caps.append(_flat(key,xmax-xmin-2*clearance,zmax-zmin-2*clearance,

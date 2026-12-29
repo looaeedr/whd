@@ -269,7 +269,8 @@ def test_established_ordinary_left_cursor_first_confirm_and_replacement_isolated
         monkeypatch.setattr(filedialog, "askopenfilename", lambda **kw: str(group_path))
         state.manual_mark_copy_button.invoke()
         root.update()
-        assert "MANUAL_COPY_SAME_PHYSICAL_OWNER" in state.manual_mark_status.cget("text")
+        assert "來源與目標是同一實體板件" in state.manual_mark_status.cget("text")
+        assert "MANUAL_COPY_SAME_PHYSICAL_OWNER" not in state.manual_mark_status.cget("text")
         assert tuple(state.live_context.feature_list) == grouped
         assert not state.manual_mark_mode[0]
         state.cancel_all_btn.invoke()
@@ -292,7 +293,8 @@ def test_established_ordinary_left_cursor_first_confirm_and_replacement_isolated
 
         group_path.write_bytes(source_bytes + b"\n")
         copy_click(9000)
-        assert "SOURCE_SAVED_SOURCE_CHANGED" in state.manual_mark_status.cget("text")
+        assert "來源專案儲存後已變更" in state.manual_mark_status.cget("text")
+        assert "SOURCE_SAVED_SOURCE_CHANGED" not in state.manual_mark_status.cget("text")
         assert not any(api.is_manual_mark(f) for f in state.live_context.feature_list)
         group_path.write_bytes(source_bytes)
         state.manual_mark_copy_button.invoke()
@@ -336,7 +338,8 @@ def test_established_ordinary_left_cursor_first_confirm_and_replacement_isolated
         changed_owner = api.resolve_workspace_physical_root_owner(current(), key)
         assert changed_owner and changed_owner != new_owner
         owned_click(Vec2(290, 140), 10800)
-        assert "TARGET_EDITOR_SESSION_STALE" in state.manual_mark_status.cget("text")
+        assert "目標板件或編輯狀態已變更" in state.manual_mark_status.cget("text")
+        assert "TARGET_EDITOR_SESSION_STALE" not in state.manual_mark_status.cget("text")
         assert tuple(f for f in state.live_context.feature_list if api.is_manual_group(f)) == (cloned,)
         assert api.read_workspace_marking_owner_record(current(), new_owner)["features"] == (cloned,)
         assert api.read_workspace_marking_owner_record(current(), changed_owner) is None
@@ -524,16 +527,51 @@ def test_same_existing_editor_and_export_ordinary_signed_endcap(tmp_path, monkey
         if key == "head":
             assert hole is not None
         if hole is not None and key != "door":
-            hx, hy = state.canvas_view.transform.world_to_canvas(hole.center)
+            # The native Tk pointer uses integer pixels. On a small Windows
+            # editor the nearest pixel can be outside a real 10 mm hole.
+            # Enlarge the actual editor only if needed and verify that the
+            # dispatched event will target the intended physical cut hole.
+            def hole_pixel():
+                hx, hy = state.canvas_view.transform.world_to_canvas(hole.center)
+                px, py = round(hx), round(hy)
+                world = state.canvas_view.canvas_to_world(px, py)
+                inside = (world is not None
+                          and (world.x - hole.center.x) ** 2
+                          + (world.y - hole.center.y) ** 2 < hole.radius ** 2)
+                return px, py, inside
+
             state.manual_mark_length.set("2")
             editor._manual_marking_controls[0].invoke()
-            host.last_hole_editor_canvas.event_generate("<Button-1>", x=round(hx), y=round(hy))
-            assert "打標位置不合法" in editor._manual_marking_controls[2].cget("text")
+            root.update()
+            hx, hy, inside = hole_pixel()
+            if not inside:
+                editor.geometry("1400x900+0+0")
+                root.update()
+                hx, hy, inside = hole_pixel()
+            assert inside, "native Tk pixel must hit the actual CUTTING hole"
+            canvas = host.last_hole_editor_canvas
+            assert canvas.winfo_ismapped()
+            assert 0 <= hx < canvas.winfo_width() and 0 <= hy < canvas.winfo_height()
+            canvas.event_generate("<Button-1>", x=hx, y=hy)
+            status = editor._manual_marking_controls[2]
+            assert "打標位置不合法" in status.cget("text"), status.cget("text")
+            assert state.confirm_all_btn.cget("state") == tk.DISABLED
+            assert not any(api.is_manual_mark(f) for f in state.live_context.feature_list)
+            # A real Tk Configure redraw follows native window layout changes.
+            # It must not erase a genuine rejected click or re-enable Confirm.
+            canvas.event_generate("<Configure>", width=canvas.winfo_width(),
+                                  height=canvas.winfo_height())
+            root.update()
+            assert "打標位置不合法" in status.cget("text"), status.cget("text")
+            assert state.confirm_all_btn.cget("state") == tk.DISABLED
             assert not any(api.is_manual_mark(f) for f in state.live_context.feature_list)
             assert not current_workspace_marking_source(app).get(KEY)
             assert not api.resolve_workspace_physical_root_owner(current_workspace_marking_source(app), key)
             assert unmarked.read_bytes() == original_bytes
             editor._manual_marking_controls[1].invoke()
+            root.update()
+            assert status.cget("text") == ""
+            assert state.confirm_all_btn.cget("state") == tk.NORMAL
 
         p = state.manual_marking_draft.context.render_data.material.representative_point()
         x, y = state.canvas_view.transform.world_to_canvas(Vec2(p.x, p.y))
@@ -1013,8 +1051,8 @@ def test_same_existing_editor_and_export_ordinary_signed_endcap(tmp_path, monkey
             armed = False
             count_changed = False
 
-            def current_source(model):
-                snapshot = original_reader(model)
+            def current_source(model, **kwargs):
+                snapshot = original_reader(model, **kwargs)
                 if armed:
                     snapshot = dict(snapshot)
                     if count_changed:
@@ -1627,8 +1665,8 @@ def test_vault_two_saved_physical_owners_export_distinct_ink(tmp_path, monkeypat
         prior_files = {p.name: p.read_bytes() for p in out.glob("*.dxf")}
         armed = False
 
-        def remove_head_record(model):
-            current = original_reader(model)
+        def remove_head_record(model, **kwargs):
+            current = original_reader(model, **kwargs)
             if armed:
                 store = current[api.ROOT_MARKING_STORE_KEY]
                 current = {**current, api.ROOT_MARKING_STORE_KEY: {

@@ -457,9 +457,22 @@ def _data_formula_evaluator(
             # OVERLAY removes live X bends, but STANDARD relief still derives
             # from the nominal material side fold (15 in the certified fixture).
             formed_fw = _formed_box_body_fw_from_profile(box_body_x_profile, side_key, t)
+            if (
+                rule.rule_id == "ENDCAP_TOP_OVERLAY_STANDARD_V1"
+                and dict(rule.formula_record or {}).get("primary_u") == "mating_width"
+                and (formed_fw is None or not 0.0 < float(formed_fw) < (bounds[2] - bounds[0]) / 2.0)
+            ):
+                return None
             nominal_key = "nominal_fold_left" if side_key == "yl1" else "nominal_fold_right"
             nominal = metadata.get(nominal_key)
-            side_fold = None if nominal is None else abs(float(nominal))
+            if (
+                rule.rule_id == "ENDCAP_TOP_OVERLAY_STANDARD_V1"
+                and dict(rule.formula_record or {}).get("primary_u") == "mating_width"
+            ):
+                # Flat X has no physical side fold.
+                side_fold = 0.0
+            else:
+                side_fold = None if nominal is None else abs(float(nominal))
             if formed_fw is not None:
                 formed_fw_by_corner[str(corner_name)] = float(formed_fw)
         else:

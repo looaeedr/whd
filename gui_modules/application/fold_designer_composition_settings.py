@@ -549,6 +549,8 @@ def show_tail_d4_check(self, namespace):
             return flat,checks,axis,body_world
 
         flat,checks,axis,body_world=source()
+        if axis not in checks:
+            raise ValueError("TAIL_D4_CHECK_MIXED_ORDER_UNSUPPORTED")
         check=checks[axis]
         # CHECK-only Engine already-placed T shell is the sole candidate
         # world geometry. Never apply the local-shell placement a second
@@ -609,6 +611,8 @@ def show_tail_d4_check(self, namespace):
                 )
                 if error==_TAIL_FIRST_BEND_STALE:
                     app.root.after_idle(lambda: self.refresh_tail_first_bend_settings())
+            elif error=="TAIL_D4_CHECK_MIXED_ORDER_UNSUPPORTED":
+                status.set("Ø4 CHECK 尚未支援左右不同的第一折線；原 V 型來源與折序仍保留。")
             else:
                 status.set("Ø4 CHECK 無法安全產生："+error)
         return None
@@ -667,6 +671,7 @@ def select_tail_lower_v_choice(self, namespace, choice_var):
         return True
     app._phase6_input_snapshot.pop(key,None)
     if requested=="original":
+        app._phase6_input_snapshot.pop("tail_lower_v_factory_square_marking", None)
         app._phase6_input_snapshot.pop(
             manufacturing_api.TAIL_LOWER_V_FIRST_BENDS_KEY,None,
         )

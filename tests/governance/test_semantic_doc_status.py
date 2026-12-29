@@ -72,12 +72,18 @@ def test_phase6_dimension_semantics_has_one_declared_current_owner() -> None:
     assert owner_metadata.schema == "WHD_DOC_META_V1"
 
 
-def test_current_overlay_v3_semantics_are_verified_at_canonical_owner_only() -> None:
+def test_current_overlay_uses_formed_fw_and_preserves_center_span() -> None:
     text = _text(_current_owner(DIMENSION_CONTRACT))
-    current = _window(text, "ENDCAP_TOP_OVERLAY_STANDARD_V1@3")
-    assert "40×39 + 15×2" in current
-    assert "formed FW" in current and "shadow" in current
-    assert "不得作正式 CUTTING oracle" in current
+    current = _window(text, "ENDCAP_TOP_OVERLAY_STANDARD_V1@4")
+    assert "side_fold = 0" in current
+    assert "箱身成形包外 FW" in current
+    assert "不限箱型" in current
+    assert "中間段 + 左箱身包外 FW + 右箱身包外 FW = 輸入 W" in text
+    assert "有側折／無側折的中間段必須相同" in text
+    history = _window(text, "ENDCAP_TOP_OVERLAY_STANDARD_V1@3")
+    assert "[HISTORICAL]" in history
+    assert "40×39 + 15×2" in history
+    assert "不能當 @4 範例答案" in history
 
 
 def test_v2_formed_fw_contract_is_explicitly_historical_or_superseded() -> None:

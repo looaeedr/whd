@@ -75,6 +75,8 @@ class FinalSceneViewRequest:
     receiving_collision_geometry: object | None = None
     receiving_collision_identity: tuple[str, str] | None = None
     show_operator_marking: bool = True  # session-only view effect
+    # Optional display-only scope for dimensions shown by a detached preview.
+    finished_dimensions_scope: str | None = None
 
 
 @dataclass(frozen=True)

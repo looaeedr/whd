@@ -428,3 +428,131 @@ def test_custom17_saved_copy_source_lifecycle_and_existing_dxf(tmp_path):
     assert (digest(old_dxf), old_dxf.stat().st_mtime_ns) == old
     assert api.verify_saved_part_render_data_dxf(original, old_dxf).ok
     print("CUSTOM17_COPY", choice, "=>", cloned.points, "old DXF", old, flush=True)
+
+
+def make_saved_receipted_copy_donor(tmp_path, kind):
+    """Use real catalog / previously saved R5 Receiving stock, not a render substitute."""
+    from pathlib import Path
+    from hashlib import sha256
+    from ae_engine.sheetmetal_geometry import Vec2
+    from ae_engine.operator_root_marking_store import apply_workspace_owner_marking_commit
+    from ae_engine.receiving_upper_inner_side_frame_owner import KEYS, open_receiving_upper_side_frame_owner_receipt
+    from tests.test_issue3414_saved_c_divider_source import KEY
+
+    if kind == "custom":
+        workspace, key = _create()
+        snapshot = _snapshot(workspace)
+        render, geometry = _stock(snapshot, key)
+        receipt = _receipt(snapshot, key)
+    else:
+        snapshot = project.read_project(Path(__file__).parent / "fixtures" / "issue3414_r5_single_bay_top_frame.p6fold")["snapshot"]
+        if kind == "divider":
+            key = KEY
+            _, geometry = api.resolve_saved_receiving_c_divider_source(snapshot, key)
+        elif kind == "upper":
+            key = api.UPPER_PANEL_KEY
+            _, geometry = api.resolve_saved_receiving_upper_panel_source(snapshot, key)
+        elif kind == "top":
+            from ae_engine.receiving_upper_inner_top_frame_owner import TOP_FRAME_KEY, resolve_saved_upper_top_frame_stock
+            key = TOP_FRAME_KEY
+            owner = api.open_receiving_upper_top_frame_owner_receipt(snapshot, key, set_index=0,bay_index=0)
+            geometry = api.selected_normal_marking_inventory(key, resolve_saved_upper_top_frame_stock(snapshot, key, expected_owner=owner))
+        else:
+            key = KEYS["left"]
+            owner = open_receiving_upper_side_frame_owner_receipt(snapshot, key, set_index=0, bay_index=0)
+            geometry = api.selected_normal_marking_inventory(key, api.resolve_saved_upper_side_frame_stock(snapshot, key, expected_owner=owner))
+        receipt = api.open_selected_ordinary_marking_modal_source(snapshot, geometry, key)
+        render = receipt.context.render_data
+    draft = api.open_workspace_owner_marking_draft(snapshot, receipt)
+    assert not draft.saved_marks
+    point = render.material.representative_point()
+    mark = receipt.create((), midpoint=Vec2(point.x, point.y), length=5, angle_deg=37)
+    update = api.prepare_workspace_owner_marking_commit(snapshot, draft, receipt, (mark,))
+    if kind == "custom":
+        assert workspace.commit_owner_marking_update(update, model=snapshot["model"], read_current_receipt=lambda: receipt, read_current_source=lambda: snapshot)
+        snapshot = _snapshot(workspace)
+    else:
+        snapshot = {**snapshot, api.ROOT_MARKING_STORE_KEY: apply_workspace_owner_marking_commit(snapshot, update, receipt)}
+    path = project.write_project(tmp_path / f"{kind}-donor.p6fold", {"schema": project.PROJECT_SCHEMA, "snapshot": snapshot})
+    saved = project.read_project(path)["snapshot"]
+    return dict(source_snapshot=saved, source_project_path=path, source_project_sha256=sha256(path.read_bytes()).hexdigest(), source_part_key=key,
+                resolve_saved_geometry=api.resolve_saved_ordinary_copy_geometry), mark
+
+
+@pytest.mark.parametrize(("kind", "key"), [("custom", "head"), ("divider", "tail"), ("side", "head")])
+def test_receipted_saved_donors_copy_into_verified_vault_endcap(tmp_path, kind, key):
+    from pathlib import Path
+    from hashlib import sha256
+    from dataclasses import replace
+    from ae_engine.sheetmetal_geometry import Vec2
+    from tests.test_issue3414_saved_c_divider_marking import _raw
+
+    source, mark = make_saved_receipted_copy_donor(tmp_path, kind)
+    choice, *_ = api.list_saved_endcap_marking_copy_candidates(source)[0]
+    path = tmp_path / "target.p6fold"
+    path.write_bytes((Path(__file__).parent / "fixtures" / "vault_overlay_w400_t2_fw25.p6fold").read_bytes())
+    snapshot = project.read_project(path)["snapshot"]
+    geometry = api.resolve_saved_ordinary_copy_geometry(snapshot, key)
+    opened = api.open_selected_ordinary_marking_modal_source(snapshot, geometry, key)
+    assert opened.output_capability == "verified_normal"
+    target = dict(target_snapshot=snapshot, target_project_path=path, target_project_sha256=sha256(path.read_bytes()).hexdigest(),
+                  target_part_key=key, target_live_snapshot=snapshot, target_live_geometry=geometry, target_opened_receipt=opened,
+                  resolve_saved_geometry=api.resolve_saved_ordinary_copy_geometry)
+    before = tmp_path / "before.dxf"
+    api.save_part_render_data_dxf(opened.context.render_data, before, verify_reopen=True)
+    def fingerprint(p):
+        return sha256(p.read_bytes()).hexdigest(), p.stat().st_mtime_ns
+    protected = {p: fingerprint(p) for p in (source["source_project_path"], path, before)}
+    chosen, current = api.verify_saved_endcap_marking_copy(source_group_id=choice, source=source, target=target)
+    assert chosen == mark and current.source_sha256 == opened.source_sha256
+    if kind == "custom":
+        picker = dict(source_snapshot=source["source_snapshot"], source_project_path=source["source_project_path"],
+                      source_project_sha256=source["source_project_sha256"], target_snapshot=snapshot,
+                      target_opening_snapshot=snapshot, target_part_key=key, target_opened_receipt=opened,
+                      target_project_path=path, target_project_sha256=target["target_project_sha256"])
+        assert api.list_saved_custom_marking_copy_parts(**picker) == ((source["source_part_key"], "加強板"),)
+        for bad in (None, replace(opened, source_sha256="0"*64), replace(opened, part_key="tail")):
+            assert api.list_saved_custom_marking_copy_parts(**{**picker, "target_opened_receipt": bad}) == ()
+    for bad in (None, replace(opened, source_sha256="0"*64), replace(opened, owner_id="foreign"), replace(opened, part_key="door")):
+        with pytest.raises(ValueError):
+            api.verify_saved_endcap_marking_copy(source_group_id=choice, source=source, target={**target, "target_opened_receipt":bad})
+    with pytest.raises(ValueError):
+        api.verify_saved_endcap_marking_copy(source_group_id=choice, source=source, target={**target, "target_version_id":"unknown"})
+    with pytest.raises(ValueError):
+        api.verify_saved_endcap_marking_copy(source_group_id=choice, source={**source, "source_project_sha256":"0"*64}, target=target)
+    if kind == "custom":
+        receiving_path = tmp_path / "receiving.p6fold"
+        receiving_path.write_bytes((Path(__file__).parent / "fixtures" / "issue3414_r5_single_bay_top_frame.p6fold").read_bytes())
+        receiving = project.read_project(receiving_path)["snapshot"]
+        receiving_geometry = api.resolve_saved_ordinary_copy_geometry(receiving, key)
+        receiving_receipt = api.open_selected_ordinary_marking_modal_source(receiving, receiving_geometry, key)
+        assert receiving_receipt.output_capability == "verified_normal"
+        receiving_target = {**target, "target_snapshot":receiving, "target_live_snapshot":receiving,
+                            "target_project_path":receiving_path, "target_project_sha256":fingerprint(receiving_path)[0],
+                            "target_live_geometry":receiving_geometry, "target_opened_receipt":receiving_receipt}
+        with pytest.raises(ValueError, match="MANUAL_COPY_CUSTOM_ORDINARY_TARGET_REQUIRED"):
+            api.verify_saved_endcap_marking_copy(source_group_id=choice, source=source, target=receiving_target)
+        assert api.list_saved_custom_marking_copy_parts(**{**picker, "target_snapshot":receiving,
+            "target_opening_snapshot":receiving,"target_project_path":receiving_path,
+            "target_project_sha256":fingerprint(receiving_path)[0],"target_opened_receipt":receiving_receipt}) == ()
+    with pytest.raises(api.ManualCopyPlacementRejected):
+        api.place_saved_endcap_marking_copy(source_group_id=choice, source=source, target=target, target_features=(), target_position=Vec2(-10000,-10000))
+    point = opened.context.render_data.material.representative_point()
+    copied = api.place_saved_endcap_marking_copy(source_group_id=choice, source=source, target=target, target_features=(), target_position=Vec2(point.x,point.y))
+    assert all(fingerprint(p)==v for p,v in protected.items())
+    workspace = Phase6DesignerWorkspace.from_snapshot(snapshot)
+    update = api.prepare_workspace_initial_owner_marking_commit(snapshot, opened, opened, (copied,))
+    assert workspace.commit_owner_marking_update(update, model=snapshot["model"], read_current_receipt=lambda:opened)
+    saved = _save(tmp_path, "copied.p6fold", {**snapshot, "workspace":workspace.snapshot()})
+    geom = api.resolve_saved_ordinary_copy_geometry(saved,key)
+    r = api.open_selected_ordinary_marking_modal_source(saved,geom,key)
+    assert api.open_workspace_owner_marking_draft(saved,r).saved_marks==(copied,)
+    after = tmp_path/"after.dxf"
+    api.save_confirmed_workspace_owner_marking_dxf(key,after,read_current=lambda:(saved,geom))
+    assert _raw(before,{"CUTTING","BEND","BLIND_HOLE"})==_raw(after,{"CUTTING","BEND","BLIND_HOLE"})
+    assert len(_raw(after,{"MARKING"}))==len(_raw(before,{"MARKING"}))+1
+    for p in (before,after):
+        doc=ezdxf.readfile(p)
+        assert doc.units==4 and not doc.audit().errors
+    assert all(fingerprint(p)==v for p,v in protected.items())
+    print(kind,key,r.owner_id,"true Save/Open, two DXFs, only MARKING +1")

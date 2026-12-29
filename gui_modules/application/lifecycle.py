@@ -325,10 +325,29 @@ def _apply_fold_designer_live_settings(self, values, *, recalculate=True):
     if scheduler is not None:
         scheduler.begin()
     self._settings_sync_guard = True
+    repaired_physical_fields = False
     try:
         for key, var in self._setting_var_map().items():
             if key not in changed:
-                continue
+                if key not in clean or key not in manufacturing_api.PHYSICAL_SNAPSHOT_SOURCE_KEYS:
+                    continue
+                # The committed Settings value may already equal the valid saved
+                # input while the live Tk text is dirty (e.g. an incomplete H).
+                # An explicit valid restore must repair that text. Never use the
+                # previous committed value as a fallback for invalid incoming mm.
+                try:
+                    requested = manufacturing_api.normalize_operator_source_dimension(clean[key], field=key)
+                except (TypeError, ValueError):
+                    continue
+                if requested != current[key]:
+                    continue
+                try:
+                    observed = manufacturing_api.normalize_operator_source_dimension(var.get(), field=key)
+                except (TypeError, ValueError, tk.TclError):
+                    observed = None
+                if observed == requested:
+                    continue
+                repaired_physical_fields = True
             if isinstance(var, tk.BooleanVar):
                 target = bool(current[key])
             else:
@@ -355,13 +374,13 @@ def _apply_fold_designer_live_settings(self, values, *, recalculate=True):
                 target = self._fold_designer_number_text(shrinks[0])
                 if self.base_plate_shrink_same_var.get() != target:
                     self.base_plate_shrink_same_var.set(target)
-        if recalculate and changed and scheduler is not None:
+        if recalculate and (changed or repaired_physical_fields) and scheduler is not None:
             scheduler.mark_dirty("settings")
     finally:
         self._settings_sync_guard = False
         if scheduler is not None:
             scheduler.end()
-    if recalculate and changed and scheduler is None:
+    if recalculate and (changed or repaired_physical_fields) and scheduler is None:
         self._request_phase6_update("geometry")
 
 def _save_fold_designer_defaults(self, context, values, corner_state=None, corner_pair_same=None):
@@ -501,6 +520,7 @@ def _apply_phase6_project_snapshot(self, snapshot):
         (snapshot or {}).get("v_miter_gui_first_bend_axes"),
         v_miter_gui_choice,
     )
+    saved_tail_review = manufacturing_api.project_operator_tail_v_review_source(snapshot or {})
     from .endcap_live_v_check_consumer import ATTR, validate_live_sources
     from .endcap_live_v_check_view import close_saved_live_check_window
     # New project/source ownership always retires the previous CHECK window.
@@ -628,14 +648,16 @@ def _apply_phase6_project_snapshot(self, snapshot):
         snapshot, snapshot,
     )
     effective = getattr(self, "_phase6_input_snapshot", None)
-    if not isinstance(effective, dict) and saved_plate:
+    if not isinstance(effective, dict) and (saved_plate or saved_tail_review):
         effective = {}
         self._phase6_input_snapshot = effective
     if isinstance(effective, dict):
-        # Opening another project without a committed plate must not recycle
-        # the previous project's LEFT pattern, even when a Designer existed.
-        effective.pop("receiving_base_plate", None)
+        # Retire old saved records on Main Open, even without an old Designer.
+        for key in ("receiving_base_plate", manufacturing_api.TAIL_LOWER_V_SNAPSHOT_KEY,
+                    manufacturing_api.TAIL_LOWER_V_FIRST_BENDS_KEY, "tail_lower_v_factory_square_marking"):
+            effective.pop(key, None)
         effective.update(deepcopy(saved_plate))
+        effective.update(saved_tail_review)
     self.workspace_controller.set_active_part(snapshot.get("active_part") or workspace.get("active_part"))
     self._active_cabinet_type = _current_cabinet_type_name(self)
     self._reload_current_baseline_features()

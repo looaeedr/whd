@@ -99,6 +99,120 @@ def plan_unconfigured_receiving_base_export_retry(
     )
 
 
+def require_current_selected_export_operator_source(expected, actual):
+    """Compare original operator inputs, including typed physical Door Features."""
+    import json
+    from .project_feature_codec import _encode
+    error = "DXF 即時操作來源已變更，請重新確認尺寸、孔位與出圖選片"
+    if expected != actual or not isinstance(expected, Mapping) or not isinstance(actual, Mapping):
+        raise ValueError(error)
+    # Ordinary mapping/dataclass equality aliases bool with int and may accept
+    # a different physical feature type. Reuse the existing saved Feature codec.
+    try:
+        before = json.dumps(_encode(expected.get("door_layout_features")), sort_keys=True, allow_nan=False)
+        after = json.dumps(_encode(actual.get("door_layout_features")), sort_keys=True, allow_nan=False)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(error) from exc
+    if before != after:
+        raise ValueError(error)
+
+
+def resolve_saved_vault_marked_endcap_export(
+    project_path, snapshot, flags, operator_source, *, live_endcap_controls, expected_sha256=None,
+):
+    """Authenticate one saved ordinary Vault head or tail through the existing normal output."""
+    from hashlib import sha256
+    import json
+    from pathlib import Path
+    from . import manufacturing_api as api
+    from .operator_root_marking_store import require_existing_normal_owner_marking_route
+
+    selected = normalize_operator_selected_export_flags(flags)
+    owner_keys = require_existing_normal_owner_marking_route(snapshot, flags, ordinary=True)
+    if not owner_keys:
+        return None
+    parts = tuple(key for key, on in selected.items() if on)
+    if len(parts) == 2 and set(parts) == {"head", "tail"}:
+        parts = ("head", "tail")
+    if (parts not in (("head",), ("tail",), ("head", "tail"))
+            or (len(parts) == 2 and set(owner_keys) != set(parts))
+            or canonical_family_name(snapshot) != "金庫型"
+            or api.normalize_quantity_snapshot(snapshot)["quantity"] != api.QuantityModel().snapshot()):
+        require_existing_normal_owner_marking_route(snapshot, flags, ordinary=False)
+    part_key = parts[0]
+    scope = f"VAULT_SAVED_{part_key.upper()}_EXPORT" if len(parts) == 1 else "VAULT_SAVED_ENDCAPS_EXPORT"
+    if "tail" in parts:
+        from .operator_tail_lower_v import (
+            TAIL_LOWER_V_FIRST_BENDS_KEY, TAIL_LOWER_V_ORIGINAL, TAIL_LOWER_V_SNAPSHOT_KEY,
+            normalize_operator_tail_lower_v_choice,
+        )
+        if (normalize_operator_tail_lower_v_choice(snapshot.get(TAIL_LOWER_V_SNAPSHOT_KEY))
+                != TAIL_LOWER_V_ORIGINAL or TAIL_LOWER_V_FIRST_BENDS_KEY in snapshot):
+            require_existing_normal_owner_marking_route(snapshot, flags, ordinary=False)
+
+    live_family = operator_source["model_selection"]
+    if (live_family["reader_present"] is not True
+            or canonical_family_name(live_family["value"]) != "金庫型"
+            or api.normalize_operator_settings_boolean(operator_source["controls"]["stock"])):
+        raise ValueError("ROOT_MARKING_EXISTING_NORMAL_ROUTE_REQUIRED: " + ", ".join(owner_keys))
+    dimensions = operator_source["dimensions"]
+    if (any(key not in snapshot or dimensions.get(key) != snapshot[key]
+            for key in ("w", "h", "d", "t", "fw"))
+            or any(api.resolve_fold_designer_legacy_numeric_settings(
+                       dimensions, part_name=part,
+                   ) != api.resolve_fold_designer_legacy_numeric_settings(
+                       snapshot, part_name=part,
+                   ) for part in (*parts, "box_body"))):
+        raise ValueError(f"{scope}_DIMENSIONS_CHANGED")
+    if (not isinstance(live_endcap_controls, Mapping)
+            or live_endcap_controls.get("assembly_relief") != (snapshot.get("assembly_relief") or {})
+            or api.normalize_endcap_fw_state(live_endcap_controls) != api.normalize_endcap_fw_state(snapshot)
+            or api.normalize_endcap_bottom_wrap_state({**live_endcap_controls, "model": live_family["value"]})
+               != api.normalize_endcap_bottom_wrap_state(snapshot)
+            or api.project_manufacturing_scene_joint_source(live_endcap_controls)
+               != api.project_manufacturing_scene_joint_source(snapshot)):
+        raise ValueError(f"{scope}_CONTROLS_CHANGED")
+    if not project_path:
+        raise ValueError(f"{scope}_SOURCE_REQUIRED")
+    payload = Path(project_path).read_bytes()
+    digest = sha256(payload).hexdigest()
+    if expected_sha256 is not None and expected_sha256 != digest:
+        raise ValueError(f"{scope}_SOURCE_CHANGED")
+    saved = api.project_operator_project_for_read(
+        api.decode_project_value(json.loads(payload)),
+    )["snapshot"]
+    # This is the exact saved Project receipt, not a numeric geometry input.
+    # Python mapping equality aliases bools with integers (and ints with
+    # floats); require the existing typed persisted encoding as well.
+    try:
+        same_source = (isinstance(snapshot, Mapping) and saved == snapshot
+                       and json.dumps(api.encode_project_value(saved), sort_keys=True, allow_nan=False)
+                       == json.dumps(api.encode_project_value(dict(snapshot)), sort_keys=True, allow_nan=False))
+    except (TypeError, ValueError, OverflowError):
+        same_source = False
+    if not same_source:
+        raise ValueError(f"{scope}_SOURCE_CHANGED")
+    geometries = tuple(api.resolve_saved_endcap_copy_geometry(saved, part) for part in parts)
+    from dataclasses import replace
+    geometry = replace(geometries[0], parts=tuple(part for item in geometries for part in item.parts))
+    return digest, saved, geometry
+
+
+def resolve_saved_vault_marked_head_export(
+    project_path, snapshot, flags, operator_source, *, live_head_controls, expected_sha256=None,
+):
+    """Compatibility entry for the original head-only operation."""
+    parts = tuple(key for key, on in normalize_operator_selected_export_flags(flags).items() if on)
+    if parts != ("head",):
+        from .operator_root_marking_store import require_existing_normal_owner_marking_route
+        require_existing_normal_owner_marking_route(snapshot, flags, ordinary=False)
+        return None
+    return resolve_saved_vault_marked_endcap_export(
+        project_path, snapshot, flags, operator_source,
+        live_endcap_controls=live_head_controls, expected_sha256=expected_sha256,
+    )
+
+
 def save_selected_resolved_manufacturing_dxf(
     receiving_snapshot, resolved, flags, folder, *, read_current_owner_source=None,
     owner_guard_sink=None,

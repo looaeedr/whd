@@ -100,6 +100,9 @@ from .sheetmetal_feature_surface import (
     feature_with_offset,
     build_feature_placement_guides,
 )
+VAULT_TAIL_FACTORY_SQUARE_ID = "WHD_VAULT_ENDCAP_FACTORY_SQUARE_V1"
+
+
 @dataclass(frozen=True)
 class VaultEndCapFeaturePolicy:
     hanging_hole_radius: float

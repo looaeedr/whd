@@ -13,14 +13,47 @@ from .policy import canonical_family_name, resolve_standard_cabinet_topology
 from .wire_pull_holes import (
     FIXED_LAYOUT_LEGACY, FIXED_LAYOUT_SPAN_TIERS,
     HoleDefaults, HoleOptions, HoleAddition, HoleSizeOverride, propose, confirm,
+    addition_owner, UV_ANCHOR_NORMALS,
 )
 
 KEY = 'wire_pull_standard'
 FAMILY = '拉線箱'
+_UNSET_ANCHOR_FACES = object()
 
 
 def is_wire_pull_project_snapshot(snapshot):
     return KEY in snapshot or canonical_family_name(snapshot) == FAMILY
+
+
+def _hole_addition_record(addition):
+    # Keep the original four-field record exactly for legacy groups. Explicit
+    # UV is a new, discriminated source, never inferred from two XY numbers.
+    common = dict(group_id=addition.group_id, kind=addition.kind, face_id=addition.face_id)
+    owner, _ = addition_owner(addition)
+    if addition.part_key is not None:
+        common['part_key'] = owner
+    if addition.face_uv is None:
+        return dict(common, xy=list(addition.xy))
+    return dict(common, xy=None, face_uv=list(addition.face_uv))
+
+
+def _hole_addition_from_record(record):
+    keys = ('group_id', 'kind', 'face_id', 'xy')
+    side = isinstance(record, dict) and 'face_uv' in record
+    owned = isinstance(record, dict) and 'part_key' in record
+    fields = (*keys, 'face_uv', 'part_key') if owned else ((*keys, 'face_uv') if side else keys)
+    values = dict(_strict_record(record, fields))
+    point_key = 'face_uv' if side else 'xy'
+    if (side and values['xy'] is not None or not isinstance(values[point_key], (tuple, list))
+            or owned and values['part_key'] not in ('head', 'tail', 'lid')):
+        raise ValueError('WIRE_PULL_PROJECT_SOURCE_INVALID')
+    values[point_key] = tuple(values[point_key])
+    addition = HoleAddition(**values)
+    try:
+        addition_owner(addition)
+    except ValueError as exc:
+        raise ValueError('WIRE_PULL_PROJECT_SOURCE_INVALID') from exc
+    return addition
 
 
 def _strict_record(value, keys):
@@ -128,6 +161,11 @@ def _source_snapshot(spec, proposal, *, physical=None, rear_fixed_holes=None):
     if rear_fixed_holes is not None and cover is None:
         raise ValueError('WIRE_PULL_REAR_FIXED_HOLES_COVER_SOURCE_REQUIRED')
     hole_options = asdict(proposal.options)
+    if proposal.options.anchor_faces is None:
+        # Legacy v1 source remains byte-for-byte stable and means rear only.
+        hole_options.pop('anchor_faces')
+    else:
+        hole_options['anchor_faces'] = [list(identity) for identity in proposal.options.anchor_faces]
     if proposal.options.fixed_layout == FIXED_LAYOUT_LEGACY:
         # Keep legacy archives canonical, including exact identity/source hashes.
         del hole_options["fixed_layout"]
@@ -138,7 +176,7 @@ def _source_snapshot(spec, proposal, *, physical=None, rear_fixed_holes=None):
         'spec': spec_data, 'options': hole_options,
         'manual': [[key, list(features)] for key, features in proposal.manual],
         'overrides': [[key, list(point)] for key, point in proposal.overrides],
-        'additions': [{**asdict(a), 'xy': list(a.xy)} for a in proposal.additions],
+        'additions': [_hole_addition_record(a) for a in proposal.additions],
         'removed': list(proposal.removed), 'sizes': [asdict(s) for s in proposal.sizes],
         'identity': _identity(
             spec, proposal, physical=physical,
@@ -171,20 +209,198 @@ def build_wire_pull_project_snapshot(spec, proposal):
     return _source_snapshot(spec, proposal)
 
 
-def _restore_project(snapshot, *, include_rear_fixed_holes=True, return_fixed_holes=False):
+def propose_wire_pull_hole_defaults(snapshot, *, expected_snapshot, defaults,
+                                    anchor_faces=_UNSET_ANCHOR_FACES):
+    """Return an immutable six-default edit for an existing standard project.
+
+    The original project remains the source until its caller confirms the
+    candidate. Existing manual features and all other hole-source records are
+    replayed through the same canonical proposal owner.
+    """
+    from ..project_feature_codec import _decode
+
+    decoded = _decode(snapshot)
+    expected = _decode(expected_snapshot)
+    if decoded != expected:
+        raise ValueError('WIRE_PULL_PROJECT_SOURCE_CHANGED')
+    row = decoded.get(KEY) if isinstance(decoded, dict) else None
+    if (not isinstance(row, dict) or type(row.get('version')) is not int
+            or row['version'] not in (1, 3, 15)):
+        raise ValueError('WIRE_PULL_HOLE_DEFAULTS_PROJECT_VERSION_UNSUPPORTED')
+    if row['version'] == 15:
+        from .wire_pull_rear_seal_project import replay_hole_defaults
+        return replay_hole_defaults(decoded, defaults=defaults, anchor_faces=anchor_faces)
+    original, _renders, physical, saved_fixed = _restore_project(
+        decoded, return_fixed_holes=True,
+    )
+    has_rear_pairs = row['version'] == 3
+    if has_rear_pairs != (physical is not None and saved_fixed is not None):
+        raise ValueError('WIRE_PULL_HOLE_DEFAULTS_PROJECT_VERSION_UNSUPPORTED')
+    if not has_rear_pairs and physical is not None:
+        raise ValueError('WIRE_PULL_HOLE_DEFAULTS_PROJECT_VERSION_UNSUPPORTED')
+    if isinstance(defaults, HoleDefaults):
+        checked_defaults = defaults
+    elif isinstance(defaults, Mapping):
+        checked_defaults = _typed(HoleDefaults, dict(defaults))
+    else:
+        raise ValueError('WIRE_PULL_HOLE_DEFAULTS_REQUIRED')
+    option_changes = {'defaults': checked_defaults}
+    if anchor_faces is not _UNSET_ANCHOR_FACES:
+        if not isinstance(anchor_faces, (tuple, list)):
+            raise ValueError('WIRE_PULL_ANCHOR_FACE_SELECTION_INVALID')
+        try:
+            option_changes['anchor_faces'] = tuple(tuple(identity) for identity in anchor_faces)
+        except TypeError as exc:
+            raise ValueError('WIRE_PULL_ANCHOR_FACE_SELECTION_INVALID') from exc
+    proposal = propose(
+        _bare_proposal(original).spec,
+        replace(original.options, **option_changes),
+        manual=original.manual,
+        overrides=original.overrides,
+        additions=original.additions,
+        removed=original.removed,
+        sizes=original.sizes,
+    )
+    if proposal.conflicts:
+        raise ValueError('WIRE_PULL_HOLE_DEFAULTS_CONFLICT:' + '|'.join(proposal.conflicts))
+    if not has_rear_pairs:
+        candidate = build_wire_pull_project_snapshot(proposal.spec, proposal)
+        return proposal, candidate
+
+    # The incoming v3 fixed-pair record has already been revalidated. Reuse
+    # the original bare plate proposal, installed-cover owner and paired-hole
+    # solver; never transplant stale positions or infer a different cover.
+    from .wire_pull_holes import _propose_rear_flat_cover_fixed_holes_check_from_source
+    physical = _resolve_rear_flat_cover_physical(
+        proposal, original.spec.rear_flat_cover_thickness_mm,
+    )
+    proposal = replace(proposal, spec=original.spec)
+    check = _propose_rear_flat_cover_fixed_holes_check_from_source(
+        proposal, physical, ('box_body', 'rear'),
+    )
+    candidate = _source_snapshot(
+        original.spec, proposal, physical=check.geometry, rear_fixed_holes=check,
+    )
+    return proposal, candidate
+
+
+def _restore_project(snapshot, *, include_rear_fixed_holes=True, return_fixed_holes=False,
+                     allow_rear_seal_check=False):
     _strict_record(snapshot, ('model', KEY))
     if snapshot['model'] != FAMILY:
         raise ValueError('WIRE_PULL_PROJECT_FAMILY_INVALID')
     raw = snapshot[KEY]
+    if isinstance(raw, dict) and raw.get('version') == 40:
+        from .wire_pull_shared_opening_strip_profile_project import BLOCKER
+        raise ValueError(BLOCKER)
+    if isinstance(raw, dict) and raw.get('version') == 32:
+        from .wire_pull_flat_primary_project import BLOCKER
+        raise ValueError(BLOCKER)
+    if isinstance(raw, dict) and raw.get('version') == 30:
+        from .wire_pull_l_primary_project import BLOCKER
+        raise ValueError(BLOCKER)
+    if isinstance(raw, dict) and raw.get('version') == 29:
+        from .wire_pull_opposed_right_seal_manufacturing_project import saved_export_rows
+        proposal, renders, physical, _ = saved_export_rows(snapshot)
+        result = (proposal, renders, physical)
+        return (*result, None) if return_fixed_holes else result
+    if isinstance(raw, dict) and raw.get('version') == 28:
+        from .wire_pull_opposed_right_seal_project import BLOCKER
+        raise ValueError(BLOCKER)
+    if isinstance(raw, dict) and raw.get('version') == 26:
+        from .wire_pull_mixed_strip_manufacturing_project import BLOCKER
+        raise ValueError(BLOCKER)
+    if isinstance(raw, dict) and raw.get('version') == 25:
+        from .wire_pull_mixed_strip_project import BLOCKER
+        raise ValueError(BLOCKER)
     if isinstance(raw,dict) and raw.get('version')==7:
         return _restore_rear_left_project(snapshot, return_fixed_holes=return_fixed_holes)
+    if isinstance(raw, dict) and raw.get('version') == 35:
+        from .wire_pull_folded_cover_manufacturing_project import saved_export_rows
+        proposal, renders, physical, _ = saved_export_rows(snapshot)
+        result = (proposal, renders, physical)
+        return (*result, None) if return_fixed_holes else result
+    if isinstance(raw, dict) and raw.get('version') == 34:
+        from .wire_pull_folded_cover_pair_project import BLOCKER
+        raise ValueError(BLOCKER)
     if isinstance(raw, dict) and raw.get('version') == 8:
         raise ValueError('WIRE_PULL_FOLDED_COVER_CHECK_ONLY')
     if isinstance(raw, dict) and raw.get('version') == 10:
         raise ValueError('WIRE_PULL_HEAD_REAR_CORNER_CHECK_ONLY')
+    if isinstance(raw, dict) and raw.get('version') == 36:
+        raise ValueError('WIRE_PULL_TAIL_REAR_CORNER_CHECK_ONLY')
+    if isinstance(raw, dict) and raw.get('version') == 39:
+        from .wire_pull_right_full_pairs_formal import saved_export_rows
+        proposal, renders, physical, _ = saved_export_rows(snapshot)
+        result = (proposal, renders, physical)
+        return (*result, None) if return_fixed_holes else result
+    if isinstance(raw, dict) and raw.get('version') == 38:
+        from .wire_pull_right_shared_corners_project import CHECK_ONLY
+        raise ValueError(CHECK_ONLY)
+    if isinstance(raw, dict) and raw.get('version') == 37:
+        from .wire_pull_right_shared_strip_project import CHECK_ONLY
+        raise ValueError(CHECK_ONLY)
+    if isinstance(raw, dict) and raw.get('version') in (22, 27):
+        # Saved composed export uses its dedicated validated owner until the
+        # workspace learns to display this source; never project the bare box.
+        raise ValueError('WIRE_PULL_THREE_INDEPENDENT_COVER_MANUFACTURING_WORKSPACE_UNSUPPORTED')
+    if isinstance(raw, dict) and raw.get('version') == 21:
+        from .wire_pull_three_cover_fixed_pair_project import BLOCKER
+        raise ValueError(BLOCKER)
+    if isinstance(raw, dict) and raw.get('version') == 19:
+        from .wire_pull_three_cover_project import BLOCKER
+        raise ValueError(BLOCKER)
+    if isinstance(raw, dict) and raw.get('version') == 14:
+        from .wire_pull_independent_cover_project import BLOCKER
+        raise ValueError(BLOCKER)
     if isinstance(raw, dict) and raw.get('version') == 11:
         raise ValueError('WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY')
-    if isinstance(raw, dict) and raw.get('version') == 12:
+    if isinstance(raw, dict) and raw.get('version') == 15:
+        from .wire_pull_rear_seal_project import validate
+        if not allow_rear_seal_check:
+            raise ValueError('WIRE_PULL_REAR_SEAL_PROJECT_EDIT_REQUIRED')
+        _, (proposal, original_renders, original_physical, fixed), check, enabled = validate(snapshot)
+        physical=check.geometry if enabled else original_physical
+        renders=tuple((part.part_key, part.render_data) for part in check.geometry.parts) if enabled else original_renders
+        result=(proposal, renders, physical)
+        return (*result, fixed) if return_fixed_holes else result
+    if isinstance(raw, dict) and raw.get('version') == 24:
+        from .wire_pull_dual_endcap_fastener_manufacturing_project import saved_export_rows
+        proposal, renders, physical, _ = saved_export_rows(snapshot)
+        result = (proposal, renders, physical)
+        return (*result, None) if return_fixed_holes else result
+    if isinstance(raw, dict) and raw.get('version') == 23:
+        from .wire_pull_dual_endcap_fastener_project import BLOCKER
+        raise ValueError(BLOCKER)
+    if isinstance(raw, dict) and raw.get('version') == 20:
+        from .wire_pull_head_tail_flat_cover_project import _dual_validate
+        _, proposal, check = _dual_validate(snapshot)
+        physical = check.geometry
+        renders = tuple((part.part_key, part.render_data) for part in physical.parts)
+        result = (proposal, renders, physical)
+        return (*result, None) if return_fixed_holes else result
+    if isinstance(raw, dict) and raw.get('version') == 16:
+        from .wire_pull_head_tail_flat_cover_project import validate
+        _, proposal, check = validate(snapshot)
+        physical = check.geometry
+        renders = tuple((part.part_key, part.render_data) for part in physical.parts)
+        result = (proposal, renders, physical)
+        return (*result, None) if return_fixed_holes else result
+    if isinstance(raw, dict) and raw.get('version') == 17:
+        from .wire_pull_head_tail_fastener_project import validate
+        _, proposal, cover_check, _band_check = validate(snapshot)
+        physical = cover_check.geometry
+        renders = tuple((part.part_key, part.render_data) for part in physical.parts)
+        result = (proposal, renders, physical)
+        return (*result, None) if return_fixed_holes else result
+    if isinstance(raw, dict) and raw.get('version') == 18:
+        from .wire_pull_head_tail_fastener_manufacturing_project import validate
+        _, proposal, _cover_check, cut = validate(snapshot)
+        physical = cut.geometry
+        renders = tuple((part.part_key, part.render_data) for part in physical.parts)
+        result = (proposal, renders, physical)
+        return (*result, None) if return_fixed_holes else result
+    if isinstance(raw, dict) and raw.get('version') in (12,13):
         from .wire_pull_left_seal_project import validate
         _,proposal,physical,_=validate(snapshot)
         renders=tuple((part.part_key,part.render_data) for part in physical.parts)
@@ -242,17 +458,26 @@ def _restore_project(snapshot, *, include_rear_fixed_holes=True, return_fixed_ho
     option_keys = {f.name for f in fields(HoleOptions)}
     raw_options = raw['options']
     if isinstance(raw_options, dict) and 'fixed_layout' in raw_options:
-        options = dict(_strict_record(raw_options, option_keys))
+        allowed_options = option_keys - {'anchor_faces'}
+        if set(raw_options) == option_keys:
+            allowed_options = option_keys
+        options = dict(_strict_record(raw_options, allowed_options))
         if options['fixed_layout'] != FIXED_LAYOUT_SPAN_TIERS:
             raise ValueError('WIRE_PULL_FIXED_LAYOUT_INVALID')
     else:
-        options = dict(_strict_record(raw_options, option_keys - {'fixed_layout'}))
+        allowed_options = option_keys - {'fixed_layout', 'anchor_faces'}
+        if isinstance(raw_options, dict) and 'anchor_faces' in raw_options:
+            allowed_options = option_keys - {'fixed_layout'}
+        options = dict(_strict_record(raw_options, allowed_options))
     options['defaults'] = _typed(HoleDefaults, options['defaults'])
-    additions = []
-    for record in raw['additions']:
-        row = dict(_strict_record(record, (f.name for f in fields(HoleAddition))))
-        row['xy'] = tuple(row['xy'])
-        additions.append(HoleAddition(**row))
+    if 'anchor_faces' in options:
+        if not isinstance(options['anchor_faces'], (tuple, list)):
+            raise ValueError('WIRE_PULL_PROJECT_SOURCE_INVALID')
+        try:
+            options['anchor_faces'] = tuple(tuple(identity) for identity in options['anchor_faces'])
+        except TypeError as exc:
+            raise ValueError('WIRE_PULL_PROJECT_SOURCE_INVALID') from exc
+    additions = [_hole_addition_from_record(record) for record in raw['additions']]
     proposal = propose(spec, HoleOptions(**options), manual=raw['manual'],
                        overrides=raw['overrides'], additions=additions,
                        removed=raw['removed'], sizes=tuple(_typed(HoleSizeOverride, r) for r in raw['sizes']))
@@ -311,7 +536,7 @@ def _restore_project(snapshot, *, include_rear_fixed_holes=True, return_fixed_ho
 
 
 def restore_wire_pull_project_snapshot(snapshot):
-    proposal, renders, _ = _restore_project(snapshot)
+    proposal, renders, _ = _restore_project(snapshot, allow_rear_seal_check=True)
     return proposal, renders
 
 
@@ -320,10 +545,39 @@ def project_wire_pull_opening_controls(snapshot):
     from ..project_feature_codec import _decode
     from .wire_pull_holes import (rear_opening_bounds, right_opening_bounds,
                                   left_opening_bounds, head_opening_bounds, tail_opening_bounds)
-    proposal, _, _ = _restore_project(_decode(snapshot))
+    proposal, _, _ = _restore_project(_decode(snapshot), allow_rear_seal_check=True)
     bare = _bare_proposal(proposal)
     return proposal, tuple(read(bare) for read in (rear_opening_bounds, right_opening_bounds,
                                                    left_opening_bounds, head_opening_bounds, tail_opening_bounds))
+
+
+def project_plain_overlay_view_dimensions(geometry):
+    """Measure a resolved ordinary external-cover assembly, not source W/H/D.
+
+    Only the original four physical parts plus planar outside covers belong
+    to this display contract. More complex CHECK/composed scopes retain their
+    own existing Engine projections. Never rebuild or reposition a solid.
+    """
+    from ..contracts import ResolvedManufacturingGeometry
+    from ..assembly_geometry_primitives import triangle_bounds
+
+    if not isinstance(geometry, ResolvedManufacturingGeometry):
+        raise ValueError("WIRE_PULL_PLAIN_OVERLAY_VIEW_SOURCE_REQUIRED")
+    base = {"box_body", "lid", "head", "tail"}
+    overlays = {"rear_flat_cover", "left_flat_cover", "right_flat_cover"}
+    parts = tuple(geometry.parts)
+    keys = {part.part_key for part in parts}
+    if not keys & overlays or keys - (base | overlays):
+        return None
+    if len(keys) != len(parts) or not base <= keys or any(not part.formed_world_triangles for part in parts):
+        raise ValueError("WIRE_PULL_PLAIN_OVERLAY_VIEW_SOURCE_REQUIRED")
+    bounds = triangle_bounds(tuple(t for part in parts for t in part.formed_world_triangles))
+    if not bounds or len(bounds) != 3:
+        raise ValueError("WIRE_PULL_PLAIN_OVERLAY_VIEW_SOURCE_REQUIRED")
+    values = tuple(high-low for low, high in bounds)
+    if any(not isfinite(v) or v <= 0 for v in values):
+        raise ValueError("WIRE_PULL_PLAIN_OVERLAY_VIEW_SOURCE_REQUIRED")
+    return values
 
 
 def project_wire_pull_left_split_openings(snapshot):
@@ -332,6 +586,100 @@ def project_wire_pull_left_split_openings(snapshot):
     from .wire_pull_holes import left_split_openings
     proposal, _, _ = _restore_project(_decode(snapshot))
     return left_split_openings(_bare_proposal(proposal))
+
+
+def _edit_wall_anchor_source(snapshot, *, expected_snapshot, operation, identity,
+                             group_id, coordinate, coordinate_space, allowed_faces, face_error):
+    """Single immutable source transaction using the existing physical proposal.
+
+    Rear XY preserves the legacy world-coordinate source, including factory
+    groups; UV edits are restricted to explicit selected-face additions.
+    """
+    from ..project_feature_codec import _decode
+    from .wire_pull_holes import _side_source
+    if expected_snapshot is None or _decode(snapshot) != _decode(expected_snapshot):
+        raise ValueError('WIRE_PULL_PROJECT_SOURCE_CHANGED')
+    decoded = _decode(snapshot)
+    row = decoded.get(KEY)
+    if not isinstance(row, dict) or type(row.get('version')) is not int or row['version'] != 1:
+        raise ValueError('WIRE_PULL_SIDE_ANCHOR_PROJECT_VERSION_UNSUPPORTED')
+    if not isinstance(identity, tuple) or identity not in allowed_faces:
+        raise ValueError(face_error)
+    proposal, _, physical = _restore_project(decoded)
+    if physical is not None or not proposal.options.anchor:
+        raise ValueError('WIRE_PULL_SIDE_ANCHOR_SOURCE_UNSUPPORTED')
+    is_uv = coordinate_space == 'UV'
+    if not isinstance(group_id, str) or not group_id:
+        raise ValueError('WIRE_PULL_HOLE_ADDITION_INVALID')
+    auto_face_names = {('box_body', 'rear'): 'rear', ('box_body', 'left'): 'left',
+                       ('box_body', 'right'): 'right', ('head', 'outer'): 'head',
+                       ('tail', 'outer'): 'tail', ('lid', 'outer'): 'lid'}
+    auto_name = auto_face_names.get(identity)
+    is_auto_group = (auto_name is not None and group_id.startswith(f'anchor:auto:{auto_name}:'))
+    if operation == 'add' and (not group_id.startswith('added:') or not group_id[6:]):
+        raise ValueError('WIRE_PULL_HOLE_ADDITION_INVALID')
+    if is_uv and not group_id.startswith('added:') and not group_id.startswith('anchor:auto:'):
+        raise ValueError('WIRE_PULL_HOLE_ADDITION_INVALID')
+    if operation in ('add','move') and (not isinstance(coordinate, tuple) or len(coordinate) != 2
+            or any(isinstance(v,bool) or not isinstance(v,(int,float)) or not isfinite(v) for v in coordinate)):
+        raise ValueError('WIRE_PULL_HOLE_ADDITION_POSITION_INVALID')
+    additions = proposal.additions
+    moves = dict(proposal.overrides)
+    removed = proposal.removed
+    if is_uv:
+        active = {a.group_id for a in additions if _side_source(a)
+                  and a.group_id not in removed and addition_owner(a) == identity}
+        if is_auto_group:
+            active.update(m.group_id for m in proposal.members
+                          if m.kind == 'anchor' and (m.part_key, m.face_id) == identity
+                          and m.group_id == group_id)
+    else:
+        active = {m.group_id for m in proposal.members
+                  if m.kind == 'anchor' and (m.part_key, m.face_id) == identity}
+    if operation == 'add':
+        if group_id in {a.group_id for a in additions}:
+            raise ValueError('WIRE_PULL_HOLE_ADDITION_DUPLICATE')
+        owner, face_id = identity
+        additions += (HoleAddition(group_id, 'anchor', face_id,
+                                   None if is_uv else coordinate,
+                                   coordinate if is_uv else None,
+                                   part_key=None if owner == 'box_body' else owner),)
+    elif operation in ('move','remove'):
+        if group_id not in active:
+            raise ValueError('WIRE_PULL_SIDE_ANCHOR_SOURCE_CHANGED')
+        if operation == 'move':
+            moves[group_id] = coordinate
+        else:
+            if coordinate is not None:
+                raise ValueError('WIRE_PULL_SIDE_ANCHOR_SOURCE_INVALID')
+            removed += (group_id,)
+    else:
+        raise ValueError('WIRE_PULL_SIDE_ANCHOR_OPERATION_INVALID')
+    updated = propose(proposal.spec, proposal.options, manual=proposal.manual,
+                      additions=additions, overrides=tuple(moves.items()), removed=removed, sizes=proposal.sizes)
+    result = build_wire_pull_project_snapshot(proposal.spec, updated)
+    _restore_project(result)
+    return result
+
+
+def edit_side_wall_anchor_source(snapshot, *, expected_snapshot, operation, identity, group_id, face_uv=None):
+    return _edit_wall_anchor_source(snapshot, expected_snapshot=expected_snapshot, operation=operation,
+        identity=identity, group_id=group_id, coordinate=face_uv, coordinate_space='UV',
+        allowed_faces=(('box_body','left'), ('box_body','right')),
+        face_error='WIRE_PULL_SIDE_ANCHOR_FACE_REQUIRED')
+
+
+def edit_anchor_face_source(snapshot, *, expected_snapshot, operation, identity, group_id, face_uv=None):
+    return _edit_wall_anchor_source(snapshot, expected_snapshot=expected_snapshot, operation=operation,
+        identity=identity, group_id=group_id, coordinate=face_uv, coordinate_space='UV',
+        allowed_faces=tuple(UV_ANCHOR_NORMALS), face_error='WIRE_PULL_ANCHOR_FACE_REQUIRED')
+
+
+def edit_rear_wall_anchor_source(snapshot, *, expected_snapshot, operation, identity, group_id, world_xy=None):
+    """Preserve original rear world XY records and actual factory/manual groups."""
+    return _edit_wall_anchor_source(snapshot, expected_snapshot=expected_snapshot, operation=operation,
+        identity=identity, group_id=group_id, coordinate=world_xy, coordinate_space='XY',
+        allowed_faces=(('box_body','rear'),), face_error='WIRE_PULL_REAR_ANCHOR_FACE_REQUIRED')
 
 
 def edit_wire_pull_left_split_openings_source(
@@ -434,6 +782,8 @@ def _edit_side_cover_source(snapshot, *, side, enabled, cover_thickness_mm=None)
         raise ValueError('WIRE_PULL_'+side.upper()+'_COVER_PROJECT_EDIT_INVALID')
     decoded=_decode(snapshot)
     raw=decoded.get(KEY,{})
+    if isinstance(raw,dict) and raw.get('version')==13:
+        raise ValueError('WIRE_PULL_RIGHT_SEAL_PROJECT_EDIT_REQUIRED')
     if isinstance(raw,dict) and raw.get('version')==9:
         if side!='left' or enabled:
             raise ValueError('WIRE_PULL_LEFT_PAIR_PROJECT_EDIT_REQUIRED')
@@ -484,6 +834,10 @@ def edit_part_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bo
     )
     from .policy import resolve_standard_cabinet_topology
     from .wire_pull_holes import propose, propose_with_openings
+
+    if snapshot.get(KEY,{}).get('version')==8:
+        from .wire_pull_folded_cover_project import edit_width_source
+        return edit_width_source(snapshot,part_key,axis,operator_rows,opening_bounds=opening_bounds)
 
     if snapshot.get(KEY,{}).get('version')==9:
         _restore_project(snapshot)
@@ -662,7 +1016,107 @@ def edit_part_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bo
 
 
 def normalize_wire_pull_project_snapshot(snapshot):
-    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 12:
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 39:
+        from .wire_pull_right_full_pairs_formal import validate
+        validate(snapshot)
+        return deepcopy(snapshot)
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 38:
+        from .wire_pull_right_shared_corners_project import validate
+        validate(snapshot)
+        return deepcopy(snapshot)
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 37:
+        from .wire_pull_right_shared_strip_project import validate
+        validate(snapshot)
+        return deepcopy(snapshot)
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 35:
+        from .wire_pull_folded_cover_manufacturing_project import validate
+        validate(snapshot)
+        return deepcopy(snapshot)
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 34:
+        from .wire_pull_folded_cover_pair_project import validate
+        validate(snapshot)
+        return deepcopy(snapshot)
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 33:
+        from .wire_pull_l_formal_project import validate_flat
+        validate_flat(snapshot)
+        return deepcopy(snapshot)
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 32:
+        from .wire_pull_flat_primary_project import validate
+        validate(snapshot)
+        return deepcopy(snapshot)
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 31:
+        from .wire_pull_l_formal_project import validate
+        validate(snapshot)
+        return deepcopy(snapshot)
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 30:
+        from .wire_pull_l_primary_project import validate
+        validate(snapshot)
+        return deepcopy(snapshot)
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 27:
+        from .wire_pull_three_cover_manufacturing_project import validate_withdrawal
+        validate_withdrawal(snapshot)
+        return deepcopy(snapshot)
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 29:
+        from .wire_pull_opposed_right_seal_manufacturing_project import validate
+        validate(snapshot)
+        return deepcopy(snapshot)
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 28:
+        from .wire_pull_opposed_right_seal_project import validate
+        validate(snapshot)
+        return deepcopy(snapshot)
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 26:
+        from .wire_pull_mixed_strip_manufacturing_project import validate
+        validate(snapshot)
+        return deepcopy(snapshot)
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 25:
+        from .wire_pull_mixed_strip_project import validate
+        validate(snapshot)
+        return deepcopy(snapshot)
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 24:
+        from .wire_pull_dual_endcap_fastener_manufacturing_project import validate
+        validate(snapshot)
+        return deepcopy(snapshot)
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 23:
+        from .wire_pull_dual_endcap_fastener_project import validate
+        validate(snapshot)
+        return deepcopy(snapshot)
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 22:
+        from .wire_pull_three_cover_manufacturing_project import validate
+        validate(snapshot)
+        return deepcopy(snapshot)
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 21:
+        from .wire_pull_three_cover_fixed_pair_project import validate
+        validate(snapshot)
+        return deepcopy(snapshot)
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 20:
+        from .wire_pull_head_tail_flat_cover_project import _dual_validate
+        _dual_validate(snapshot)
+        return deepcopy(snapshot)
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 19:
+        from .wire_pull_three_cover_project import validate
+        validate(snapshot)
+        return deepcopy(snapshot)
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 18:
+        from .wire_pull_head_tail_fastener_manufacturing_project import validate
+        validate(snapshot)
+        return deepcopy(snapshot)
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 17:
+        from .wire_pull_head_tail_fastener_project import validate
+        validate(snapshot)
+        return deepcopy(snapshot)
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 16:
+        from .wire_pull_head_tail_flat_cover_project import validate
+        validate(snapshot)
+        return deepcopy(snapshot)
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 14:
+        from .wire_pull_independent_cover_project import validate
+        validate(snapshot)
+        return deepcopy(snapshot)
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 15:
+        from .wire_pull_rear_seal_project import validate
+        validate(snapshot)
+        return deepcopy(snapshot)
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') in (12,13):
         from .wire_pull_left_seal_project import validate
         validate(snapshot)
         return deepcopy(snapshot)
@@ -670,8 +1124,16 @@ def normalize_wire_pull_project_snapshot(snapshot):
         from .wire_pull_shared_opening_strip_project import project_view
         project_view(snapshot)
         return deepcopy(snapshot)
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 40:
+        from .wire_pull_shared_opening_strip_profile_project import validate
+        validate(snapshot)
+        return deepcopy(snapshot)
     if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 10:
         from .wire_pull_head_corner_project import project_view
+        project_view(snapshot)
+        return deepcopy(snapshot)
+    if isinstance(snapshot.get(KEY), dict) and snapshot[KEY].get('version') == 36:
+        from .wire_pull_tail_corner_project import project_view
         project_view(snapshot)
         return deepcopy(snapshot)
     if isinstance(snapshot.get(KEY),dict) and snapshot[KEY].get('version') == 9:
@@ -774,6 +1236,30 @@ def preview_head_rear_corner_check(snapshot, *, amount_t):
     )
 
 
+def preview_tail_rear_corner_check(snapshot, *, amount_t):
+    """Replay exact saved v1 features on the detached tail rear pair CHECK."""
+    from ..manufacturing_contracts import (
+        ManufacturingResolveResult, ManufacturingDiagnosticsResult,
+        ManufacturingMutationResult, ManufacturingEffects, ManufacturingCacheReceipt,
+    )
+    from .wire_pull_holes import confirm_topology
+
+    if not isinstance(snapshot, dict) or not isinstance(snapshot.get(KEY), dict) or snapshot[KEY].get("version") != 1:
+        raise ValueError("WIRE_PULL_TAIL_REAR_CORNER_CHECK_SOURCE_REQUIRED")
+    if amount_t is None:
+        raise ValueError("WIRE_PULL_TAIL_REAR_CORNER_AMOUNT_REQUIRED")
+    proposal, _, _ = _restore_project(snapshot)
+    if proposal.spec.tail_form != "folded":
+        raise ValueError("WIRE_PULL_TAIL_REAR_CORNER_CHECK_PART_REQUIRED")
+    physical = confirm_topology(proposal.spec, proposal, manual=proposal.manual,
+                                _tail_rear_amount_check=amount_t)
+    return proposal, ManufacturingResolveResult(
+        _resolved_geometry(physical),
+        ManufacturingDiagnosticsResult(warnings=("WIRE_PULL_TAIL_REAR_CORNER_CHECK_ONLY",)),
+        ManufacturingMutationResult(), ManufacturingEffects(), ManufacturingCacheReceipt(),
+    )
+
+
 def resolve_committed_manufacturing(request, snapshot):
     """Normalize the confirmed P1 source into the existing common result.
 
@@ -799,7 +1285,68 @@ def resolve_committed_manufacturing(request, snapshot):
             or (request.canonical_part_keys and request.canonical_part_keys != PART_KEYS)):
         raise ValueError("WIRE_PULL_COMMON_REQUEST_SOURCE_CONFLICT")
     source = _decode(snapshot)
+    if type(source[KEY]['version']) is int and source[KEY]['version'] == 40:
+        from .wire_pull_shared_opening_strip_profile_project import workspace_view
+        return workspace_view(source)[1]
+    if type(source[KEY]['version']) is int and source[KEY]['version'] == 11:
+        # A same-version strip CHECK can have the same workspace warning.
+        # Qualify its exact source before exposing the existing workspace.
+        from .wire_pull_shared_opening_strip_project import _saved_export_rows, workspace_view
+        _saved_export_rows(source)
+        return workspace_view(source)[1]
+    if type(source[KEY]['version']) is int and source[KEY]['version'] == 14:
+        # Keep CHECK-only sources blocked and keep the actual selection source.
+        from .wire_pull_saved_export import _saved_independent_cover_rows
+        from .wire_pull_independent_cover_project import workspace_view
+        _saved_independent_cover_rows(source)
+        return workspace_view(source)[1]
+    if type(source[KEY]['version']) is int and source[KEY]['version'] in (22, 27):
+        # The formal three-cover workspace already owns source replay,
+        # selection receipts and the saved-export validation warning.
+        from .wire_pull_three_cover_project import workspace_view
+        return workspace_view(source)[1]
+    if type(source[KEY]['version']) is int and source[KEY]['version'] in (26, 31):
+        # The saved-row owner also enforces pitch/material qualification.
+        # A v26 workspace preview alone does not grant that qualification.
+        if source[KEY]['version'] == 26:
+            from .wire_pull_mixed_strip_manufacturing_project import saved_export_rows
+        else:
+            from .wire_pull_l_formal_project import saved_export_rows
+        _, _, physical, _ = saved_export_rows(source)
+        return ManufacturingResolveResult(
+            _resolved_geometry(physical), ManufacturingDiagnosticsResult(),
+            ManufacturingMutationResult(), ManufacturingEffects(), ManufacturingCacheReceipt(),
+        )
+    # The saved v33 flat-primary source already has a canonical workspace
+    # owner; common resolution must not independently restore it as P1.
+    # This delegates validation and visibility only, not DXF admission.
+    if type(source[KEY]['version']) is int and source[KEY]['version'] == 33:
+        from .wire_pull_l_formal_project import flat_workspace_view
+        return flat_workspace_view(source)[1]
+    if source[KEY]['version'] == 15:
+        from .wire_pull_saved_export import _saved_rows_blocker
+        proposal, renders, physical, fixed = _restore_project(
+            source, return_fixed_holes=True, allow_rear_seal_check=True)
+        blocker = _saved_rows_blocker(proposal, renders, physical, fixed, snapshot=source)
+        return ManufacturingResolveResult(_resolved_geometry(physical),
+            ManufacturingDiagnosticsResult(warnings=(blocker,) if blocker else ()),
+            ManufacturingMutationResult(), ManufacturingEffects(), ManufacturingCacheReceipt())
     proposal, renders, physical = _restore_project(source)
+    if source[KEY]['version'] in (24, 29, 35, 39):
+        # These saved formal owners have already validated their physical rows.
+        # Return the qualified workspace geometry, not legacy P1/CHECK warnings.
+        return ManufacturingResolveResult(
+            _resolved_geometry(physical), ManufacturingDiagnosticsResult(),
+            ManufacturingMutationResult(), ManufacturingEffects(), ManufacturingCacheReceipt(),
+        )
+    if source[KEY]['version'] == 18:
+        from .wire_pull_saved_export import _saved_rows_blocker
+        blocker = _saved_rows_blocker(proposal, renders, physical, None, snapshot=source)
+        return ManufacturingResolveResult(
+            _resolved_geometry(physical),
+            ManufacturingDiagnosticsResult(warnings=(blocker,) if blocker else ()),
+            ManufacturingMutationResult(), ManufacturingEffects(), ManufacturingCacheReceipt(),
+        )
     installed = physical is not None
     if not installed:
         physical = confirm_topology(proposal.spec, proposal, manual=proposal.manual)
@@ -817,7 +1364,11 @@ def resolve_committed_manufacturing(request, snapshot):
            for _, features in proposal.manual for feature in features):
         warnings += ("WIRE_PULL_LEFT_SPLIT_OPENINGS_CHECK_ONLY",)
     if installed:
-        warnings += (('WIRE_PULL_LEFT_SEAL_CHECK_ONLY',) if source[KEY]['version']==12
+        warnings += (('WIRE_PULL_RIGHT_SEAL_CHECK_ONLY',) if source[KEY]['version']==13
+                     else ('WIRE_PULL_LEFT_SEAL_CHECK_ONLY',) if source[KEY]['version']==12
+                     else ('WIRE_PULL_HEAD_TAIL_FASTENER_BAND_CHECK_ONLY',
+                           'WIRE_PULL_HEAD_TAIL_FLAT_COVER_CHECK_ONLY') if source[KEY]['version']==17
+                     else ('WIRE_PULL_HEAD_TAIL_FLAT_COVER_CHECK_ONLY',) if source[KEY]['version'] in (16,20)
                      else ('WIRE_PULL_LEFT_PAIR_CHECK_ONLY',) if source[KEY]['version']==9
                      else ('WIRE_PULL_OPPOSED_SIDE_COVERS_CHECK_ONLY',) if source[KEY]['version']==6
                      else ('WIRE_PULL_RIGHT_FLAT_COVER_CHECK_ONLY',) if source[KEY]['version']==5
@@ -853,14 +1404,16 @@ def resolve_committed_manufacturing(request, snapshot):
             warnings = tuple(warning for warning in warnings if warning not in qualified)
         elif blocker not in warnings:
             warnings += (blocker,)
-    if source[KEY]['version']==12:
+    if source[KEY]['version'] in (12,13):
+        side='left' if source[KEY]['version']==12 else 'right'
+        seal_warning='WIRE_PULL_'+side.upper()+'_SEAL_CHECK_ONLY'
         from .wire_pull_saved_export import _saved_rows_blocker
         blocker=_saved_rows_blocker(proposal,renders,physical,None,snapshot=source)
         if blocker is None:
-            qualified={'WIRE_PULL_LEFT_SEAL_CHECK_ONLY','WIRE_PULL_LEFT_SIDE_OPENING_UNVERIFIED'}
+            qualified={seal_warning,'WIRE_PULL_'+side.upper()+'_SIDE_OPENING_UNVERIFIED'}
             warnings=tuple(warning for warning in warnings if warning not in qualified)
-        elif blocker!='WIRE_PULL_LEFT_SEAL_CHECK_ONLY':
-            warnings=tuple(warning for warning in warnings if warning!='WIRE_PULL_LEFT_SEAL_CHECK_ONLY')
+        elif blocker!=seal_warning:
+            warnings=tuple(warning for warning in warnings if warning!=seal_warning)
             if blocker not in warnings:
                 warnings+=(blocker,)
     if source[KEY]['version'] == 3:
@@ -1172,7 +1725,7 @@ def _left_flat_cover_baseline(proposal, cover_thickness_mm):
     return resolve_physical(proposal.spec, left_flat_cover=_left_flat_cover_source(proposal, cover_thickness_mm))
 
 
-def _attach_right_flat_cover(base, spec, thickness):
+def _attach_right_flat_cover(base, spec, thickness, *, render_transform=None):
     from ..assembly_joint import AssemblyJoint, AssemblyJointRelation, AssemblyJointSource, ResolvedAssemblyGraph
     from ..assembly_geometry_primitives import triangle_bounds
     from .wire_pull_face_selection import project_right_flat_cover_nominal_dimensions
@@ -1181,7 +1734,8 @@ def _attach_right_flat_cover(base, spec, thickness):
     host=base.part('box_body')
     face=next(f for f in host.mounting_faces if f.face_id=='right')
     cover=_flat_overlay_on_mount_face('right_flat_cover',*witness.nominal_size_uv_mm,thickness,
-        (spec.width,spec.height,spec.depth),face,witness.source_outer_bounds_uv_mm)
+        (spec.width,spec.height,spec.depth),face,witness.source_outer_bounds_uv_mm,
+        render_transform=render_transform)
     joint=AssemblyJoint('right_flat_cover:right','right_flat_cover','box_body','inner','right',
         AssemblyJointRelation.OVERLAY,source=AssemblyJointSource.FAMILY_GEOMETRY,direction='+X')
     parts=(*base.parts,cover)

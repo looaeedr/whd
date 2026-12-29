@@ -69,18 +69,17 @@ def test_delete_last_column_regenerates_only_exact_valid_operator_height():
     host, calls = _host(
         920, "440.5", old=[{"width_auto": False, "saved_id": "door_c1_r1"}],
     )
+    from ae_engine import manufacturing_api as api
+    host._door_layout_controller_columns=lambda:(api.DoorLayoutColumnState(920.,False,(440.5,),(False,)),)
     adapter.remove_door_layout_column(host, 0)
-    assert host.door_layout_columns == [{
-        "width": 0.0, "heights": [440.5], "width_auto": True,
-    }]
-    assert calls[0] == ("remap", {"operation": "delete_column", "column_index": 0})
-    assert calls[1] == ("selected", "0:0")
-    assert calls[2] == (
-        "new", 0.0, [440.5], {"width_auto": True, "height_auto": [True]},
-    )
-    assert calls[3:] == [
-        ("recompute", {"rebuild": True}),
-        ("changed", {"recompute": False}),
+    assert host.door_layout_columns[0]["width"]==920.
+    assert host.door_layout_columns[0]["heights"]==[440.5]
+    assert host.door_layout_columns[0]["width_auto"] is True
+    assert calls==[
+        ("new",920.,[440.5],{"width_auto":True,"height_auto":(True,)}),
+        ("remap",{"operation":"delete_column","column_index":0}),
+        ("selected","0:0"),
+        ("changed",{"recompute":False}),
     ]
 
 
@@ -91,7 +90,15 @@ def test_host_has_no_ae_manufacturing_defaults_or_private_import():
               )
     assert "import ae_engine.ae" not in source
     assert "ae.W" not in source and "ae.H" not in source
-    assert source.count("manufacturing_api.normalize_operator_source_dimension(") == 9
+    assert source.count("manufacturing_api.normalize_operator_source_dimension(") == 14
+    from inspect import getsource
+    replace_grid = getsource(adapter.set_door_layout_columns)
+    for axis in ("w", "h"):
+        assert replace_grid.index(f'normalize_operator_source_dimension(self.{axis}_var.get(), field="{axis}")') < replace_grid.index("self.door_layout_columns = model")
+    width = getsource(adapter.commit_door_layout_width)
+    height = getsource(adapter.commit_door_layout_height)
+    assert width.index('normalize_operator_source_dimension(self.h_var.get(), field="h")') < width.index('column["width_auto"] =')
+    assert height.index('normalize_operator_source_dimension(self.w_var.get(), field="w")') < height.index('column["height_auto"][row_index] =')
 
 
 @pytest.mark.parametrize("column", (

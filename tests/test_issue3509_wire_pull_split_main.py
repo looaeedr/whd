@@ -395,3 +395,201 @@ def test_primary_main_split_preview_cancel_confirm_save_open_2d_3d_and_export_ga
         assert _dxf_files(output) == old_files
     finally:
         root.destroy()
+
+
+def test_primary_main_independent_covers_select_preview_save_and_withdraw(tmp_path, monkeypatch):
+    """Real Main ray selection followed by the source-only cover transaction."""
+    from matplotlib.backend_bases import MouseEvent
+    from mpl_toolkits.mplot3d import proj3d
+    from gui import Phase6PrimaryApplication
+
+    source, _ = _source()
+    ordinary_path = tmp_path / 'original-no-covers.p6fold'
+    write_project(ordinary_path, {'schema': PROJECT_SCHEMA, 'snapshot': source})
+    receipt = api.inspect_wire_pull_saved_export(ordinary_path)
+    output = tmp_path / 'existing-dxf'
+    api.save_wire_pull_saved_project_dxf(ordinary_path, output,
+                                          expected_source_sha256=receipt.source_sha256)
+    existing_dxf = _dxf_files(output)
+    assert existing_dxf
+    openings = (('slice-a', (45, 270, 75, 320)), ('slice-b', (85, 270, 105, 320)))
+    source = api.edit_wire_pull_left_split_openings_source(
+        source, identity=('box_body', 'left'), openings=openings, expected_snapshot=source)
+    source_path = tmp_path / 'split-base.p6fold'
+    write_project(source_path, {'schema': PROJECT_SCHEMA, 'snapshot': source})
+    raw = source_path.read_bytes()
+    errors, messages = [], []
+    root = tk.Tk()
+    root.geometry('1400x900+0+0')
+    root.report_callback_exception = lambda *args: errors.append(args)
+    monkeypatch.setattr(messagebox, 'showerror', lambda *args, **kw: messages.append(args))
+    monkeypatch.setattr(messagebox, 'showinfo', lambda *args, **kw: messages.append(args))
+    try:
+        host = Phase6PrimaryApplication(root)
+        root.update()
+        designer = host.fold_designer_app
+        controller = host.project_controller
+        menu = designer.project_file_menu
+
+        def load(path):
+            monkeypatch.setattr(filedialog, 'askopenfilename', lambda **kwargs: str(path))
+            menu.invoke(0)
+            root.update()
+            assert Path(controller.project_path) == path, messages
+
+        load(source_path)
+        controls = designer._wire_pull_source_controls
+        controls.assembly_cover_mode_button.invoke()
+        axis = controls.axis
+        canvas = axis.figure.canvas
+        axis.view_init(elev=0, azim=180)
+        canvas.draw()
+        face = ('box_body', 'left')
+        for y, z in ((-100, 0), (0, 0), (100, -30), (-20, 40)):
+            u, v, _ = proj3d.proj_transform(-318.5, y, z, axis.get_proj())
+            x, py = axis.transData.transform((u, v))
+            for name in ('button_press_event', 'button_release_event'):
+                canvas.callbacks.process(name, MouseEvent(name, canvas, x, py, button=1))
+            if controls._mesh_selected_face == face:
+                break
+        assert controls._mesh_selected_face == face
+
+        good = 'slice-a,37,258,79.5,332,1;slice-b,80.5,258,114,332,4'
+        controls.independent_cover_placements.set(good)
+        controls.assembly_cover_preview_button.invoke()
+        root.update()
+        assert controller.committed_snapshot() == source
+        assert controls._preview is not None
+        assert set(designer.designer_workspace.available_parts) >= {
+            'left_independent_cover:slice-a', 'left_independent_cover:slice-b'}
+        controls.independent_cover_placements.set(good.replace('79.5', '79'))
+        controls.independent_cover_confirm_button.invoke()
+        assert controller.committed_snapshot() == source
+        controls.independent_cover_cancel_button.invoke()
+        assert controller.committed_snapshot() == source and controls._preview is None
+        assert source_path.read_bytes() == raw
+
+        axis.view_init(elev=0, azim=180)
+        canvas.draw()
+        for y, z in ((-100, 0), (0, 0), (100, -30), (-20, 40)):
+            u, v, _ = proj3d.proj_transform(-318.5, y, z, axis.get_proj())
+            x, py = axis.transData.transform((u, v))
+            for name in ('button_press_event', 'button_release_event'):
+                canvas.callbacks.process(name, MouseEvent(name, canvas, x, py, button=1))
+            if controls._mesh_selected_face == face:
+                break
+        assert controls._mesh_selected_face == face
+        controls.independent_cover_placements.set(good)
+        controls.independent_cover_preview_button.invoke()
+        controls.independent_cover_confirm_button.invoke()
+        root.update()
+        confirmed = controller.committed_snapshot()
+        assert confirmed['wire_pull_standard']['version'] == 14, controls.status.get()
+        saved_path = tmp_path / 'double-cover-saved.p6fold'
+        monkeypatch.setattr(filedialog, 'asksaveasfilename', lambda **kwargs: str(saved_path))
+        menu.invoke(2)
+        root.update()
+        assert read_project(saved_path)['snapshot'] == confirmed
+        load(saved_path)
+        assert api.project_wire_pull_left_independent_covers_check(controller.committed_snapshot()).opening_ids == (
+            'slice-a', 'slice-b')
+        assert len(designer._phase6_committed_source_result.geometry.parts) == 6
+        for part in designer._phase6_committed_source_result.geometry.parts[-2:]:
+            assert any(p.layer == 'CUTTING' for p in part.render_data.scene.primitives)
+            assert part.formed_world_triangles
+        choosers = []
+        monkeypatch.setattr(filedialog, 'askdirectory', lambda **kwargs: choosers.append(kwargs))
+        designer.output_export_button.invoke()
+        root.update()
+        assert not choosers
+        assert 'WIRE_PULL_LEFT_INDEPENDENT_COVERS_CHECK_ONLY' in str(messages[-1])
+        assert _dxf_files(output) == existing_dxf
+        assert controls._check_banner.winfo_ismapped()
+        controls.independent_cover_remove_id.set('slice-a')
+        controls.independent_cover_remove_button.invoke()
+        controls.independent_cover_confirm_button.invoke()
+        root.update()
+        one = api.project_wire_pull_left_independent_covers_check(controller.committed_snapshot())
+        assert one.opening_ids == ('slice-b',)
+        assert len(designer._phase6_committed_source_result.geometry.parts) == 5
+        assert source_path.read_bytes() == raw and not errors, errors
+    finally:
+        root.destroy()
+
+
+def test_primary_main_saved_independent_cover_left_face_selection(tmp_path, monkeypatch):
+    """The real v14 assembled covers must not erase the exposed host face picker."""
+    from matplotlib.backend_bases import MouseEvent
+    from mpl_toolkits.mplot3d import proj3d
+    from gui import Phase6PrimaryApplication
+    from test_issue3509_wire_pull_split_openings import _source as split_source, OPENINGS
+    from test_issue3509_independent_cover_fixed_pairs import NARROW
+
+    supplied = os.environ.get('WHD3509_SAVED_SPLIT')
+    if supplied:
+        base_path = Path(supplied)
+        base = read_project(base_path)['snapshot']
+    else:
+        spec, proposal, _, _ = split_source()
+        base = api.build_wire_pull_project_snapshot(spec, api.set_wire_pull_left_split_openings(
+            proposal, openings=OPENINGS))
+        base_path = tmp_path / 'split.p6fold'
+        write_project(base_path, {'schema': PROJECT_SCHEMA, 'snapshot': base})
+    face = ('box_body', 'left')
+    installed = api.confirm_wire_pull_left_independent_covers_check_source(
+        base, expected_snapshot=base, identity=face, placements=NARROW)
+    path = tmp_path / 'installed.p6fold'
+    write_project(path, {'schema': PROJECT_SCHEMA, 'snapshot': installed})
+    raw = {p: p.read_bytes() for p in (base_path, path)}
+    root = tk.Tk()
+    root.geometry('1400x900+0+0')
+    errors, messages = [], []
+    root.report_callback_exception = lambda *args: errors.append(args)
+    monkeypatch.setattr(messagebox, 'showerror', lambda *args, **kw: messages.append(args))
+    monkeypatch.setattr(messagebox, 'showinfo', lambda *args, **kw: messages.append(args))
+    try:
+        host = Phase6PrimaryApplication(root)
+        root.update()
+        designer = host.fold_designer_app
+        controller = host.project_controller
+        print('base_source_sha256', sha256(raw[base_path]).hexdigest())
+        print('installed_source_sha256', sha256(raw[path]).hexdigest())
+        observations = []
+        for saved_path, snapshot in ((base_path, base), (path, installed)):
+            monkeypatch.setattr(filedialog, 'askopenfilename', lambda **kw: str(saved_path))
+            designer.project_file_menu.invoke(0)
+            root.update()
+            assert Path(controller.project_path) == saved_path, messages
+            assert controller.committed_snapshot() == snapshot
+            controls = designer._wire_pull_source_controls
+            controls.assembly_cover_mode_button.invoke()
+            geometry = designer._phase6_committed_source_result.geometry
+            mount, = (f for f in geometry.part('box_body').mounting_faces if f.face_id == 'left')
+            print('version', snapshot['wire_pull_standard']['version'], 'parts', tuple(p.part_key for p in geometry.parts))
+            print('left_mount', mount)
+            print('api_faces', api.wire_pull_selectable_face_ids(geometry), 'gui_faces', controls._identities)
+            print('left_render_owner', api.wire_pull_selectable_face_render_part(geometry, face),
+                  'left_triangle_count', len(api.wire_pull_body_outer_face_triangle_indices(geometry, face)))
+            ray = api.pick_wire_pull_selectable_face(geometry, (-1000., -100., 0.), (1., 0., 0.))
+            print('same_world_ray', ray)
+            axis = controls.axis
+            canvas = axis.figure.canvas
+            axis.view_init(elev=0, azim=180)
+            canvas.draw()
+            x, y, _ = proj3d.proj_transform(-318.5, -100., 0., axis.get_proj())
+            px, py = axis.transData.transform((x, y))
+            event = MouseEvent('button_release_event', canvas, px, py, button=1)
+            hit = designer.final_scene_view.pick_visible_part(event)
+            for name in ('button_press_event', 'button_release_event'):
+                canvas.callbacks.process(name, MouseEvent(name, canvas, px, py, button=1))
+            root.update()
+            print('rendered_hit', hit, 'main_selected', controls._mesh_selected_face)
+            assert hit == 'box_body'
+            assert controller.committed_snapshot() == snapshot
+            observations.append((ray, controls._mesh_selected_face))
+        assert all(p.read_bytes() == data for p, data in raw.items())
+        assert not errors, errors
+        assert observations[0] == (face, face)
+        assert observations[1] == (face, face), 'v14 excludes real exposed host from public face picker'
+    finally:
+        root.destroy()

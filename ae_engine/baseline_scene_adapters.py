@@ -407,6 +407,7 @@ def get_stretched_end_cap_data(
             source_points = [(pt[0] - min_x, pt[1] - min_y)
                              for pt in ent.get_points()]
             pts = [(map_x(x), map_y(y)) for x, y in source_points]
+            factory_owner = None
             if vault_fixed_policy is not None and layer == 'CUTTING' and ent.closed:
                 # Vault's certified ground-lug square is anchored at the flat
                 # sheet LEFT/BOTTOM edges, not at a nearby fold. Identify the
@@ -425,6 +426,9 @@ def get_stretched_end_cap_data(
                         all(any(abs(x - rx) < 1e-7 and abs(y - ry) < 1e-7
                                 for rx, ry in corners)
                             for x, y in source_points)):
+                    if is_tail:
+                        from .sheetmetal_features import VAULT_TAIL_FACTORY_SQUARE_ID
+                        factory_owner = VAULT_TAIL_FACTORY_SQUARE_ID
                     origin = vault_fixed_policy.square_hole_origin
                     size = vault_fixed_policy.square_hole_size
                     pts = [
@@ -436,7 +440,7 @@ def get_stretched_end_cap_data(
                         )
                         for x, y in source_points
                     ]
-            scene.add_polyline(pts, layer=layer, closed=ent.closed)
+            scene.add_polyline(pts, layer=layer, closed=ent.closed, semantic_id=factory_owner)
         elif ent.dxftype() == 'LINE':
             p1 = (map_x(ent.dxf.start.x - min_x), map_y(ent.dxf.start.y - min_y))
             p2 = (map_x(ent.dxf.end.x - min_x), map_y(ent.dxf.end.y - min_y))

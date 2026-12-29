@@ -102,15 +102,11 @@ def commit_operator_tail_lower_v_choice(
     return result
 
 
-def project_operator_tail_lower_v_preview_render(
-    spec, render_data=None, *, choice: str, resolved_render_data=None,
-    first_bends=None,
+def _project_operator_tail_lower_v_flat(
+    spec, render_data, *, choice, resolved_render_data, preserve_finite_bends=False,
+    factory_square_marking=None,
 ):
-    """One Factory source: 2D FinalScene + same-source T2 preview mesh.
-
-    Never project onto the original generic endcap render as a 'nearby'
-    alternate 522x233 specimen. Strict spec gate runs before touching it.
-    """
+    """Resolve the 2D cuts once, including independent authored features."""
     if normalize_operator_tail_lower_v_choice(choice)!=TAIL_LOWER_V_V90:
         raise ValueError("原樣模式不得建立額外 V 預覽")
     spec=_validated_spec(spec)
@@ -118,7 +114,6 @@ def project_operator_tail_lower_v_preview_render(
     from .v_miter_tail_user_image_source import (
         project_tail_illustrated_side_v90_flat,
     )
-    from .v_miter_tail_full_t_no_ba import project_tail_v90_full_t_no_ba
 
     if render_data is None:
         # Headless compatibility only. The GUI MUST forward its exact
@@ -138,9 +133,8 @@ def project_operator_tail_lower_v_preview_render(
         raise ValueError("V_MITER_LOWER_ACTUAL_RENDER_SOURCE_REQUIRED")
     else:
         base=render_data
-    flat=project_tail_illustrated_side_v90_flat(spec,base)
-    selected_first_axis=validate_operator_tail_lower_v_first_bends(
-        first_bends, spec=spec, render_data=base,
+    flat=project_tail_illustrated_side_v90_flat(
+        spec, base, preserve_finite_bends=preserve_finite_bends,
     )
     unmodified_v_source=flat
     preserved_relief=()
@@ -151,6 +145,65 @@ def project_operator_tail_lower_v_preview_render(
         flat,preserved_relief=replay_independent_lower_v_relief(
             flat,original_render=base,resolved_render=resolved_render_data,
         )
+    inherited = resolved_render_data if resolved_render_data is not None else base
+    relief_replayed = flat is not unmodified_v_source
+    if factory_square_marking is not None:
+        from .operator_tail_v_saved_2d_source import apply_confirmed_factory_square_to_flat
+        flat = apply_confirmed_factory_square_to_flat(
+            flat, factory_square_marking, raw_spec=spec, raw=base, resolved=inherited,
+        )
+    metadata = {
+        **dict(inherited.metadata or {}),
+        "tail_lower_v_independent_relief_replayed": relief_replayed,
+        "tail_lower_v_independent_relief_source_count": (
+            len(preserved_relief) + (1 if relief_replayed else 0)
+        ),
+        "source": "WHD_ACTUAL_FACTORY_CUTTING_AND_FINITE_BEND",
+        "tail_lower_v_choice": "v90",
+        "tail_lower_v_preview_only": True,
+        "tail_lower_v_physical_t": float(spec.thickness),
+    }
+    return base, flat, metadata
+
+
+def project_operator_tail_lower_v_2d_render(
+    spec, render_data, *, choice: str, resolved_render_data=None,
+    factory_square_marking=None,
+):
+    """Exact 2D V cuts from the current sheet, without a fold-mesh dependency.
+
+    Original holes and markings are preserved. This stage does not grant
+    manufacturing approval or supply a substitute 3D mesh.
+    """
+    if not isinstance(render_data, PartRenderData):
+        raise ValueError("V_MITER_LOWER_ACTUAL_RENDER_SOURCE_REQUIRED")
+    _base, flat, metadata = _project_operator_tail_lower_v_flat(
+        spec, render_data, choice=choice, resolved_render_data=resolved_render_data,
+        preserve_finite_bends=True, factory_square_marking=factory_square_marking,
+    )
+    return PartRenderData(
+        scene=flat.result_scene,
+        material=material_polygon_from_final_scene(flat.result_scene),
+        fold_guides=fold_guides_from_final_scene(flat.result_scene),
+        metadata={**metadata, "tail_lower_v_2d_only": True},
+        unfolded_topology=None,
+    )
+
+
+def project_operator_tail_lower_v_preview_render(
+    spec, render_data=None, *, choice: str, resolved_render_data=None,
+    first_bends=None, factory_square_marking=None,
+):
+    """Fold the same verified 2D Factory source, including inherited features."""
+    from .v_miter_tail_full_t_no_ba import project_tail_v90_full_t_no_ba
+
+    base, flat, metadata = _project_operator_tail_lower_v_flat(
+        spec, render_data, choice=choice, resolved_render_data=resolved_render_data,
+        preserve_finite_bends=True, factory_square_marking=factory_square_marking,
+    )
+    selected_first_axis = validate_operator_tail_lower_v_first_bends(
+        first_bends, spec=spec, render_data=base,
+    )
     # The original x-first preview remains a NOMINAL visual until an
     # operator has selected the actual finite BEND for BOTH corners.
     # Neither a name nor a saved CHECK-only corner field is an order choice.
@@ -158,6 +211,7 @@ def project_operator_tail_lower_v_preview_render(
         flat,first_axis=selected_first_axis or "x",
     )
     stage=None
+    middle_surface=None
     if selected_first_axis is not None:
         from .v_miter_tail_no_ba_sequential import (
             project_tail_v90_no_ba_sequential_check,
@@ -168,38 +222,27 @@ def project_operator_tail_lower_v_preview_render(
         # Its legacy sequential CHECK triangulation is outer-only. The
         # physical first-stage preview must instead transform the SAME
         # hole-preserving source triangles used by the full-T final mesh.
-        from .v_miter_tail_no_ba_sequential import _stages, stations_from_real_flat
+        from .v_miter_tail_no_ba_sequential import _stages, _middle_stage, stations_from_real_flat
         real_stations=stations_from_real_flat(flat)
         first_surface=tuple(
             tuple(_stages(uv,selected_first_axis,real_stations)[0] for uv in tri)
             for tri in solid.source_triangles
         )
+        if selected_first_axis in ("xy","yx"):
+            middle_surface=tuple(tuple(_middle_stage(uv,selected_first_axis,real_stations) for uv in tri) for tri in solid.source_triangles)
     if solid.manufacturing_approved:
         raise GeometryError("V_MITER_LOWER_PREVIEW_UNEXPECTED_EXPORT_APPROVAL")
     formed=tuple(
         tuple(solid.vertices_xyz[i] for i in indices)
         for indices in solid.indexed_triangle_faces
     )
-    # Solved independent relief metadata must survive the preview toggle.
-    # The V-specific preview keys below always override release status.
-    inherited_meta=dict(
-        getattr(resolved_render_data,"metadata",{}) or {}
-    ) if resolved_render_data is not None else dict(base.metadata or {})
     return PartRenderData(
         scene=flat.result_scene,
         material=solid.source_material_with_holes,
         fold_guides=fold_guides_from_final_scene(flat.result_scene),
         metadata={
-            **inherited_meta,
-            "tail_lower_v_independent_relief_replayed":flat is not unmodified_v_source,
-            "tail_lower_v_independent_relief_source_count":(
-                len(preserved_relief)+(1 if flat is not unmodified_v_source else 0)
-            ),
-            "source":"WHD_ACTUAL_FACTORY_CUTTING_AND_FINITE_BEND",
-            "tail_lower_v_choice":"v90",
-            "tail_lower_v_preview_only":True,
-            "tail_lower_v_full_t_mesh":formed,
-            "tail_lower_v_physical_t":float(spec.thickness),
+            **metadata,
+            "tail_lower_v_full_t_mesh": formed,
             "tail_lower_v_nominal_formed_outer_mm":solid.formed_outer_extents_xyz_mm,
             "tail_lower_v_no_ba":True,
             "tail_lower_v_first_fold_basis": (
@@ -210,6 +253,7 @@ def project_operator_tail_lower_v_preview_render(
             "tail_lower_v_operator_first_stage_triangles":(
                 first_surface if stage is not None else None
             ),
+            "tail_lower_v_operator_middle_stage_triangles":middle_surface,
             "tail_lower_v_operator_midpoint_tracks":(
                 stage.midpoint_tracks if stage is not None else None
             ),
@@ -229,6 +273,8 @@ def tail_lower_v_preview_mesh(render_data):
     meta=getattr(render_data,"metadata",{}) or {}
     if meta.get("tail_lower_v_choice")!="v90" or meta.get("tail_lower_v_preview_only") is not True:
         return None
+    if meta.get("tail_lower_v_2d_only") is True:
+        raise GeometryError("V_MITER_LOWER_2D_SOURCE_HAS_NO_FOLDED_MESH")
     rows=meta.get("tail_lower_v_full_t_mesh")
     if not isinstance(rows,tuple) or not rows:
         raise GeometryError("V_MITER_LOWER_GUI_PREVIEW_T_MESH_MISSING")
@@ -250,4 +296,16 @@ def tail_lower_v_first_stage_mesh(render_data):
     rows=meta.get("tail_lower_v_operator_first_stage_triangles")
     if not isinstance(rows,tuple) or not rows:
         raise GeometryError("V_MITER_OPERATOR_FIRST_STAGE_MESH_MISSING")
+    return rows
+
+
+def tail_lower_v_middle_stage_mesh(render_data):
+    """Mixed-order shared-Y stage, from the same actual hole-preserving stock."""
+    meta=getattr(render_data,"metadata",{}) or {}
+    if (meta.get("tail_lower_v_first_fold_basis")!="OPERATOR_SELECTED_PHYSICAL_BEND"
+            or meta.get("tail_lower_v_operator_first_axis") not in ("xy","yx")):
+        return None
+    rows=meta.get("tail_lower_v_operator_middle_stage_triangles")
+    if not isinstance(rows,tuple) or not rows:
+        raise GeometryError("V_MITER_OPERATOR_MIDDLE_STAGE_MESH_MISSING")
     return rows

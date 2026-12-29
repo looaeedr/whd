@@ -1,0 +1,2922 @@
+{
+  "schema": "phase6-fold-project-v2",
+  "saved_at": "2026-12-23T23:39:13+08:00",
+  "snapshot": {
+    "model": "受電箱",
+    "t": 2.0,
+    "fw": 29.0,
+    "zl1": -24.0,
+    "zl2": 24.0,
+    "zr2": 18.0,
+    "zr1": 15.0,
+    "yl1": 15.0,
+    "yr1": 15.0,
+    "ytop1": 16.0,
+    "ybottom1": 15.0,
+    "door_gap_w": 3.5,
+    "door_gap_h": 3.5,
+    "door_fold_l": 19.0,
+    "door_fold_r": 19.0,
+    "door_fold_t": 19.0,
+    "door_fold_b": 19.0,
+    "base_plate_shrink_top": 55.0,
+    "base_plate_shrink_bottom": 55.0,
+    "base_plate_shrink_left": 55.0,
+    "base_plate_shrink_right": 55.0,
+    "base_plate_bend": 15.0,
+    "indicator_box_fold": 49.0,
+    "indicator_door_fold": 19.0,
+    "use_box_distance": false,
+    "assembly_type": "WRAP_OVERLAY",
+    "endcap_fw": {
+      "mode": "FOLLOW_BODY",
+      "head": {
+        "follow_box": true,
+        "value": 29.0
+      },
+      "tail": {
+        "follow_box": true,
+        "value": 29.0
+      }
+    },
+    "endcap_bottom_wrap": {
+      "mode": "LINKED",
+      "head": {
+        "enabled": true,
+        "reserve_u": 2.0,
+        "reserve_v": 1.0
+      },
+      "tail": {
+        "enabled": true,
+        "reserve_u": 2.0,
+        "reserve_v": 1.0
+      }
+    },
+    "assembly_relief": {
+      "enabled": true,
+      "fallback_enabled": true,
+      "clearance": 0.0,
+      "source": {
+        "w": 800.0,
+        "h": 1600.0,
+        "d": 350.0,
+        "t": 2.0,
+        "fw": 29.0,
+        "zl1": -24.0,
+        "zl2": 24.0,
+        "zr1": 15.0,
+        "zr2": 18.0,
+        "yl1": 15.0,
+        "yr1": 15.0,
+        "ytop1": 16.0,
+        "ybottom1": 15.0,
+        "assembly_type": "WRAP_OVERLAY",
+        "relief_contract_version": 3,
+        "joint_graph_fingerprint": "8726d10ab56867aabd9ec9d1a3ddba4f815e3acb6ac17b16fd71d36dfbb5b0bd",
+        "family_structure_fingerprint": "fa777a4941be0c2c2e6b7cdb0b6369c9a3908d9eb5be5a93827472e74659a647",
+        "cabinet_family": "受電箱",
+        "box_body_formed_fw": {
+          "left": 29.0,
+          "right": 29.0
+        },
+        "box_body_profile": [
+          {
+            "len": 22,
+            "angle": 90,
+            "phase6_key": "zl1",
+            "ui_len_add": 2.0
+          },
+          {
+            "len": 20,
+            "angle": -90,
+            "phase6_key": "zl2",
+            "ui_len_add": 4.0
+          },
+          {
+            "len": 25.0,
+            "angle": -90,
+            "phase6_key": "fw_left",
+            "ui_len_add": 4.0
+          },
+          {
+            "len": 346.0,
+            "angle": -90,
+            "core": "D",
+            "phase6_key": "d_left",
+            "ui_len_add": 4.0
+          },
+          {
+            "len": 796.0,
+            "angle": -90,
+            "core": "W",
+            "phase6_key": "w",
+            "ui_len_add": 4.0
+          },
+          {
+            "len": 346.0,
+            "angle": -90,
+            "core": "D",
+            "phase6_key": "d_right",
+            "ui_len_add": 4.0
+          },
+          {
+            "len": 25.0,
+            "angle": -90,
+            "phase6_key": "fw_right",
+            "ui_len_add": 4.0
+          },
+          {
+            "len": 16,
+            "phase6_key": "zr2",
+            "ui_len_add": 2.0
+          }
+        ],
+        "part_profiles": {
+          "head": {
+            "X": [
+              {
+                "len": 15,
+                "angle": -90,
+                "phase6_key": "yl1",
+                "ui_len_add": 2.0
+              },
+              {
+                "len": 792,
+                "angle": -90,
+                "phase6_key": "endcap_w_core",
+                "core": "W-2T",
+                "ui_len_add": 4.0
+              },
+              {
+                "len": 15,
+                "phase6_key": "yr1",
+                "ui_len_add": 2.0
+              }
+            ],
+            "Y": [
+              {
+                "len": 16,
+                "angle": -90,
+                "phase6_key": "ytop1",
+                "ui_len_add": 2.0
+              },
+              {
+                "len": 25,
+                "angle": -90,
+                "phase6_key": "fw",
+                "ui_len_add": 4.0
+              },
+              {
+                "len": 346,
+                "angle": -90,
+                "phase6_key": "endcap_d_core",
+                "core": "D-T",
+                "ui_len_add": 4.0
+              },
+              {
+                "len": 15,
+                "phase6_key": "ybottom1",
+                "ui_len_add": 2.0
+              }
+            ]
+          },
+          "tail": {
+            "X": [
+              {
+                "len": 15,
+                "angle": -90,
+                "phase6_key": "yl1",
+                "ui_len_add": 2.0
+              },
+              {
+                "len": 792,
+                "angle": -90,
+                "phase6_key": "endcap_w_core",
+                "core": "W-2T",
+                "ui_len_add": 4.0
+              },
+              {
+                "len": 15,
+                "phase6_key": "yr1",
+                "ui_len_add": 2.0
+              }
+            ],
+            "Y": [
+              {
+                "len": 15,
+                "angle": -90,
+                "phase6_key": "ybottom1",
+                "ui_len_add": 2.0
+              },
+              {
+                "len": 346,
+                "angle": -90,
+                "phase6_key": "endcap_d_core",
+                "core": "D-T",
+                "ui_len_add": 4.0
+              },
+              {
+                "len": 25,
+                "angle": -90,
+                "phase6_key": "fw",
+                "ui_len_add": 4.0
+              },
+              {
+                "len": 16,
+                "phase6_key": "ytop1",
+                "ui_len_add": 2.0
+              }
+            ]
+          }
+        },
+        "registry_rules": {
+          "head": {
+            "rule_id": "ENDCAP_TOP_INSERT_OVERLAY_STANDARD_V1",
+            "revision": 1
+          },
+          "tail": {
+            "rule_id": "ENDCAP_TOP_INSERT_OVERLAY_STANDARD_V1",
+            "revision": 1
+          }
+        }
+      },
+      "parts": {
+        "head": {
+          "verified": true,
+          "canonical_accepted": true,
+          "trust_level": "CERTIFIED",
+          "rule_id": "ENDCAP_TOP_INSERT_OVERLAY_STANDARD_V1",
+          "rule_revision": 1,
+          "joint_signature": [
+            {
+              "relation": "INSERT_OVERLAY",
+              "subject_role": "HEAD_OR_TAIL",
+              "target_role": "BOX_SIDE",
+              "subject_region": "TOP",
+              "target_region": "MATING_ZONE"
+            }
+          ],
+          "shadow_validation": {
+            "policy": "REQUIRED_NO_OVERRIDE",
+            "verified": true,
+            "residual_pair_count": 0,
+            "geometry_inputs": [
+              "ENDCAP_SIDE_FOLD",
+              "ENDCAP_FW",
+              "ENDCAP_YTOP1",
+              "SHEET_THICKNESS"
+            ],
+            "geometry_evidence": {
+              "owner": "RESOLVED_ASSEMBLY_GRAPH",
+              "corners": {
+                "top_left": {
+                  "rule_id": "ENDCAP_TOP_INSERT_OVERLAY_STANDARD_V1",
+                  "revision": 1
+                },
+                "top_right": {
+                  "rule_id": "ENDCAP_TOP_INSERT_OVERLAY_STANDARD_V1",
+                  "revision": 1
+                }
+              }
+            }
+          },
+          "cuts": [
+            [
+              [
+                40.0,
+                0.0
+              ],
+              [
+                0.0,
+                0.0
+              ],
+              [
+                0.0,
+                39.0
+              ],
+              [
+                0.0,
+                43.0
+              ],
+              [
+                16.0,
+                43.0
+              ],
+              [
+                16.0,
+                39.0
+              ],
+              [
+                40.0,
+                39.0
+              ]
+            ],
+            [
+              [
+                782.0,
+                0.0
+              ],
+              [
+                782.0,
+                39.0
+              ],
+              [
+                806.0,
+                39.0
+              ],
+              [
+                806.0,
+                43.0
+              ],
+              [
+                822.0,
+                43.0
+              ],
+              [
+                822.0,
+                39.0
+              ],
+              [
+                822.0,
+                0.0
+              ]
+            ]
+          ],
+          "measurements": [
+            {
+              "corner_name": "bottom_left",
+              "primary_u": 40.0,
+              "primary_v": 39.0,
+              "secondary_u": 16.0,
+              "secondary_depth": 4.0,
+              "clearance_a": 0.0
+            },
+            {
+              "corner_name": "bottom_right",
+              "primary_u": 40.0,
+              "primary_v": 39.0,
+              "secondary_u": 16.0,
+              "secondary_depth": 4.0,
+              "clearance_a": 0.0
+            }
+          ]
+        },
+        "tail": {
+          "verified": true,
+          "canonical_accepted": true,
+          "trust_level": "CERTIFIED",
+          "rule_id": "ENDCAP_TOP_INSERT_OVERLAY_STANDARD_V1",
+          "rule_revision": 1,
+          "joint_signature": [
+            {
+              "relation": "INSERT_OVERLAY",
+              "subject_role": "HEAD_OR_TAIL",
+              "target_role": "BOX_SIDE",
+              "subject_region": "TOP",
+              "target_region": "MATING_ZONE"
+            }
+          ],
+          "shadow_validation": {
+            "policy": "REQUIRED_NO_OVERRIDE",
+            "verified": true,
+            "residual_pair_count": 0,
+            "geometry_inputs": [
+              "ENDCAP_SIDE_FOLD",
+              "ENDCAP_FW",
+              "ENDCAP_YTOP1",
+              "SHEET_THICKNESS"
+            ],
+            "geometry_evidence": {
+              "owner": "RESOLVED_ASSEMBLY_GRAPH",
+              "corners": {
+                "top_left": {
+                  "rule_id": "ENDCAP_TOP_INSERT_OVERLAY_STANDARD_V1",
+                  "revision": 1
+                },
+                "top_right": {
+                  "rule_id": "ENDCAP_TOP_INSERT_OVERLAY_STANDARD_V1",
+                  "revision": 1
+                }
+              }
+            }
+          },
+          "cuts": [
+            [
+              [
+                0.0,
+                359.0
+              ],
+              [
+                0.0,
+                363.0
+              ],
+              [
+                0.0,
+                402.0
+              ],
+              [
+                40.0,
+                402.0
+              ],
+              [
+                40.0,
+                363.0
+              ],
+              [
+                16.0,
+                363.0
+              ],
+              [
+                16.0,
+                359.0
+              ]
+            ],
+            [
+              [
+                806.0,
+                359.0
+              ],
+              [
+                806.0,
+                363.0
+              ],
+              [
+                782.0,
+                363.0
+              ],
+              [
+                782.0,
+                402.0
+              ],
+              [
+                822.0,
+                402.0
+              ],
+              [
+                822.0,
+                363.0
+              ],
+              [
+                822.0,
+                359.0
+              ]
+            ]
+          ],
+          "measurements": [
+            {
+              "corner_name": "top_left",
+              "primary_u": 40.0,
+              "primary_v": 39.0,
+              "secondary_u": 16.0,
+              "secondary_depth": 4.0,
+              "clearance_a": 0.0
+            },
+            {
+              "corner_name": "top_right",
+              "primary_u": 40.0,
+              "primary_v": 39.0,
+              "secondary_u": 16.0,
+              "secondary_depth": 4.0,
+              "clearance_a": 0.0
+            }
+          ]
+        }
+      }
+    },
+    "door_layout_indicator_states": {},
+    "door_layout_indicator_box_features": {},
+    "door_layout_indicator_door_features": {},
+    "box_body_active_piece": null,
+    "settings": {
+      "w": 800.0,
+      "h": 1600.0,
+      "d": 350.0,
+      "t": 2.0,
+      "fw": 29.0,
+      "draw_stock": false,
+      "ui_text_size": "medium",
+      "relief_top_secondary_x_factor": 0.5,
+      "relief_top_secondary_depth_factor": 2.0,
+      "relief_bottom_x_factor": 0.5,
+      "relief_bottom_y_factor": 0.5,
+      "notch_bottom_gap": 0.5,
+      "notch_sub_x_half": 0.5,
+      "notch_sub_y_factor": 2.0,
+      "zl1": -24.0,
+      "zl2": 24.0,
+      "zr1": 15.0,
+      "zr2": 18.0,
+      "z_comp": 2.0,
+      "yl1": 15.0,
+      "yr1": 15.0,
+      "ytop1": 16.0,
+      "ybottom1": 15.0,
+      "hang_hole_r": 3.2,
+      "hang_hole_x": 35.5,
+      "hang_hole_y_up": 6.0,
+      "sq_x_left": 3.0,
+      "sq_width": 4.0,
+      "sq_y_bottom": 18.0,
+      "sq_height": 4.0,
+      "bottom_hole_r": 2.5,
+      "bottom_hole_y": 5.0,
+      "door_gap_w": 3.5,
+      "door_gap_h": 3.5,
+      "door_fold_l": 19.0,
+      "door_fold_r": 19.0,
+      "door_fold_t": 19.0,
+      "door_fold_b": 19.0,
+      "base_plate_shrink_top": 55.0,
+      "base_plate_shrink_bottom": 55.0,
+      "base_plate_shrink_left": 55.0,
+      "base_plate_shrink_right": 55.0,
+      "base_plate_bend": 15.0,
+      "indicator_box_fold": 49.0,
+      "indicator_door_fold": 19.0
+    },
+    "v_miter_gui_check_corners": {},
+    "v_miter_gui_relief_modes": {},
+    "v_miter_gui_first_bend_axes": {},
+    "corner_state": {
+      "head": {
+        "top_left": {
+          "type_id": "INSERT_OVERLAY",
+          "rotation_quadrants": 0,
+          "direction": "height",
+          "amount_t": 1.0,
+          "secondary_retain_t": 0.5,
+          "secondary_depth_t": 2.0
+        },
+        "top_right": {
+          "type_id": "INSERT_OVERLAY",
+          "rotation_quadrants": 0,
+          "direction": "height",
+          "amount_t": 1.0,
+          "secondary_retain_t": 0.5,
+          "secondary_depth_t": 2.0
+        },
+        "bottom_left": {
+          "type_id": "CROSS",
+          "rotation_quadrants": 0,
+          "cross_mode": "standard"
+        },
+        "bottom_right": {
+          "type_id": "CROSS",
+          "rotation_quadrants": 0,
+          "cross_mode": "standard"
+        }
+      },
+      "tail": {
+        "top_left": {
+          "type_id": "INSERT_OVERLAY",
+          "rotation_quadrants": 0,
+          "direction": "height",
+          "amount_t": 1.0,
+          "secondary_retain_t": 0.5,
+          "secondary_depth_t": 2.0
+        },
+        "top_right": {
+          "type_id": "INSERT_OVERLAY",
+          "rotation_quadrants": 0,
+          "direction": "height",
+          "amount_t": 1.0,
+          "secondary_retain_t": 0.5,
+          "secondary_depth_t": 2.0
+        },
+        "bottom_left": {
+          "type_id": "CROSS",
+          "rotation_quadrants": 0,
+          "cross_mode": "standard"
+        },
+        "bottom_right": {
+          "type_id": "CROSS",
+          "rotation_quadrants": 0,
+          "cross_mode": "standard"
+        }
+      },
+      "door": {
+        "top_left": {
+          "type_id": "CROSS",
+          "rotation_quadrants": 0,
+          "cross_mode": "retain",
+          "direction": "width",
+          "amount_t": 1.0
+        },
+        "top_right": {
+          "type_id": "CROSS",
+          "rotation_quadrants": 0,
+          "cross_mode": "retain",
+          "direction": "width",
+          "amount_t": 1.0
+        },
+        "bottom_left": {
+          "type_id": "CROSS",
+          "rotation_quadrants": 0,
+          "cross_mode": "retain",
+          "direction": "width",
+          "amount_t": 1.0
+        },
+        "bottom_right": {
+          "type_id": "CROSS",
+          "rotation_quadrants": 0,
+          "cross_mode": "retain",
+          "direction": "width",
+          "amount_t": 1.0
+        }
+      },
+      "base_plate": {
+        "top_left": {
+          "type_id": "CROSS",
+          "rotation_quadrants": 0,
+          "cross_mode": "standard"
+        },
+        "top_right": {
+          "type_id": "CROSS",
+          "rotation_quadrants": 0,
+          "cross_mode": "standard"
+        },
+        "bottom_left": {
+          "type_id": "CROSS",
+          "rotation_quadrants": 0,
+          "cross_mode": "standard"
+        },
+        "bottom_right": {
+          "type_id": "CROSS",
+          "rotation_quadrants": 0,
+          "cross_mode": "standard"
+        }
+      },
+      "indicator_box": {
+        "top_left": {
+          "type_id": "CROSS",
+          "rotation_quadrants": 0,
+          "cross_mode": "retain",
+          "direction": "width",
+          "amount_t": 1.0
+        },
+        "top_right": {
+          "type_id": "CROSS",
+          "rotation_quadrants": 0,
+          "cross_mode": "retain",
+          "direction": "width",
+          "amount_t": 1.0
+        },
+        "bottom_left": {
+          "type_id": "CROSS",
+          "rotation_quadrants": 0,
+          "cross_mode": "retain",
+          "direction": "width",
+          "amount_t": 1.0
+        },
+        "bottom_right": {
+          "type_id": "CROSS",
+          "rotation_quadrants": 0,
+          "cross_mode": "retain",
+          "direction": "width",
+          "amount_t": 1.0
+        }
+      },
+      "indicator_door": {
+        "top_left": {
+          "type_id": "CROSS",
+          "rotation_quadrants": 0,
+          "cross_mode": "retain",
+          "direction": "width",
+          "amount_t": 1.0
+        },
+        "top_right": {
+          "type_id": "CROSS",
+          "rotation_quadrants": 0,
+          "cross_mode": "retain",
+          "direction": "width",
+          "amount_t": 1.0
+        },
+        "bottom_left": {
+          "type_id": "CROSS",
+          "rotation_quadrants": 0,
+          "cross_mode": "retain",
+          "direction": "width",
+          "amount_t": 1.0
+        },
+        "bottom_right": {
+          "type_id": "CROSS",
+          "rotation_quadrants": 0,
+          "cross_mode": "retain",
+          "direction": "width",
+          "amount_t": 1.0
+        }
+      }
+    },
+    "corner_pair_same": {},
+    "corner_editable": false,
+    "corner_type_labels": {
+      "CROSS": "十字截角",
+      "OVERLAY": "貼外型",
+      "INSERT": "嵌入型",
+      "INSERT_OVERLAY": "嵌入貼外型"
+    },
+    "baseline_models": [
+      "金庫型",
+      "受電箱",
+      "拉線箱",
+      "自訂"
+    ],
+    "baseline_unknown_value": "自訂",
+    "factory_defaults": {
+      "w": 400.0,
+      "h": 600.0,
+      "d": 250.0,
+      "t": 2.0,
+      "fw": 25.0,
+      "draw_stock": false,
+      "ui_text_size": "small",
+      "relief_top_secondary_x_factor": 0.5,
+      "relief_top_secondary_depth_factor": 2.0,
+      "relief_bottom_x_factor": 0.5,
+      "relief_bottom_y_factor": 0.5,
+      "notch_bottom_gap": 0.5,
+      "notch_sub_x_half": 0.5,
+      "notch_sub_y_factor": 2.0,
+      "zl1": 15.0,
+      "zl2": 20.0,
+      "zr1": 15.0,
+      "zr2": 20.0,
+      "z_comp": 2.0,
+      "yl1": 15.0,
+      "yr1": 15.0,
+      "ytop1": 16.0,
+      "ybottom1": 15.0,
+      "hang_hole_r": 3.2,
+      "hang_hole_x": 35.5,
+      "hang_hole_y_up": 6.0,
+      "sq_x_left": 3.0,
+      "sq_width": 4.0,
+      "sq_y_bottom": 18.0,
+      "sq_height": 4.0,
+      "bottom_hole_r": 2.5,
+      "bottom_hole_y": 5.0,
+      "door_gap_w": 3.5,
+      "door_gap_h": 3.5,
+      "door_fold_l": 19.0,
+      "door_fold_r": 15.0,
+      "door_fold_t": 15.0,
+      "door_fold_b": 15.0,
+      "base_plate_shrink_top": 55.0,
+      "base_plate_shrink_bottom": 55.0,
+      "base_plate_shrink_left": 55.0,
+      "base_plate_shrink_right": 55.0,
+      "base_plate_bend": 15.0,
+      "indicator_box_fold": 49.0,
+      "indicator_door_fold": 19.0
+    },
+    "box_body_profile": [
+      {
+        "len": 22,
+        "angle": 90,
+        "phase6_key": "zl1",
+        "ui_len_add": 2.0
+      },
+      {
+        "len": 20,
+        "angle": -90,
+        "phase6_key": "zl2",
+        "ui_len_add": 4.0
+      },
+      {
+        "len": 25.0,
+        "angle": -90,
+        "phase6_key": "fw_left",
+        "ui_len_add": 4.0
+      },
+      {
+        "len": 346.0,
+        "angle": -90,
+        "core": "D",
+        "phase6_key": "d_left",
+        "ui_len_add": 4.0
+      },
+      {
+        "len": 796.0,
+        "angle": -90,
+        "core": "W",
+        "phase6_key": "w",
+        "ui_len_add": 4.0
+      },
+      {
+        "len": 346.0,
+        "angle": -90,
+        "core": "D",
+        "phase6_key": "d_right",
+        "ui_len_add": 4.0
+      },
+      {
+        "len": 25.0,
+        "angle": -90,
+        "phase6_key": "fw_right",
+        "ui_len_add": 4.0
+      },
+      {
+        "len": 16,
+        "phase6_key": "zr2",
+        "ui_len_add": 2.0
+      }
+    ],
+    "existing_parts": [
+      "box_body",
+      "head",
+      "tail",
+      "base_plate",
+      "box_body:divider:receiving-main:HORIZONTAL:C0_R0|R1",
+      "door_c1_r1",
+      "inner_door:upper:right_frame",
+      "box_body:back",
+      "box_body:right_side",
+      "base_plate:fixing_plate:right",
+      "base_plate:fixing_plate:left",
+      "box_body:left_side",
+      "door_c1_r2",
+      "inner_door:upper:top_frame",
+      "inner_door:upper:left_frame",
+      "inner_door:upper:panel"
+    ],
+    "active_mode": "set_bay",
+    "receiving_layout": {
+      "schema": "receiving-layout-v1",
+      "next_panel_number": 3,
+      "sets": [
+        {
+          "stable_id": "receiving:set:1",
+          "bays": [
+            {
+              "stable_id": "receiving:set:1:bay:1",
+              "panel_name": "P1",
+              "width": 800.0,
+              "height": 1600.0,
+              "depth": 350.0,
+              "back_panel_mode": "FULL",
+              "base_plate_owner_id": "receiving:base_plate:9ee4a2f6b5ad405d9c087431f70480aa:1",
+              "door_state": {
+                "multi_door_enabled": true,
+                "door_layout_columns": [
+                  [
+                    800.0,
+                    [
+                      1100.0,
+                      500.0
+                    ]
+                  ]
+                ],
+                "door_handle_edges": {},
+                "door_layout_scope": "receiving-main",
+                "door_nameplate_center_datum_top": 140.0,
+                "inner_doors": [
+                  {
+                    "stable_id": "upper",
+                    "cell_key": "0:0",
+                    "included_frame_sides": [
+                      "top",
+                      "left",
+                      "right"
+                    ],
+                    "inward_offset_mm": 80.0,
+                    "lower_frame_role": {
+                      "role": "lower_frame",
+                      "divider_stable_id": "box_body:divider:receiving-main:HORIZONTAL:C0_R0|R1"
+                    }
+                  }
+                ]
+              },
+              "horizontal_divider_occupancy": {
+                "part_key": "box_body:divider:receiving-main:HORIZONTAL:C0_R0|R1",
+                "owner_id": "divider-owner:06ce62a90eb74ea2a81a1cc7b9a8d6b0"
+              },
+              "upper_inner_panel_occupancy": {
+                "part_key": "inner_door:upper:panel",
+                "owner_id": "inner-panel-owner:d914e662c5f94639ae3b0e83f6c230e6"
+              },
+              "upper_inner_top_frame_occupancy": {
+                "part_key": "inner_door:upper:top_frame",
+                "owner_id": "inner-top-frame-owner:6d676d6c9d994f38a55c515ecc14bbe4"
+              },
+              "upper_inner_left_frame_occupancy": {
+                "part_key": "inner_door:upper:left_frame",
+                "owner_id": "inner-side-frame-owner:0357dcd448a64cbeaa0bde373d8af982"
+              },
+              "upper_inner_right_frame_occupancy": {
+                "part_key": "inner_door:upper:right_frame",
+                "owner_id": "inner-side-frame-owner:af2ad990f68941179edb6c3d4e8685e7"
+              }
+            },
+            {
+              "stable_id": "receiving:set:1:bay:2",
+              "panel_name": "P2",
+              "width": 800.0,
+              "height": 1600.0,
+              "depth": 350.0,
+              "back_panel_mode": "FULL",
+              "base_plate_owner_id": "receiving:base_plate:9ee4a2f6b5ad405d9c087431f70480aa:2",
+              "door_state": {
+                "multi_door_enabled": true,
+                "door_layout_columns": [
+                  [
+                    800.0,
+                    [
+                      1100.0,
+                      500.0
+                    ]
+                  ]
+                ],
+                "door_handle_edges": {},
+                "door_layout_scope": "receiving-main",
+                "door_nameplate_center_datum_top": 140.0,
+                "inner_doors": [
+                  {
+                    "stable_id": "upper",
+                    "cell_key": "0:0",
+                    "included_frame_sides": [
+                      "top",
+                      "left",
+                      "right"
+                    ],
+                    "inward_offset_mm": 80.0,
+                    "lower_frame_role": {
+                      "role": "lower_frame",
+                      "divider_stable_id": "box_body:divider:receiving-main:HORIZONTAL:C0_R0|R1"
+                    }
+                  }
+                ]
+              },
+              "horizontal_divider_occupancy": {
+                "part_key": "box_body:divider:receiving-main:HORIZONTAL:C0_R0|R1",
+                "owner_id": "divider-owner:84670b8a36e14f18b56ac101ac7f3b7b"
+              },
+              "upper_inner_panel_occupancy": {
+                "part_key": "inner_door:upper:panel",
+                "owner_id": "inner-panel-owner:86d8f1e806f945179a52b7f856a2d211"
+              },
+              "upper_inner_top_frame_occupancy": {
+                "part_key": "inner_door:upper:top_frame",
+                "owner_id": "inner-top-frame-owner:d66a76d8b9f74483a2030ca45c58c382"
+              },
+              "upper_inner_left_frame_occupancy": {
+                "part_key": "inner_door:upper:left_frame",
+                "owner_id": "inner-side-frame-owner:9f3223529c9a42afb782ba1144e6eff9"
+              },
+              "upper_inner_right_frame_occupancy": {
+                "part_key": "inner_door:upper:right_frame",
+                "owner_id": "inner-side-frame-owner:ea16f2717444412a9ada1d8132d465e9"
+              }
+            }
+          ],
+          "joints": [
+            {
+              "stable_id": "receiving:set:1:joint:1",
+              "left_bay_id": "receiving:set:1:bay:1",
+              "right_bay_id": "receiving:set:1:bay:2",
+              "depth_alignment": "FRONT",
+              "height_alignment": "BOTTOM"
+            }
+          ]
+        }
+      ],
+      "base_plate_owner_namespace": "9ee4a2f6b5ad405d9c087431f70480aa",
+      "next_base_plate_owner_generation": 3
+    },
+    "assembly_joint_schema_version": 2,
+    "assembly_joints": [
+      {
+        "joint_id": "head:box_body:top:OVERLAY:intent_derived",
+        "subject_part": "head",
+        "target_part": "box_body",
+        "subject_region": "top_edge",
+        "target_region": "top_mating_zone",
+        "relation": "OVERLAY",
+        "contact_mode": "AUTO",
+        "preserve_side": "AUTO",
+        "relief_intent": "AUTO",
+        "clearance_policy": "ZERO",
+        "solver_constraints": {},
+        "source": "LEGACY_MIGRATED",
+        "edge": "TOP",
+        "direction": "AUTO",
+        "clearance_intent": "ZERO",
+        "revision": 1,
+        "migration_origin": "ASSEMBLY_TYPE"
+      },
+      {
+        "joint_id": "head:box_body:bottom:WRAP:intent_derived",
+        "subject_part": "head",
+        "target_part": "box_body",
+        "subject_region": "bottom_edge",
+        "target_region": "bottom_mating_zone",
+        "relation": "WRAP",
+        "contact_mode": "AUTO",
+        "preserve_side": "AUTO",
+        "relief_intent": "AUTO",
+        "clearance_policy": "ZERO",
+        "solver_constraints": {},
+        "source": "LEGACY_MIGRATED",
+        "edge": "BOTTOM",
+        "direction": "AUTO",
+        "clearance_intent": "ZERO",
+        "revision": 1,
+        "migration_origin": "ASSEMBLY_TYPE"
+      },
+      {
+        "joint_id": "head:box_body:left:INSERT:intent_derived",
+        "subject_part": "head",
+        "target_part": "box_body",
+        "subject_region": "left_edge",
+        "target_region": "left_mating_zone",
+        "relation": "INSERT",
+        "contact_mode": "AUTO",
+        "preserve_side": "AUTO",
+        "relief_intent": "AUTO",
+        "clearance_policy": "ZERO",
+        "solver_constraints": {},
+        "source": "LEGACY_MIGRATED",
+        "edge": "LEFT",
+        "direction": "AUTO",
+        "clearance_intent": "ZERO",
+        "revision": 1,
+        "migration_origin": "ASSEMBLY_TYPE"
+      },
+      {
+        "joint_id": "head:box_body:right:INSERT:intent_derived",
+        "subject_part": "head",
+        "target_part": "box_body",
+        "subject_region": "right_edge",
+        "target_region": "right_mating_zone",
+        "relation": "INSERT",
+        "contact_mode": "AUTO",
+        "preserve_side": "AUTO",
+        "relief_intent": "AUTO",
+        "clearance_policy": "ZERO",
+        "solver_constraints": {},
+        "source": "LEGACY_MIGRATED",
+        "edge": "RIGHT",
+        "direction": "AUTO",
+        "clearance_intent": "ZERO",
+        "revision": 1,
+        "migration_origin": "ASSEMBLY_TYPE"
+      },
+      {
+        "joint_id": "tail:box_body:top:OVERLAY:intent_derived",
+        "subject_part": "tail",
+        "target_part": "box_body",
+        "subject_region": "top_edge",
+        "target_region": "top_mating_zone",
+        "relation": "OVERLAY",
+        "contact_mode": "AUTO",
+        "preserve_side": "AUTO",
+        "relief_intent": "AUTO",
+        "clearance_policy": "ZERO",
+        "solver_constraints": {},
+        "source": "LEGACY_MIGRATED",
+        "edge": "TOP",
+        "direction": "AUTO",
+        "clearance_intent": "ZERO",
+        "revision": 1,
+        "migration_origin": "ASSEMBLY_TYPE"
+      },
+      {
+        "joint_id": "tail:box_body:bottom:WRAP:intent_derived",
+        "subject_part": "tail",
+        "target_part": "box_body",
+        "subject_region": "bottom_edge",
+        "target_region": "bottom_mating_zone",
+        "relation": "WRAP",
+        "contact_mode": "AUTO",
+        "preserve_side": "AUTO",
+        "relief_intent": "AUTO",
+        "clearance_policy": "ZERO",
+        "solver_constraints": {},
+        "source": "LEGACY_MIGRATED",
+        "edge": "BOTTOM",
+        "direction": "AUTO",
+        "clearance_intent": "ZERO",
+        "revision": 1,
+        "migration_origin": "ASSEMBLY_TYPE"
+      },
+      {
+        "joint_id": "tail:box_body:left:INSERT:intent_derived",
+        "subject_part": "tail",
+        "target_part": "box_body",
+        "subject_region": "left_edge",
+        "target_region": "left_mating_zone",
+        "relation": "INSERT",
+        "contact_mode": "AUTO",
+        "preserve_side": "AUTO",
+        "relief_intent": "AUTO",
+        "clearance_policy": "ZERO",
+        "solver_constraints": {},
+        "source": "LEGACY_MIGRATED",
+        "edge": "LEFT",
+        "direction": "AUTO",
+        "clearance_intent": "ZERO",
+        "revision": 1,
+        "migration_origin": "ASSEMBLY_TYPE"
+      },
+      {
+        "joint_id": "tail:box_body:right:INSERT:intent_derived",
+        "subject_part": "tail",
+        "target_part": "box_body",
+        "subject_region": "right_edge",
+        "target_region": "right_mating_zone",
+        "relation": "INSERT",
+        "contact_mode": "AUTO",
+        "preserve_side": "AUTO",
+        "relief_intent": "AUTO",
+        "clearance_policy": "ZERO",
+        "solver_constraints": {},
+        "source": "LEGACY_MIGRATED",
+        "edge": "RIGHT",
+        "direction": "AUTO",
+        "clearance_intent": "ZERO",
+        "revision": 1,
+        "migration_origin": "ASSEMBLY_TYPE"
+      }
+    ],
+    "active_part": "box_body",
+    "part_features": {
+      "box_body": [],
+      "door": [],
+      "base_plate": [],
+      "indicator_box": [],
+      "indicator_door": [],
+      "head": [],
+      "tail": [],
+      "door_c1_r1": [],
+      "door_c1_r2": [],
+      "box_body:divider:receiving-main:HORIZONTAL:C0_R0|R1": [],
+      "inner_door:upper:panel": [],
+      "inner_door:upper:top_frame": [],
+      "inner_door:upper:left_frame": [],
+      "inner_door:upper:right_frame": [],
+      "box_body:left_side": [],
+      "box_body:back": [],
+      "box_body:right_side": [],
+      "base_plate:fixing_plate:left": [],
+      "base_plate:fixing_plate:right": []
+    },
+    "part_face_features": {
+      "box_body": {
+        "left": [],
+        "back": [],
+        "right": [
+          {
+            "__phase6_type__": "CircleFeature",
+            "diameter": 16.0,
+            "anchor": "absolute_finished_face",
+            "offset": {
+              "__phase6_type__": "Vec2",
+              "x": 327.0,
+              "y": 72.0
+            },
+            "layer": "CUTTING",
+            "add_centerline": false,
+            "source_type": "receiving_joint_side_lock",
+            "source_params": [
+              [
+                "joint_id",
+                "receiving:set:1:joint:1"
+              ],
+              [
+                "bay_id",
+                "receiving:set:1:bay:1"
+              ],
+              [
+                "pattern_index",
+                0
+              ],
+              [
+                "canonical_u",
+                23.0
+              ],
+              [
+                "canonical_v",
+                72.0
+              ]
+            ],
+            "rotation_deg": 0
+          },
+          {
+            "__phase6_type__": "CircleFeature",
+            "diameter": 16.0,
+            "anchor": "absolute_finished_face",
+            "offset": {
+              "__phase6_type__": "Vec2",
+              "x": 327.0,
+              "y": 1528.0
+            },
+            "layer": "CUTTING",
+            "add_centerline": false,
+            "source_type": "receiving_joint_side_lock",
+            "source_params": [
+              [
+                "joint_id",
+                "receiving:set:1:joint:1"
+              ],
+              [
+                "bay_id",
+                "receiving:set:1:bay:1"
+              ],
+              [
+                "pattern_index",
+                1
+              ],
+              [
+                "canonical_u",
+                23.0
+              ],
+              [
+                "canonical_v",
+                1528.0
+              ]
+            ],
+            "rotation_deg": 0
+          }
+        ]
+      }
+    },
+    "indicator_layer_groups": [
+      1
+    ],
+    "door_indicator_groups": [],
+    "door_indicator_offset": [
+      0.0,
+      0.0
+    ],
+    "door_indicator_box_enabled": false,
+    "part_dimensions": {
+      "box_body": {
+        "width": 800.0,
+        "height": 1600.0
+      },
+      "head": {
+        "width": 800.0,
+        "height": 350.0
+      },
+      "tail": {
+        "width": 800.0,
+        "height": 350.0
+      },
+      "door": {
+        "width": 735.0,
+        "height": 1535.0
+      },
+      "base_plate": {
+        "width": 690.0,
+        "height": 1490.0
+      },
+      "indicator_box": {
+        "width": 326.0,
+        "height": 445.0
+      },
+      "indicator_door": {
+        "width": 253.0,
+        "height": 372.0
+      }
+    },
+    "part_profiles": {
+      "head": {
+        "X": [
+          {
+            "len": 15,
+            "angle": -90,
+            "phase6_key": "yl1",
+            "ui_len_add": 2.0
+          },
+          {
+            "len": 792,
+            "angle": -90,
+            "phase6_key": "endcap_w_core",
+            "core": "W-2T",
+            "ui_len_add": 4.0
+          },
+          {
+            "len": 15,
+            "phase6_key": "yr1",
+            "ui_len_add": 2.0
+          }
+        ],
+        "Y": [
+          {
+            "len": 16,
+            "angle": -90,
+            "phase6_key": "ytop1",
+            "ui_len_add": 2.0
+          },
+          {
+            "len": 25,
+            "angle": -90,
+            "phase6_key": "fw",
+            "ui_len_add": 4.0
+          },
+          {
+            "len": 346,
+            "angle": -90,
+            "phase6_key": "endcap_d_core",
+            "core": "D-T",
+            "ui_len_add": 4.0
+          },
+          {
+            "len": 15,
+            "phase6_key": "ybottom1",
+            "ui_len_add": 2.0
+          }
+        ]
+      },
+      "tail": {
+        "X": [
+          {
+            "len": 15,
+            "angle": -90,
+            "phase6_key": "yl1",
+            "ui_len_add": 2.0
+          },
+          {
+            "len": 792,
+            "angle": -90,
+            "phase6_key": "endcap_w_core",
+            "core": "W-2T",
+            "ui_len_add": 4.0
+          },
+          {
+            "len": 15,
+            "phase6_key": "yr1",
+            "ui_len_add": 2.0
+          }
+        ],
+        "Y": [
+          {
+            "len": 15,
+            "angle": -90,
+            "phase6_key": "ybottom1",
+            "ui_len_add": 2.0
+          },
+          {
+            "len": 346,
+            "angle": -90,
+            "phase6_key": "endcap_d_core",
+            "core": "D-T",
+            "ui_len_add": 4.0
+          },
+          {
+            "len": 25,
+            "angle": -90,
+            "phase6_key": "fw",
+            "ui_len_add": 4.0
+          },
+          {
+            "len": 16,
+            "phase6_key": "ytop1",
+            "ui_len_add": 2.0
+          }
+        ]
+      },
+      "door_c1_r1": {
+        "X": [
+          {
+            "len": 19,
+            "angle": -90,
+            "phase6_key": "door_fold_l",
+            "ui_len_add": 2.0
+          },
+          {
+            "len": 731,
+            "angle": -90,
+            "phase6_key": "door_face_w",
+            "core": "門包外 W",
+            "ui_len_add": 4.0
+          },
+          {
+            "len": 19,
+            "phase6_key": "door_fold_r",
+            "ui_len_add": 2.0
+          }
+        ],
+        "Y": [
+          {
+            "len": 19,
+            "angle": -90,
+            "phase6_key": "door_fold_b",
+            "ui_len_add": 2.0
+          },
+          {
+            "len": 1060,
+            "angle": -90,
+            "phase6_key": "door_face_h",
+            "core": "門包外 H",
+            "ui_len_add": 4.0
+          },
+          {
+            "len": 19,
+            "phase6_key": "door_fold_t",
+            "ui_len_add": 2.0
+          }
+        ]
+      },
+      "door_c1_r2": {
+        "X": [
+          {
+            "len": 19,
+            "angle": -90,
+            "phase6_key": "door_fold_l",
+            "ui_len_add": 2.0
+          },
+          {
+            "len": 731,
+            "angle": -90,
+            "phase6_key": "door_face_w",
+            "core": "門包外 W",
+            "ui_len_add": 4.0
+          },
+          {
+            "len": 19,
+            "phase6_key": "door_fold_r",
+            "ui_len_add": 2.0
+          }
+        ],
+        "Y": [
+          {
+            "len": 19,
+            "angle": -90,
+            "phase6_key": "door_fold_b",
+            "ui_len_add": 2.0
+          },
+          {
+            "len": 431,
+            "angle": -90,
+            "phase6_key": "door_face_h",
+            "core": "門包外 H",
+            "ui_len_add": 4.0
+          },
+          {
+            "len": 19,
+            "phase6_key": "door_fold_t",
+            "ui_len_add": 2.0
+          }
+        ]
+      },
+      "box_body:divider:receiving-main:HORIZONTAL:C0_R0|R1": {
+        "X": [
+          {
+            "len": 16.0,
+            "angle": 90.0,
+            "phase6_key": "divider_fold_1"
+          },
+          {
+            "len": 25.0,
+            "angle": 90.0,
+            "phase6_key": "divider_fold_2"
+          },
+          {
+            "len": 102.0,
+            "angle": 90.0,
+            "core": "D_DIVIDER",
+            "phase6_key": "divider_fold_3"
+          },
+          {
+            "len": 15.0,
+            "phase6_key": "divider_fold_4"
+          }
+        ],
+        "Y": [
+          {
+            "len": 796.0,
+            "phase6_key": "divider_span"
+          }
+        ]
+      },
+      "inner_door:upper:panel": {
+        "X": [
+          {
+            "len": 19.0,
+            "angle": 90.0,
+            "phase6_key": "inner_door_fold_left"
+          },
+          {
+            "len": 685.0,
+            "angle": 90.0,
+            "core": "W",
+            "phase6_key": "inner_door_face_width"
+          },
+          {
+            "len": 19.0,
+            "phase6_key": "inner_door_fold_right"
+          }
+        ],
+        "Y": [
+          {
+            "len": 19.0,
+            "angle": 90.0,
+            "phase6_key": "inner_door_fold_bottom"
+          },
+          {
+            "len": 1037.0,
+            "angle": 90.0,
+            "core": "H",
+            "phase6_key": "inner_door_face_height"
+          },
+          {
+            "len": 19.0,
+            "phase6_key": "inner_door_fold_top"
+          }
+        ]
+      },
+      "inner_door:upper:top_frame": {
+        "X": [
+          {
+            "len": 22.0,
+            "angle": 90.0,
+            "phase6_key": "inner_door_frame_top_1"
+          },
+          {
+            "len": 46.0,
+            "angle": 90.0,
+            "phase6_key": "inner_door_frame_top_2"
+          },
+          {
+            "len": 22.0,
+            "phase6_key": "inner_door_frame_top_3"
+          }
+        ],
+        "Y": [
+          {
+            "len": 696.0,
+            "phase6_key": "inner_door_frame_span"
+          }
+        ]
+      },
+      "inner_door:upper:left_frame": {
+        "X": [
+          {
+            "len": 22.0,
+            "angle": 90.0,
+            "phase6_key": "inner_door_frame_left_1"
+          },
+          {
+            "len": 46.0,
+            "angle": 90.0,
+            "phase6_key": "inner_door_frame_left_2"
+          },
+          {
+            "len": 22.0,
+            "phase6_key": "inner_door_frame_left_3"
+          }
+        ],
+        "Y": [
+          {
+            "len": 1098.0,
+            "phase6_key": "inner_door_frame_span"
+          }
+        ]
+      },
+      "inner_door:upper:right_frame": {
+        "X": [
+          {
+            "len": 22.0,
+            "angle": -90.0,
+            "phase6_key": "inner_door_frame_right_1"
+          },
+          {
+            "len": 20.0,
+            "angle": 90.0,
+            "phase6_key": "inner_door_frame_right_2"
+          },
+          {
+            "len": 46.0,
+            "angle": 90.0,
+            "phase6_key": "inner_door_frame_right_3"
+          },
+          {
+            "len": 22.0,
+            "phase6_key": "inner_door_frame_right_4"
+          }
+        ],
+        "Y": [
+          {
+            "len": 1098.0,
+            "phase6_key": "inner_door_frame_span"
+          }
+        ]
+      },
+      "box_body:left_side": {
+        "X": [
+          {
+            "len": 22.0,
+            "angle": 90.0,
+            "phase6_key": "zl1",
+            "phase6_ui_sign": -1.0
+          },
+          {
+            "len": 20.0,
+            "angle": -90.0,
+            "phase6_key": "zl2"
+          },
+          {
+            "len": 25.0,
+            "angle": -90.0,
+            "phase6_key": "fw_left"
+          },
+          {
+            "len": 346.0,
+            "angle": -90.0,
+            "core": "D",
+            "phase6_key": "d_left"
+          },
+          {
+            "len": 16.0,
+            "phase6_key": "side_rear_bend_left"
+          }
+        ],
+        "Y": [
+          {
+            "len": 1596.0,
+            "phase6_key": "box_body_piece_height"
+          }
+        ]
+      },
+      "box_body:back": {
+        "X": [
+          {
+            "len": 795.0,
+            "core": "W_BACK",
+            "phase6_key": "back_panel"
+          }
+        ],
+        "Y": [
+          {
+            "len": 1596.0,
+            "phase6_key": "box_body_piece_height"
+          }
+        ]
+      },
+      "box_body:right_side": {
+        "X": [
+          {
+            "len": 16.0,
+            "phase6_key": "zr2",
+            "angle": -90.0
+          },
+          {
+            "len": 25.0,
+            "phase6_key": "fw_right",
+            "angle": -90.0
+          },
+          {
+            "len": 346.0,
+            "core": "D",
+            "phase6_key": "d_right",
+            "angle": -90.0
+          },
+          {
+            "len": 16.0,
+            "phase6_key": "side_rear_bend_right"
+          }
+        ],
+        "Y": [
+          {
+            "len": 1596.0,
+            "phase6_key": "box_body_piece_height"
+          }
+        ]
+      },
+      "base_plate:fixing_plate:left": {
+        "X": [
+          {
+            "len": 256.0,
+            "phase6_key": "base_fixing_source_x"
+          }
+        ],
+        "Y": [
+          {
+            "len": 105.0,
+            "phase6_key": "base_fixing_source_y"
+          }
+        ]
+      },
+      "base_plate:fixing_plate:right": {
+        "X": [
+          {
+            "len": 256.0,
+            "phase6_key": "base_fixing_source_x"
+          }
+        ],
+        "Y": [
+          {
+            "len": 105.0,
+            "phase6_key": "base_fixing_source_y"
+          }
+        ]
+      },
+      "base_plate": {
+        "X": [
+          {
+            "angle": -90,
+            "len": 15,
+            "phase6_key": "base_bend_l",
+            "ui_len_add": 2.0
+          },
+          {
+            "angle": -90,
+            "len": 690,
+            "phase6_key": "base_face_w",
+            "ui_len_add": 4.0
+          },
+          {
+            "len": 15,
+            "phase6_key": "base_bend_r",
+            "ui_len_add": 2.0
+          }
+        ],
+        "Y": [
+          {
+            "angle": -90,
+            "len": 15,
+            "phase6_key": "base_bend_b",
+            "ui_len_add": 2.0
+          },
+          {
+            "angle": -90,
+            "len": 1490,
+            "phase6_key": "base_face_h",
+            "ui_len_add": 4.0
+          },
+          {
+            "len": 15,
+            "phase6_key": "base_bend_t",
+            "ui_len_add": 2.0
+          }
+        ]
+      },
+      "door": {
+        "X": [
+          {
+            "angle": -90,
+            "len": 19,
+            "phase6_key": "door_fold_l",
+            "ui_len_add": 2.0
+          },
+          {
+            "angle": -90,
+            "core": "門包外 W",
+            "len": 796,
+            "phase6_key": "door_face_w",
+            "ui_len_add": 4.0
+          },
+          {
+            "len": 19,
+            "phase6_key": "door_fold_r",
+            "ui_len_add": 2.0
+          }
+        ],
+        "Y": [
+          {
+            "angle": -90,
+            "len": 19,
+            "phase6_key": "door_fold_b",
+            "ui_len_add": 2.0
+          },
+          {
+            "angle": -90,
+            "core": "門包外 H",
+            "len": 1596,
+            "phase6_key": "door_face_h",
+            "ui_len_add": 4.0
+          },
+          {
+            "len": 19,
+            "phase6_key": "door_fold_t",
+            "ui_len_add": 2.0
+          }
+        ]
+      }
+    },
+    "workspace": {
+      "box_body_profile": [
+        {
+          "len": 22,
+          "angle": 90,
+          "phase6_key": "zl1",
+          "ui_len_add": 2.0
+        },
+        {
+          "len": 20,
+          "angle": -90,
+          "phase6_key": "zl2",
+          "ui_len_add": 4.0
+        },
+        {
+          "len": 25.0,
+          "angle": -90,
+          "phase6_key": "fw_left",
+          "ui_len_add": 4.0
+        },
+        {
+          "len": 346.0,
+          "angle": -90,
+          "core": "D",
+          "phase6_key": "d_left",
+          "ui_len_add": 4.0
+        },
+        {
+          "len": 796.0,
+          "angle": -90,
+          "core": "W",
+          "phase6_key": "w",
+          "ui_len_add": 4.0
+        },
+        {
+          "len": 346.0,
+          "angle": -90,
+          "core": "D",
+          "phase6_key": "d_right",
+          "ui_len_add": 4.0
+        },
+        {
+          "len": 25.0,
+          "angle": -90,
+          "phase6_key": "fw_right",
+          "ui_len_add": 4.0
+        },
+        {
+          "len": 16,
+          "phase6_key": "zr2",
+          "ui_len_add": 2.0
+        }
+      ],
+      "existing_parts": [
+        "box_body",
+        "head",
+        "tail",
+        "base_plate",
+        "box_body:divider:receiving-main:HORIZONTAL:C0_R0|R1",
+        "door_c1_r1",
+        "inner_door:upper:right_frame",
+        "box_body:back",
+        "box_body:right_side",
+        "base_plate:fixing_plate:right",
+        "base_plate:fixing_plate:left",
+        "box_body:left_side",
+        "door_c1_r2",
+        "inner_door:upper:top_frame",
+        "inner_door:upper:left_frame",
+        "inner_door:upper:panel"
+      ],
+      "active_part": "box_body",
+      "part_profiles": {
+        "head": {
+          "X": [
+            {
+              "len": 15,
+              "angle": -90,
+              "phase6_key": "yl1",
+              "ui_len_add": 2.0
+            },
+            {
+              "len": 792,
+              "angle": -90,
+              "phase6_key": "endcap_w_core",
+              "core": "W-2T",
+              "ui_len_add": 4.0
+            },
+            {
+              "len": 15,
+              "phase6_key": "yr1",
+              "ui_len_add": 2.0
+            }
+          ],
+          "Y": [
+            {
+              "len": 16,
+              "angle": -90,
+              "phase6_key": "ytop1",
+              "ui_len_add": 2.0
+            },
+            {
+              "len": 25,
+              "angle": -90,
+              "phase6_key": "fw",
+              "ui_len_add": 4.0
+            },
+            {
+              "len": 346,
+              "angle": -90,
+              "phase6_key": "endcap_d_core",
+              "core": "D-T",
+              "ui_len_add": 4.0
+            },
+            {
+              "len": 15,
+              "phase6_key": "ybottom1",
+              "ui_len_add": 2.0
+            }
+          ]
+        },
+        "tail": {
+          "X": [
+            {
+              "len": 15,
+              "angle": -90,
+              "phase6_key": "yl1",
+              "ui_len_add": 2.0
+            },
+            {
+              "len": 792,
+              "angle": -90,
+              "phase6_key": "endcap_w_core",
+              "core": "W-2T",
+              "ui_len_add": 4.0
+            },
+            {
+              "len": 15,
+              "phase6_key": "yr1",
+              "ui_len_add": 2.0
+            }
+          ],
+          "Y": [
+            {
+              "len": 15,
+              "angle": -90,
+              "phase6_key": "ybottom1",
+              "ui_len_add": 2.0
+            },
+            {
+              "len": 346,
+              "angle": -90,
+              "phase6_key": "endcap_d_core",
+              "core": "D-T",
+              "ui_len_add": 4.0
+            },
+            {
+              "len": 25,
+              "angle": -90,
+              "phase6_key": "fw",
+              "ui_len_add": 4.0
+            },
+            {
+              "len": 16,
+              "phase6_key": "ytop1",
+              "ui_len_add": 2.0
+            }
+          ]
+        },
+        "door_c1_r1": {
+          "X": [
+            {
+              "len": 19,
+              "angle": -90,
+              "phase6_key": "door_fold_l",
+              "ui_len_add": 2.0
+            },
+            {
+              "len": 731,
+              "angle": -90,
+              "phase6_key": "door_face_w",
+              "core": "門包外 W",
+              "ui_len_add": 4.0
+            },
+            {
+              "len": 19,
+              "phase6_key": "door_fold_r",
+              "ui_len_add": 2.0
+            }
+          ],
+          "Y": [
+            {
+              "len": 19,
+              "angle": -90,
+              "phase6_key": "door_fold_b",
+              "ui_len_add": 2.0
+            },
+            {
+              "len": 1060,
+              "angle": -90,
+              "phase6_key": "door_face_h",
+              "core": "門包外 H",
+              "ui_len_add": 4.0
+            },
+            {
+              "len": 19,
+              "phase6_key": "door_fold_t",
+              "ui_len_add": 2.0
+            }
+          ]
+        },
+        "door_c1_r2": {
+          "X": [
+            {
+              "len": 19,
+              "angle": -90,
+              "phase6_key": "door_fold_l",
+              "ui_len_add": 2.0
+            },
+            {
+              "len": 731,
+              "angle": -90,
+              "phase6_key": "door_face_w",
+              "core": "門包外 W",
+              "ui_len_add": 4.0
+            },
+            {
+              "len": 19,
+              "phase6_key": "door_fold_r",
+              "ui_len_add": 2.0
+            }
+          ],
+          "Y": [
+            {
+              "len": 19,
+              "angle": -90,
+              "phase6_key": "door_fold_b",
+              "ui_len_add": 2.0
+            },
+            {
+              "len": 431,
+              "angle": -90,
+              "phase6_key": "door_face_h",
+              "core": "門包外 H",
+              "ui_len_add": 4.0
+            },
+            {
+              "len": 19,
+              "phase6_key": "door_fold_t",
+              "ui_len_add": 2.0
+            }
+          ]
+        },
+        "box_body:divider:receiving-main:HORIZONTAL:C0_R0|R1": {
+          "X": [
+            {
+              "len": 16.0,
+              "angle": 90.0,
+              "phase6_key": "divider_fold_1"
+            },
+            {
+              "len": 25.0,
+              "angle": 90.0,
+              "phase6_key": "divider_fold_2"
+            },
+            {
+              "len": 102.0,
+              "angle": 90.0,
+              "core": "D_DIVIDER",
+              "phase6_key": "divider_fold_3"
+            },
+            {
+              "len": 15.0,
+              "phase6_key": "divider_fold_4"
+            }
+          ],
+          "Y": [
+            {
+              "len": 796.0,
+              "phase6_key": "divider_span"
+            }
+          ]
+        },
+        "inner_door:upper:panel": {
+          "X": [
+            {
+              "len": 19.0,
+              "angle": 90.0,
+              "phase6_key": "inner_door_fold_left"
+            },
+            {
+              "len": 685.0,
+              "angle": 90.0,
+              "core": "W",
+              "phase6_key": "inner_door_face_width"
+            },
+            {
+              "len": 19.0,
+              "phase6_key": "inner_door_fold_right"
+            }
+          ],
+          "Y": [
+            {
+              "len": 19.0,
+              "angle": 90.0,
+              "phase6_key": "inner_door_fold_bottom"
+            },
+            {
+              "len": 1037.0,
+              "angle": 90.0,
+              "core": "H",
+              "phase6_key": "inner_door_face_height"
+            },
+            {
+              "len": 19.0,
+              "phase6_key": "inner_door_fold_top"
+            }
+          ]
+        },
+        "inner_door:upper:top_frame": {
+          "X": [
+            {
+              "len": 22.0,
+              "angle": 90.0,
+              "phase6_key": "inner_door_frame_top_1"
+            },
+            {
+              "len": 46.0,
+              "angle": 90.0,
+              "phase6_key": "inner_door_frame_top_2"
+            },
+            {
+              "len": 22.0,
+              "phase6_key": "inner_door_frame_top_3"
+            }
+          ],
+          "Y": [
+            {
+              "len": 696.0,
+              "phase6_key": "inner_door_frame_span"
+            }
+          ]
+        },
+        "inner_door:upper:left_frame": {
+          "X": [
+            {
+              "len": 22.0,
+              "angle": 90.0,
+              "phase6_key": "inner_door_frame_left_1"
+            },
+            {
+              "len": 46.0,
+              "angle": 90.0,
+              "phase6_key": "inner_door_frame_left_2"
+            },
+            {
+              "len": 22.0,
+              "phase6_key": "inner_door_frame_left_3"
+            }
+          ],
+          "Y": [
+            {
+              "len": 1098.0,
+              "phase6_key": "inner_door_frame_span"
+            }
+          ]
+        },
+        "inner_door:upper:right_frame": {
+          "X": [
+            {
+              "len": 22.0,
+              "angle": -90.0,
+              "phase6_key": "inner_door_frame_right_1"
+            },
+            {
+              "len": 20.0,
+              "angle": 90.0,
+              "phase6_key": "inner_door_frame_right_2"
+            },
+            {
+              "len": 46.0,
+              "angle": 90.0,
+              "phase6_key": "inner_door_frame_right_3"
+            },
+            {
+              "len": 22.0,
+              "phase6_key": "inner_door_frame_right_4"
+            }
+          ],
+          "Y": [
+            {
+              "len": 1098.0,
+              "phase6_key": "inner_door_frame_span"
+            }
+          ]
+        },
+        "box_body:left_side": {
+          "X": [
+            {
+              "len": 22.0,
+              "angle": 90.0,
+              "phase6_key": "zl1",
+              "phase6_ui_sign": -1.0
+            },
+            {
+              "len": 20.0,
+              "angle": -90.0,
+              "phase6_key": "zl2"
+            },
+            {
+              "len": 25.0,
+              "angle": -90.0,
+              "phase6_key": "fw_left"
+            },
+            {
+              "len": 346.0,
+              "angle": -90.0,
+              "core": "D",
+              "phase6_key": "d_left"
+            },
+            {
+              "len": 16.0,
+              "phase6_key": "side_rear_bend_left"
+            }
+          ],
+          "Y": [
+            {
+              "len": 1596.0,
+              "phase6_key": "box_body_piece_height"
+            }
+          ]
+        },
+        "box_body:back": {
+          "X": [
+            {
+              "len": 795.0,
+              "core": "W_BACK",
+              "phase6_key": "back_panel"
+            }
+          ],
+          "Y": [
+            {
+              "len": 1596.0,
+              "phase6_key": "box_body_piece_height"
+            }
+          ]
+        },
+        "box_body:right_side": {
+          "X": [
+            {
+              "len": 16.0,
+              "phase6_key": "zr2",
+              "angle": -90.0
+            },
+            {
+              "len": 25.0,
+              "phase6_key": "fw_right",
+              "angle": -90.0
+            },
+            {
+              "len": 346.0,
+              "core": "D",
+              "phase6_key": "d_right",
+              "angle": -90.0
+            },
+            {
+              "len": 16.0,
+              "phase6_key": "side_rear_bend_right"
+            }
+          ],
+          "Y": [
+            {
+              "len": 1596.0,
+              "phase6_key": "box_body_piece_height"
+            }
+          ]
+        },
+        "base_plate:fixing_plate:left": {
+          "X": [
+            {
+              "len": 256.0,
+              "phase6_key": "base_fixing_source_x"
+            }
+          ],
+          "Y": [
+            {
+              "len": 105.0,
+              "phase6_key": "base_fixing_source_y"
+            }
+          ]
+        },
+        "base_plate:fixing_plate:right": {
+          "X": [
+            {
+              "len": 256.0,
+              "phase6_key": "base_fixing_source_x"
+            }
+          ],
+          "Y": [
+            {
+              "len": 105.0,
+              "phase6_key": "base_fixing_source_y"
+            }
+          ]
+        },
+        "base_plate": {
+          "X": [
+            {
+              "angle": -90,
+              "len": 15,
+              "phase6_key": "base_bend_l",
+              "ui_len_add": 2.0
+            },
+            {
+              "angle": -90,
+              "len": 690,
+              "phase6_key": "base_face_w",
+              "ui_len_add": 4.0
+            },
+            {
+              "len": 15,
+              "phase6_key": "base_bend_r",
+              "ui_len_add": 2.0
+            }
+          ],
+          "Y": [
+            {
+              "angle": -90,
+              "len": 15,
+              "phase6_key": "base_bend_b",
+              "ui_len_add": 2.0
+            },
+            {
+              "angle": -90,
+              "len": 1490,
+              "phase6_key": "base_face_h",
+              "ui_len_add": 4.0
+            },
+            {
+              "len": 15,
+              "phase6_key": "base_bend_t",
+              "ui_len_add": 2.0
+            }
+          ]
+        },
+        "door": {
+          "X": [
+            {
+              "angle": -90,
+              "len": 19,
+              "phase6_key": "door_fold_l",
+              "ui_len_add": 2.0
+            },
+            {
+              "angle": -90,
+              "core": "門包外 W",
+              "len": 796,
+              "phase6_key": "door_face_w",
+              "ui_len_add": 4.0
+            },
+            {
+              "len": 19,
+              "phase6_key": "door_fold_r",
+              "ui_len_add": 2.0
+            }
+          ],
+          "Y": [
+            {
+              "angle": -90,
+              "len": 19,
+              "phase6_key": "door_fold_b",
+              "ui_len_add": 2.0
+            },
+            {
+              "angle": -90,
+              "core": "門包外 H",
+              "len": 1596,
+              "phase6_key": "door_face_h",
+              "ui_len_add": 4.0
+            },
+            {
+              "len": 19,
+              "phase6_key": "door_fold_t",
+              "ui_len_add": 2.0
+            }
+          ]
+        }
+      },
+      "endcap_fw": {
+        "mode": "FOLLOW_BODY",
+        "head": {
+          "follow_box": true,
+          "value": 29.0
+        },
+        "tail": {
+          "follow_box": true,
+          "value": 29.0
+        }
+      },
+      "endcap_bottom_wrap": {
+        "mode": "LINKED",
+        "head": {
+          "enabled": true,
+          "reserve_u": 2.0,
+          "reserve_v": 1.0
+        },
+        "tail": {
+          "enabled": true,
+          "reserve_u": 2.0,
+          "reserve_v": 1.0
+        }
+      },
+      "box_body_structure": {
+        "active_type": "three_piece_side_back_split",
+        "locked": true,
+        "configs": {
+          "integral": {},
+          "two_piece_w_split": {
+            "left_w": null,
+            "right_w": null,
+            "seam_bend": 12.0,
+            "endcap_extra_relief": 5.0,
+            "endcap_single_side_meat_t": 0.5,
+            "baseplate_relief_length": 20.0,
+            "baseplate_single_side_meat_t": 0.5
+          },
+          "three_piece_w_split": {
+            "left_w": null,
+            "middle_w": null,
+            "right_w": null,
+            "seam_bend": 12.0,
+            "endcap_extra_relief": 5.0,
+            "endcap_single_side_meat_t": 0.5,
+            "baseplate_relief_length": 20.0,
+            "baseplate_single_side_meat_t": 0.5
+          },
+          "three_piece_side_back_split": {
+            "side_rear_bend": 18.0,
+            "back_width_comp_t": 2.5,
+            "piece_profiles": {},
+            "bottom_external_wrap": true,
+            "bottom_relief_reserve_u": 2.0,
+            "bottom_relief_reserve_v": 1.0,
+            "baseplate_relief_length": 20.0,
+            "baseplate_single_side_meat_t": 0.5,
+            "side_rear_bend_dimension_space": "OUTSIDE"
+          }
+        }
+      },
+      "part_features": {
+        "box_body": [],
+        "door": [],
+        "base_plate": [],
+        "indicator_box": [],
+        "indicator_door": [],
+        "head": [],
+        "tail": [],
+        "door_c1_r1": [],
+        "door_c1_r2": [],
+        "box_body:divider:receiving-main:HORIZONTAL:C0_R0|R1": [],
+        "inner_door:upper:panel": [],
+        "inner_door:upper:top_frame": [],
+        "inner_door:upper:left_frame": [],
+        "inner_door:upper:right_frame": [],
+        "box_body:left_side": [],
+        "box_body:back": [],
+        "box_body:right_side": [],
+        "base_plate:fixing_plate:left": [],
+        "base_plate:fixing_plate:right": []
+      },
+      "part_face_features": {
+        "box_body": {
+          "left": [],
+          "back": [],
+          "right": [
+            {
+              "__phase6_type__": "CircleFeature",
+              "diameter": 16.0,
+              "anchor": "absolute_finished_face",
+              "offset": {
+                "__phase6_type__": "Vec2",
+                "x": 327.0,
+                "y": 72.0
+              },
+              "layer": "CUTTING",
+              "add_centerline": false,
+              "source_type": "receiving_joint_side_lock",
+              "source_params": [
+                [
+                  "joint_id",
+                  "receiving:set:1:joint:1"
+                ],
+                [
+                  "bay_id",
+                  "receiving:set:1:bay:1"
+                ],
+                [
+                  "pattern_index",
+                  0
+                ],
+                [
+                  "canonical_u",
+                  23.0
+                ],
+                [
+                  "canonical_v",
+                  72.0
+                ]
+              ],
+              "rotation_deg": 0
+            },
+            {
+              "__phase6_type__": "CircleFeature",
+              "diameter": 16.0,
+              "anchor": "absolute_finished_face",
+              "offset": {
+                "__phase6_type__": "Vec2",
+                "x": 327.0,
+                "y": 1528.0
+              },
+              "layer": "CUTTING",
+              "add_centerline": false,
+              "source_type": "receiving_joint_side_lock",
+              "source_params": [
+                [
+                  "joint_id",
+                  "receiving:set:1:joint:1"
+                ],
+                [
+                  "bay_id",
+                  "receiving:set:1:bay:1"
+                ],
+                [
+                  "pattern_index",
+                  1
+                ],
+                [
+                  "canonical_u",
+                  23.0
+                ],
+                [
+                  "canonical_v",
+                  1528.0
+                ]
+              ],
+              "rotation_deg": 0
+            }
+          ]
+        }
+      },
+      "assembly_placements": {
+        "base_plate": {
+          "stable_id": "base_plate",
+          "parent_assembly_node": "box_body",
+          "anchor": "box_body:center:base_plate",
+          "world_offset": [
+            0.0,
+            0.0,
+            -165.5
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "mate_target": "box_body:base_plate_plane",
+          "relationship": "BASE_PLATE",
+          "placement_kind": "base_plate",
+          "semantic_position": [
+            0.0,
+            0.0,
+            -165.5
+          ]
+        },
+        "door_c1_r1": {
+          "stable_id": "door_c1_r1",
+          "parent_assembly_node": "box_body",
+          "anchor": "door_layout_cell:0:0",
+          "world_offset": [
+            0.0,
+            250.0,
+            175.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "mate_target": "box_body:front_opening",
+          "relationship": "OUTER_DOOR",
+          "placement_kind": "receiving_outer_door",
+          "semantic_position": [
+            0.0,
+            250.0,
+            175.0
+          ]
+        },
+        "door_c1_r2": {
+          "stable_id": "door_c1_r2",
+          "parent_assembly_node": "box_body",
+          "anchor": "door_layout_cell:0:1",
+          "world_offset": [
+            0.0,
+            -550.0,
+            175.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "mate_target": "box_body:front_opening",
+          "relationship": "OUTER_DOOR",
+          "placement_kind": "receiving_outer_door",
+          "semantic_position": [
+            0.0,
+            -550.0,
+            175.0
+          ]
+        },
+        "box_body:divider:receiving-main:HORIZONTAL:C0_R0|R1": {
+          "stable_id": "box_body:divider:receiving-main:HORIZONTAL:C0_R0|R1",
+          "parent_assembly_node": "box_body",
+          "anchor": "door_layout_boundary:C0_R0|R1",
+          "world_offset": [
+            0.0,
+            -313.5,
+            122.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "mate_target": "box_body:door_layout",
+          "relationship": "SHARED_STRUCTURAL_DIVIDER",
+          "placement_kind": "divider_horizontal_inward",
+          "semantic_position": [
+            0.0,
+            -300.0,
+            122.0
+          ]
+        },
+        "inner_door:upper:panel": {
+          "stable_id": "inner_door:upper:panel",
+          "parent_assembly_node": "box_body:door_layout:inner_door",
+          "anchor": "inner_door_frame_opening:upper",
+          "world_offset": [
+            0.0,
+            224.0,
+            95.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "mate_target": "inner_door:upper:frame_opening",
+          "relationship": "INNER_DOOR_PANEL",
+          "placement_kind": "inner_door_panel",
+          "semantic_position": [
+            0.0,
+            224.0,
+            95.0
+          ]
+        },
+        "inner_door:upper:top_frame": {
+          "stable_id": "inner_door:upper:top_frame",
+          "parent_assembly_node": "box_body:door_layout:inner_door",
+          "anchor": "head:inside_skin:last_22_mm_flange",
+          "world_offset": [
+            0.0,
+            774.0,
+            84.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "mate_target": "head",
+          "relationship": "INNER_DOOR_FRAME",
+          "placement_kind": "inner_door_frame_top",
+          "semantic_position": [
+            0.0,
+            774.0,
+            84.0
+          ]
+        },
+        "inner_door:upper:left_frame": {
+          "stable_id": "inner_door:upper:left_frame",
+          "parent_assembly_node": "box_body:door_layout:inner_door",
+          "anchor": "box_body:left_side:inside_skin:last_22_mm_flange",
+          "world_offset": [
+            -374.0,
+            249.0,
+            84.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "mate_target": "box_body:left_side",
+          "relationship": "INNER_DOOR_FRAME",
+          "placement_kind": "inner_door_frame_left",
+          "semantic_position": [
+            -374.0,
+            249.0,
+            84.0
+          ]
+        },
+        "inner_door:upper:right_frame": {
+          "stable_id": "inner_door:upper:right_frame",
+          "parent_assembly_node": "box_body:door_layout:inner_door",
+          "anchor": "box_body:right_side:inside_skin:last_22_mm_flange",
+          "world_offset": [
+            363.0,
+            249.0,
+            84.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "mate_target": "box_body:right_side",
+          "relationship": "INNER_DOOR_FRAME",
+          "placement_kind": "inner_door_frame_right",
+          "semantic_position": [
+            363.0,
+            249.0,
+            84.0
+          ]
+        }
+      }
+    },
+    "assembly_placements": {
+      "base_plate": {
+        "stable_id": "base_plate",
+        "parent_assembly_node": "box_body",
+        "anchor": "box_body:center:base_plate",
+        "world_offset": [
+          0.0,
+          0.0,
+          -165.5
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "mate_target": "box_body:base_plate_plane",
+        "relationship": "BASE_PLATE",
+        "placement_kind": "base_plate",
+        "semantic_position": [
+          0.0,
+          0.0,
+          -165.5
+        ]
+      },
+      "door_c1_r1": {
+        "stable_id": "door_c1_r1",
+        "parent_assembly_node": "box_body",
+        "anchor": "door_layout_cell:0:0",
+        "world_offset": [
+          0.0,
+          250.0,
+          175.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "mate_target": "box_body:front_opening",
+        "relationship": "OUTER_DOOR",
+        "placement_kind": "receiving_outer_door",
+        "semantic_position": [
+          0.0,
+          250.0,
+          175.0
+        ]
+      },
+      "door_c1_r2": {
+        "stable_id": "door_c1_r2",
+        "parent_assembly_node": "box_body",
+        "anchor": "door_layout_cell:0:1",
+        "world_offset": [
+          0.0,
+          -550.0,
+          175.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "mate_target": "box_body:front_opening",
+        "relationship": "OUTER_DOOR",
+        "placement_kind": "receiving_outer_door",
+        "semantic_position": [
+          0.0,
+          -550.0,
+          175.0
+        ]
+      },
+      "box_body:divider:receiving-main:HORIZONTAL:C0_R0|R1": {
+        "stable_id": "box_body:divider:receiving-main:HORIZONTAL:C0_R0|R1",
+        "parent_assembly_node": "box_body",
+        "anchor": "door_layout_boundary:C0_R0|R1",
+        "world_offset": [
+          0.0,
+          -313.5,
+          122.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "mate_target": "box_body:door_layout",
+        "relationship": "SHARED_STRUCTURAL_DIVIDER",
+        "placement_kind": "divider_horizontal_inward",
+        "semantic_position": [
+          0.0,
+          -300.0,
+          122.0
+        ]
+      },
+      "inner_door:upper:panel": {
+        "stable_id": "inner_door:upper:panel",
+        "parent_assembly_node": "box_body:door_layout:inner_door",
+        "anchor": "inner_door_frame_opening:upper",
+        "world_offset": [
+          0.0,
+          224.0,
+          95.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "mate_target": "inner_door:upper:frame_opening",
+        "relationship": "INNER_DOOR_PANEL",
+        "placement_kind": "inner_door_panel",
+        "semantic_position": [
+          0.0,
+          224.0,
+          95.0
+        ]
+      },
+      "inner_door:upper:top_frame": {
+        "stable_id": "inner_door:upper:top_frame",
+        "parent_assembly_node": "box_body:door_layout:inner_door",
+        "anchor": "head:inside_skin:last_22_mm_flange",
+        "world_offset": [
+          0.0,
+          774.0,
+          84.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "mate_target": "head",
+        "relationship": "INNER_DOOR_FRAME",
+        "placement_kind": "inner_door_frame_top",
+        "semantic_position": [
+          0.0,
+          774.0,
+          84.0
+        ]
+      },
+      "inner_door:upper:left_frame": {
+        "stable_id": "inner_door:upper:left_frame",
+        "parent_assembly_node": "box_body:door_layout:inner_door",
+        "anchor": "box_body:left_side:inside_skin:last_22_mm_flange",
+        "world_offset": [
+          -374.0,
+          249.0,
+          84.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "mate_target": "box_body:left_side",
+        "relationship": "INNER_DOOR_FRAME",
+        "placement_kind": "inner_door_frame_left",
+        "semantic_position": [
+          -374.0,
+          249.0,
+          84.0
+        ]
+      },
+      "inner_door:upper:right_frame": {
+        "stable_id": "inner_door:upper:right_frame",
+        "parent_assembly_node": "box_body:door_layout:inner_door",
+        "anchor": "box_body:right_side:inside_skin:last_22_mm_flange",
+        "world_offset": [
+          363.0,
+          249.0,
+          84.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "mate_target": "box_body:right_side",
+        "relationship": "INNER_DOOR_FRAME",
+        "placement_kind": "inner_door_frame_right",
+        "semantic_position": [
+          363.0,
+          249.0,
+          84.0
+        ]
+      }
+    }
+  },
+  "final_geometry": {}
+}

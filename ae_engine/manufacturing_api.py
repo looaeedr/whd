@@ -421,6 +421,9 @@ from .manufacturing_selected_export import (
     SelectedResolvedExportRoute,
     plan_selected_resolved_export_route,
     plan_unconfigured_receiving_base_export_retry,
+    resolve_saved_vault_marked_head_export,
+    resolve_saved_vault_marked_endcap_export,
+    require_current_selected_export_operator_source,
 )
 from .manufacturing_export_selection import (
     normalize_operator_selected_export_flags,
@@ -457,6 +460,7 @@ from .sheetmetal_feature_reference import (
     feature_with_process as operator_hole_feature_with_process,
     move_feature_by_reference_distance as operator_hole_move_feature_by_reference_distance,
     normalize_operator_hole_reference_distance,
+    reference_distances as project_operator_hole_reference_distances,
 )
 from .sheetmetal_feature_surface import (
     feature_is_within_surface as operator_hole_feature_is_within_surface,
@@ -474,6 +478,8 @@ from .sheetmetal_features import (
     feature_to_legacy_hole,
     legacy_hole_to_feature,
     resolve_door_indicator_layout,
+    door_enclosure_reference_guide as project_operator_door_enclosure_reference_guide,
+    door_enclosure_reference_offsets as project_operator_door_enclosure_reference_offsets,
     CanvasTransform,
     ResolvedCircle,
     ResolvedRect,
@@ -627,8 +633,9 @@ from .operator_tail_lower_v_first_bends import (
 from .operator_tail_lower_v import (
     TAIL_LOWER_V_SNAPSHOT_KEY, normalize_operator_tail_lower_v_choice,
     project_operator_tail_lower_v_settings, commit_operator_tail_lower_v_choice,
+    project_operator_tail_lower_v_2d_render,
     project_operator_tail_lower_v_preview_render, tail_lower_v_preview_mesh,
-    tail_lower_v_first_stage_mesh,
+    tail_lower_v_first_stage_mesh, tail_lower_v_middle_stage_mesh,
     reject_tail_lower_v_preview_for_dxf,
 )
 
@@ -995,6 +1002,15 @@ def propose_wire_pull_rear_flat_cover_fixed_holes_check(snapshot, identity):
     return propose_rear_flat_cover_fixed_holes_check(snapshot, identity)
 
 
+def propose_wire_pull_rear_flat_cover_seal_check(snapshot, *, expected_snapshot, identity,
+        rail_direction, rail_offset_mm, opposite_diagonal):
+    """Detached single confirmed rear cover seal proof; no persistence or export authority."""
+    from .cabinet_types.wire_pull_rear_seal_check import preview
+    return preview(snapshot, expected_snapshot=expected_snapshot, identity=identity,
+                   rail_direction=rail_direction, rail_offset_mm=rail_offset_mm,
+                   opposite_diagonal=opposite_diagonal)
+
+
 def confirm_wire_pull_rear_flat_cover_fixed_holes(snapshot, *, identity, selected_group_ids):
     """Persist only the confirmed stable IDs; geometry re-resolves on project Open."""
     from .cabinet_types.wire_pull_project import confirm_rear_flat_cover_fixed_holes
@@ -1159,6 +1175,19 @@ def build_wire_pull_project_snapshot(spec, proposal):
     return build(spec, proposal)
 
 
+_WIRE_PULL_ANCHOR_FACES_UNSET = object()
+
+
+def propose_wire_pull_hole_defaults(snapshot, *, expected_snapshot, defaults,
+                                    anchor_faces=_WIRE_PULL_ANCHOR_FACES_UNSET):
+    """Return a detached, stale-source-guarded standard hole-default edit."""
+    from .cabinet_types.wire_pull_project import propose_wire_pull_hole_defaults as propose_defaults
+    kwargs = {}
+    if anchor_faces is not _WIRE_PULL_ANCHOR_FACES_UNSET:
+        kwargs['anchor_faces'] = anchor_faces
+    return propose_defaults(snapshot, expected_snapshot=expected_snapshot, defaults=defaults, **kwargs)
+
+
 def edit_wire_pull_rear_fixed_left_opening_source(snapshot, *, identity, bounds):
     """Return a validated left opening edit for a confirmed rear-pair source."""
     from .cabinet_types.wire_pull_project import edit_rear_fixed_left_opening_source
@@ -1181,6 +1210,68 @@ def edit_wire_pull_left_flat_cover_source(snapshot, *, enabled, cover_thickness_
     from .cabinet_types.wire_pull_project import edit_left_flat_cover_source
     return edit_left_flat_cover_source(snapshot, enabled=enabled,
                                        cover_thickness_mm=cover_thickness_mm)
+
+
+def edit_wire_pull_head_tail_flat_cover_source(snapshot, *, expected_snapshot, identity, enabled):
+    """Confirm or withdraw one source-bound head/tail flat overlay CHECK."""
+    if (not enabled
+            and snapshot.get("wire_pull_standard", {}).get("version") == 17):
+        from .cabinet_types.wire_pull_head_tail_fastener_project import withdraw_cover
+        return withdraw_cover(
+            snapshot, expected_snapshot=expected_snapshot, identity=identity,
+        )
+    from .cabinet_types.wire_pull_head_tail_flat_cover_project import edit
+    return edit(snapshot, expected_snapshot=expected_snapshot, identity=identity, enabled=enabled)
+
+
+def project_wire_pull_head_tail_flat_cover_source(snapshot):
+    """Replay saved endcap overlays for display, with per-cover proof for v20."""
+    if snapshot.get("wire_pull_standard", {}).get("version") == 20:
+        from .cabinet_types.wire_pull_head_tail_flat_cover_project import _dual_validate
+        _base, proposal, check = _dual_validate(snapshot)
+        return proposal, check
+    if snapshot.get("wire_pull_standard", {}).get("version") == 17:
+        from .cabinet_types.wire_pull_head_tail_fastener_project import validate
+        _base, proposal, cover_check, _band_check = validate(snapshot)
+        return proposal, cover_check
+    from .cabinet_types.wire_pull_head_tail_flat_cover_project import validate
+    _base, proposal, check = validate(snapshot)
+    return proposal, check
+
+
+def confirm_wire_pull_head_tail_fastener_band_check_source(
+        snapshot, *, expected_snapshot, identity, band_id, band_polygon_uv,
+        centerline_uv, overlay_joint):
+    """Persist operator fixed-band inputs as a source-only CHECK record."""
+    from .cabinet_types.wire_pull_head_tail_fastener_project import confirm
+    return confirm(
+        snapshot, expected_snapshot=expected_snapshot, identity=identity,
+        band_id=band_id, band_polygon_uv=band_polygon_uv,
+        centerline_uv=centerline_uv, overlay_joint=overlay_joint,
+    )
+
+
+def project_wire_pull_head_tail_fastener_band_check(snapshot):
+    """Replay a persisted fixed-band CHECK from its v16 source and inputs."""
+    from .cabinet_types.wire_pull_head_tail_fastener_project import validate
+    _base, proposal, cover_check, band_check = validate(snapshot)
+    return proposal, cover_check, band_check
+
+
+def confirm_wire_pull_head_fastener_manufacturing_source(
+        snapshot, *, expected_snapshot, identity, overlay_joint, confirmed):
+    """Explicitly confirm the source-bound head v17 pair CUTTING as v18."""
+    from .cabinet_types.wire_pull_head_tail_fastener_manufacturing_project import confirm
+    return confirm(snapshot, expected_snapshot=expected_snapshot, identity=identity,
+                   overlay_joint=overlay_joint, confirmed=confirmed)
+
+
+def confirm_wire_pull_tail_fastener_manufacturing_source(
+        snapshot, *, expected_snapshot, identity, overlay_joint, confirmed):
+    """Explicitly confirm the source-bound tail v17 pair CUTTING as v18."""
+    from .cabinet_types.wire_pull_head_tail_fastener_manufacturing_project import confirm
+    return confirm(snapshot, expected_snapshot=expected_snapshot, identity=identity,
+                   overlay_joint=overlay_joint, confirmed=confirmed, side="tail")
 
 
 def project_wire_pull_default_opening_bounds(snapshot, *, identity):
@@ -1210,22 +1301,308 @@ def withdraw_wire_pull_head_rear_corner_check(snapshot):
     return withdraw(snapshot)
 
 
+def preview_wire_pull_tail_rear_corner_check(snapshot, *, amount_t):
+    """Show the tail's own rear pair through canonical 2D and 3D Engine output."""
+    from .cabinet_types.wire_pull_project import preview_tail_rear_corner_check
+    return preview_tail_rear_corner_check(snapshot, amount_t=amount_t)
+
+
+def confirm_wire_pull_tail_rear_corner_check(snapshot, *, amount_t):
+    from .cabinet_types.wire_pull_tail_corner_project import confirm
+    return confirm(snapshot, amount_t=amount_t)
+
+
+def project_wire_pull_tail_rear_corner_check_view(snapshot):
+    from .cabinet_types.wire_pull_tail_corner_project import project_view
+    return project_view(snapshot)
+
+
+def withdraw_wire_pull_tail_rear_corner_check(snapshot):
+    from .cabinet_types.wire_pull_tail_corner_project import withdraw
+    return withdraw(snapshot)
+
+
 def project_wire_pull_opening_controls(snapshot):
     """Project confirmed opening controls from the original project source."""
     from .cabinet_types.wire_pull_project import project_wire_pull_opening_controls as project
     return project(snapshot)
 
 
-def confirm_wire_pull_left_shared_opening_strip_check(
-        snapshot, *, expected_snapshot, identity, seam_u, strip_thickness_mm, cover_thickness_mm, screws):
-    """Confirm a detached strip layout without granting manufacturing admission."""
-    from .cabinet_types.wire_pull_shared_opening_strip_project import confirm
+def project_wire_pull_plain_overlay_view_dimensions(geometry):
+    """Read the actual formed assembly envelope for ordinary outside covers."""
+    from .cabinet_types.wire_pull_project import project_plain_overlay_view_dimensions
+    return project_plain_overlay_view_dimensions(geometry)
+
+
+def resolve_wire_pull_left_mixed_l_primary_check(snapshot, *, expected_snapshot, identity, profile):
+    """Detached v25 fit check. Supply ordered FoldProfileSegment material lengths.
+
+    Use left_leg then seat (core W), or seat then right_leg. The first segment
+    owns the inward -90 degree bend. The existing terminal planes must still fit.
+    """
+    from .cabinet_types.wire_pull_mixed_strip_junction_check import resolve_l_primary
+    return resolve_l_primary(snapshot, expected_snapshot=expected_snapshot,
+                             identity=identity, profile=profile)
+
+
+def resolve_wire_pull_left_mixed_flat_primary_check(
+        snapshot, *, expected_snapshot, identity, seat_mm, body_screw_rows=()):
+    """Check an explicit single flat seat against saved mixed-strip terminals.
+
+    Returns detached physical geometry only; does not confirm or export a project.
+    """
+    from .cabinet_types.wire_pull_mixed_strip_junction_check import resolve_flat_primary
+    return resolve_flat_primary(snapshot, expected_snapshot=expected_snapshot, identity=identity,
+                                seat_mm=seat_mm, body_screw_rows=body_screw_rows)
+
+
+def confirm_wire_pull_left_mixed_flat_primary_check(snapshot, *, expected_snapshot, identity, seat_mm):
+    """Save flat CHECK inputs and identity, not manufactured geometry."""
+    from .cabinet_types.wire_pull_flat_primary_project import confirm
+    return confirm(snapshot, expected_snapshot=expected_snapshot, identity=identity, seat_mm=seat_mm)
+
+
+def project_wire_pull_left_mixed_flat_primary_check_view(snapshot):
+    """Rebuild the flat primary from its saved aperture and terminal source."""
+    from .cabinet_types.wire_pull_flat_primary_project import validate
+    return validate(snapshot)[1]
+
+
+def project_wire_pull_left_mixed_flat_primary_workspace(snapshot):
+    """Project the same revalidated CHECK geometry into the ordinary workspace."""
+    from .cabinet_types.wire_pull_flat_primary_project import workspace_view
+    return workspace_view(snapshot)
+
+
+def withdraw_wire_pull_left_mixed_flat_primary_check(snapshot, *, expected_snapshot):
+    """Restore the exact validated parent, keeping its U configuration intact."""
+    from .cabinet_types.wire_pull_flat_primary_project import withdraw
+    return withdraw(snapshot, expected_snapshot=expected_snapshot)
+
+
+def confirm_wire_pull_operator_l_primary_check(snapshot, *, expected_snapshot, side, seat_mm, leg_mm):
+    """Check authored material lengths on the saved left mixed primary."""
+    from .cabinet_types.wire_pull_l_primary_project import confirm_operator
+    return confirm_operator(snapshot, expected_snapshot=expected_snapshot, side=side,
+                            seat_mm=seat_mm, leg_mm=leg_mm)
+
+
+def project_wire_pull_left_mixed_l_primary_workspace(snapshot):
+    """Rebuild the L CHECK assembly, dimensions and operator inputs for display."""
+    from .cabinet_types.wire_pull_l_primary_project import workspace_view
+    return workspace_view(snapshot)
+
+
+def confirm_wire_pull_left_mixed_l_primary_check(snapshot, *, expected_snapshot, identity, profile):
+    """Return a new CHECK snapshot and its verified view without modifying v25."""
+    from .cabinet_types.wire_pull_l_primary_project import confirm
+    return confirm(snapshot, expected_snapshot=expected_snapshot, identity=identity, profile=profile)
+
+
+def project_wire_pull_left_mixed_l_primary_check_view(snapshot):
+    """Replay the confirmed single-bend substitution against its original layout."""
+    from .cabinet_types.wire_pull_l_primary_project import validate
+    return validate(snapshot)[1]
+
+
+def withdraw_wire_pull_left_mixed_l_primary_check(snapshot, *, expected_snapshot):
+    """Discard only the substitution, restoring the validated v25 configuration."""
+    from .cabinet_types.wire_pull_l_primary_project import withdraw
+    return withdraw(snapshot, expected_snapshot=expected_snapshot)
+
+
+def resolve_wire_pull_left_mixed_u_strip_junction_check(
+        snapshot, *, identity, seam_u, seam_v, strip_thickness_mm, priority=None, screw_rows=(), body_screw_rows=()):
+    """Resolve four cover seats over three physical U strips (CHECK only)."""
+    from .cabinet_types.wire_pull_mixed_strip_junction_check import resolve
+    return resolve(snapshot, identity=identity, seam_u=seam_u, seam_v=seam_v,
+                   strip_thickness_mm=strip_thickness_mm, priority=priority, screw_rows=screw_rows, body_screw_rows=body_screw_rows)
+
+
+def confirm_wire_pull_left_mixed_u_strip_project_check(
+        snapshot, *, expected_snapshot, identity, seam_u, seam_v, strip_thickness_mm,
+        priority=None, screw_rows=()):
+    """Confirm the source of the mixed layout without granting DXF admission."""
+    from .cabinet_types.wire_pull_mixed_strip_project import confirm
+    return confirm(snapshot, expected_snapshot=expected_snapshot, identity=identity,
+                   seam_u=seam_u, seam_v=seam_v, strip_thickness_mm=strip_thickness_mm,
+                   priority=priority, screw_rows=screw_rows)
+
+
+def change_wire_pull_left_mixed_u_strip_project_check_priority(
+        snapshot, *, expected_snapshot, priority):
+    """Rebuild a saved unpaired mixed CHECK with a new continuous direction."""
+    from .cabinet_types.wire_pull_mixed_strip_project import change_priority
+    return change_priority(snapshot, expected_snapshot=expected_snapshot, priority=priority)
+
+
+def change_wire_pull_left_mixed_u_strip_project_check_seam(snapshot, *, expected_snapshot, axis, position):
+    """Rebuild one explicit seam on a saved, unpaired mixed CHECK source."""
+    from .cabinet_types.wire_pull_mixed_strip_project import change_seam
+    return change_seam(snapshot, expected_snapshot=expected_snapshot, axis=axis, position=position)
+
+
+def project_wire_pull_left_mixed_u_strip_project_check_view(snapshot):
+    """Replay the confirmed mixed layout from its operator and aperture sources."""
+    from .cabinet_types.wire_pull_mixed_strip_project import project_view
+    return project_view(snapshot)
+
+
+def project_wire_pull_left_mixed_u_strip_workspace(snapshot):
+    """Display a saved mixed CHECK in the ordinary assembly using one Engine result."""
+    from .cabinet_types.wire_pull_mixed_strip_project import workspace_view
+    return workspace_view(snapshot)
+
+
+def withdraw_wire_pull_left_mixed_u_strip_project_check(snapshot, *, expected_snapshot):
+    """Restore the original validated aperture without modifying the stored file."""
+    from .cabinet_types.wire_pull_mixed_strip_project import withdraw
+    return withdraw(snapshot, expected_snapshot=expected_snapshot)
+
+
+def resolve_wire_pull_right_shared_opening_strip_check(snapshot, *, identity, seam_u, strip_thickness_mm, cover_thickness_mm, screws=()):
+    """Detached right-side vertical-seam CHECK; no persistence or DXF authority."""
+    from .cabinet_types.wire_pull_shared_opening_strip_check import resolve_right_shared_opening_strip_check
+    return resolve_right_shared_opening_strip_check(snapshot, identity=identity, seam_u=seam_u,
+        strip_thickness_mm=strip_thickness_mm, cover_thickness_mm=cover_thickness_mm, screws=screws)
+
+
+def resolve_wire_pull_left_shared_opening_strip_check(
+        snapshot, *, expected_snapshot, identity, strip_thickness_mm, cover_thickness_mm,
+        seam_u=None, seam_v=None, profile=None, screws=()):
+    """Return a detached left shared-opening strip CHECK without persistence or DXF authority."""
+    if snapshot != expected_snapshot:
+        raise ValueError('WIRE_PULL_SHARED_STRIP_PROJECT_SOURCE_CHANGED')
+    from .cabinet_types.wire_pull_shared_opening_strip_check import resolve_left_shared_opening_strip_check
+    return resolve_left_shared_opening_strip_check(
+        snapshot, identity=identity, seam_u=seam_u, seam_v=seam_v,
+        strip_thickness_mm=strip_thickness_mm, cover_thickness_mm=cover_thickness_mm,
+        profile=profile, screws=screws)
+
+
+def project_wire_pull_right_shared_opening_strip_workspace(snapshot, *, expected_snapshot, identity, seam_u,
+                                                    strip_thickness_mm, cover_thickness_mm=None, cover_thickness_by_id_mm=None, screws=(), screw_rows=None):
+    """Read-only right-side CHECK assembly projection; never a saved/export source."""
+    if screw_rows is not None:
+        if screws:
+            raise ValueError("WIRE_PULL_SHARED_STRIP_SCREWS_REQUIRED")
+        from .cabinet_types.wire_pull_shared_opening_strip_check import StripScrewPlacement
+        screws = tuple(StripScrewPlacement(**row) for row in screw_rows)
+    from .cabinet_types.wire_pull_right_shared_strip_project import _individual_thicknesses
+    if (cover_thickness_mm is None) == (cover_thickness_by_id_mm is None):
+        raise ValueError("WIRE_PULL_RIGHT_STRIP_CHECK_SOURCE_REQUIRED")
+    cover_thickness = (_individual_thicknesses(cover_thickness_by_id_mm)
+                       if cover_thickness_by_id_mm is not None else cover_thickness_mm)
+    from .cabinet_types.wire_pull_shared_opening_strip_check import right_shared_opening_strip_workspace
+    return right_shared_opening_strip_workspace(snapshot, expected_snapshot=expected_snapshot,
+        identity=identity, seam_u=seam_u, strip_thickness_mm=strip_thickness_mm,
+        cover_thickness_mm=cover_thickness, screws=screws)
+
+
+def confirm_wire_pull_right_shared_corners_check_source(snapshot, *, expected_snapshot, bounds_by_cover, max_pitch_mm):
+    """Confirm explicit replayable CHECK inputs; this is not manufacturing authority."""
+    from .cabinet_types.wire_pull_right_shared_corners_project import confirm
+    return confirm(snapshot, expected_snapshot=expected_snapshot, bounds_by_cover=bounds_by_cover, max_pitch_mm=max_pitch_mm)
+
+
+def project_wire_pull_right_shared_corners_check_source(snapshot):
+    """Revalidate and project a saved right-cover CHECK source."""
+    from .cabinet_types.wire_pull_right_shared_corners_project import validate
+    return validate(snapshot)[1]
+
+
+def withdraw_wire_pull_right_shared_corners_check_source(snapshot, *, expected_snapshot):
+    from .cabinet_types.wire_pull_right_shared_corners_project import withdraw
+    return withdraw(snapshot, expected_snapshot=expected_snapshot)
+
+
+def preview_wire_pull_right_full_pairs_workspace(snapshot, *, expected_snapshot, bounds_by_cover, max_pitch_mm, extra_screw_rows):
+    from .cabinet_types.wire_pull_right_full_pairs_formal import preview_workspace
+    return preview_workspace(snapshot, expected_snapshot=expected_snapshot, bounds_by_cover=bounds_by_cover, max_pitch_mm=max_pitch_mm, extra_screw_rows=extra_screw_rows)
+
+
+def project_wire_pull_right_full_pairs_workspace(snapshot):
+    from .cabinet_types.wire_pull_right_full_pairs_formal import project_workspace
+    return project_workspace(snapshot)
+
+
+def confirm_wire_pull_right_full_pairs_manufacturing_source(snapshot, *, expected_snapshot, bounds_by_cover, max_pitch_mm, extra_screw_rows, manufacturing_confirmed):
+    from .cabinet_types.wire_pull_right_full_pairs_formal import confirm
+    return confirm(snapshot, expected_snapshot=expected_snapshot, bounds_by_cover=bounds_by_cover, max_pitch_mm=max_pitch_mm, extra_screw_rows=extra_screw_rows, manufacturing_confirmed=manufacturing_confirmed)
+
+
+def withdraw_wire_pull_right_full_pairs_manufacturing_source(
+    snapshot, *, expected_snapshot, include_workspace=False, expected_withdrawn_snapshot=None,
+):
+    """Return the exact formerly confirmed v37 CHECK, not a manufacturing grant."""
+    from .cabinet_types.wire_pull_right_full_pairs_formal import withdraw
+    return withdraw(snapshot, expected_snapshot=expected_snapshot,
+                    include_workspace=include_workspace,
+                    expected_withdrawn_snapshot=expected_withdrawn_snapshot)
+
+
+def preview_wire_pull_saved_right_full_pairs_withdrawal(
+    project_path, *, snapshot, expected_snapshot, expected_source_sha256=None,
+):
+    """Revalidate saved v39 before showing the original v37 CHECK candidate."""
+    from .cabinet_types.wire_pull_right_full_pairs_formal import preview_saved_withdrawal
+    return preview_saved_withdrawal(
+        project_path, snapshot=snapshot, expected_snapshot=expected_snapshot,
+        expected_source_sha256=expected_source_sha256,
+    )
+
+
+def resolve_wire_pull_right_shared_full_pairs_check(snapshot, *, expected_snapshot, bounds_by_cover, max_pitch_mm, extra_screw_rows):
+    """Check explicitly supplied supplemental pairs and the full cover pattern."""
+    from .cabinet_types.wire_pull_right_shared_full_pairs_check import resolve
+    return resolve(snapshot, expected_snapshot=expected_snapshot, bounds_by_cover=bounds_by_cover,
+                   max_pitch_mm=max_pitch_mm, extra_screw_rows=extra_screw_rows)
+
+
+def resolve_wire_pull_right_shared_corners_check(snapshot, *, expected_snapshot, bounds_by_cover, max_pitch_mm):
+    """Check explicit right-cover corner sources against real material; no export authority."""
+    from .cabinet_types.wire_pull_right_shared_corners_check import resolve
+    return resolve(snapshot, expected_snapshot=expected_snapshot, bounds_by_cover=bounds_by_cover, max_pitch_mm=max_pitch_mm)
+
+
+def confirm_wire_pull_right_shared_strip_check_source(
+        snapshot, *, expected_snapshot, identity, seam_u, strip_thickness_mm, cover_thickness_mm=None, cover_thickness_by_id_mm=None, screw_rows):
+    """Persist explicitly confirmed right-side CHECK inputs, not manufacturing authority."""
+    from .cabinet_types.wire_pull_right_shared_strip_project import confirm
     return confirm(snapshot, expected_snapshot=expected_snapshot, identity=identity, seam_u=seam_u,
+                   strip_thickness_mm=strip_thickness_mm, cover_thickness_mm=cover_thickness_mm,
+                   cover_thickness_by_id_mm=cover_thickness_by_id_mm, screw_rows=screw_rows)
+
+
+def project_wire_pull_right_shared_strip_check_source(snapshot):
+    """Rebuild the saved CHECK display from the original source without storing meshes."""
+    from .cabinet_types.wire_pull_right_shared_strip_project import validate
+    return validate(snapshot)[1]
+
+
+def withdraw_wire_pull_right_shared_strip_check_source(snapshot, *, expected_snapshot):
+    """Restore the exact confirmed dual-endcap snapshot."""
+    from .cabinet_types.wire_pull_right_shared_strip_project import withdraw
+    return withdraw(snapshot, expected_snapshot=expected_snapshot)
+
+
+def confirm_wire_pull_left_shared_opening_strip_check(
+        snapshot, *, expected_snapshot, identity, strip_thickness_mm, cover_thickness_mm, screws,
+        seam_u=None, seam_v=None, profile=None):
+    """Confirm a detached strip layout without granting manufacturing admission."""
+    if profile is not None:
+        from .cabinet_types.wire_pull_shared_opening_strip_profile_project import confirm
+        return confirm(snapshot, expected_snapshot=expected_snapshot, identity=identity,
+                       seam_u=seam_u, seam_v=seam_v,
+                       strip_thickness_mm=strip_thickness_mm,
+                       cover_thickness_mm=cover_thickness_mm, screws=screws, profile=profile)
+    from .cabinet_types.wire_pull_shared_opening_strip_project import confirm
+    return confirm(snapshot, expected_snapshot=expected_snapshot, identity=identity, seam_u=seam_u, seam_v=seam_v,
                    strip_thickness_mm=strip_thickness_mm, cover_thickness_mm=cover_thickness_mm, screws=screws)
 
 
 def confirm_wire_pull_operator_left_shared_opening_strip_check(
-        snapshot, *, expected_snapshot, identity, seam_u, strip_thickness_mm, screw_rows):
+        snapshot, *, expected_snapshot, identity, strip_thickness_mm, screw_rows, seam_u=None, seam_v=None):
     """Build the explicit operator CHECK using the confirmed box TH for flat covers."""
     from .cabinet_types.wire_pull_shared_opening_strip_check import StripScrewPlacement
     if snapshot != expected_snapshot:
@@ -1233,26 +1610,66 @@ def confirm_wire_pull_operator_left_shared_opening_strip_check(
     proposal, _ = project_wire_pull_opening_controls(snapshot)
     return confirm_wire_pull_left_shared_opening_strip_check(
         snapshot, expected_snapshot=expected_snapshot, identity=identity,
-        seam_u=seam_u, strip_thickness_mm=strip_thickness_mm,
+        seam_u=seam_u, seam_v=seam_v, strip_thickness_mm=strip_thickness_mm,
         cover_thickness_mm=proposal.spec.thickness,
         screws=tuple(StripScrewPlacement(**row) for row in screw_rows),
     )
 
 
+def confirm_wire_pull_operator_left_shared_opening_strip_profile_check(
+        snapshot, *, expected_snapshot, identity, strip_thickness_mm, screw_rows,
+        profile_form, seat_mm, leg_mm=None, seam_u=None, seam_v=None):
+    """Confirm an explicit flat or L material profile as a source-only CHECK."""
+    from .contracts import FoldProfileSegment
+    from .cabinet_types.wire_pull_shared_opening_strip_check import StripScrewPlacement
+
+    if profile_form == 'flat':
+        profile = (FoldProfileSegment(seat_mm, core='W', phase6_key='seat'),)
+    elif profile_form == 'left_l':
+        if leg_mm is None:
+            raise ValueError('WIRE_PULL_SHARED_STRIP_PROFILE_REQUIRED')
+        profile = (FoldProfileSegment(leg_mm, -90., phase6_key='left_leg'),
+                   FoldProfileSegment(seat_mm, core='W', phase6_key='seat'))
+    elif profile_form == 'right_l':
+        if leg_mm is None:
+            raise ValueError('WIRE_PULL_SHARED_STRIP_PROFILE_REQUIRED')
+        profile = (FoldProfileSegment(seat_mm, -90., core='W', phase6_key='seat'),
+                   FoldProfileSegment(leg_mm, phase6_key='right_leg'))
+    else:
+        raise ValueError('WIRE_PULL_SHARED_STRIP_PROFILE_REQUIRED')
+    if snapshot != expected_snapshot:
+        raise ValueError('WIRE_PULL_SHARED_STRIP_PROJECT_SOURCE_CHANGED')
+    proposal, _ = project_wire_pull_opening_controls(snapshot)
+    screws = tuple(StripScrewPlacement(**row) for row in screw_rows)
+    return confirm_wire_pull_left_shared_opening_strip_check(
+        snapshot, expected_snapshot=expected_snapshot, identity=identity,
+        seam_u=seam_u, seam_v=seam_v, strip_thickness_mm=strip_thickness_mm,
+        cover_thickness_mm=proposal.spec.thickness, screws=screws, profile=profile)
+
+
 def project_wire_pull_left_shared_opening_strip_check_view(snapshot):
     """Replay the confirmed source through the same Engine geometry owner."""
+    if snapshot.get('wire_pull_standard', {}).get('version') == 40:
+        from .cabinet_types.wire_pull_shared_opening_strip_profile_project import project_view
+        return project_view(snapshot)
     from .cabinet_types.wire_pull_shared_opening_strip_project import project_view
     return project_view(snapshot)
 
 
-def withdraw_wire_pull_left_shared_opening_strip_check(snapshot):
+def withdraw_wire_pull_left_shared_opening_strip_check(snapshot, *, expected_snapshot=None):
     """Return the exact original pre-strip box source."""
+    if snapshot.get('wire_pull_standard', {}).get('version') == 40:
+        from .cabinet_types.wire_pull_shared_opening_strip_profile_project import withdraw
+        return withdraw(snapshot, expected_snapshot=expected_snapshot)
     from .cabinet_types.wire_pull_shared_opening_strip_project import withdraw
     return withdraw(snapshot)
 
 
 def project_wire_pull_left_shared_opening_strip_workspace(snapshot):
     """Use confirmed CHECK data in the regular workbench view."""
+    if snapshot.get('wire_pull_standard', {}).get('version') == 40:
+        from .cabinet_types.wire_pull_shared_opening_strip_profile_project import workspace_view
+        return workspace_view(snapshot)
     from .cabinet_types.wire_pull_shared_opening_strip_project import workspace_view
     return workspace_view(snapshot)
 
@@ -1261,6 +1678,165 @@ def project_wire_pull_left_split_openings(snapshot):
     """Read stable-ID left split-opening sources from a saved Project."""
     from .cabinet_types.wire_pull_project import project_wire_pull_left_split_openings as project
     return project(snapshot)
+
+
+def resolve_wire_pull_left_independent_flat_covers_check(project_path, *,
+        expected_source_sha256, identity, placements):
+    """Detached CHECK of two or three flat covers on named saved left openings."""
+    from .cabinet_types.wire_pull_independent_cover_check import preview
+    return preview(project_path, expected_source_sha256=expected_source_sha256,
+                   identity=identity, placements=placements)
+
+
+def preview_wire_pull_head_tail_flat_cover_check(project_path, *,
+        expected_source_sha256, identity):
+    """Resolve one detached, source-bound head/tail flat-cover CHECK only."""
+    from .cabinet_types.wire_pull_head_tail_flat_cover_check import preview
+    return preview(project_path, expected_source_sha256=expected_source_sha256,
+                   identity=identity)
+
+
+def preview_wire_pull_head_tail_fastener_band_check(
+        project_path, *, expected_source_sha256, identity, band_id,
+        band_polygon_uv, centerline_uv, overlay_joint):
+    """CHECK explicit paired fasteners on the saved v16 head/tail overlay.
+
+    The band and centerline are caller-owned MountFace UV input. The Engine
+    replays the saved source and matching OVERLAY Joint and returns CHECK-only
+    drawings; it does not write a Project or create manufacturing features.
+    """
+    from .cabinet_types.wire_pull_head_tail_fastener_check import preview
+    return preview(
+        project_path, expected_source_sha256=expected_source_sha256,
+        identity=identity, band_id=band_id, band_polygon_uv=band_polygon_uv,
+        centerline_uv=centerline_uv, overlay_joint=overlay_joint,
+    )
+
+
+def resolve_wire_pull_head_tail_fastener_band_cut_check(snapshot):
+    """Build detached paired CUTTING geometry from a validated v17 source.
+
+    This is an Engine physical-geometry result only. It does not save the new
+    features or change the CHECK-only formal-export gate.
+    """
+    from .cabinet_types.wire_pull_head_tail_fastener_cut import resolve
+    return resolve(snapshot)
+
+
+def resolve_wire_pull_dual_endcap_fastener_band_cut_check(
+        project_path, *, expected_source_sha256, bands):
+    """Preview physical pairs for two explicit bands on a saved v20 assembly.
+
+    Address each band by its real (part, face) identity with its exact OVERLAY
+    Joint. The detached result never confirms manufacture or saves a Project.
+    """
+    from .cabinet_types.wire_pull_dual_endcap_fastener_cut import resolve_saved
+    return resolve_saved(project_path, expected_source_sha256=expected_source_sha256,
+                         bands=bands)
+
+
+def confirm_wire_pull_dual_endcap_fastener_check_source(snapshot, *, expected_snapshot, bands):
+    """Confirm only the two explicit bands for a saved/replayable v23 CHECK."""
+    from .cabinet_types.wire_pull_dual_endcap_fastener_project import confirm
+    return confirm(snapshot, expected_snapshot=expected_snapshot, bands=bands)
+
+
+def project_wire_pull_dual_endcap_fastener_check(snapshot):
+    """Recompute the checked dual CUTTING result, never a formal export permit."""
+    from .cabinet_types.wire_pull_dual_endcap_fastener_project import validate
+    return validate(snapshot)[1]
+
+
+def project_wire_pull_dual_endcap_fastener_workspace(snapshot):
+    """Show the replayed v23 CHECK or validated v24 physical parts in Main."""
+    from .assembly_geometry_primitives import triangle_bounds
+    from .cabinet_types.wire_pull_dual_endcap_fastener_project import validate
+    from .cabinet_types.wire_pull_project import project_wire_pull_opening_controls, _bare_proposal
+    from .manufacturing_contracts import (
+        ManufacturingResolveResult, ManufacturingDiagnosticsResult, ManufacturingMutationResult,
+        ManufacturingEffects, ManufacturingCacheReceipt,
+    )
+    standard = snapshot.get('wire_pull_standard', {})
+    if standard.get('version') == 24:
+        from .cabinet_types.wire_pull_dual_endcap_fastener_manufacturing_project import saved_export_rows
+        from .cabinet_types.wire_pull_holes import (
+            rear_opening_bounds, right_opening_bounds, left_opening_bounds,
+            head_opening_bounds, tail_opening_bounds,
+        )
+
+        proposal, _, geometry, _ = saved_export_rows(snapshot)
+        bare = _bare_proposal(proposal)
+        opening_bounds = tuple(read(bare) for read in (
+            rear_opening_bounds, right_opening_bounds, left_opening_bounds,
+            head_opening_bounds, tail_opening_bounds,
+        ))
+        outside = triangle_bounds(tuple(
+            triangle for part in geometry.parts for triangle in part.formed_world_triangles
+        ))
+        warnings = ()
+    else:
+        base, checked = validate(snapshot)
+        proposal, opening_bounds = project_wire_pull_opening_controls(base)
+        geometry, outside, warnings = checked.geometry, checked.outside_bounds, (checked.warning_code,)
+    result = ManufacturingResolveResult(
+        geometry, ManufacturingDiagnosticsResult(warnings=warnings),
+        ManufacturingMutationResult(), ManufacturingEffects(), ManufacturingCacheReceipt(),
+    )
+    dimensions = (*tuple(high - low for low, high in outside), proposal.spec.thickness)
+    return proposal, result, opening_bounds, dimensions
+
+
+def confirm_wire_pull_dual_endcap_fastener_manufacturing_source(
+        snapshot, *, expected_snapshot, identities, manufacturing_confirmed):
+    """Confirm both persisted endcap pair sources for one composed DXF."""
+    from .cabinet_types.wire_pull_dual_endcap_fastener_manufacturing_project import confirm
+    return confirm(snapshot, expected_snapshot=expected_snapshot, identities=identities,
+                   manufacturing_confirmed=manufacturing_confirmed)
+
+
+def withdraw_wire_pull_dual_endcap_fastener_manufacturing_source(snapshot, *, expected_snapshot):
+    """Withdraw manufacturing confirmation without losing either checked band."""
+    from .cabinet_types.wire_pull_dual_endcap_fastener_manufacturing_project import withdraw
+    return withdraw(snapshot, expected_snapshot=expected_snapshot)
+
+
+def withdraw_wire_pull_dual_endcap_fastener_check(snapshot, *, expected_snapshot):
+    """Restore the exact v20 double-cover CHECK without either fastener band."""
+    from .cabinet_types.wire_pull_dual_endcap_fastener_project import withdraw
+    return withdraw(snapshot, expected_snapshot=expected_snapshot)
+
+
+def confirm_wire_pull_left_independent_covers_check_source(
+        snapshot, *, expected_snapshot, identity, placements):
+    """Confirm source-only independently seated covers, for CHECK only."""
+    from .cabinet_types.wire_pull_independent_cover_project import confirm
+    return confirm(snapshot, expected_snapshot=expected_snapshot, identity=identity, placements=placements)
+
+
+def confirm_wire_pull_left_independent_cover_fixed_pairs_check_source(snapshot, *,
+        expected_snapshot, identity, opening_id, corner_centers_uv, first_rotation_deg):
+    """Confirm explicit corner centres on one independent cover, CHECK only."""
+    from .cabinet_types.wire_pull_independent_cover_project import confirm_fixed_pairs
+    return confirm_fixed_pairs(snapshot,expected_snapshot=expected_snapshot,identity=identity,
+        opening_id=opening_id,corner_centers_uv=corner_centers_uv,first_rotation_deg=first_rotation_deg)
+
+
+def project_wire_pull_left_independent_covers_check(snapshot):
+    """Replay independently seated CHECK geometry."""
+    from .cabinet_types.wire_pull_independent_cover_project import project_view
+    return project_view(snapshot)
+
+
+def project_wire_pull_left_independent_covers_workspace(snapshot):
+    """Render both independent overlays in the normal workbench."""
+    from .cabinet_types.wire_pull_independent_cover_project import workspace_view
+    return workspace_view(snapshot)
+
+
+def withdraw_wire_pull_left_independent_cover_check_source(snapshot, *, expected_snapshot, opening_id):
+    """Withdraw one validated overlay without removing its opening or the other overlay."""
+    from .cabinet_types.wire_pull_independent_cover_project import withdraw
+    return withdraw(snapshot, expected_snapshot=expected_snapshot, opening_id=opening_id)
 
 
 def edit_wire_pull_left_split_openings_source(
@@ -1313,12 +1889,77 @@ def replay_wire_pull_folded_cover_check_source(snapshot):
 def project_wire_pull_folded_cover_check_view(snapshot):
     """Replay the CHECK into a display-only Engine projection."""
     from .cabinet_types.wire_pull_folded_cover_project import project_check_view
+    from .cabinet_types.wire_pull_folded_cover_pair_project import VERSION, validate
+    if snapshot.get('wire_pull_standard', {}).get('version') == VERSION:
+        base, pair = validate(snapshot)
+        proposal, view, bounds = project_check_view(base)
+        view = replace(view, geometry=pair.geometry,
+                       diagnostics=replace(view.diagnostics, warnings=(pair.warning,)))
+        return proposal, view, bounds
     return project_check_view(snapshot)
+
+
+def propose_wire_pull_left_folded_cover_fixed_pair_check(
+        project_path, *, expected_source_sha256, identity, group_id, host_feature, cover_feature):
+    """Prove one explicit folded-cover pair, detached from save and export."""
+    from .cabinet_types.wire_pull_folded_cover_pair_check import propose
+    return propose(project_path, expected_source_sha256=expected_source_sha256, identity=identity,
+                   group_id=group_id, host_feature=host_feature, cover_feature=cover_feature)
+
+
+def confirm_wire_pull_left_folded_cover_fixed_pair_check_source(
+        project_path, *, expected_source_sha256, identity, group_id, host_feature,
+        cover_feature, overlay_joint):
+    """Confirm explicit saved-v8 pairing input for CHECK replay only."""
+    from .cabinet_types.wire_pull_folded_cover_pair_project import confirm
+    return confirm(project_path, expected_source_sha256=expected_source_sha256,
+                   identity=identity, group_id=group_id, host_feature=host_feature,
+                   cover_feature=cover_feature, overlay_joint=overlay_joint)
+
+
+def replay_wire_pull_left_folded_cover_fixed_pair_check_source(snapshot):
+    """Recompute the saved pair in the existing CHECK geometry path."""
+    from .cabinet_types.wire_pull_folded_cover_pair_project import validate
+    return validate(snapshot)[1]
+
+
+def withdraw_wire_pull_left_folded_cover_fixed_pair_check_source(snapshot, *, expected_snapshot):
+    """Return the exact source CHECK without its paired holes."""
+    from .cabinet_types.wire_pull_folded_cover_pair_project import withdraw
+    return withdraw(snapshot, expected_snapshot=expected_snapshot)
+
+
+def confirm_wire_pull_left_folded_cover_manufacturing_source(
+        project_path, *, expected_source_sha256, identity, group_id,
+        overlay_joint, manufacturing_confirmed):
+    """Authorize one explicitly selected, saved folded-cover pair for composed output."""
+    from .cabinet_types.wire_pull_folded_cover_manufacturing_project import confirm
+    return confirm(project_path, expected_source_sha256=expected_source_sha256, identity=identity,
+                   group_id=group_id, overlay_joint=overlay_joint,
+                   manufacturing_confirmed=manufacturing_confirmed)
+
+
+def project_wire_pull_left_folded_cover_manufacturing_workspace(snapshot):
+    """Display the same source-replayed assembly and bound opening coordinates."""
+    from .cabinet_types.wire_pull_folded_cover_manufacturing_project import project_workspace
+    return project_workspace(snapshot)
+
+
+def withdraw_wire_pull_left_folded_cover_manufacturing_source(snapshot, *, expected_snapshot):
+    """Return the exact v34 CHECK without manufacture confirmation."""
+    from .cabinet_types.wire_pull_folded_cover_manufacturing_project import withdraw
+    return withdraw(snapshot, expected_snapshot=expected_snapshot)
 
 
 def withdraw_wire_pull_folded_cover_check_source(snapshot):
     from .cabinet_types.wire_pull_folded_cover_project import withdraw
     return withdraw(snapshot)
+
+
+def resize_wire_pull_folded_cover_check_width(snapshot, *, width):
+    """Return a checked v8 candidate from a new absolute box width, without writing."""
+    from .cabinet_types.wire_pull_folded_cover_project import resize_width
+    return resize_width(snapshot,width=width)
 
 
 def edit_wire_pull_part_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bounds=None):
@@ -1337,10 +1978,45 @@ def edit_wire_pull_part_fold_source(snapshot, part_key, axis, operator_rows, *, 
     )
 
 
-def make_wire_pull_hole_addition(group_id, kind, face_id, xy):
-    """Construct an explicit group source; the existing proposal validates it."""
+def make_wire_pull_hole_addition(group_id, kind, face_id, xy=None, *, face_uv=None, part_key=None):
+    """Construct a group from explicit legacy world XY or side-anchor face UV."""
     from .cabinet_types.wire_pull_holes import HoleAddition
-    return HoleAddition(group_id, kind, face_id, xy)
+    if (xy is None) == (face_uv is None):
+        raise ValueError("WIRE_PULL_HOLE_ADDITION_POSITION_INVALID")
+    return HoleAddition(group_id, kind, face_id, xy, face_uv, part_key=part_key)
+
+
+def edit_wire_pull_side_wall_anchor_source(snapshot, *, expected_snapshot, operation, identity, group_id, face_uv=None):
+    """Preview an immutable edit to a selected side's confirmed wall-anchor source."""
+    from .cabinet_types.wire_pull_project import edit_side_wall_anchor_source
+    return edit_side_wall_anchor_source(snapshot, expected_snapshot=expected_snapshot, operation=operation,
+                                        identity=identity, group_id=group_id, face_uv=face_uv)
+
+
+def edit_wire_pull_anchor_face_source(snapshot, *, expected_snapshot, operation, identity, group_id, face_uv=None):
+    """Edit a manual UV anchor on one explicitly selected original physical plate."""
+    from .cabinet_types.wire_pull_project import edit_anchor_face_source
+    return edit_anchor_face_source(snapshot, expected_snapshot=expected_snapshot, operation=operation,
+        identity=identity, group_id=group_id, face_uv=face_uv)
+
+
+def edit_wire_pull_rear_wall_anchor_source(snapshot, *, expected_snapshot, operation, identity, group_id, world_xy=None):
+    """Preview an original rear wall-anchor source edit, in existing world XY."""
+    from .cabinet_types.wire_pull_project import edit_rear_wall_anchor_source
+    return edit_rear_wall_anchor_source(snapshot, expected_snapshot=expected_snapshot, operation=operation,
+        identity=identity, group_id=group_id, world_xy=world_xy)
+
+
+def wire_pull_hole_addition_position_space(kind, face_id, part_key=None):
+    """Coordinate label for an operator input; the proposal validates its source."""
+    from .cabinet_types.wire_pull_holes import addition_position_space
+    return addition_position_space(kind, face_id, part_key)
+
+
+def wire_pull_hole_group_position(proposal, group_id):
+    """Read the group's current position and explicit coordinate label."""
+    from .cabinet_types.wire_pull_holes import group_position
+    return group_position(proposal, group_id)
 
 
 def make_wire_pull_hole_size_override(group_id, part_key, *, diameter=None,
@@ -1404,6 +2080,15 @@ def save_wire_pull_saved_project_dxf(project_path, output_dir, *, expected_sourc
     from .cabinet_types.wire_pull_saved_export import save
     return save(project_path, output_dir, expected_source_sha256=expected_source_sha256,
                 overwrite=overwrite, pre_commit_guard=pre_commit_guard)
+
+
+def save_wire_pull_saved_project_composed_dxf(
+    project_path, output_path, *, expected_source_sha256, overwrite=False, pre_commit_guard=None,
+):
+    """Export the already-qualified saved independent-cover assembly into one DXF."""
+    from .cabinet_types.wire_pull_saved_export import save_composed
+    return save_composed(project_path, output_path, expected_source_sha256=expected_source_sha256,
+                         overwrite=overwrite, pre_commit_guard=pre_commit_guard)
 
 
 def build_operator_part_render_data(
@@ -2327,6 +3012,13 @@ def recompute_door_layout(columns, *, total_width, total_height, selected_key):
     )
 
 
+def plan_operator_door_grid_deletion(columns, *, total_width, total_height, operation, column_index, row_index=None):
+    """Preflight a real Door-grid deletion before changing physical feature ownership."""
+    from .door_layout_numeric_transitions import plan_operator_door_grid_deletion as plan
+    return plan(columns, total_width=total_width, total_height=total_height, operation=operation,
+                column_index=column_index, row_index=row_index)
+
+
 def door_layout_cells(columns, *, total_width, total_height):
     """Public Engine projection of canonical Door W/H source cells."""
     from .door_layout_numeric_transitions import door_layout_cells as project
@@ -2595,6 +3287,24 @@ from .door_operator_part_spec import (
     project_operator_door_layout_cell_indicator_source,
     project_operator_single_door_indicator_mode,
 )
+
+
+def project_operator_single_door_indicator_inputs(
+    mode, *, thickness, box_groups=(), direct_groups=(),
+):
+    """Resolve enabled single-Door physical indicator inputs for preview and DXF.
+
+    Mode comes from the public raw-flag projector. Inactive controls are not
+    manufacturing source, so only the selected group rows are validated.
+    """
+    if mode not in ("none", "indicator_box", "indicator", "both"):
+        raise ValueError("DOOR_OPERATOR_INDICATOR_MODE_INVALID")
+    opening = (indicator_box_opening_size(
+        normalize_fold_designer_indicator_groups(box_groups), thickness=thickness,
+    ) if mode in ("indicator_box", "both") else None)
+    direct = (normalize_fold_designer_indicator_groups(direct_groups)
+              if mode in ("indicator", "both") else None)
+    return opening, direct
 
 
 def build_door_operator_part_spec(
@@ -3235,6 +3945,9 @@ def export_current_csv_quantity_manufacturing(
 def export_current_receiving_multibay_dxf(
     saved_snapshot, *, physical_bay_geometry_provider,
     flags, output_dir, overwrite=False, pre_commit_guard=None, require_bay_identity=False,
+    selected_left_side_frame_marking_witness=None,
+    selected_side_frame_marking_witness=None, owner_guard_sink=None,
+    selected_c_marking_owner=None,
 ):
     """Every physical Set/Bay uses the same staged source witness as grouped DXF.
 
@@ -3246,11 +3959,43 @@ def export_current_receiving_multibay_dxf(
         {"pre_commit_guard": pre_commit_guard}
         if pre_commit_guard is not None else {}
     )
+    if selected_c_marking_owner is not None:
+        options['selected_c_marking_owner'] = selected_c_marking_owner
     if require_bay_identity:
         options["require_bay_identity"] = True
+    if selected_left_side_frame_marking_witness is not None and selected_side_frame_marking_witness is not None:
+        raise ValueError("SIDE_FRAME_MARKING_EXPORT_SCOPE_UNSUPPORTED")
+    if selected_left_side_frame_marking_witness is not None:
+        from .receiving_upper_inner_side_frame_owner import KEYS
+        if getattr(getattr(selected_left_side_frame_marking_witness, "owner", None), "part_key", None) != KEYS["left"]:
+            raise ValueError("SIDE_FRAME_MARKING_EXPORT_SCOPE_UNSUPPORTED")
+        options["selected_left_side_frame_marking_witness"] = selected_left_side_frame_marking_witness
+    if selected_side_frame_marking_witness is not None:
+        options["selected_side_frame_marking_witness"] = selected_side_frame_marking_witness
+    if owner_guard_sink is not None:
+        options["owner_guard_sink"] = owner_guard_sink
     return execute(saved_snapshot, physical_bay_geometry_provider=physical_bay_geometry_provider,
                    flags=flags, output_dir=output_dir, overwrite=overwrite,
                    **options)
+
+
+def plan_selected_left_side_frame_marking_export(snapshot, flags, *, group_mode=None):
+    from .receiving_upper_inner_side_frame_marking import (
+        plan_selected_left_side_frame_marking_export as plan,
+    )
+    return plan(snapshot, flags, group_mode=group_mode)
+
+
+def plan_selected_side_frame_marking_export(snapshot, flags, *, group_mode=None):
+    from .receiving_upper_inner_side_frame_marking import (
+        plan_selected_side_frame_marking_export as plan,
+    )
+    return plan(snapshot, flags, group_mode=group_mode)
+
+
+def selected_side_frame_marking_export_owners(witness):
+    from .receiving_upper_inner_side_frame_marking import selected_side_frame_marking_export_rows
+    return tuple(row.owner for row in selected_side_frame_marking_export_rows(witness))
 
 
 def plan_receiving_grouped_dxf(layout, mode, *, file_stamp=None):
@@ -3364,6 +4109,7 @@ from .manufacturing_contracts import (
 # Imported last to keep existing policy and Family functions initialized.
 from .assembly_scene_part import AssemblyScenePart
 from .manufacturing_resolver import resolve as resolve_manufacturing_request
+from .manufacturing_resolver import resolve_saved_operator_tail_v_2d_preview
 
 # #2517: only Engine selects current Receiving NFB physical BasePlate 2D source.
 from .operator_base_plate_2d import (
@@ -3991,12 +4737,17 @@ from .operator_manual_marking_copy import (
     list_ordinary_marking_copy_versions, list_saved_endcap_marking_copy_groups,
     list_saved_scoped_marking_copy_candidates, verify_saved_scoped_marking_copy,
     place_saved_scoped_marking_copy, supports_scoped_marking_copy,
+    list_external_box_piece_scoped_copy_candidates, verify_external_box_piece_scoped_copy,
+    place_external_box_piece_scoped_copy,
     list_saved_endcap_marking_copy_candidates, list_saved_custom_marking_copy_parts,
+    list_saved_box_body_piece_marking_copy_parts,
+    list_saved_upper_side_frame_marking_copy_owners, list_saved_upper_top_frame_marking_copy_owners,
+    list_saved_upper_panel_marking_copy_owners,
     select_saved_c_marking_copy_part,
     select_saved_upper_panel_marking_copy_part, select_saved_upper_side_frame_marking_copy_part,
     select_saved_upper_top_frame_marking_copy_part,
     supports_saved_left_side_frame_copy_target, supports_saved_upper_side_frame_copy_target,
-    supports_saved_upper_top_frame_copy_target,
+    supports_saved_upper_top_frame_copy_target, supports_saved_box_body_piece_copy_target,
     supports_saved_top_frame_copy_to_vault_head, supports_saved_top_frame_copy_to_vault_tail,
     verify_saved_endcap_marking_copy,
     place_saved_endcap_marking_copy,
@@ -4008,10 +4759,17 @@ from .operator_quantity_marking_owner import (
     quantity_marking_can_offer_legacy_transfer, validate_unmarked_quantity_sheet_hole_edit,
 )
 
+from .receiving_selected_c_marking import (
+    open_selected_receiving_c_marking_draft, commit_selected_receiving_c_marking_draft,
+    selected_receiving_c_marking_scope, plan_selected_receiving_c_main_export,
+    require_saved_receiving_c_main_export_basis,
+)
+
 # #3414: bounded saved C-divider source binding; no marking/export release.
 from .receiving_saved_c_divider_source import (
     build_saved_receiving_c_divider_request,
     resolve_saved_receiving_c_divider_source,
+    resolve_saved_receiving_c_divider_stock_for_bay,
     require_saved_receiving_c_divider_source,
     resolve_saved_c_marking_owner, needs_current_saved_c_marking_source,
     SAVED_C_PHYSICAL_EXPORT_MODE, supports_saved_c_physical_export_mode,
@@ -4036,6 +4794,7 @@ from .receiving_upper_inner_top_frame_owner import (
     open_receiving_upper_top_frame_owner_receipt,
     resolve_saved_upper_top_frame_marking_owner, require_current_saved_upper_top_frame_occupant,
     selected_saved_upper_top_frame_marking_keys, require_saved_receiving_upper_top_frame_source,
+    resolve_saved_upper_top_frame_stock_for_owner,
 )
 
 # #3414: side-frame physical identity and canonical saved stock only.  These
@@ -4045,14 +4804,38 @@ from .receiving_upper_inner_side_frame_owner import (
     open_receiving_upper_side_frame_owner_receipt,
     resolve_saved_upper_side_frame_occupant,
     resolve_saved_upper_side_frame_stock,
+    resolve_saved_upper_side_frame_stock_for_bay,
 )
 
 from .receiving_upper_inner_side_frame_marking import (
     is_upper_side_frame_marking_key, has_saved_upper_side_frame_marking_owner,
+    upper_side_frame_marking_side_label,
     require_current_saved_upper_side_frame_occupant, selected_saved_upper_side_frame_marking_keys,
     require_saved_receiving_upper_side_frame_source,
+    select_saved_selected_left_side_frame_marking_owner,
+    select_saved_selected_side_frame_marking_owner,
+    require_current_selected_left_side_frame_marking_owner,
+    require_current_selected_side_frame_marking_owner,
+    open_selected_left_side_frame_marking_draft,
+    open_selected_side_frame_marking_draft,
+    prepare_selected_left_side_frame_marking_commit,
+    prepare_selected_side_frame_marking_commit,
+    apply_selected_left_side_frame_marking_commit,
+    apply_selected_side_frame_marking_commit,
+    apply_selected_left_side_frame_marking_export,
+    apply_selected_side_frame_marking_export,
+    plan_selected_side_frame_marking_export,
+    verify_selected_side_frame_marking_output,
+    SelectedLeftSideFrameMarkingExportWitness,
+    SelectedSideFrameMarkingExportWitness,
 )
 
+
+from .operator_tail_v_saved_2d_source import (
+    project_saved_tail_v_marking_preview, save_tail_v_2d_review_dxf,
+    project_operator_tail_v_review_source, requires_saved_tail_v_2d_review,
+    resolve_saved_tail_v_review_snapshot, require_tail_v_review_source_unchanged,
+)
 
 from .operator_tail_v_first_article import (
     requires_tail_v_first_article_confirmation,
@@ -4095,6 +4878,20 @@ def preview_wire_pull_left_cover_default_seal_pairs(
                            rail_offset_mm=rail_offset_mm, opposite_diagonal=opposite_diagonal)
 
 
+def configure_wire_pull_rear_flat_cover_seal_pairs(snapshot, *, expected_snapshot, identity,
+        rail_direction=None, rail_offset_mm=None, opposite_diagonal=False, enabled=True):
+    """Validate and store settings for the optional single rear-cover seal."""
+    from .cabinet_types.wire_pull_rear_seal_project import configure
+    return configure(snapshot, expected_snapshot=expected_snapshot, identity=identity,
+                     rail_direction=rail_direction, rail_offset_mm=rail_offset_mm,
+                     opposite_diagonal=opposite_diagonal, enabled=enabled)
+
+
+def withdraw_wire_pull_rear_flat_cover_seal_pairs(snapshot, *, expected_snapshot):
+    from .cabinet_types.wire_pull_rear_seal_project import withdraw
+    return withdraw(snapshot, expected_snapshot=expected_snapshot)
+
+
 def configure_wire_pull_left_cover_seal_pairs_check(snapshot, *, expected_snapshot, identity,
                                                    enabled, positions=None):
     """Return checked project source for explicit left-seal positions."""
@@ -4117,3 +4914,259 @@ def withdraw_wire_pull_left_cover_seal_pairs_check(snapshot, *, expected_snapsho
     """Restore the previously confirmed left-cover source without its seal CHECK."""
     from .cabinet_types.wire_pull_left_seal_project import withdraw
     return withdraw(snapshot,expected_snapshot=expected_snapshot)
+
+
+def preview_wire_pull_right_cover_seal_pairs(snapshot, *, expected_snapshot, identity, positions):
+    """Validate explicit right flat-cover seal pairs, without changing saved source."""
+    from .cabinet_types.wire_pull_left_seal_check import preview
+    return preview(snapshot,expected_snapshot=expected_snapshot,identity=identity,positions=positions,side='right')
+
+
+def preview_wire_pull_right_cover_default_seal_pairs(
+    snapshot, *, expected_snapshot, identity, rail_offset_mm=None, opposite_diagonal=None,
+):
+    """Preview canonical right-rim centers and validate both existing seal cuts."""
+    from .cabinet_types.wire_pull_left_seal_check import preview_default
+    return preview_default(snapshot, expected_snapshot=expected_snapshot, identity=identity,
+                           rail_offset_mm=rail_offset_mm, opposite_diagonal=opposite_diagonal,side='right')
+
+
+def confirm_wire_pull_opposed_right_seal_manufacturing_source(
+    snapshot, *, expected_snapshot, identity, manufacturing_confirmed,
+):
+    """Confirm a source-bound right seal without removing either saved cover."""
+    from .cabinet_types.wire_pull_opposed_right_seal_manufacturing_project import confirm
+    return confirm(snapshot, expected_snapshot=expected_snapshot, identity=identity,
+                   manufacturing_confirmed=manufacturing_confirmed)
+
+
+def withdraw_wire_pull_opposed_right_seal_manufacturing_source(snapshot, *, expected_snapshot):
+    """Return the verified check source before editing or withdrawing a seal."""
+    from .cabinet_types.wire_pull_opposed_right_seal_manufacturing_project import withdraw
+    return withdraw(snapshot, expected_snapshot=expected_snapshot)
+
+
+def project_wire_pull_opposed_right_seal_manufacturing_workspace(snapshot):
+    """Replay a formally confirmed right seal for the existing assembly view."""
+    from .cabinet_types.wire_pull_opposed_right_seal_manufacturing_project import project_workspace
+    return project_workspace(snapshot)
+
+
+def configure_wire_pull_opposed_right_seal_check(snapshot, *, expected_snapshot, identity, enabled, rail_offset_mm=None, opposite_diagonal=None):
+    from .cabinet_types.wire_pull_opposed_right_seal_project import configure
+    return configure(snapshot, expected_snapshot=expected_snapshot, identity=identity, enabled=enabled,
+                     rail_offset_mm=rail_offset_mm, opposite_diagonal=opposite_diagonal)
+
+
+def project_wire_pull_opposed_right_seal_check(snapshot):
+    from .cabinet_types.wire_pull_opposed_right_seal_project import project
+    return project(snapshot)
+
+
+def project_wire_pull_opposed_right_seal_workspace(snapshot):
+    """Replay a confirmed opposed-right seal CHECK for display, not formal export."""
+    from .cabinet_types.wire_pull_opposed_right_seal_project import project_workspace
+    return project_workspace(snapshot)
+
+
+def withdraw_wire_pull_opposed_right_seal_check(snapshot, *, expected_snapshot):
+    from .cabinet_types.wire_pull_opposed_right_seal_project import withdraw
+    return withdraw(snapshot, expected_snapshot=expected_snapshot)
+
+
+def preview_wire_pull_opposed_right_cover_seal_pairs(snapshot, *, expected_snapshot, identity, positions):
+    """Check right seal pairs with both opposed covers installed; no saved export admission."""
+    from .cabinet_types.wire_pull_left_seal_check import preview_opposed_right
+    return preview_opposed_right(snapshot, expected_snapshot=expected_snapshot, identity=identity,
+                                 positions=positions)
+
+
+def preview_wire_pull_opposed_right_cover_default_seal_pairs(
+    snapshot, *, expected_snapshot, identity, rail_offset_mm=None, opposite_diagonal=None,
+):
+    """Project canonical right-rim seal pairs without altering the opposite cover."""
+    from .cabinet_types.wire_pull_left_seal_check import preview_opposed_right_default
+    return preview_opposed_right_default(snapshot, expected_snapshot=expected_snapshot, identity=identity,
+                                         rail_offset_mm=rail_offset_mm, opposite_diagonal=opposite_diagonal)
+
+
+def configure_wire_pull_right_cover_seal_pairs_check(snapshot, *, expected_snapshot, identity,
+                                                   enabled, positions=None):
+    """Return checked project source for explicit right-seal positions."""
+    from .cabinet_types.wire_pull_left_seal_project import configure
+    return configure(snapshot,expected_snapshot=expected_snapshot,identity=identity,
+                     enabled=enabled,positions=positions,side='right')
+
+
+def configure_wire_pull_right_cover_default_seal_pairs(
+    snapshot, *, expected_snapshot, identity, enabled, rail_offset_mm=None, opposite_diagonal=None,
+):
+    """Return a source-bound project retaining automatic rail-placement settings."""
+    from .cabinet_types.wire_pull_left_seal_project import configure_default
+    return configure_default(snapshot, expected_snapshot=expected_snapshot, identity=identity,
+                             enabled=enabled, rail_offset_mm=rail_offset_mm,
+                             opposite_diagonal=opposite_diagonal,side='right')
+
+
+def withdraw_wire_pull_right_cover_seal_pairs_check(snapshot, *, expected_snapshot):
+    """Restore the previously confirmed right-cover source without its seal CHECK."""
+    from .cabinet_types.wire_pull_left_seal_project import withdraw
+    return withdraw(snapshot,expected_snapshot=expected_snapshot,side='right')
+
+
+def confirm_wire_pull_three_independent_covers_check_source(snapshot, *, expected_snapshot, identity, placements):
+    from .cabinet_types.wire_pull_three_cover_project import confirm
+    return confirm(snapshot, expected_snapshot=expected_snapshot, identity=identity, placements=placements)
+
+
+def project_wire_pull_three_independent_covers_check(snapshot):
+    from .cabinet_types.wire_pull_three_cover_project import project_selection
+    return project_selection(snapshot)
+
+
+def withdraw_wire_pull_three_independent_cover_check_source(snapshot, *, expected_snapshot, opening_id):
+    from .cabinet_types.wire_pull_three_cover_project import withdraw
+    return withdraw(snapshot, expected_snapshot=expected_snapshot, opening_id=opening_id)
+
+
+def pick_wire_pull_three_independent_cover_face(snapshot, geometry, ray_origin, ray_direction):
+    """Pick an actual v19 cover or left host from a current replayed scene."""
+    from .cabinet_types.wire_pull_three_cover_project import pick_face
+    return pick_face(snapshot, geometry, ray_origin, ray_direction)
+
+
+def project_wire_pull_three_independent_covers_workspace(snapshot, *, include_envelope=False):
+    from .cabinet_types.wire_pull_three_cover_project import workspace_view
+    return workspace_view(snapshot, include_envelope=include_envelope)
+
+
+def wire_pull_three_independent_cover_selection_part(snapshot, geometry, identity):
+    from .cabinet_types.wire_pull_three_cover_project import selection_part
+    return selection_part(snapshot, geometry, identity)
+
+
+def confirm_wire_pull_three_independent_cover_fixed_pairs_check_source(snapshot, *, expected_snapshot, identity, pair_rows):
+    """Confirm explicit paired-hole CHECK inputs on all three v19 covers."""
+    from .cabinet_types.wire_pull_three_cover_fixed_pair_project import confirm
+    return confirm(snapshot, expected_snapshot=expected_snapshot, identity=identity, pair_rows=pair_rows)
+
+
+def project_wire_pull_three_independent_cover_fixed_pairs_check(snapshot):
+    """Replay actual paired cuts without granting saved manufacturing export."""
+    from .cabinet_types.wire_pull_three_cover_fixed_pair_project import validate
+    return validate(snapshot)[1]
+
+
+def withdraw_wire_pull_three_independent_cover_fixed_pairs_check_source(snapshot, *, expected_snapshot):
+    """Restore the exact three-cover CHECK source before the pair transaction."""
+    from .cabinet_types.wire_pull_three_cover_fixed_pair_project import withdraw
+    return withdraw(snapshot, expected_snapshot=expected_snapshot)
+
+
+
+def confirm_wire_pull_three_independent_cover_manufacturing_source(
+        snapshot, *, expected_snapshot, identity, manufacturing_confirmed):
+    """Admit the exact saved three-cover paired-cut CHECK to composed output."""
+    from .cabinet_types.wire_pull_three_cover_manufacturing_project import confirm
+    return confirm(snapshot, expected_snapshot=expected_snapshot, identity=identity,
+                   manufacturing_confirmed=manufacturing_confirmed)
+
+
+def project_wire_pull_three_independent_cover_manufacturing_withdrawal(
+        snapshot, *, expected_snapshot, opening_id, include_envelope=False):
+    """Preview withdrawing one cover while retaining the other paired CUTTING."""
+    from .cabinet_types.wire_pull_three_cover_manufacturing_project import project_withdrawal
+    return project_withdrawal(snapshot, expected_snapshot=expected_snapshot, opening_id=opening_id,
+                              include_envelope=include_envelope)
+
+
+def confirm_wire_pull_three_independent_cover_manufacturing_withdrawal(
+        snapshot, *, expected_snapshot, opening_id, withdrawal_confirmed):
+    """Confirm one scoped withdrawal from a valid formal three-cover source."""
+    from .cabinet_types.wire_pull_three_cover_manufacturing_project import confirm_withdrawal
+    return confirm_withdrawal(snapshot, expected_snapshot=expected_snapshot,
+                              opening_id=opening_id, withdrawal_confirmed=withdrawal_confirmed)
+
+
+def withdraw_wire_pull_three_independent_cover_manufacturing_source(snapshot, *, expected_snapshot):
+    """Remove formal confirmation while preserving the exact checked pair source."""
+    from .cabinet_types.wire_pull_three_cover_manufacturing_project import withdraw
+    return withdraw(snapshot, expected_snapshot=expected_snapshot)
+
+
+def confirm_wire_pull_left_mixed_u_strip_manufacturing_source(
+        snapshot, *, expected_snapshot, identity, body_screw_rows, manufacturing_confirmed):
+    """Confirm explicit pairs as a replayable source; DXF remains blocked."""
+    from .cabinet_types.wire_pull_mixed_strip_manufacturing_project import confirm
+    return confirm(snapshot, expected_snapshot=expected_snapshot, identity=identity,
+                   body_screw_rows=body_screw_rows, manufacturing_confirmed=manufacturing_confirmed)
+
+
+def withdraw_wire_pull_left_mixed_u_strip_manufacturing_configuration(snapshot, *, expected_snapshot):
+    """Restore the validated original source without touching any project or DXF file."""
+    from .cabinet_types.wire_pull_mixed_strip_manufacturing_project import withdraw
+    return withdraw(snapshot, expected_snapshot=expected_snapshot)
+
+
+def project_wire_pull_left_mixed_u_strip_manufacturing_source(snapshot):
+    """Replay the confirmed source without granting manufacturing admission."""
+    from .cabinet_types.wire_pull_mixed_strip_manufacturing_project import validate
+    return validate(snapshot)[1]
+
+
+def project_wire_pull_left_mixed_u_strip_manufacturing_workspace(snapshot):
+    """Project the saved qualified mixed source into the ordinary workspace."""
+    from .cabinet_types.wire_pull_mixed_strip_manufacturing_project import workspace_view
+    return workspace_view(snapshot)
+
+
+def resolve_wire_pull_left_mixed_l_body_pairs_check(snapshot, *, expected_snapshot, body_screw_rows):
+    """Check explicit pairs on a replayed v30 L primary without granting export."""
+    from .cabinet_types.wire_pull_mixed_strip_manufacturing_project import resolve_l_pairs
+    return resolve_l_pairs(snapshot, expected_snapshot=expected_snapshot, body_screw_rows=body_screw_rows)
+
+
+def confirm_wire_pull_left_mixed_l_manufacturing_source(snapshot, *, expected_snapshot, body_screw_rows, manufacturing_confirmed):
+    """Confirm explicitly paired L manufacturing source; saved writer revalidates it."""
+    from .cabinet_types.wire_pull_l_formal_project import confirm
+    return confirm(snapshot, expected_snapshot=expected_snapshot, body_screw_rows=body_screw_rows,
+                   manufacturing_confirmed=manufacturing_confirmed)
+
+
+def project_wire_pull_left_mixed_l_manufacturing_workspace(snapshot):
+    """Project a saved, explicitly confirmed L source into the ordinary workspace."""
+    from .cabinet_types.wire_pull_l_formal_project import workspace_view
+    return workspace_view(snapshot)
+
+
+def confirm_wire_pull_left_mixed_flat_manufacturing_source(
+        snapshot, *, expected_snapshot, body_screw_rows, manufacturing_confirmed):
+    """Bind the saved flat CHECK and independently qualified authored pairs."""
+    from .cabinet_types.wire_pull_l_formal_project import confirm_flat
+    return confirm_flat(snapshot, expected_snapshot=expected_snapshot, body_screw_rows=body_screw_rows,
+                        manufacturing_confirmed=manufacturing_confirmed)
+
+
+def project_wire_pull_left_mixed_flat_manufacturing_workspace(snapshot):
+    """Replay the confirmed flat source for the ordinary workspace."""
+    from .cabinet_types.wire_pull_l_formal_project import flat_workspace_view
+    return flat_workspace_view(snapshot)
+
+
+def withdraw_wire_pull_left_mixed_flat_manufacturing_source(snapshot, *, expected_snapshot):
+    """Restore the exact flat CHECK without changing its export qualification."""
+    from .cabinet_types.wire_pull_l_formal_project import withdraw_flat
+    return withdraw_flat(snapshot, expected_snapshot=expected_snapshot)
+
+# Vault pivot-fit is candidate-only until physical assembly and DXF are qualified.
+from .vault_door_pivot_fit import (
+    VaultPivotHoleCenter, VaultDoorPivotCandidate,
+    project_vault_door_pivot_candidate,
+    require_vault_door_pivot_manufacturing_qualification,
+)
+
+# Vault source-bound EndCap pivot witness is CHECK-only and cannot grant DXF.
+from .vault_door_pivot_fit import (
+    VaultEndcapHoleSourceWitness, VaultEndcapPivotSourcePair,
+    verify_saved_vault_endcap_pivot_world_sources,
+)

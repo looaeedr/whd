@@ -130,3 +130,45 @@ def test_workflow_requires_real_fast_feedback_before_shard_fanout():
     assert workflow.index("Execute focused tests before all product shards") < workflow.index("\n  test-shard:")
     assert "needs: prepare" in workflow
     assert "if: steps.fast-feedback.outputs.run == 'true'" in workflow
+
+
+@pytest.mark.parametrize("windows", [False, True])
+def test_ci_pr_routes_the_real_native_cadcraft_test_to_windows(
+    monkeypatch, tmp_path, capsys, windows,
+):
+    native = "tests/test_issue1959_native_windows_whd_button_e2e.py"
+    portable = "tests/test_issue1462_custom_parts.py"
+    (tmp_path / "tests").mkdir()
+    for path in (native, portable):
+        (tmp_path / path).touch()
+    monkeypatch.setattr(quick_test, "_CI_PR_WINDOWS", windows)
+    select = _fake_pr(monkeypatch, tmp_path, ("gui.py", native, portable))
+    changed, requested, required = select()
+    assert required
+    assert set(changed) == {"gui.py", portable} | ({native} if windows else set())
+    assert not requested
+    assert ("WHD_CI_PR_NATIVE_CADCRAFT=DEDICATED_WINDOWS_WORKFLOW" in
+            capsys.readouterr().out) == (not windows)
+
+
+def test_ci_pr_does_not_count_native_test_as_linux_feedback(monkeypatch, tmp_path):
+    native = "tests/test_issue1959_native_windows_whd_button_e2e.py"
+    monkeypatch.setattr(quick_test, "_CI_PR_WINDOWS", False)
+    select = _fake_pr(monkeypatch, tmp_path, ("gui.py", native))
+    with pytest.raises(ValueError, match="CI_PR_FAST_FEEDBACK_REQUIRED"):
+        select()
+    select = _fake_pr(monkeypatch, tmp_path, (native,),
+                      body=f"Fast-Feedback-Tests: {native}::test_real")
+    with pytest.raises(ValueError, match="CI_PR_WINDOWS_NATIVE_TEST_REQUIRES_DEDICATED_WORKFLOW"):
+        select()
+
+
+def test_native_cadcraft_route_still_triggers_and_executes():
+    from pathlib import Path
+    workflow = Path(__file__).resolve().parents[2] / ".github/workflows/whd-issue1959-cadcraft-command-draw.yml"
+    text = workflow.read_text("utf-8")
+    native = "tests/test_issue1959_native_windows_whd_button_e2e.py"
+    triggers, windows_job = text.split("\n  windows-native-cadcraft-commands:", 1)
+    assert f'- "{native}"' in triggers
+    assert "runs-on: windows-" in windows_job
+    assert f"python -m pytest -q {native}" in windows_job

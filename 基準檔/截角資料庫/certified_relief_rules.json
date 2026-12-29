@@ -145,7 +145,7 @@
     },
     {
       "rule_id": "ENDCAP_TOP_OVERLAY_STANDARD_V1",
-      "revision": 3,
+      "revision": 4,
       "trust_level": "CERTIFIED",
       "active": true,
       "cabinet_family": "ANY",
@@ -167,32 +167,33 @@
         "x_flat"
       ],
       "formula": {
-        "primary_u": "side_fold + FW",
+        "primary_u": "mating_width",
         "primary_v": "ytop1 + FW - T",
         "secondary_u": "side_fold",
         "secondary_depth": "T"
       },
-      "display_formula_x": "STANDARD X = side_fold + FW；OVERLAY FW band 留肉 1T",
+      "display_formula_x": "Overlay: matching formed body FW, by side",
       "display_formula_y": "STANDARD Y = ytop1 + FW；OVERLAY 留肉 1T",
-      "source": "STANDARD 母體：最內部折彎線 side_fold+FW / ytop1+FW。OVERLAY 是面齊語意，只在 FW band 留肉 1T；formed FW 僅作 3D shadow evidence，不參與正式公式。",
+      "source": "Isolated candidate: primary U follows the actual formed body FW on the corresponding side; the existing one-thickness depth retention is unchanged.",
       "standard_ref": "ENDCAP_TOP_STANDARD_V1",
       "affected_zone": "top flat-X FW band",
       "dimension_space": "MATERIAL",
-      "target_semantics": "OVERLAY：從 STANDARD 留肉，使外側面齊；formed FW 只作 shadow evidence",
+      "target_semantics": "Overlay remains face-flush; primary U follows the corresponding formed body FW.",
       "adjustment_type": "OVERLAY",
       "adjustment_amount": {
         "basis": "ENDCAP_TOP_STANDARD_V1",
-        "primary_u_delta": "0",
+        "primary_u_delta": "mating_width - (side_fold + FW)",
         "primary_v_delta": "-1T",
         "secondary_u": "side_fold",
         "secondary_depth": "1T retained FW band"
       },
       "certification_evidence": {
         "fixture": "金庫型貼外 W400 T2 FW25",
-        "expected_top": "40×39 + 15×2",
-        "method": "STANDARD 母體 + OVERLAY 面齊留肉 regression"
+        "expected_top": "29×39; absent X side fold = 0",
+        "method": "R5 formed-collision candidate, not released"
       },
       "geometry_inputs": [
+        "BOX_BODY_FORMED_FW",
         "ENDCAP_SIDE_FOLD",
         "ENDCAP_FW",
         "ENDCAP_YTOP1",

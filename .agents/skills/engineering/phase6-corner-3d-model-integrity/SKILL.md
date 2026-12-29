@@ -39,6 +39,10 @@ whd_schema: WHD_DOC_META_V1
 7. **WRAP**：WRAP 是 Joint relation；合法包覆 contact 保留，已認證 WRAP 公式 runtime 直接使用 registry，3D 作 discovery / shadow / regression，不得每次重新發明公式。
 
 
+### 同片折彎接合與干涉必驗（`WHD_SAME_SHEET_BEND_SOLID_GATE_V1`）
+
+依 AGENTS 與 AI 庫 CURRENT 04／07。原 CUTTING、同片物理 ID、相鄰折面、有限 BEND 與 T 先對得起來，才能把接合區的中間重合視為同一份料；不得把同一道折線的重合當成碰撞，也不得把同片的所有相交排除。真例應從原 2D 標出折線與原切邊，並在接合後有厚度的 3D 證明包外、材料連續、原留肉及碰撞結果。正向驗正常折彎（使用者 T2 的 442→446、15→17），反向保留接合區外自穿透／非相鄰區／異片干涉與原切邊塌縮；未建立接合後的來源證據就不放行。
+
 ## 驗證與 Production 計算來源邊界（硬規則）
 
 **驗證只能拿來判定 production 算得對不對，不能反過來成為 production 的計算來源。**

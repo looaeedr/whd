@@ -3,8 +3,9 @@
 
 This is an operator selection of REAL finite CUTTING/BEND source lines,
 not a CHECK corner field, a preview label, or a manufacturing authorization.
-Both corners must explicitly select the same first-axis order for the
-currently solved sharp two-stage model. Source drift is always rejected.
+Both corners explicitly select their own first-axis order. The common
+lower Y folds once; an independent mixed order has three actual steps.
+Source drift is always rejected.
 """
 from __future__ import annotations
 
@@ -67,8 +68,8 @@ def project_operator_tail_lower_v_first_bend_options(
 
     `bend` and `source_bends` ALWAYS come from the original pre-V sheet.
     The optional active V FinalScene is read only for `display_bend`/label:
-    the V CUTTING repair extends the side guide from Y=49 to real Y=0.
-    Never persist a display-only guide as a source identity.
+    the actual finite source lines must be unchanged. Same-side natural
+    material continuation is not a new display or manufacturing BEND.
     """
     if not isinstance(spec, EndCapPartSpec) or not spec.is_tail or str(
         spec.model_name or ""
@@ -119,10 +120,7 @@ def project_operator_tail_lower_v_first_bend_options(
                 active_v_render_data.scene, active_material, corner,
             )
             shown_x, shown_y = _segment(visible[6]), _segment(visible[7])
-            if (shown_y != ys
-                    or shown_x[0][0] != xs[0][0]
-                    or shown_x[1] != xs[1]
-                    or shown_x[0][1] > xs[0][1] + _TOL):
+            if shown_y != ys or shown_x != xs:
                 raise GeometryError(
                     "V_MITER_FIRST_BEND_ACTIVE_V_SOURCE_MISMATCH"
                 )
@@ -148,24 +146,25 @@ def _validate_both_axes(selections):
         if type(axis) is not str or axis not in _AXES:
             raise GeometryError("V_MITER_FIRST_BEND_PHYSICAL_LINE_REQUIRED")
         axes.append(axis)
-    if axes[0] != axes[1]:
-        raise GeometryError("V_MITER_FIRST_BEND_MIXED_ORDER_UNSUPPORTED")
-    return axes[0]
+    return axes[0] if axes[0] == axes[1] else "".join(axes)
 
 
 def commit_operator_tail_lower_v_first_bends(
     snapshot, selections, *, spec, render_data,
 ):
-    """Commit only complete explicit X/X or Y/Y; never infer a missing side."""
+    """Commit both explicitly selected real fold identities; no inferred side."""
     from .operator_tail_lower_v import TAIL_LOWER_V_SNAPSHOT_KEY
     if not isinstance(snapshot, Mapping) or snapshot.get(
         TAIL_LOWER_V_SNAPSHOT_KEY
     ) != "v90":
         raise GeometryError("V_MITER_FIRST_BEND_REQUIRES_SELECTED_V_SOURCE")
-    axis = _validate_both_axes(selections)
+    order = _validate_both_axes(selections)
+    # Persist precisely the validated pair, never reread a mutable mapping
+    # after the physical source options are resolved.
+    axes = (order, order) if order in _AXES else tuple(order)
     options = project_operator_tail_lower_v_first_bend_options(spec, render_data)
     recorded = {"source_bends": options["source_bends"]}
-    for corner in _CORNERS:
+    for corner, axis in zip(_CORNERS, axes):
         recorded[corner] = {
             "first": axis,
             "x": options[corner]["x"]["bend"],
@@ -181,7 +180,7 @@ def validate_operator_tail_lower_v_first_bends(
 ):
     """Return explicit order or None for legacy nominal preview.
 
-    A stored partial/mixed/stale identity is an ERROR, not a request for
+    A stored partial or stale identity is an ERROR, not a request for
     the historical nominal X preview.
     """
     if recorded is None:

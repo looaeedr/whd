@@ -7,6 +7,20 @@ from dataclasses import replace
 from .assembly_collision import serialize_joint_relief_polygons
 
 
+def render_endcap_cut_source(part_input, cut_polygon):
+    """Build the same source-owned material for collision and final output."""
+    from . import manufacturing_api
+
+    cuts = tuple(
+        tuple((float(x), float(y)) for x, y in polygon)
+        for polygon in serialize_joint_relief_polygons(cut_polygon)
+    )
+    return manufacturing_api.build_part_render_data(
+        replace(part_input.part_spec, resolved_assembly_relief_cuts=cuts),
+        part_input.manufacturing_context,
+    )
+
+
 def replay_resolved_endcap_render(part_input, solution):
     """Replay authoritative EndCap cuts and verify 2D/3D material equivalence.
 
@@ -14,20 +28,9 @@ def replay_resolved_endcap_render(part_input, solution):
     never use the private 3D shadow as manufacturing material. Match the
     historical Phase6 physical-difference tolerance without a second policy.
     """
-    cuts = tuple(
-        tuple((float(x), float(y)) for x, y in polygon)
-        for polygon in serialize_joint_relief_polygons(
-            getattr(solution, "cut_polygon_2d", None)
-        )
-    )
     if part_input.part_spec is not None:
-        from . import manufacturing_api
-        replay_spec = replace(
-            part_input.part_spec,
-            resolved_assembly_relief_cuts=cuts,
-        )
-        canonical_render = manufacturing_api.build_part_render_data(
-            replay_spec, part_input.manufacturing_context,
+        canonical_render = render_endcap_cut_source(
+            part_input, getattr(solution, "cut_polygon_2d", None)
         )
     else:
         # Preserve existing lightweight/headless replay compatibility only

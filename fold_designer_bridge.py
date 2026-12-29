@@ -2939,7 +2939,7 @@ def _fix11_add_part(self, key):
             default_features=(),
             explicit_root_source=self._phase6_input_snapshot,
         )
-        if (key == "head" and manufacturing_api.operator_canonical_family_name(
+        if (key in {"head", "tail"} and manufacturing_api.operator_canonical_family_name(
                 self._phase6_input_snapshot) in {"受電箱", "金庫型"}):
             # First render and Save/Open must derive from the same physical
             # presence, not the Designer snapshot from before EndCap Add.

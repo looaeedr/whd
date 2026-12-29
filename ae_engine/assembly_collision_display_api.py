@@ -14,18 +14,23 @@ def project_assembly_collision_display_audit(
     visible_part_keys=None, visible_box_body_piece_keys=None,
     certified_relief_diagnostics=(),
 ):
-    """Use real world meshes and select only real sheets, not the body proxy."""
+    """Keep an integral body as one sheet; exclude multipart aggregate proxies."""
+    assembly_parts = tuple(assembly_parts)
     geometry = build_joint_world_geometry(
         assembly_parts, finished_dimensions, sheet_thickness,
     )
     world_parts = geometry["world_triangles_by_part"]
+    integral_body = any(
+        part.part_key == "box_body" and not getattr(part.render_data, "pieces", None)
+        for part in assembly_parts
+    )
     selected = (
-        {key for key in world_parts if key != "box_body"}
+        {key for key in world_parts if integral_body or key != "box_body"}
         if visible_part_keys is None else
         {
             key for key in world_parts if (
                 (key.startswith("box_body:") and "box_body" in visible_part_keys)
-                or key in visible_part_keys
+                or (key in visible_part_keys and (integral_body or key != "box_body"))
             )
         }
     )
@@ -39,5 +44,6 @@ def project_assembly_collision_display_audit(
     return audit_all_physical_part_pairs(
         world_parts,
         visible_part_keys=selected,
+        include_integral_box_body=integral_body,
         certified_relief_diagnostics=tuple(certified_relief_diagnostics or ()),
     )

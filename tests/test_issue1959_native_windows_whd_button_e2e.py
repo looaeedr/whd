@@ -5,8 +5,10 @@ binaries in hosted Windows CI. This is NOT R5-2600 operator UAT.
 """
 from __future__ import annotations
 
+import gc
 import os
 from pathlib import Path
+import threading
 import time
 
 import ezdxf
@@ -24,15 +26,32 @@ from phase6_hole_editor_session import HoleEditorAction
 from test_issue1959_cadcraft_command_button_live_tk import _pump, _tk_shell
 
 
+def _schedule_tk_teardown_on_main_thread(request, root):
+    roots = [root]
+
+    def teardown():
+        if threading.current_thread() is not threading.main_thread():
+            raise AssertionError("NATIVE_TK_TEARDOWN_NOT_ON_MAIN_THREAD")
+        live_root = roots.pop()
+        try:
+            live_root.destroy()
+        finally:
+            del live_root
+            gc.collect()
+
+    request.addfinalizer(teardown)
+
+
 @pytest.mark.parametrize("confirmed", [True, False], ids=["confirm", "cancel"])
 def test_whd_real_tk_button_opens_real_native_cadcraft_and_returns_unsaved_hole(
-    monkeypatch, confirmed,
+    monkeypatch, confirmed, request,
 ):
     cli = Path(os.environ["CADCRAFT_CLI"]).resolve(strict=True)
     gui = Path(os.environ["CADCRAFT_GUI"]).resolve(strict=True)
     assert cli.name.lower() == "cadcraft-cli.exe"
     assert gui.name.lower() == "cadcraft.exe"
     root, editor, canvas, session, features, dialogs = _tk_shell(confirm=confirmed)
+    _schedule_tk_teardown_on_main_thread(request, root)
     original = CircleFeature(
         10, FeatureAnchor.ABSOLUTE_FINISHED_FACE, Vec2(40, 40)
     )
@@ -128,4 +147,3 @@ def test_whd_real_tk_button_opens_real_native_cadcraft_and_returns_unsaved_hole(
             except Exception:
                 process.kill()
                 process.wait(timeout=6)
-        root.destroy()

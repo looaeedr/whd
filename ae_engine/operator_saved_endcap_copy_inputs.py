@@ -161,10 +161,16 @@ def resolve_saved_ordinary_copy_geometry(snapshot, part_key):
     """Replay one explicit saved ordinary sheet using the canonical PartSpec APIs."""
     from . import manufacturing_api as api
     from .cabinet_types.policy import canonical_family_name
-    from .contracts import ManufacturingContext
+    from .contracts import (
+        ManufacturingContext, ResolvedManufacturingGeometry,
+        ResolvedManufacturingPart,
+    )
+    from .physical_part_identity import is_box_body_physical_piece_key
 
     if part_key in {"head", "tail"}:
         return resolve_saved_endcap_copy_geometry(snapshot, part_key)
+    if is_box_body_physical_piece_key(part_key):
+        return _resolve_saved_box_body_copy_geometry(snapshot, part_key)
     if not isinstance(snapshot, Mapping) or part_key not in {"door", "base_plate"}:
         raise ValueError("MANUAL_COPY_EXPLICIT_ORDINARY_SOURCE_REQUIRED")
     if canonical_family_name(snapshot) != "\u91d1\u5eab\u578b":
@@ -221,3 +227,78 @@ def resolve_saved_ordinary_copy_geometry(snapshot, part_key):
         )
     render = api.build_operator_part_render_data(spec, ManufacturingContext(draw_stock=False))
     return api.selected_normal_marking_inventory(key, render)
+
+
+def _resolve_saved_box_body_copy_geometry(snapshot, part_key):
+    """Replay the saved Receiving structural body through its ordinary PartSpec.
+
+    The returned geometry only supports the existing piece owner/marking
+    receipt. It does not use the C-divider source adapter or create an export
+    capability.
+    """
+    from collections.abc import Mapping
+    from copy import deepcopy
+    from . import manufacturing_api as api
+    from .cabinet_types.policy import canonical_family_name
+    from .contracts import ManufacturingContext, ResolvedManufacturingGeometry, ResolvedManufacturingPart
+    from .physical_part_identity import is_box_body_physical_piece_key
+
+    error = "MANUAL_COPY_EXPLICIT_ORDINARY_SOURCE_REQUIRED"
+    if (not isinstance(snapshot, Mapping) or not is_box_body_physical_piece_key(part_key)
+            or canonical_family_name(snapshot) != "受電箱"):
+        raise ValueError(error)
+    workspace = snapshot.get("workspace") or {}
+    if not isinstance(workspace, Mapping):
+        raise ValueError("MANUAL_COPY_SAVED_WORKSPACE_INVALID")
+
+    def authored(field, default=None, *, child=None):
+        values = [doc[field] for doc in (snapshot, workspace) if field in doc]
+        if child is not None:
+            if any(not isinstance(value, Mapping) for value in values):
+                raise ValueError(f"MANUAL_COPY_SAVED_{field.upper()}_INVALID")
+            values = [
+                tuple(value[child]) if isinstance(value.get(child), (tuple, list))
+                else value[child]
+                for value in values if child in value
+            ]
+        if len(values) == 2 and values[0] != values[1]:
+            raise ValueError(f"MANUAL_COPY_SAVED_{field.upper()}_CONFLICT")
+        return values[0] if values else default
+
+    existing = authored("existing_parts", ())
+    if not isinstance(existing, (tuple, list)) or existing.count("box_body") != 1:
+        raise ValueError("MANUAL_COPY_SAVED_PHYSICAL_PART_NOT_PRESENT")
+    structure = authored("box_body_structure")
+    fold_profile = authored("box_body_profile")
+    if not isinstance(structure, Mapping) or not structure or not isinstance(fold_profile, (tuple, list)) or not fold_profile:
+        raise ValueError("MANUAL_COPY_SAVED_BOX_BODY_SOURCE_REQUIRED")
+    values = deepcopy(dict(snapshot))
+    values.update(api.project_manufacturing_scene_settings_overlay(snapshot, snapshot.get("settings", {})))
+    values["box_body_structure"] = structure
+    values["fold_profile"] = fold_profile
+    values["features"] = authored("part_features", (), child="box_body")
+    values["face_features"] = authored("part_face_features", {}, child="box_body")
+    data, _key, w, h, depth, thickness, fw, model, unknown, corners, features, face_features, door_cell, base_cell = (
+        api.resolve_fold_designer_payload_topology("box_body", values)
+    )
+    if door_cell is not None or base_cell is not None or unknown:
+        raise ValueError("MANUAL_COPY_BOX_BODY_SAVED_SOURCE_UNSUPPORTED")
+    numeric = api.resolve_fold_designer_legacy_numeric_settings(data, part_name="box_body")
+    policies = {
+        key: api.resolve_operator_fold_designer_payload_corner_policy(
+            corners, key, fw, unknown=unknown, family_source=data,
+            thickness=thickness, structure_state=structure,
+        )
+        for key in ("head", "tail")
+    }
+    spec = api.build_box_body_operator_part_spec(
+        {"w": w, "h": h, "d": depth, "t": thickness, "fw": fw,
+         **{key: numeric[key] for key in ("zl1", "zl2", "zr1", "zr2", "z_comp")}},
+        model_name=model, features=features, face_features=face_features,
+        head_corner_policy=policies["head"], tail_corner_policy=policies["tail"],
+        fold_profile=fold_profile, structure_state=structure,
+        source_part_features=authored("part_features", {}), snapshot=data,
+        head_ybottom1=numeric["head_ybottom1"], tail_ybottom1=numeric["tail_ybottom1"],
+    )
+    render = api.build_operator_part_render_data(spec, ManufacturingContext(draw_stock=False))
+    return ResolvedManufacturingGeometry((ResolvedManufacturingPart("box_body", render),))

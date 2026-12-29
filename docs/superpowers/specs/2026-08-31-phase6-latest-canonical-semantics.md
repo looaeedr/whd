@@ -6,6 +6,8 @@ whd_schema: WHD_DOC_META_V1
 ---
 # PHASE6 最新正確語意總則
 
+> **歷史設計紀錄（2026-08-31）**：本檔的舊版 formed FW／OVERLAY 公式不是目前加工依據。2026-12-10 核定的「截角後中間段 + 左右箱身成形包外 FW = W」與 @4 平 X 純貼外規則，見 [CURRENT 07 §10](../../../個人AI檔案庫/第二層_專案與SOP/07_Phase6尺寸語意與標準截角母規則.md#10-overlay貼外上方截角語意)。
+
 > 日期：2026-08-31  
 > 狀態：Canonical Semantics / 不依賴目前程式實作狀態  
 > 適用範圍：PHASE6 尺寸、Fold Topology、Assembly Intent、AssemblyJoint Graph、STANDARD 截角、Certified Relief Registry、2D / 3D / DXF / NC / Save-Reload  

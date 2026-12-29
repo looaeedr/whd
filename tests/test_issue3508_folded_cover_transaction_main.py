@@ -1,6 +1,6 @@
 import os,sys,tkinter as tk
 from pathlib import Path
-from tkinter import filedialog,messagebox
+from tkinter import filedialog,messagebox,ttk
 from hashlib import sha256
 from dataclasses import replace
 import pytest
@@ -36,11 +36,21 @@ def test_main_explicit_fold_check_confirm_cancel_remove_and_export(tmp_path,monk
         assert all(not v.get() for v in f.values())
         control.fold_add_preview_button.invoke();root.update()
         assert c.committed_snapshot()==base and path.read_bytes()==before
-        values=dict(face='right',edge='u_min',axis='X',angle='-90',relation='OVERLAY',fold_length='19',core_length='160',span='83',thickness='2.6')
+        values=dict(face='右面',edge='U 起點邊',axis='沿 X 軸',angle='-90',relation='貼外',fold_length='19',core_length='160',span='83',thickness='2.6')
         for k,v in values.items():f[k].set(v)
         control.fold_add_preview_button.invoke();root.update()
-        assert 'UNSUPPORTED' in control.status.get() and c.committed_snapshot()==base
-        f['face'].set('left');f['span'].set('nan')
+        def descendants(widget):
+            yield widget
+            for child in widget.winfo_children():
+                yield from descendants(child)
+        folded = next(w for w in descendants(control.frame) if isinstance(w, ttk.LabelFrame)
+                      and w.cget('text') == '左面折邊蓋（僅檢視）')
+        assert [tuple(w.cget('values')) for w in folded.winfo_children() if isinstance(w, ttk.Combobox)] == [
+            ('左面','右面'), ('U 起點邊','V 終點邊'), ('沿 X 軸','沿 Y 軸'), ('-90','90'), ('貼外','嵌入'),
+        ]
+        assert '目前只支援左面' in control.status.get() and 'WIRE_PULL_' not in control.status.get()
+        assert c.committed_snapshot()==base and control._fold_check_pending is None
+        f['face'].set('左面');f['span'].set('nan')
         control.fold_add_preview_button.invoke();root.update()
         assert c.committed_snapshot()==base and control._fold_check_pending is None
         f['span'].set('83');control.fold_add_preview_button.invoke();root.update()
@@ -50,6 +60,10 @@ def test_main_explicit_fold_check_confirm_cancel_remove_and_export(tmp_path,monk
         control.fold_add_preview_button.invoke();root.update();control.fold_confirm_button.invoke();root.update()
         v8=c.committed_snapshot();assert v8['wire_pull_standard']['version']==8
         assert v8['wire_pull_standard']['manual']==base['wire_pull_standard']['manual']
+        assert v8 == api.confirm_wire_pull_operator_folded_cover_check(
+            base, face='left', edge='u_min', axis='X', angle=-90, relation='OVERLAY',
+            fold_length=19, core_length=160, span=83, thickness=2.6,
+        )
         saved=tmp_path/'fold.p6fold';monkeypatch.setattr(filedialog,'asksaveasfilename',lambda **k:str(saved))
         d.project_file_menu.invoke(2);root.update();assert read_project(saved)['snapshot']==v8
         open_(saved);control=d._wire_pull_source_controls;assert c.committed_snapshot()==v8

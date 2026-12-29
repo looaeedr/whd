@@ -11,6 +11,7 @@ state projection. Project persistence remains Phase6ProjectController authority;
 manufacturing geometry/DXF generation remains manufacturing_api authority.
 """
 import hashlib
+import logging
 import os
 import tempfile
 from copy import deepcopy
@@ -18,7 +19,12 @@ from collections.abc import Mapping
 from tkinter import filedialog, messagebox
 
 from ae_engine import manufacturing_api
-from gui_modules.application.render_snapshots import _collect_live_indicator_groups
+from gui_modules.application.wire_pull_operator_copy import (
+    dual_fastener_check_export_text, opposed_seal_error_text, strip_error_text, withdrawal_error_text,
+)
+from gui_modules.application.render_snapshots import (
+    _collect_live_indicator_groups, _collect_single_door_indicator_inputs,
+)
 
 
 def export_multi_door_layout_dxfs(self, folder, val, *, draw_stock=False):
@@ -299,9 +305,10 @@ def _current_authoritative_export_guard(
                      or getattr(controller, "project_load_epoch", None) != project_epoch
                      or getattr(controller, "project_path", None) != project_path)):
             raise ValueError("DXF 出圖專案已切換，請重新確認出圖")
-        if (operator_source_reader is not None
-                and operator_source_reader() != operator_witness):
-            raise ValueError("DXF 即時操作來源已變更，請重新確認尺寸與出圖選片")
+        if operator_source_reader is not None:
+            manufacturing_api.require_current_selected_export_operator_source(
+                operator_witness, operator_source_reader(),
+            )
         if getattr(designer, "_phase6_input_snapshot", None) != witness:
             raise ValueError("DXF 出圖來源已變更，請重新確認盤名與板件")
         current_workspace = getattr(designer, "designer_workspace", None)
@@ -314,7 +321,9 @@ def _current_authoritative_export_guard(
     return verify
 
 
-def _require_selected_upper_panel_main_owner(host, snapshot, flags):
+def _require_selected_upper_panel_main_owner(
+    host, snapshot, flags, *, selected_side_frame_marking_witness=None,
+):
     # Existing selection semantics and owner resolution stay in Engine.
     for key in manufacturing_api.selected_saved_upper_panel_marking_keys(snapshot, flags):
         manufacturing_api.require_current_saved_upper_panel_occupant(
@@ -326,11 +335,32 @@ def _require_selected_upper_panel_main_owner(host, snapshot, flags):
             snapshot, host.workspace_controller.workspace_snapshot(),
             expected_owner=manufacturing_api.resolve_saved_upper_top_frame_marking_owner(snapshot, key),
         )
-    for key in manufacturing_api.selected_saved_upper_side_frame_marking_keys(snapshot, flags):
+    owners = manufacturing_api.selected_side_frame_marking_export_owners(selected_side_frame_marking_witness)
+    explicit_owner = owners[0] if len(owners) == 1 else selected_side_frame_marking_witness
+    for key in manufacturing_api.selected_saved_upper_side_frame_marking_keys(
+        snapshot, flags,
+        selected_side_frame_marking_owner=explicit_owner,
+    ):
+        matched = tuple(owner for owner in owners if owner.part_key == key)
+        if matched:
+            for owner in matched:
+                manufacturing_api.require_current_selected_side_frame_marking_owner(
+                    snapshot, host.workspace_controller.workspace_snapshot(), owner,
+                )
+            continue
         manufacturing_api.require_current_saved_upper_side_frame_occupant(
             snapshot, host.workspace_controller.workspace_snapshot(), part_key=key,
             expected_owner=manufacturing_api.resolve_saved_upper_side_frame_occupant(snapshot, key),
         )
+
+
+def _selected_receiving_c_main_export(host, snapshot, flags, group_mode):
+    controller = getattr(host, 'workspace_controller', None)
+    reader = getattr(controller, 'workspace_snapshot', None)
+    return manufacturing_api.plan_selected_receiving_c_main_export(
+        snapshot, flags, current_workspace=reader() if callable(reader) else None,
+        group_mode=group_mode,
+    )
 
 
 def _export_selected_resolved_parts(self, folder, flags, *, owner_guard_sink=None, owner_session_guard=None):
@@ -357,12 +387,19 @@ def _export_selected_resolved_parts(self, folder, flags, *, owner_guard_sink=Non
     if workspace is not None:
         from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
         marking_source = current_workspace_marking_source(designer, host=self, include_custom_workspace=True) or mode_source
-    _require_selected_upper_panel_main_owner(self, marking_source, flags)
     group_mode = manufacturing_api.normalize_saved_c_selected_export_mode(marking_source, flags, group_mode)
+    selected_side_frame_marking_witness = manufacturing_api.plan_selected_side_frame_marking_export(
+        marking_source, flags, group_mode=group_mode,
+    )
+    _require_selected_upper_panel_main_owner(
+        self, marking_source, flags,
+        selected_side_frame_marking_witness=selected_side_frame_marking_witness,
+    )
     manufacturing_api.plan_scoped_base_plate_normal_output(mode_source, flags, group_mode)
     if workspace is not None and active_mode == "quantity":
         owner_keys = manufacturing_api.require_existing_normal_owner_marking_route(
             marking_source, flags, ordinary=True,
+            selected_side_frame_marking_witness=selected_side_frame_marking_witness,
         )
 
         def read_current_quantity_owner():
@@ -414,11 +451,24 @@ def _export_selected_resolved_parts(self, folder, flags, *, owner_guard_sink=Non
 
     # Engine plans physical topology and independent-source preview eligibility.
     receiving_live = dict(getattr(designer, "_phase6_input_snapshot", {}) or {})
+    # The Main project file may retain serialized ProfileFeature dictionaries
+    # in its convenience snapshot while the shared Workspace owns the
+    # canonical decoded root-marking ledger. When the narrow selected-Bay witness is
+    # active, the Engine must revalidate and write against that same canonical
+    # snapshot instead of dropping or misreading the persisted owner record.
+    selected_c_owner = _selected_receiving_c_main_export(self, marking_source, flags, group_mode)
+    receiving_export_source = (
+        marking_source if selected_side_frame_marking_witness is not None or selected_c_owner is not None
+        else receiving_live
+    )
     source_plan = manufacturing_api.plan_receiving_multibay_export_source(
-        receiving_live, flags, group_mode,
+        receiving_export_source, flags, group_mode,
     )
     if source_plan.use_multibay:
-        manufacturing_api.require_existing_normal_owner_marking_route(marking_source, flags, ordinary=False)
+        if selected_side_frame_marking_witness is None and selected_c_owner is None:
+            manufacturing_api.require_existing_normal_owner_marking_route(
+                marking_source, flags, ordinary=False,
+            )
         import fold_designer_bridge as receiving_bridge
         composition = receiving_bridge._phase6_composition(designer)
 
@@ -427,11 +477,12 @@ def _export_selected_resolved_parts(self, folder, flags, *, owner_guard_sink=Non
             if preview_layout is not None:
                 current = composition.receiving_bay_preview_request(
                     vars(receiving_bridge), set_index, bay_index,
-                    preview_layout=preview_layout,
+                    preview_layout=preview_layout, selected_export_flags=flags,
                 )
             else:
                 current = composition.receiving_bay_preview_request(
                     vars(receiving_bridge), set_index, bay_index,
+                    selected_export_flags=flags,
                 )
             return manufacturing_api.resolve_receiving_bound_bay_export_geometry(
                 current, source_plan.layout,
@@ -449,11 +500,25 @@ def _export_selected_resolved_parts(self, folder, flags, *, owner_guard_sink=Non
                 include_saved_nfb_pairs=True,
             )
         else:
+            c_ports = {}
+            if selected_c_owner is not None:
+                if owner_guard_sink is None or owner_session_guard is None:
+                    raise ValueError("PHYSICAL_MARKING_OWNER_GUARD_WITNESS_REQUIRED")
+                def verify_c_source():
+                    owner_session_guard()
+                    source_guard()
+                c_ports["selected_c_marking_owner"] = selected_c_owner
             outputs = manufacturing_api.export_current_receiving_multibay_dxf(
-                receiving_live,
+                receiving_export_source,
                 physical_bay_geometry_provider=actual_bay_geometry,
                 require_bay_identity=True, flags=flags, output_dir=folder, overwrite=True,
-                pre_commit_guard=source_guard,
+                pre_commit_guard=verify_c_source if selected_c_owner is not None else source_guard,
+                selected_side_frame_marking_witness=selected_side_frame_marking_witness,
+                owner_guard_sink=(
+                    owner_guard_sink
+                    if selected_side_frame_marking_witness is not None or selected_c_owner is not None else None
+                ),
+                **c_ports,
             )
         return ([os.path.basename(path) for path in outputs.values()], [])
 
@@ -621,24 +686,12 @@ def _export_selected_parts(self, folder, val, flags, draw_stock, *, owner_guard_
                 # The live Door preview and manufacturing DXF must accept the
                 # same physical indicator inputs. Never turn a failed enabled
                 # opening/group source into an apparently valid blank Door.
-                indicator_hole = None
                 mode = manufacturing_api.project_operator_single_door_indicator_mode(
                     self.is_indicator_box_var.get(), self.is_door_indicator_var.get(),
                 )
-                if mode in {"indicator_box", "both"}:
-                    box_groups = _collect_live_indicator_groups(
-                        self.indicator_l_var, self.indicator_layer_g_vars,
-                        label="指示燈盒",
-                    )
-                    indicator_hole = manufacturing_api.indicator_box_opening_size(
-                        box_groups, thickness=val["t"]
-                    )
-                door_indicator = None
-                if mode in {"indicator", "both"}:
-                    door_indicator = _collect_live_indicator_groups(
-                        self.door_indicator_l_var, self.door_indicator_layer_g_vars,
-                        label="門上指示燈",
-                    )
+                indicator_hole, door_indicator = _collect_single_door_indicator_inputs(
+                    self, mode, thickness=val["t"],
+                )
                 run_part(
                     legacy_name("door"),
                     self._single_door_part_spec(
@@ -987,6 +1040,7 @@ def _selected_dxf_live_operator_sources(self):
         "dimensions": self.get_float_values(),
         "model_selection": _live_cabinet_model_selection(self),
         "door_layout_columns": live_door_rows,
+        "door_layout_features": deepcopy(getattr(self, "door_layout_features", None)),
         "surface_features": deepcopy(getattr(self, "surface_features", None)),
         "flags": _selected_export_flags(
             self, self._phase6_current_existing_parts(),
@@ -1012,19 +1066,39 @@ def _selected_dxf_live_operator_sources(self):
     }
 
 
+def _live_vault_saved_endcap_controls(self):
+    """Carry authored fields without reconstructing a part or its geometry."""
+    return {
+        **deepcopy(getattr(self, "assembly_joint_state", None) or {}),
+        "assembly_relief": deepcopy(getattr(self, "assembly_relief_state", None)),
+        "endcap_fw": deepcopy(getattr(self, "endcap_fw_state", None)),
+        "endcap_bottom_wrap": deepcopy(getattr(self, "endcap_bottom_wrap_state", None)),
+    }
+
+
 def _export_primary_wire_pull_saved_dxf(self, designer, source):
     """Route Primary's saved wire-pull source to its existing Engine writer."""
     controller = getattr(self, "project_controller", None)
     controls = getattr(designer, "_wire_pull_source_controls", None)
     parent = getattr(self, "root", None)
+    version = None
+    selective_source = False
+    opposed_seal_source = False
 
     try:
         if controller is None or controls is None:
             raise ValueError("WIRE_PULL_PRIMARY_SAVED_SOURCE_REQUIRED")
-        if getattr(controls, "_dirty", False) or getattr(controls, "_preview", None) is not None:
+        snapshot = controller.committed_snapshot()
+        version = (snapshot or {}).get('wire_pull_standard', {}).get('version')
+        selective_source = version in (22, 27)
+        pending_seal = getattr(controls, '_left_seal_pending', None)
+        opposed_seal_source = (version in (28, 29) or (version == 6 and pending_seal is not None
+                                  and pending_seal[1].get('wire_pull_standard', {}).get('version') == 28))
+        defaults_controls = getattr(controls, "_hole_defaults_controls", None)
+        if (getattr(controls, "_dirty", False) or getattr(controls, "_preview", None) is not None
+                or (defaults_controls is not None and defaults_controls._pending is not None)):
             raise ValueError("WIRE_PULL_PRIMARY_UNSAVED_EDIT")
         project_path = getattr(controller, "project_path", None)
-        snapshot = controller.committed_snapshot()
         if not project_path or snapshot is None:
             raise ValueError("WIRE_PULL_PRIMARY_SAVED_PROJECT_REQUIRED")
         controls._require_current_source()
@@ -1040,7 +1114,39 @@ def _export_primary_wire_pull_saved_dxf(self, designer, source):
         if receipt.manufacturing_blocker is not None:
             raise ValueError(receipt.manufacturing_blocker)
     except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
-        messagebox.showerror("正式 DXF 出圖來源不可用", str(exc), parent=parent)
+        dual_guidance = dual_fastener_check_export_text(exc)
+        if (exc.args == ("WIRE_PULL_PRIMARY_UNSAVED_EDIT",)
+                and getattr(controls, "_tail_corner_pending", None) is not None):
+            messagebox.showerror(
+                "正式 DXF 出圖來源不可用",
+                "封尾截角仍在預覽，請先取消預覽。已確認的截角也只能存檔，不可正式出圖。",
+                parent=parent,
+            )
+        elif dual_guidance is not None:
+            messagebox.showerror("正式 DXF 出圖來源不可用", dual_guidance, parent=parent)
+        elif getattr(getattr(controls, "_hole_defaults_controls", None), "_pending", None) is not None:
+            messagebox.showerror("正式 DXF 出圖來源不可用", "孔位距離仍在預覽。請先取消或確認後再出圖。", parent=parent)
+        elif opposed_seal_source:
+            messagebox.showerror("正式 DXF 出圖來源不可用", opposed_seal_error_text(exc), parent=parent)
+        elif version in (26, 30, 31, 32, 33) or exc.args == ("WIRE_PULL_MIXED_U_STRIP_CHECK_ONLY",):
+            messagebox.showerror("正式 DXF 出圖來源不可用", strip_error_text(exc), parent=parent)
+        elif exc.args == ("WIRE_PULL_FOLDED_COVER_PAIR_CHECK_ONLY",):
+            messagebox.showerror("正式 DXF 出圖來源不可用", "折邊蓋配對孔僅供檢查，不可正式出圖。", parent=parent)
+        elif version == 37 and exc.args == ("WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY",):
+            messagebox.showerror("正式 DXF 出圖來源不可用", "右側雙蓋與固定條僅供檢查，不可正式出圖。", parent=parent)
+        elif exc.args == ("WIRE_PULL_TAIL_REAR_CORNER_CHECK_ONLY",):
+            messagebox.showerror("正式 DXF 出圖來源不可用", "封尾後側兩角截角 CHECK 僅供檢查，不可正式出圖。", parent=parent)
+        elif (exc.args == ("WIRE_PULL_PRIMARY_UNSAVED_EDIT",)
+              and getattr(controls, "_right_strip_pending", None) is not None):
+            messagebox.showerror(
+                "正式 DXF 出圖來源不可用",
+                "右側雙蓋與固定條仍在預覽，只供檢查，不可正式出圖。請先取消預覽。",
+                parent=parent,
+            )
+        elif selective_source:
+            messagebox.showerror("正式 DXF 出圖來源不可用", withdrawal_error_text(exc), parent=parent)
+        else:
+            messagebox.showerror("正式 DXF 出圖來源不可用", str(exc), parent=parent)
         return None
 
     epoch = controller.project_load_epoch
@@ -1058,18 +1164,34 @@ def _export_primary_wire_pull_saved_dxf(self, designer, source):
                 or getattr(designer, "_phase6_committed_source_result", None) is not source
                 or getattr(designer, "_phase6_input_snapshot", None) != committed_snapshot):
             raise ValueError("WIRE_PULL_PRIMARY_PROJECT_SWITCHED")
-        if getattr(controls, "_dirty", False) or getattr(controls, "_preview", None) is not None:
+        defaults_controls = getattr(controls, "_hole_defaults_controls", None)
+        if (getattr(controls, "_dirty", False) or getattr(controls, "_preview", None) is not None
+                or (defaults_controls is not None and defaults_controls._pending is not None)):
             raise ValueError("WIRE_PULL_PRIMARY_UNSAVED_EDIT")
         controls._require_current_source()
 
-    folder = filedialog.askdirectory(
-        parent=parent, title="選擇正式 DXF 輸出資料夾（已確認板件整組）",
-    )
+    target = None
+    if receipt.composed_output:
+        target = filedialog.asksaveasfilename(
+            parent=parent, title="儲存正式合圖 DXF", defaultextension=".dxf",
+            filetypes=[("DXF", "*.dxf")], confirmoverwrite=False,
+        )
+        folder = os.path.dirname(target) if target else None
+    else:
+        folder = filedialog.askdirectory(
+            parent=parent, title="選擇正式 DXF 輸出資料夾（已確認板件整組）",
+        )
     if not folder:
         return None
 
     def save(overwrite):
         assert_current_main_source()
+        if target:
+            result = manufacturing_api.save_wire_pull_saved_project_composed_dxf(
+                project_path, target, expected_source_sha256=receipt.source_sha256,
+                overwrite=overwrite, pre_commit_guard=assert_current_main_source,
+            )
+            return {'合圖': result.path}
         return manufacturing_api.save_wire_pull_saved_project_dxf(
             project_path, folder,
             expected_source_sha256=receipt.source_sha256,
@@ -1083,18 +1205,23 @@ def _export_primary_wire_pull_saved_dxf(self, designer, source):
         except FileExistsError:
             if not messagebox.askyesno(
                 "覆寫既有正式 DXF",
-                "輸出資料夾已有同名 DXF，是否覆寫已確認的整組板件？",
+                ("同名正式合圖 DXF 已存在，是否覆寫？" if target else
+                 "輸出資料夾已有同名 DXF，是否覆寫已確認的整組板件？"),
                 default="no", parent=parent,
             ):
                 return None
             outputs = save(True)
     except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
-        messagebox.showerror("正式 DXF 出圖失敗", str(exc), parent=parent)
+        detail = (opposed_seal_error_text(exc) if opposed_seal_source else
+                  strip_error_text(exc) if version == 26 else
+                  withdrawal_error_text(exc) if selective_source else str(exc))
+        messagebox.showerror("正式 DXF 出圖失敗", detail, parent=parent)
         return None
 
     messagebox.showinfo(
         "正式 DXF 出圖完成",
-        f"已輸出 {len(outputs)} 件：{', '.join(outputs)}\n資料夾：{folder}",
+        (f"已輸出一個合圖 DXF：{target}" if target else
+         f"已輸出 {len(outputs)} 件：{', '.join(outputs)}\n資料夾：{folder}"),
         parent=parent,
     )
     return outputs
@@ -1135,6 +1262,54 @@ def _export_confirmed_tail_v_first_article(designer, flags, draw_stock, group_mo
         messagebox.showerror("V 首件無法輸出", str(exc))
         return
     messagebox.showinfo("封尾 V 型單件試產 DXF", "\n".join(paths.values()))
+
+
+def _export_saved_tail_v_2d_review(host, designer, runtime, guard):
+    """Explicit 2D review, using the original saved Main project and guard."""
+    import hashlib
+    controller = getattr(host, "project_controller", None)
+    if controller is None or not controller.project_path or controller.has_draft:
+        messagebox.showerror("V 尖角 2D 審閱圖未輸出", "請先儲存並重新開啟原專案。")
+        return None
+    try:
+        path = os.path.abspath(os.fspath(controller.project_path))
+        epoch = controller.project_load_epoch
+        committed = deepcopy(controller.committed_snapshot())
+        runtime = deepcopy(runtime)
+        if not callable(guard):
+            raise ValueError("TAIL_V_REVIEW_SOURCE_GUARD_REQUIRED")
+        def verify():
+            guard()
+            if (getattr(host, "project_controller", None) is not controller
+                    or getattr(host, "fold_designer_app", None) is not designer
+                    or controller.project_load_epoch != epoch or controller.has_draft
+                    or not controller.project_path
+                    or os.path.abspath(os.fspath(controller.project_path)) != path):
+                raise ValueError("TAIL_V_REVIEW_MAIN_SOURCE_CHANGED")
+            manufacturing_api.require_tail_v_review_source_unchanged(committed, controller.committed_snapshot())
+            manufacturing_api.require_tail_v_review_source_unchanged(runtime, getattr(designer, "_phase6_input_snapshot", None))
+        verify()
+        with open(path, "rb") as file:
+            digest = hashlib.sha256(file.read()).hexdigest()
+        saved = manufacturing_api.resolve_saved_tail_v_review_snapshot(
+            path, committed, runtime, expected_source_sha256=digest,
+        )
+        folder = filedialog.askdirectory(title="選擇 V 尖角 2D 審閱圖資料夾（非加工）")
+        if not folder:
+            return None
+        result = manufacturing_api.save_tail_v_2d_review_dxf(
+            path, saved, os.path.join(folder, "tail_V_2D_REVIEW_ONLY_NOT_FOR_NC.dxf"),
+            expected_source_sha256=digest, pre_commit_guard=verify,
+        )
+    except FileExistsError:
+        messagebox.showerror("V 尖角 2D 審閱圖未輸出", "已有同名審閱圖，不會覆蓋。")
+        return None
+    except (OSError, ValueError, TypeError, KeyError, OverflowError):
+        messagebox.showerror("V 尖角 2D 審閱圖未輸出", "專案、板件或審閱圖驗證失敗，請核對原專案及選取。")
+        return None
+    messagebox.showinfo("V 尖角 2D 審閱圖已保存",
+                        f"{result}\n此圖僅供審閱，不具首件、量產或 CNC 資格。")
+    return result
 
 
 def export_selected_dxf(self):
@@ -1220,15 +1395,41 @@ def export_selected_dxf(self):
     except ValueError as exc:
         messagebox.showerror("底板無法輸出", str(exc))
         return
+    saved_endcap = None
     if not callable(getattr(designer, "_phase6_resolve_manufacturing_geometry", None)):
         if isinstance(scoped_mark_source, Mapping):
             try:
-                manufacturing_api.require_existing_normal_owner_marking_route(
-                    scoped_mark_source, flags, ordinary=False,
+                controller = getattr(self, "project_controller", None)
+                project_path = getattr(controller, "project_path", None)
+                saved_endcap = manufacturing_api.resolve_saved_vault_marked_endcap_export(
+                    project_path, scoped_mark_source, flags, operator_source,
+                    live_endcap_controls=_live_vault_saved_endcap_controls(self),
                 )
-            except ValueError as exc:
+            except (OSError, ValueError, TypeError, KeyError) as exc:
                 messagebox.showerror("DXF", str(exc))
                 return
+    if saved_endcap is not None:
+        epoch = controller.project_load_epoch
+        path = os.path.abspath(os.fspath(project_path))
+        digest, saved_snapshot, saved_geometry = saved_endcap
+        saved_part_key = (saved_geometry.parts[0].part_key if len(saved_geometry.parts) == 1
+                          else "endcaps")
+
+        def read_current_vault_saved_endcap():
+            active_path = controller.project_path
+            if (getattr(self, "project_controller", None) is not controller
+                    or getattr(self, "fold_designer_app", None) is not designer
+                    or controller.project_load_epoch != epoch
+                    or controller.has_draft
+                    or not active_path or os.path.abspath(os.fspath(active_path)) != path
+                    or controller.committed_snapshot() != saved_snapshot
+                    or _selected_dxf_live_operator_sources(self) != operator_source):
+                raise ValueError(f"VAULT_SAVED_{saved_part_key.upper()}_EXPORT_SOURCE_CHANGED")
+            _, snapshot, geometry = manufacturing_api.resolve_saved_vault_marked_endcap_export(
+                path, controller.committed_snapshot(), flags, operator_source,
+                live_endcap_controls=_live_vault_saved_endcap_controls(self), expected_sha256=digest,
+            )
+            return snapshot, geometry
     if isinstance(source_snapshot, Mapping):
         try:
             final_publish_guard = _current_authoritative_export_guard(
@@ -1243,33 +1444,105 @@ def export_selected_dxf(self):
         messagebox.showerror("DXF 出圖來源無效", "缺少現行製造來源快照")
         return
     else:
-        # Compatibility callers without Phase6 have no Workspace source.
+        # A legacy no-Designer multi-door route still has real authored cell
+        # features and an operator's selection. Witness those raw inputs and
+        # the same Main project epoch; never invent a manufacturing snapshot.
         final_publish_guard = None
+        try:
+            multi_door_request = (
+                any(flags.get(key) for key in ("door", "indicator_box", "indicator_door"))
+                and getattr(self, "multi_door_enabled_var", None) is not None
+                and manufacturing_api.normalize_operator_settings_boolean(operator_source["controls"]["multi_door"])
+            )
+        except ValueError as exc:
+            logging.getLogger(__name__).warning("Multi-door source selection rejected: %s", exc)
+            messagebox.showerror("多門格來源無效", "請核對多門格設定後重新出圖。")
+            return
+        if multi_door_request:
+            final_publish_guard = _current_authoritative_export_guard(
+                designer, source_snapshot, host=self, operator_source=operator_source,
+                operator_source_reader=lambda: _selected_dxf_live_operator_sources(self),
+            )
 
     if isinstance(source_snapshot, Mapping):
+        # The Main Receiving dropdown keeps its value even while disabled
+        # for Vault. It is not an operator grouping request for a Vault trial.
+        trial_group_mode = group_mode
+        if (
+            group_mode in ("PER_SET", "ALL", "END_VS_MIDDLE")
+            and manufacturing_api.resolve_live_cabinet_family(source_snapshot) == "金庫型"
+        ):
+            trial_group_mode = None
         try:
             first_article = manufacturing_api.requires_tail_v_first_article_confirmation(
-                source_snapshot, flags, draw_stock=draw_stock, group_mode=group_mode,
+                source_snapshot, flags, draw_stock=draw_stock, group_mode=trial_group_mode,
             )
         except ValueError as exc:
             messagebox.showerror("V 首件無法輸出", str(exc))
             return
         if first_article:
+            try:
+                review = manufacturing_api.requires_saved_tail_v_2d_review(
+                    source_snapshot, flags, draw_stock=draw_stock, group_mode=trial_group_mode,
+                )
+            except ValueError:
+                messagebox.showerror("V 尖角 2D 審閱圖未輸出", "請核對封尾保存打標來源。")
+                return
+            if review:
+                return _export_saved_tail_v_2d_review(
+                    self, designer, source_snapshot, final_publish_guard,
+                )
             return _export_confirmed_tail_v_first_article(
-                designer, flags, draw_stock, group_mode, final_publish_guard,
+                designer, flags, draw_stock, trial_group_mode, final_publish_guard,
             )
 
     owner_transport = []
     component_transport = []
-    owner_session_guard = None
+    owner_session_guard = read_current_vault_saved_endcap if saved_endcap is not None else None
     if designer is not None and getattr(designer, "designer_workspace", None) is not None:
         from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
         try:
             marking_source = current_workspace_marking_source(designer, host=self)
-            _require_selected_upper_panel_main_owner(self, marking_source, flags)
-            if manufacturing_api.require_existing_normal_owner_marking_route(marking_source, flags, ordinary=True):
+            selected_side_frame_marking_witness = manufacturing_api.plan_selected_side_frame_marking_export(
+                marking_source, flags, group_mode=group_mode,
+            )
+            _require_selected_upper_panel_main_owner(
+                self, marking_source, flags,
+                selected_side_frame_marking_witness=selected_side_frame_marking_witness,
+            )
+            selected_c_owner = _selected_receiving_c_main_export(self, marking_source, flags, group_mode)
+            if selected_c_owner is not None:
+                from hashlib import sha256
+                from pathlib import Path
+
+                current_path = getattr(getattr(self, "project_controller", None), "project_path", None)
+                if not current_path or not callable(final_publish_guard):
+                    raise ValueError("C_DIVIDER_MARKING_SOURCE_CHANGED")
+                from phase6_project_file import read_project
+
+                path = Path(current_path)
+                digest = sha256(path.read_bytes()).digest()
+                saved_source = read_project(path)["snapshot"]
+                manufacturing_api.require_saved_receiving_c_main_export_basis(
+                    saved_source, marking_source, selected_c_owner,
+                )
+                if sha256(path.read_bytes()).digest() != digest:
+                    raise ValueError("C_DIVIDER_MARKING_SOURCE_CHANGED")
+
+                def verify_selected_c_owner():
+                    final_publish_guard()
+                    current = current_workspace_marking_source(designer, host=self)
+                    if (_selected_receiving_c_main_export(self, current, flags, group_mode) != selected_c_owner
+                            or sha256(path.read_bytes()).digest() != digest):
+                        raise ValueError("C_DIVIDER_MARKING_SOURCE_CHANGED")
+
+                owner_session_guard = verify_selected_c_owner
+            elif manufacturing_api.require_existing_normal_owner_marking_route(
+                marking_source, flags, ordinary=True,
+                selected_side_frame_marking_witness=selected_side_frame_marking_witness,
+            ):
                 owner_session_guard = final_publish_guard
-        except ValueError as exc:
+        except (OSError, ValueError) as exc:
             messagebox.showerror("DXF", str(exc))
             return
 
@@ -1284,14 +1557,37 @@ def export_selected_dxf(self):
     if not folder:
         return
 
+    # The operator can edit a live cell during the folder chooser. Recheck
+    # before producing any stages and again at existing atomic publication.
+    if final_publish_guard is not None and not isinstance(source_snapshot, Mapping):
+        try:
+            final_publish_guard()
+        except (ValueError, TypeError, KeyError, OSError) as exc:
+            logging.getLogger(__name__).warning("Legacy selected export source rejected: %s", exc)
+            messagebox.showerror("DXF 出圖來源無效", "DXF 即時操作來源已變更，請重新確認尺寸、孔位與出圖選片。")
+            return
+
     # T-012 project-batch atomicity: serialize every requested file into an
     # isolated staging directory first. Any validation/serialization failure
     # leaves the operator-selected destination untouched.
     skipped_unconfigured_base = False
     with tempfile.TemporaryDirectory(prefix=".whd-export-stage-", dir=folder) as stage_folder:
-        exported, errors = _export_selected_parts(
-            self, stage_folder, val, flags, draw_stock, **owner_ports
-        )
+        if saved_endcap is not None:
+            try:
+                read_current_vault_saved_endcap()
+                outputs = manufacturing_api.save_selected_resolved_manufacturing_dxf(
+                    saved_snapshot, saved_geometry, flags, stage_folder,
+                    read_current_owner_source=read_current_vault_saved_endcap,
+                    owner_guard_sink=remember_owner_transport,
+                )
+                exported, errors = [os.path.basename(file) for file in outputs.values()], []
+            except (OSError, ValueError, TypeError, KeyError) as exc:
+                messagebox.showerror("DXF", str(exc))
+                return
+        else:
+            exported, errors = _export_selected_parts(
+                self, stage_folder, val, flags, draw_stock, **owner_ports
+            )
         retry_intent = manufacturing_api.plan_unconfigured_receiving_base_export_retry(
             errors, flags,
         )
@@ -1321,7 +1617,13 @@ def export_selected_dxf(self):
                 )
                 skipped_unconfigured_base = bool(exported) and not errors
         if errors:
-            messagebox.showerror("輸出失敗", "\n".join(errors))
+            operator_errors = []
+            for error in errors:
+                if error == "canonical resolved export: RECEIVING_BAY_EXPORT_IDENTITY_MISMATCH":
+                    logging.getLogger(__name__).warning("%s", error)
+                    error = "受電箱選取的板件與欄位不符。請重新開啟專案，確認欄位與板件後再出圖。"
+                operator_errors.append(error)
+            messagebox.showerror("輸出失敗", "\n".join(operator_errors))
             return
         if not exported:
             messagebox.showerror("輸出失敗", "沒有產生任何 DXF 檔案。")
@@ -1364,7 +1666,7 @@ def export_selected_dxf(self):
         designer = getattr(self, "fold_designer_app", None)
         live = getattr(designer, "_phase6_input_snapshot", None) or {}
         mode_field = getattr(self, "receiving_dxf_group_mode_var", None)
-        new_named_mode = (
+        new_named_mode = saved_endcap is not None or (
             mode_field is not None and
             isinstance(live, Mapping) and
             manufacturing_api.resolve_live_cabinet_family(live) in {"受電箱", "金庫型"}

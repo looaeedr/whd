@@ -143,7 +143,13 @@ class Phase6ProjectController:
         """
         if snapshot is None:
             snapshot = self._read_project(path)["snapshot"]
-        if snapshot.get('wire_pull_standard', {}).get('version') == 8:
+        if snapshot.get('wire_pull_standard', {}).get('version') == 37:
+            proposal, view, _ = manufacturing_api.project_wire_pull_right_shared_strip_check_source(snapshot)
+            renders = tuple((part.part_key, part.render_data) for part in view.geometry.parts)
+        elif snapshot.get('wire_pull_standard', {}).get('version') == 35:
+            proposal, view, _, _ = manufacturing_api.project_wire_pull_left_folded_cover_manufacturing_workspace(snapshot)
+            renders = tuple((part.part_key,part.render_data) for part in view.geometry.parts)
+        elif snapshot.get('wire_pull_standard', {}).get('version') in (8, 34):
             proposal, view, _ = manufacturing_api.project_wire_pull_folded_cover_check_view(snapshot)
             renders = tuple((part.part_key,part.render_data) for part in view.geometry.parts)
         elif snapshot.get('wire_pull_standard', {}).get('version') == 10:
@@ -151,6 +157,39 @@ class Phase6ProjectController:
             renders = tuple((part.part_key, part.render_data) for part in view.geometry.parts)
         elif snapshot.get('wire_pull_standard', {}).get('version') == 11:
             proposal, view, _ = manufacturing_api.project_wire_pull_left_shared_opening_strip_workspace(snapshot)
+            renders = tuple((part.part_key, part.render_data) for part in view.geometry.parts)
+        elif snapshot.get('wire_pull_standard', {}).get('version') == 29:
+            proposal, view, _, _ = manufacturing_api.project_wire_pull_opposed_right_seal_manufacturing_workspace(snapshot)
+            renders = tuple((part.part_key, part.render_data) for part in view.geometry.parts)
+        elif snapshot.get('wire_pull_standard', {}).get('version') == 28:
+            proposal, view, _, _ = manufacturing_api.project_wire_pull_opposed_right_seal_workspace(snapshot)
+            renders = tuple((part.part_key, part.render_data) for part in view.geometry.parts)
+        elif snapshot.get('wire_pull_standard', {}).get('version') == 30:
+            proposal, view, _, _, _ = manufacturing_api.project_wire_pull_left_mixed_l_primary_workspace(snapshot)
+            renders = tuple((part.part_key, part.render_data) for part in view.geometry.parts)
+        elif snapshot.get('wire_pull_standard', {}).get('version') == 31:
+            proposal, view, _, _, _ = manufacturing_api.project_wire_pull_left_mixed_l_manufacturing_workspace(snapshot)
+            renders = tuple((part.part_key, part.render_data) for part in view.geometry.parts)
+        elif snapshot.get('wire_pull_standard', {}).get('version') in (32, 33):
+            project = (manufacturing_api.project_wire_pull_left_mixed_flat_primary_workspace
+                       if snapshot['wire_pull_standard']['version'] == 32
+                       else manufacturing_api.project_wire_pull_left_mixed_flat_manufacturing_workspace)
+            proposal, view, _, _, _ = project(snapshot)
+            renders = tuple((part.part_key, part.render_data) for part in view.geometry.parts)
+        elif snapshot.get('wire_pull_standard', {}).get('version') == 26:
+            proposal, view, _, _ = manufacturing_api.project_wire_pull_left_mixed_u_strip_manufacturing_workspace(snapshot)
+            renders = tuple((part.part_key, part.render_data) for part in view.geometry.parts)
+        elif snapshot.get('wire_pull_standard', {}).get('version') == 25:
+            proposal, view, _, _ = manufacturing_api.project_wire_pull_left_mixed_u_strip_workspace(snapshot)
+            renders = tuple((part.part_key, part.render_data) for part in view.geometry.parts)
+        elif snapshot.get('wire_pull_standard', {}).get('version') in (23, 24):
+            proposal, view, _, _ = manufacturing_api.project_wire_pull_dual_endcap_fastener_workspace(snapshot)
+            renders = tuple((part.part_key, part.render_data) for part in view.geometry.parts)
+        elif snapshot.get('wire_pull_standard', {}).get('version') == 14:
+            proposal, view, _ = manufacturing_api.project_wire_pull_left_independent_covers_workspace(snapshot)
+            renders = tuple((part.part_key, part.render_data) for part in view.geometry.parts)
+        elif snapshot.get('wire_pull_standard', {}).get('version') in (19, 21, 22, 27):
+            proposal, view, _ = manufacturing_api.project_wire_pull_three_independent_covers_workspace(snapshot)
             renders = tuple((part.part_key, part.render_data) for part in view.geometry.parts)
         else:
             proposal, renders = manufacturing_api.restore_wire_pull_project_snapshot(snapshot)

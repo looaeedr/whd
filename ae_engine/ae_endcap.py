@@ -246,7 +246,17 @@ def _build_end_cap_scene(*, w, d, t, fw, yl1, yr1, ytop1, ybottom1,
         is_tail=is_tail,
         feature_policy=_live_vault_fixed_feature_policy(model_name, feature_policy),
     )
-    scene.extend(resolved_features_to_primitives(fixed_features))
+    # Preserve the Factory's owner identity without changing its historical
+    # CUTTING process, dimensions or normal manufacturing route.
+    from dataclasses import replace
+    from .sheetmetal_features import VAULT_TAIL_FACTORY_SQUARE_ID
+    for fixed in fixed_features:
+        primitives = resolved_features_to_primitives((fixed,))
+        if is_tail and isinstance(fixed, ResolvedRect) and fixed.source_type == "vault_endcap_square":
+            if len(primitives) != 1:
+                raise ValueError("VAULT_TAIL_FACTORY_SQUARE_SOURCE_AMBIGUOUS")
+            primitives = (replace(primitives[0], semantic_id=VAULT_TAIL_FACTORY_SQUARE_ID),)
+        scene.extend(primitives)
     scene.extend(build_endcap_check(
         geometry=geometry, relief=relief,
         finished_width=w, finished_depth=d, part_label='End Cap (Y)',

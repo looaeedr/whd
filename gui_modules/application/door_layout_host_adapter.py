@@ -67,6 +67,10 @@ def set_door_layout_columns(self, columns):
         ))
     if not validated:
         raise ValueError("門配置至少需要一欄")
+    # A project restore uses both physical totals during recompute. Refuse an
+    # invalid live axis before replacing its prior cell model or selection.
+    manufacturing_api.normalize_operator_source_dimension(self.w_var.get(), field="w")
+    manufacturing_api.normalize_operator_source_dimension(self.h_var.get(), field="h")
     model = [
         self._new_door_layout_column(width, heights)
         for width, heights in validated
@@ -127,6 +131,11 @@ def _recompute_door_layout_remainders(self, *, rebuild=True):
         total_height=total_height,
         selected_key=self.door_layout_selected_var.get(),
     )
+    model = _door_layout_projection_rows(self, result)
+    _apply_door_layout_projection(self, result, model, rebuild=rebuild)
+
+
+def _door_layout_projection_rows(self, result):
     model = []
     for column in result.columns:
         item = self._new_door_layout_column(
@@ -137,6 +146,10 @@ def _recompute_door_layout_remainders(self, *, rebuild=True):
         )
         item["height_completion"] = column.height_completion
         model.append(item)
+    return model
+
+
+def _apply_door_layout_projection(self, result, model, *, rebuild):
     self.door_layout_columns = model
     self._door_layout_width_completion = result.width_completion
     self.door_layout_selected_var.set(result.selected_key)
@@ -330,6 +343,9 @@ def commit_door_layout_width(self, column_index):
     try:
         current = self._parse_layout_value(column["width_var"], f"欄 {column_index+1} 寬度")
         total_width = self._parse_layout_value(self.w_var, "W")
+        # Recompute resolves both physical axes. Qualify the other axis
+        # before promoting an automatic column or replacing committed mm.
+        manufacturing_api.normalize_operator_source_dimension(self.h_var.get(), field="h")
         validation = _validate_door_layout_width_commit_impl(
             self._door_layout_controller_columns(), column_index, total_width, current
         )
@@ -372,6 +388,8 @@ def commit_door_layout_height(self, column_index, row_index):
             column["height_vars"][row_index], f"欄 {column_index+1} 第 {row_index+1} 層高度"
         )
         total_height = self._parse_layout_value(self.h_var, "H")
+        # The same full-geometry precondition applies to a row promotion.
+        manufacturing_api.normalize_operator_source_dimension(self.w_var.get(), field="w")
         validation = _validate_door_layout_height_commit_impl(
             self._door_layout_controller_columns(), column_index, row_index, total_height, current
         )
@@ -477,36 +495,38 @@ def _remap_door_layout_owned_data(
     if isinstance(getattr(self, "receiving_inner_doors", None), list):
         self.receiving_inner_doors = result["inner_doors"]
 
+def _delete_door_grid_source(self, operation, column_index, row_index=None):
+    # The Engine must establish an admissible surviving W/H partition before
+    # touching persisted physical ownership or replacing any live Tk controls.
+    total_width = manufacturing_api.normalize_operator_source_dimension(self.w_var.get(), field="w")
+    total_height = manufacturing_api.normalize_operator_source_dimension(self.h_var.get(), field="h")
+    result = manufacturing_api.plan_operator_door_grid_deletion(
+        self._door_layout_controller_columns(),
+        total_width=total_width, total_height=total_height,
+        operation=operation, column_index=column_index, row_index=row_index,
+    )
+    if result is None:
+        return
+    model = _door_layout_projection_rows(self, result)
+    kwargs = dict(operation=operation, column_index=column_index)
+    if row_index is not None:
+        kwargs["row_index"] = row_index
+    self._remap_door_layout_owned_data(**kwargs)
+    _apply_door_layout_projection(self, result, model, rebuild=True)
+    _commit_main_door_grid_edit(self)
+    self._on_door_layout_value_changed(recompute=False)
+
+
 def remove_door_layout_column(self, column_index):
     if not self.door_layout_columns:
         return
-    # A stale callback must not delete a different physical Door via Python's
-    # bool/negative-index aliases before Engine gets the identity transition.
     column_index = manufacturing_api.validate_operator_door_grid_edit_index(
         column_index, count=len(self.door_layout_columns), axis="column",
     )
-    if self.door_layout_columns[column_index].get("width_auto"):
+    if manufacturing_api.normalize_operator_settings_boolean(self.door_layout_columns[column_index].get("width_auto", False)):
         return
-    # Verify before identity remap/deletion, so corrupt H cannot erase the
-    # operator's last saved Door column and silently regenerate AE.H.
-    replacement_height = (
-        manufacturing_api.normalize_operator_source_dimension(
-            self.h_var.get(), field="h",
-        )
-        if len(self.door_layout_columns) == 1 else None
-    )
-    self._remap_door_layout_owned_data(
-        operation="delete_column", column_index=column_index,
-    )
-    del self.door_layout_columns[column_index]
-    self.door_layout_selected_var.set("0:0")
-    if not self.door_layout_columns:
-        self.door_layout_columns = [self._new_door_layout_column(
-            0.0, [replacement_height], width_auto=True, height_auto=[True],
-        )]
-    self._recompute_door_layout_remainders(rebuild=True)
-    _commit_main_door_grid_edit(self)
-    self._on_door_layout_value_changed(recompute=False)
+    _delete_door_grid_source(self, "delete_column", column_index)
+
 
 def add_door_layout_height(self, column_index):
     """Compatibility action: promote current auto height; remainder creates the next segment."""
@@ -526,17 +546,10 @@ def remove_door_layout_height(self, column_index, row_index):
     row_index = manufacturing_api.validate_operator_door_grid_edit_index(
         row_index, count=len(column["height_auto"]), axis="row",
     )
-    if column["height_auto"][row_index]:
+    if manufacturing_api.normalize_operator_settings_boolean(column["height_auto"][row_index]):
         return
-    self._remap_door_layout_owned_data(
-        operation="delete_row", column_index=column_index, row_index=row_index,
-    )
-    del column["height_vars"][row_index]
-    del column["height_auto"][row_index]
-    self.door_layout_selected_var.set(f"{column_index}:0")
-    self._recompute_door_layout_remainders(rebuild=True)
-    _commit_main_door_grid_edit(self)
-    self._on_door_layout_value_changed(recompute=False)
+    _delete_door_grid_source(self, "delete_row", column_index, row_index)
+
 
 def _on_door_layout_value_changed(self, *, recompute=True):
     if recompute and self.multi_door_enabled_var.get():

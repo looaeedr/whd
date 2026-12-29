@@ -1,4 +1,4 @@
-"""Native Main opens and saves the persisted folded strip proof, without granting DXF."""
+"""Native Main verifies persisted shared-strip qualification and one-file export."""
 import json
 import os
 import sys
@@ -24,8 +24,8 @@ def test_main_opens_strip_two_covers_and_shared_screws_without_allowing_dxf(tmp_
     original=write_project(tmp_path/'original.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':before})
     after,check=api.confirm_wire_pull_left_shared_opening_strip_check(before,expected_snapshot=before,
         identity=('box_body','left'),seam_u=130.,strip_thickness_mm=3.,cover_thickness_mm=3.,
-        screws=(StripScrewPlacement('a',0,117.,180.,9.,13.,0,5.3),
-                StripScrewPlacement('b',1,143.,180.,9.,13.,90,5.3)))
+        screws=(StripScrewPlacement('a',0,117.,180.,9.,13.,0,5.1),
+                StripScrewPlacement('b',1,143.,180.,9.,13.,90,5.1)))
     confirmed=write_project(tmp_path/'strip-check.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':after})
     before_bytes=confirmed.read_bytes()
     errors=[]; root=tk.Tk(); callbacks=[]
@@ -51,7 +51,7 @@ def test_main_opens_strip_two_covers_and_shared_screws_without_allowing_dxf(tmp_
             assert actual.formed_world_triangles==part.world_triangles
             assert actual.render_data.material.equals(part.render_data.material)
         controls=d._wire_pull_source_controls
-        assert '未授權正式 DXF' in controls.status.get()
+        assert 'Engine 來源驗證' in controls.status.get()
         assert controls.preview_button.instate(('disabled',))
         assert controls.activate_part(check.strip.part_key)
         root.update()
@@ -63,6 +63,8 @@ def test_main_opens_strip_two_covers_and_shared_screws_without_allowing_dxf(tmp_
         assert read_project(new)['snapshot']==after
         open_(new)
         assert host.project_controller.committed_snapshot()==after
+        monkeypatch.setattr(filedialog, 'asksaveasfilename',
+                            lambda **kw: pytest.fail('CHECK reached composed DXF chooser'))
         d.output_export_button.invoke();root.update()
         assert 'WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY' in errors[-1]
         assert confirmed.read_bytes()==before_bytes
@@ -87,8 +89,114 @@ def test_main_opens_strip_two_covers_and_shared_screws_without_allowing_dxf(tmp_
 
 
 @pytest.mark.requires_tk_display
-@pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="requires Tk display")
+@pytest.mark.skipif(sys.platform.startswith('linux') and not os.environ.get('DISPLAY'),
+                    reason='requires native Tk display')
+def test_main_saves_reopens_and_withdraws_explicit_left_strip_profiles(tmp_path, monkeypatch):
+    import gui
+
+    original_snapshot = make(25., 3.)
+    original = write_project(tmp_path / 'profile-source.p6fold',
+                             {'schema': PROJECT_SCHEMA, 'snapshot': original_snapshot})
+    errors = []
+    callbacks = []
+    root = tk.Tk()
+    root.report_callback_exception = lambda *_args: callbacks.append(_args[-1])
+    monkeypatch.setattr(messagebox, 'showerror', lambda *args, **_kwargs: errors.append(args[1]))
+    try:
+        host = gui.Phase6PrimaryApplication(root)
+        root.update()
+        designer = host.fold_designer_app
+
+        def open_project(path):
+            monkeypatch.setattr(filedialog, 'askopenfilename', lambda **_kwargs: str(path))
+            designer.project_file_menu.invoke(0)
+            root.update()
+
+        open_project(original)
+        controls = designer._wire_pull_source_controls
+        assert host.project_controller.committed_snapshot() == original_snapshot
+        controls._select(('box_body', 'left'))
+        controls._confirm_face()
+        root.update()
+        assert controls._mesh_selected_face == controls._confirmed_face == ('box_body', 'left')
+        cases = (('L 左折', 48., 12., 'left_shared_opening_l_strip', 1),
+                 ('L 右折', 48., 12., 'left_shared_opening_l_strip', 1),
+                 ('平板', 50., None, 'left_shared_opening_flat_strip', 0))
+        for index, (label, seat, leg, part_key, fold_count) in enumerate(cases):
+            controls.strip_axis.set('左右')
+            controls.strip_fields['seam'].set('130')
+            controls.strip_fields['thickness'].set('2')
+            controls.strip_profile.set(label)
+            controls.strip_profile_fields['seat'].set(str(seat))
+            controls.strip_profile_fields['leg'].set('' if leg is None else str(leg))
+            for row, (u, angle) in zip(controls.strip_screw_fields, ((117, 0), (143, 90))):
+                for key, value in (('u', u), ('v', 180), ('slot_width', 9),
+                                   ('slot_length', 13), ('angle', angle), ('diameter', 5.3)):
+                    row[key].set(str(value))
+
+            controls.strip_preview_button.invoke()
+            root.update()
+            assert controls._strip_pending is not None, controls.status.get()
+            controls.strip_confirm_button.invoke()
+            root.update()
+            candidate = host.project_controller.committed_snapshot()
+            assert candidate['wire_pull_standard']['version'] == 40
+            check = api.project_wire_pull_left_shared_opening_strip_check_view(candidate)
+            assert check.strip.part_key == part_key
+            assert len(check.strip.render_data.fold_guides) == fold_count
+
+            saved_path = tmp_path / f'profile-{index}.p6fold'
+            monkeypatch.setattr(filedialog, 'asksaveasfilename', lambda **_kwargs: str(saved_path))
+            designer.project_file_menu.invoke(2)
+            root.update()
+            reopened = read_project(saved_path)['snapshot']
+            assert reopened == candidate
+            open_project(saved_path)
+            assert host.project_controller.committed_snapshot() == candidate
+            assert controls.strip_profile.get() == label
+
+            sentinel_dir = tmp_path / f'protected-{index}'
+            sentinel_dir.mkdir()
+            sentinel = sentinel_dir / 'existing.dxf'
+            sentinel.write_bytes(b'previous DXF bytes')
+            old = sentinel.read_bytes(), sentinel.stat().st_mtime_ns
+            monkeypatch.setattr(filedialog, 'asksaveasfilename',
+                                lambda **_kwargs: pytest.fail('CHECK reached DXF file chooser'))
+            monkeypatch.setattr(filedialog, 'askdirectory',
+                                lambda **_kwargs: pytest.fail('CHECK reached DXF directory chooser'))
+            designer.output_export_button.invoke()
+            root.update()
+            assert 'WIRE_PULL_SHARED_OPENING_STRIP_PROFILE_CHECK_ONLY' in errors[-1]
+            assert (sentinel.read_bytes(), sentinel.stat().st_mtime_ns) == old
+
+            controls.strip_remove_button.invoke()
+            root.update()
+            assert controls._strip_pending is not None, controls.status.get()
+            controls.strip_confirm_button.invoke()
+            root.update()
+            assert host.project_controller.committed_snapshot() == original_snapshot
+        assert len(errors) >= len(cases)
+        assert all('WIRE_PULL_SHARED_OPENING_STRIP_PROFILE_CHECK_ONLY' in error for error in errors)
+        assert not callbacks
+    finally:
+        root.destroy()
+
+
+@pytest.mark.requires_tk_display
+@pytest.mark.skipif(sys.platform.startswith('linux') and not os.environ.get('DISPLAY'),
+                    reason='requires native Tk display')
 def test_main_operator_creates_cancels_saves_and_withdraws_folded_strip(tmp_path, monkeypatch):
+    _exercise_strip_main(tmp_path, monkeypatch, vertical=False)
+
+
+@pytest.mark.requires_tk_display
+@pytest.mark.skipif(sys.platform.startswith('linux') and not os.environ.get('DISPLAY'),
+                    reason='requires native Tk display')
+def test_main_top_bottom_strip_reopens_and_composes_one_dxf(tmp_path, monkeypatch):
+    _exercise_strip_main(tmp_path, monkeypatch, vertical=True)
+
+
+def _exercise_strip_main(tmp_path, monkeypatch, *, vertical):
     before = make(25., 3.)
     src = write_project(tmp_path/'original.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': before})
     root = tk.Tk()
@@ -141,9 +249,16 @@ def test_main_operator_creates_cancels_saves_and_withdraws_folded_strip(tmp_path
         controls._mesh_confirm_face_button.invoke()
         root.update()
         assert controls._confirmed_face == ('box_body', 'left')
-        controls.strip_fields['seam'].set('130')
+        controls.strip_fields['seam'].set('195' if vertical else '130')
         controls.strip_fields['thickness'].set('3')
-        for fields, data in zip(controls.strip_screw_fields, ((117,180,9,13,0,5.3),(143,180,9,13,90,5.3))):
+        if vertical:
+            controls._strip_axis_picker.current(1)
+            controls._strip_axis_picker.event_generate('<<ComboboxSelected>>')
+            root.update()
+        assert controls.strip_axis.get()==('上下' if vertical else '左右')
+        rows = (((130,185,9,13,0,5.3),(130,205,9,13,90,5.3)) if vertical else
+                ((117,180,9,13,0,5.3),(143,180,9,13,90,5.3)))
+        for fields, data in zip(controls.strip_screw_fields, rows):
             for key, value in zip(('u','v','slot_width','slot_length','angle','diameter'), data):
                 fields[key].set(str(value))
         controls.strip_preview_button.invoke()
@@ -156,7 +271,11 @@ def test_main_operator_creates_cancels_saves_and_withdraws_folded_strip(tmp_path
         result=app._phase6_committed_source_result
         assert {p.part_key for p in (*proof.covers,proof.strip)} <= {key for _,key in app.final_scene_view._hole_pick_artists}
         assert result.geometry.part(proof.strip.part_key).formed_world_triangles==proof.strip.world_triangles
-        controls.strip_fields['seam'].set('131')
+        if vertical:
+            assert proof.seam_v == 195. and proof.seam_u is None
+            controls._strip_axis_picker.current(0)
+        else:
+            controls.strip_fields['seam'].set('131')
         controls.strip_confirm_button.invoke()
         assert host.project_controller.committed_snapshot()==before
         assert '已變更' in controls.status.get()
@@ -165,7 +284,9 @@ def test_main_operator_creates_cancels_saves_and_withdraws_folded_strip(tmp_path
         assert controls._strip_pending is None and src.read_bytes()==before_bytes
         assert proof.strip.part_key not in {key for _,key in app.final_scene_view._hole_pick_artists}
 
-        controls.strip_fields['seam'].set('130')
+        if vertical:
+            controls._strip_axis_picker.current(1)
+        controls.strip_fields['seam'].set('195' if vertical else '130')
         controls.strip_preview_button.invoke()
         assert controls._strip_pending is not None, controls.status.get()
         controls.strip_confirm_button.invoke()
@@ -177,6 +298,85 @@ def test_main_operator_creates_cancels_saves_and_withdraws_folded_strip(tmp_path
         root.update()
         assert read_project(path)['snapshot']==candidate and not errors
         open_project(path)
+
+        if vertical:
+            controls=app._wire_pull_source_controls
+            assert controls.strip_axis.get()=='上下'
+            assert '需通過 Engine 來源驗證' in str(controls._check_banner.cget('text'))
+            parts = app._phase6_committed_source_result.geometry
+            assert parts.part(proof.strip.part_key).formed_world_triangles==proof.strip.world_triangles
+            # Same geometry and axis but out-of-recipe screw: real saved project still cannot reach any chooser.
+            rows = tuple(dict(group_id=f'nonstandard-{i}',cover_index=i,host_u=130.,host_v=v,
+                              cover_slot_width_mm=9.,cover_slot_length_mm=13.,
+                              cover_slot_rotation_deg=i*90,strip_diameter_mm=5.1)
+                         for i,v in enumerate((185.,205.)))
+            unchecked,_=api.confirm_wire_pull_operator_left_shared_opening_strip_check(
+                before,expected_snapshot=before,identity=('box_body','left'),seam_v=195.,
+                strip_thickness_mm=3.,screw_rows=rows)
+            refused=write_project(tmp_path/'nonstandard-v.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':unchecked})
+            open_project(refused)
+            for chooser in ('asksaveasfilename','askdirectory'):
+                monkeypatch.setattr(filedialog,chooser,lambda **kw:pytest.fail('V CHECK reaches export chooser'))
+            app.output_export_button.invoke(); root.update()
+            assert 'WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY' in errors.pop()
+            assert not list(tmp_path.glob('*.dxf'))
+            open_project(path)
+        # The ordinary Main button publishes all seven qualified source pieces together.
+        from collections import Counter
+        import ezdxf
+        from ae_engine.composed_panel_dxf import _actual_signature, _scene_bounds, _source_signature, _translated
+
+        chooser_calls = []
+        formal = tmp_path/'shared-strip.dxf'
+        monkeypatch.setattr(filedialog, 'asksaveasfilename',
+                            lambda **kw: chooser_calls.append('file') or str(formal))
+        monkeypatch.setattr(filedialog, 'askdirectory',
+                            lambda **kw: chooser_calls.append('directory') or '')
+        monkeypatch.setattr(messagebox, 'showinfo', lambda *a, **kw: None)
+        app.output_export_button.invoke(); root.update()
+        assert not errors, errors
+        assert chooser_calls == ['file']
+        assert list(tmp_path.glob('*.dxf')) == [formal]
+        receipt = api.inspect_wire_pull_saved_export(path, expected_snapshot=candidate)
+        assert receipt.manufacturing_blocker is None and receipt.composed_output
+        drawing = ezdxf.readfile(formal)
+        assert drawing.units == 4 and not drawing.audit().errors
+        parts = {part.part_key: part for part in app._phase6_committed_source_result.geometry.parts}
+        assert tuple(parts) == receipt.part_keys and len(parts) == 7
+        labels = [entity for entity in drawing.modelspace().query('MTEXT') if entity.dxf.layer == 'CHECK']
+        assert Counter(e.text for e in labels) == Counter({**dict.fromkeys(parts, 1), '拉線箱': 1})
+        expected = Counter()
+        strip_bores = []
+        for name, part in parts.items():
+            label = next(e for e in labels if e.text == name)
+            assert label.dxf.insert.y == -20
+            scene = part.render_data.scene
+            x0, y0, _, _ = _scene_bounds(scene)
+            pieces = [_translated(p, label.dxf.insert.x - x0, -y0)
+                      for p in scene.primitives if p.layer != 'CHECK']
+            expected.update(_source_signature(p) for p in pieces)
+            if name == proof.strip.part_key:
+                from ae_engine.sheetmetal_drawing import CirclePrimitive
+                strip_bores = [_source_signature(p) for p in pieces if isinstance(p, CirclePrimitive)
+                               and p.layer == 'CUTTING' and p.radius == 2.65]
+        actual = Counter(_actual_signature(e) for e in drawing.modelspace() if e.dxf.layer != 'CHECK')
+        assert actual == expected
+        assert len(strip_bores) == 2 and all(actual[p] == 1 for p in strip_bores)
+
+        published = formal.read_bytes(), formal.stat().st_mtime_ns
+        saved = path.read_bytes()
+
+        def changed_after_picker(**kw):
+            path.write_bytes(saved + bytes((10,)))
+            return str(formal)
+
+        monkeypatch.setattr(filedialog, 'asksaveasfilename', changed_after_picker)
+        try:
+            app.output_export_button.invoke(); root.update()
+            assert 'WIRE_PULL_SAVED_SOURCE_CHANGED' in errors.pop()
+            assert (formal.read_bytes(), formal.stat().st_mtime_ns) == published
+        finally:
+            path.write_bytes(saved)
         controls=app._wire_pull_source_controls
         controls.strip_remove_button.invoke()
         root.update()

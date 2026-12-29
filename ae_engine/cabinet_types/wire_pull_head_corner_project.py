@@ -16,7 +16,8 @@ CHECK_ONLY = "WIRE_PULL_HEAD_REAR_CORNER_CHECK_ONLY"
 def _base(snapshot):
     _strict_record(snapshot, ("model", KEY))
     raw = deepcopy(snapshot[KEY])
-    if not isinstance(raw, dict) or raw.get("version") != VERSION:
+    if (not isinstance(raw, dict) or type(raw.get("version")) is not int
+            or raw.get("version") != VERSION):
         raise ValueError("WIRE_PULL_HEAD_REAR_CORNER_CHECK_SOURCE_REQUIRED")
     row = _strict_record(raw.pop(_RECORD, None), ("amount_t", "base_sha256"))
     raw["version"] = 1
@@ -32,7 +33,8 @@ def confirm(snapshot, *, amount_t):
             or not isfinite(amount_t)):
         raise ValueError("WIRE_PULL_HEAD_REAR_CORNER_AMOUNT_REQUIRED")
     if snapshot.get(KEY, {}).get("version") == VERSION:
-        base, _ = _base(snapshot)
+        # Replay the prior CHECK before allowing the amount to change.
+        base = withdraw(snapshot)
     else:
         base = normalize_wire_pull_project_snapshot(snapshot)
         if base != snapshot or base[KEY]["version"] != 1:

@@ -6,6 +6,34 @@ whd_schema: WHD_DOC_META_V1
 ---
 # 🔩 04. WHD 鈑金展開幾何引擎規範（ae_engine）
 
+
+**#3654 真 CUTTING＋同片 WorldSkin 源閘門**：公開 `manufacturing_api.verify_saved_vault_endcap_pivot_world_sources` 由同一真 Engine `AssemblyScenePart(box_body/head/tail)` 的已保存 `CUTTING` Ø6.4 基準圓身分、UV/半徑、真 `FinalMaterial` 內孔和 `build_joint_world_geometry` 同片雙皮 `MappedSkinTriangle` 回算世界中心；洞內無材料，必須取洞外真材料四點 UV 見證。外部 tuple 只作對照，不能授權頭尾／左右替換、同包外假軸、保存後來源變動或「有墨圈無穿孔」。源吻合仍為 `VERIFIED_ENDCAP_SOURCE_ONLY`、`manufacturing_authorized=False`，不能推定栓子全行程或門片／鈕片無干涉；原門與頭尾 DXF 不變。
+
+
+**#3654 已存 AssemblyIntent／Joint／CornerType occupancy 來源硬閘門（本次退修）**：唯一信任根是有預期 SHA-256 的真 \`.p6fold\` Save/Open；舊 API caller 提供的 \`AssemblyScenePart\`／板厚／CUTTING／WorldSkin／世界 tuple 都只可比對，不是保存源。本候選可驗的是「未編輯的 legacy 預設」及與真 Engine 對照一致的 **INSERT_OVERLAY**；已存 **INSERT** 須使用 native \`resolve_endcap_occupied_height_offset\` 產生的向內 T 佔用，現有 legacy WorldSkin 少了該來源投影，必須拒絕 \`VAULT_PIVOT_SAVED_ASSEMBLY_UNSUPPORTED\`；**WRAP_OVERLAY** 的真料形狀與舊候選不同、孔可能只是畫圈，亦同樣拒絕；自訂／手工 Corner、未證實的保存 Joint 覆寫不得藉讀檔自動 normalization 掩蓋。先讀存檔原 Joint provenance，再用既有 \`edge_relation_for_part\`、\`corner_policy_from_payload\`、\`resolve_endcap_occupied_height_offset\` 核對；不得新增固定 ±2 mm 或 bbox 例外。INSERT_OVERLAY 的採用只代表真孔來源投影，不代表銷長／開闔／加工授權。原合法 DXF、門與封頭尾不動，\`manufacturing_authorized=False\`。
+
+## [CURRENT] 金庫型外門樞軸／內側後鈕片裝配 `VAULT_DOOR_PIVOT_FIT_HARD_GATE_V1`（2026-12-16）
+
+**Confirmed Product Rules（使用者明示）：** 門關閉時外門正面外皮與箱體前框正面**齊平**；上下左右**各 3.5 mm**。外門內側另有**2 mm 後鈕片**；門上孔 **Ø8.5**（允許 Ø8.4）、門下孔 **Ø6.4**、封頭尾配對孔 **Ø6.4**、栓子 **Ø6**。上孔不能只與其他孔圓心重合：內側片從 −Z 側侵入大孔直徑 2 mm，剩餘有效孔寬 6.5 mm（Ø8.4 時 6.4），把 Ø6 栓軸置中後，**大孔中心在栓軸 −Z 方向 1 mm**；其餘 Ø6.4 孔與栓軸在世界 X/Z 同軸。橫向、前後偏心不應平移整片門，不得把 Ø8.5 CUTTING 改成 Ø6.5。
+
+**Dimension / datum**：W/H/D/FW 是成形包外、T 是門板厚度、後鈕片厚 2 是**另一片實體**；door front 正面**外皮**須對齊箱體前框外皮，不可拿門板中面冒充齊平。世界 X 右、Y 上、Z 前；頭尾孔位分別從其自身 Engine 成形／放置投影，**不得用兩個展開圖中心距相等或舊 `Z=66` 推定共同樞軸**。用真實上下配對孔解 X/Z 軸線、再解上孔相對軸心偏 1 mm；全體尺寸及 2D flat UV 從當下真 Fold/BEND 計算。
+
+**Source / qualification boundary**：外部輸入的 X/Y/Z tuple **僅是未驗證候選，不是物理來源證明**；超出箱體成形包外（例如 H550 中頭尾 Y=±400）即拒絕；真正 Head/Tail WorldSkin／CUTTING 孔身份必須另行獨立回讀。並且在 `ae_engine.vault_door_pivot_fit` 經 `manufacturing_api` 公開的 headless 候選 API 裡，檢查四向門縫、前框齊平、上孔扣片後餘隙、世界頭尾同軸、外門折邊全圓孔容納、非法來源與實際孔位置偏差；不支援／不一致直接拋具體錯誤。候選回傳 `UNVERIFIED_ASSEMBLY_CANDIDATE`、`manufacturing_authorized=False`，加工資格 Gate 永遠拒絕尚未驗證的候選。正式加工需另證明後鈕片與栓子實際 3D 佔料／接觸、栓軸共線、上下銷長／門開闔不干涉、真 Save→Reload／2D／3D／DXF reopen 一致；**不能用 17 PASS 的數值定向測試把診斷數字升格為認證**。舊原圖孔位可以做候選輸入，**封頭尾孔也可能需要修**，不得凍結既有 DXF 或另造 GUI 製造權威。
+
+詳見 `docs/manufacturing/vault-door-pivot-fit-2mm-6mm-reference.md`（REFERENCE；文字與數值例子只用於查核此 CURRENT 條款）。
+
+## [CURRENT] WHD 操作呈現繁中與技術身分分離 — `WHD_OPERATOR_ZH_TW_DISPLAY_HARD_GATE_V1`
+
+- 新增或改動的操作者可見文案須用臺灣繁體中文。板件／面的穩定 ID、Engine 錯誤碼和原始例外只供程式、保存或診斷；畫面顯示中文板件名及可處理的失敗原因，保留 DXF、FW、U/V 等必要術語。
+- 中文標籤是單向的顯示投影，不可改寫 Engine 輸入／輸出、板件身分、保存格式、DXF 圖層或任何製造決策。按照 AGENTS 的受信任 exact-base 非增長檢查及實際入口正反例驗收，顯示改動不得改變選中實體。
+
+
+## [CURRENT] 同片折彎接合區不是零件碰撞（2026-12-18）— `WHD_SAME_SHEET_BEND_SOLID_GATE_V1`
+
+- **製造權威與作用範圍**：依 CURRENT 07 §5.3。Engine 必須以同一物理板件 ID、同一份原 CUTTING／保留料、相鄰面來源、實際有限 BEND 及 T 證明折彎接合區；建模中相鄰折面的厚度重合在此區只屬同一份料，不得單獨觸發干涉、避讓或刪料。不能用同 ID、面鄰接或包框相交就推定合法範圍。
+- **判定對象是接合後的單一成形實體**：量外皮包外，驗折端連續、原切邊未塌縮、留肉及 CUTTING／BEND 原來源未變；驗接合區外的同片自穿透、非相鄰材料及跨物理板件干涉。不以無接縫的視覺、單個截面或只消除碰撞旗標代替實體驗證；沒有證據不得冒稱無干涉。
+- **必驗正反例**：用真板件的 Engine 來源、公開 API 及 Save→Open 重播。正例：普通同片折彎的正常接合不得報碰撞，核 T2 的 442→446 和 15→17；負例：另片或同片非相鄰區實際侵入，以及接合後切邊塌縮／材料不連續，仍須拒絕。數值依來源量測，不寫死在產品公式。#3317 的分面加厚紅區只屬診斷圖，不可單獨把它當成實體干涉 RED，也不代表 V 角通過、可加工或可出正式 DXF。
+
 ## [CURRENT] Engine 合圖／同源單板 DXF 檔頭須宣告毫米（2026-11-22）— `WHD_DXF_MILLIMETER_HEADER_GATE_V1`
 
 - **觀察與範圍**：使用者在正式 X、GitHub `localX` 的**合圖**新產 DXF 重開發現一片座標 100 × 60 mm 的板件，檔頭卻宣告「公尺」。這是已重開檔案的報告，**尚未在使用者 CAM 實機量測，也沒有證明所有 DXF 出口受影響**；本批不改正式 X、不追溯覆寫既有 DXF。
@@ -1188,6 +1216,7 @@ whd_schema: WHD_DOC_META_V1
 
 - `gui.py` 會以 `HoleEditorCompositionDependencies.from_namespace(globals())` 注入實體孔位操作到 `gui_modules/editors/hole_editor.py`：`feature_with_reference_anchor`、`feature_with_process`、`move_feature_by_reference_distance`、`feature_is_within_surface`、`move_feature_within_surface`。舊版直接從 `ae_engine.sheetmetal_features` 私有 re-export 匯入同一 Engine owner，讓 GUI 交易仍隱藏依賴內部幾何模組；這些實際編輯可改變孔位 finished-face 坐標、基準或 CUTTING／BLIND_HOLE，必須公開。
 - 新的 `manufacturing_api.operator_hole_feature_with_reference_anchor`、`operator_hole_feature_with_process`、`operator_hole_move_feature_by_reference_distance`、`operator_hole_feature_is_within_surface`、`operator_hole_move_feature_within_surface` 與 `ae_engine` 根包均直接 re-export 原 `sheetmetal_feature_reference`／`sheetmetal_feature_surface` canonical callable；無新位置、輪廓、材料補償或流程。GUI 向 HoleEditorComposition 注入這五支公開 API 同名別名；物理特徵仍為 immutable Feature，Session 預覽／確定／取消負責提交，原 source 及無效索引／非有限距離／非法 process 不得變動，越界拖曳回傳原孔。
+- 孔編輯器的實體門框參考矩形、四邊偏移與 Feature 參考距離，沿原 Engine 權威由公開 `project_operator_door_enclosure_reference_guide`、`project_operator_door_enclosure_reference_offsets`、`project_operator_hole_reference_distances`（根包同一 callable）提供；GUI composition 只注入公開入口並呈現距離。原 `operator_hole_move_feature_by_reference_distance` 使用同一實體參考矩形，原 Session 確認／取消、來源與正式製造規則不變。
 - Engine 2D／3D／DXF 與 Save→Reload 的 canonical Feature→FinalScene 路由不改；`Vec2`／`RectGuide`／顯示類型不是本次交易缺口。這批需 owner 等價、正反定位、非法操作保留來源、GUI 相依接線及 exact-SHA 完整回歸。尚不代表全部 GUI 私有 imports、CADSplit 全箱體 MFG-2 或 Windows 實機驗收已完成，#2517 OPEN。
 
 ## [CURRENT] #2517 圓孔中心距／孔邊間距來源與剩餘 Joint snapshot 統一公開 Engine（2026-11-06）
@@ -2944,6 +2973,10 @@ frame-only route.
 ### #2517 Door Layout W/H 門格數量補足／編輯閘門 Engine API（2026-11-01）
 
 `ae_engine.door_layout_numeric_transitions` 是原 Phase7 A2 門格定向驗證演算法的唯一 Engine 數值 owner。公開 `manufacturing_api.recompute_door_layout(columns, *, total_width, total_height, selected_key)` 用現行 `complete_partition`、相同 0.01 容差與 operator-owned fixed／auto 語意，回傳型別化剩餘欄寬、逐欄層高、合法選取；`door_layout_cells` 仍委派原 canonical `validate_door_layout_dimensions`；`validate_door_layout_width_commit`／`validate_door_layout_height_commit` 在 Engine 執行門格編輯上限、餘數自動欄／列判定及非有限／布林／索引拒絕。GUI `door_layout_controller.py` 只保留舊簽名委派與門格 UI key remap，不再保存第二套尺寸／容差算法，`door_layout_host_adapter` 既有 Tk 與畫面生命周期不變。型別化 DTO 也由 `ae_engine.__init__` 匯出；不更動 Saved Door source、2D/3D/DXF manufactured geometry 或其認證範圍，#2517 保持 OPEN。
+
+
+原門格刪除須先由公開 `manufacturing_api.plan_operator_door_grid_deletion(columns, *, total_width, total_height, operation, column_index, row_index=None)` 沿同一 `recompute_door_layout` 預檢剩餘分割，再執行既有實體來源重映射。刪除最後固定層如最後固定欄，恢復原整高／整寬自動餘量（被刪實體孔位不重附）；無效包外尺寸或剩餘分割超出盤體，須在重映射及 GUI 欄位替換前拒絕。自動欄／層不可刪除，GUI 不自行計算餘量，不新增製造出口。
+自動餘量欄的寬度屬自動，不代表已輸入的固定層高也屬自動；固定／自動欄共用原逐欄高度 complete_partition。修改其他欄寬或總 W 不得無聲消除已有固定層高的自動欄；不足餘量由 Engine 在其他欄寬提交前拒絕；總 W 不足時拒絕重算而不替換原門格。升格欄寬保留該欄高度；原保存數值、實體孔位及正式出圖契約不變。
 
 ### #2517 Receiving Base Plate 實體來源與焊耳孔預檢 Engine API（2026-11-01）
 

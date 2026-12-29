@@ -29,6 +29,7 @@ class WirePullSavedExportSource:
     source_sha256: str
     part_keys: tuple[str, ...]
     manufacturing_blocker: str | None = None
+    composed_output: bool = False
 
 
 def _endcap_blocker(spec):
@@ -58,7 +59,7 @@ def _close(actual, expected):
     return isclose(actual, expected, rel_tol=0., abs_tol=TOL)
 
 
-def _read(path, expected=None):
+def _read_project_file(path, expected=None):
     if path.suffix.lower() != '.p6fold':
         raise ValueError('WIRE_PULL_SAVED_PROJECT_REQUIRED')
     raw = path.read_bytes()
@@ -70,18 +71,76 @@ def _read(path, expected=None):
         raise ValueError('WIRE_PULL_SAVED_PROJECT_REQUIRED')
     # Validate through the same persisted source authority as Main Open.
     payload = project_operator_project_for_read(payload)
-    snapshot = payload['snapshot']
-    proposal, renders, physical, fixed = _restore_project(snapshot, return_fixed_holes=True)
+    return digest, payload['snapshot']
+
+
+def _read(path, expected=None, *, _loaded=None):
+    """Ordinary saved source readback, including independent left-pair clients."""
+    digest, snapshot = _read_project_file(path, expected) if _loaded is None else _loaded
+    proposal, renders, physical, fixed = _restore_project(snapshot, return_fixed_holes=True, allow_rear_seal_check=True)
     return digest, proposal, renders, snapshot, physical, fixed
+
+
+def _read_for_saved_export(path, expected=None):
+    from .wire_pull_right_full_pairs_formal import _read_with_v39_export_replay
+    from . import wire_pull_mixed_strip_manufacturing_project as mixed_v26
+    with mixed_v26._saved_export_witness_scope():
+        loaded, v39_rows = _read_with_v39_export_replay(_read_project_file, path, expected)
+        digest, snapshot = loaded
+        standard = snapshot.get('wire_pull_standard') if isinstance(snapshot, dict) else None
+        if isinstance(standard, dict) and standard.get('version') == 26:
+            proposal, renders, physical, rows = mixed_v26.saved_export_rows(snapshot)
+            return digest, proposal, renders, snapshot, physical, None, rows
+    if v39_rows is not None:
+        proposal, renders, physical, rows = v39_rows
+        return digest, proposal, renders, snapshot, physical, None, rows
+    if isinstance(standard, dict) and standard.get('version') == 11:
+        from .wire_pull_shared_opening_strip_project import _saved_export_rows
+        proposal, renders, physical, rows = _saved_export_rows(snapshot)
+        return digest, proposal, renders, snapshot, physical, None, rows
+    if isinstance(standard, dict) and standard.get('version') == 40:
+        from .wire_pull_shared_opening_strip_profile_project import BLOCKER
+        raise ValueError(BLOCKER)
+    if isinstance(standard, dict) and standard.get('version') == 14:
+        proposal, renders, physical, rows = _saved_independent_cover_rows(snapshot)
+        return digest, proposal, renders, snapshot, physical, None, rows
+    if isinstance(standard, dict) and standard.get('version') == 18:
+        from .wire_pull_head_tail_fastener_manufacturing_project import saved_export_rows
+        proposal, renders, physical, rows = saved_export_rows(snapshot)
+        return digest, proposal, renders, snapshot, physical, None, rows
+    if isinstance(standard, dict) and standard.get('version') in (22, 27):
+        proposal, renders, physical, rows = _saved_three_independent_cover_rows(snapshot)
+        return digest, proposal, renders, snapshot, physical, None, rows
+    if isinstance(standard, dict) and standard.get('version') == 33:
+        from .wire_pull_l_formal_project import saved_flat_export_rows
+        proposal, renders, physical, rows = saved_flat_export_rows(snapshot)
+        return digest, proposal, renders, snapshot, physical, None, rows
+    if isinstance(standard, dict) and standard.get('version') == 31:
+        from .wire_pull_l_formal_project import saved_export_rows
+        proposal, renders, physical, rows = saved_export_rows(snapshot)
+        return digest, proposal, renders, snapshot, physical, None, rows
+    if isinstance(standard, dict) and standard.get('version') == 29:
+        from .wire_pull_opposed_right_seal_manufacturing_project import saved_export_rows
+        proposal, renders, physical, rows = saved_export_rows(snapshot)
+        return digest, proposal, renders, snapshot, physical, None, rows
+    if isinstance(standard, dict) and standard.get('version') == 24:
+        from .wire_pull_dual_endcap_fastener_manufacturing_project import saved_export_rows
+        proposal, renders, physical, rows = saved_export_rows(snapshot)
+        return digest, proposal, renders, snapshot, physical, None, rows
+    if isinstance(standard, dict) and standard.get('version') == 35:
+        from .wire_pull_folded_cover_manufacturing_project import saved_export_rows
+        proposal, renders, physical, rows = saved_export_rows(snapshot)
+        return digest, proposal, renders, snapshot, physical, None, rows
+    return (*_read(path, expected, _loaded=loaded), None)
 
 
 def inspect(project_path, *, expected_snapshot=None):
     path = Path(project_path).absolute()
-    digest, proposal, renders, snapshot, physical, fixed = _read(path)
+    digest, proposal, renders, snapshot, physical, fixed, scoped_rows = _read_for_saved_export(path)
     if expected_snapshot is not None:
         # V3 replay already validates the persisted rear-hole identity against
         # current geometry; rebuilding from the bare proposal loses it.
-        current_source = (snapshot if snapshot['wire_pull_standard']['version'] in (3,7,9,12)
+        current_source = (snapshot if snapshot['wire_pull_standard']['version'] in (3,7,9,11,12,13,14,15,16,17,18,20,22,24,26,27,29,31,33,35,39)
                           else _source_snapshot(proposal.spec, proposal))
         if expected_snapshot != current_source:
             raise ValueError('WIRE_PULL_SAVED_SOURCE_CHANGED')
@@ -89,8 +148,14 @@ def inspect(project_path, *, expected_snapshot=None):
                      if physical is not None else PART_KEYS)
     if tuple(key for key, _ in renders) != expected_keys:
         raise ValueError('WIRE_PULL_SAVED_PHYSICAL_IDENTITY_CHANGED')
-    blocker = _saved_rows_blocker(proposal, renders, physical, fixed, snapshot=snapshot)
-    return WirePullSavedExportSource(digest, expected_keys, blocker)
+    blocker = None if scoped_rows is not None else _saved_rows_blocker(proposal, renders, physical, fixed, snapshot=snapshot)
+    composed_output = blocker is None and _uses_composed_scoped_output(snapshot, scoped_rows)
+    return WirePullSavedExportSource(digest, expected_keys, blocker, composed_output)
+
+
+def _uses_composed_scoped_output(snapshot, scoped_rows):
+    """Only independently qualified source owners can use the composed writer."""
+    return scoped_rows is not None and snapshot['wire_pull_standard']['version'] in (11, 14, 18, 22, 24, 26, 27, 29, 31, 33, 35, 39)
 
 
 def _saved_rows_blocker(proposal, renders, physical, fixed, *, snapshot=None):
@@ -297,11 +362,112 @@ def _validate_attached_cover_rows(physical, renders, bare, *, cover_joint, cover
         _validate_process_shapes(render, key)
         thickness = thicknesses.get(key, body_thickness)
         volume = _volume(triangles(part))
-        expected = _volume(original.world_triangles) - (original.render_data.material.area-material.area)*thickness
+        expected = _volume(triangles(original)) - (original.render_data.material.area-material.area)*thickness
         if volume <= 0 or not isclose(volume, expected, rel_tol=1e-10, abs_tol=TOL):
             raise ValueError('WIRE_PULL_SAVED_THICK_MATERIAL_MISMATCH: '+key)
         verify_manual_marking_output(render)
     return tuple((key, key+'.dxf', render) for key, render in renders)
+
+
+
+def _saved_independent_cover_rows(snapshot):
+    """Qualify only a saved, fully paired two-seat left assembly.
+
+    The v14 owner authenticates and re-solves the source, including the
+    individual aperture contacts, clearance, paired through cuts and ink
+    conflicts. The workspace uses the same replay qualification,
+    but only the saved file inspector/writer can admit an export.
+    """
+    from . import wire_pull_independent_cover_project as owner
+
+    base, check = owner.validate(snapshot)
+    return _independent_cover_rows_from_replay(snapshot, base, check)
+
+
+def _independent_cover_rows_from_replay(snapshot, base, check):
+    """Qualify the existing v14 owner without broadening its two-seat contract."""
+    from . import wire_pull_independent_cover_project as owner
+    from .wire_pull_independent_cover_fixed_pairs import parse_rows
+
+    record = snapshot['wire_pull_standard'][owner.RECORD]
+    ids = check.opening_ids
+    if len(ids) != 2 or owner._FIXED not in record:
+        raise ValueError(owner.BLOCKER)
+    fixed = parse_rows(record[owner._FIXED], ids)
+    if set(fixed) != set(ids):
+        raise ValueError(owner.BLOCKER)
+    proposal = owner._proposal(base)
+    inputs = owner._parse_placements(record['placements'], partial=True)
+    bare = owner._solve(proposal, inputs, check.source_sha256).geometry
+    return _qualify_independent_cover_rows(proposal, bare, check, inputs, 2, owner.BLOCKER)
+
+
+def _saved_three_independent_cover_rows(snapshot):
+    """Qualify confirmed independent sources; v19/v21 remain CHECK-only."""
+    from . import wire_pull_three_cover_project as covers
+    from . import wire_pull_three_cover_manufacturing_project as owner
+    from .wire_pull_independent_cover_project import _proposal
+
+    if snapshot[covers.KEY].get('version') == owner.WITHDRAWAL_VERSION:
+        base, inputs, check = owner.validate_withdrawal(snapshot)
+        proposal = _proposal(base)
+        bare = covers._solve(proposal, inputs, check.source_sha256, three_replay=True).geometry
+        return _qualify_independent_cover_rows(proposal, bare, check, inputs, 2, owner.WITHDRAWAL_CHANGED)
+    _, cover_source, check = owner.validate(snapshot)
+    base, before = covers.validate(cover_source)
+    raw = cover_source[covers.KEY][covers.RECORD]
+    inputs = covers._parse_placements(raw['placements'], three_replay=True)
+    return _qualify_independent_cover_rows(
+        _proposal(base), before.geometry, check, inputs, 3, owner.CHANGED,
+    )
+
+
+def _qualify_independent_cover_rows(proposal, bare, check, inputs, expected_count, blocker):
+    from ..assembly_joint import AssemblyJoint, AssemblyJointRelation, AssemblyJointSource
+    from ..manufacturing_export import safe_dxf_part_stem
+
+    ids = check.opening_ids
+    if len(ids) != expected_count or set(inputs) != set(ids):
+        raise ValueError(blocker)
+    if (check.clearance_mm is None or check.clearance_mm <= TOL
+            or len(check.contact_areas_mm2) != expected_count
+            or any(area <= TOL for area in check.contact_areas_mm2)):
+        raise ValueError(blocker)
+    pairs = check.fixed_pairs
+    if (len({pair.group_id for pair in pairs}) != len(pairs)
+            or {pair.opening_id for pair in pairs} != set(ids)
+            or any(sum(pair.opening_id == key for pair in pairs) < 4 for key in ids)):
+        raise ValueError(blocker)
+    baseline = confirm_topology(proposal.spec, proposal, manual=proposal.manual)
+    _validate_physical(proposal, tuple((p.part_key, p.render_data) for p in baseline.parts))
+    physical = check.geometry
+    cover_keys = tuple('left_independent_cover:' + key for key in ids)
+    joints = tuple(AssemblyJoint(key+':left', key, 'box_body', 'inner', 'left',
+                   AssemblyJointRelation.OVERLAY, source=AssemblyJointSource.USER_ADDED, direction='-X')
+                   for key in cover_keys)
+    keys = (*PART_KEYS, *cover_keys)
+    if (tuple(p.part_key for p in physical.parts) != keys
+            or physical.joints != (*baseline.joints, *joints)):
+        raise ValueError('WIRE_PULL_SAVED_PHYSICAL_IDENTITY_CHANGED')
+    renders = tuple((p.part_key, p.render_data) for p in physical.parts)
+    for part in physical.parts:
+        original = bare.part(part.part_key)
+        before = original.render_data.scene.primitives
+        after = part.render_data.scene.primitives
+        if (any(primitive not in after for primitive in before)
+                or tuple(p for p in before if p.layer != 'CUTTING') !=
+                   tuple(p for p in after if p.layer != 'CUTTING')
+                or (part.part_key in ('head','tail','lid') and part != original)):
+            raise ValueError('WIRE_PULL_SAVED_RENDER_SOURCE_CHANGED: '+part.part_key)
+    _validate_attached_cover_rows(physical, renders, bare, cover_joint=joints[0],
+        cover_thickness=inputs[ids[0]][1], body_thickness=proposal.spec.thickness,
+        additional_covers=tuple((joint, inputs[key][1]) for joint, key in zip(joints[1:], ids[1:])))
+    stems = tuple(safe_dxf_part_stem(key) for key in keys)
+    if (len({stem.casefold() for stem in stems}) != len(keys)
+            or any(stem.endswith(('.', ' ')) or any(ord(c) < 32 for c in stem) for stem in stems)):
+        raise ValueError('WIRE_PULL_SAVED_DXF_NAME_CONFLICT')
+    rows = tuple((key, stem+'.dxf', render) for (key, render), stem in zip(renders, stems))
+    return proposal, renders, physical, rows
 
 
 def _left_pair_is_formal_slot(snapshot):
@@ -464,11 +630,12 @@ def _validate_rear_left_cover_rows(proposal, renders, physical, fixed):
         body_thickness=spec.thickness)
 
 
-def _validate_enabled_left_seal_rows(snapshot, physical, renders):
+def _validate_enabled_side_seal_rows(snapshot, physical, renders):
     from .wire_pull_left_seal_project import validate
-    from .wire_pull_project import _bare_proposal, _left_flat_cover_baseline
+    from .wire_pull_project import _bare_proposal, _left_flat_cover_baseline, _right_flat_cover_baseline
 
     base,proposal,solved,check = validate(snapshot)
+    side='left' if snapshot['wire_pull_standard']['version']==12 else 'right'
     original,base_renders,base_physical,base_fixed = _restore_project(base, return_fixed_holes=True)
     # A seal never upgrades the existing cover or fixed-pair qualification.
     _validate_saved_rows(original, base_renders, base_physical, base_fixed, snapshot=base)
@@ -478,11 +645,45 @@ def _validate_enabled_left_seal_rows(snapshot, physical, renders):
         raise ValueError('WIRE_PULL_SAVED_PHYSICAL_IDENTITY_CHANGED')
     # Validate all actual output rows and finished material against the
     # established canonical left cover, after the source-aware seal replay.
-    thickness = proposal.spec.left_flat_cover_thickness_mm
-    baseline = _left_flat_cover_baseline(_bare_proposal(proposal), thickness)
+    thickness = getattr(proposal.spec,side+'_flat_cover_thickness_mm')
+    baseline_owner = _left_flat_cover_baseline if side=='left' else _right_flat_cover_baseline
+    baseline = baseline_owner(_bare_proposal(proposal), thickness)
     return _validate_attached_cover_rows(physical, renders, baseline,
         cover_joint=baseline.joints[-1], cover_thickness=thickness,
         body_thickness=proposal.spec.thickness)
+
+
+def _validate_enabled_rear_seal_rows(snapshot, proposal, physical, renders, fixed):
+    """The confirmed rear v3 still owns all original fixed-pair qualification."""
+    from .wire_pull_rear_seal_project import validate
+    from .wire_pull_project import _bare_proposal
+    from .wire_pull_holes import _face
+
+    base, (original, original_renders, original_physical, original_fixed), seal, enabled = validate(snapshot)
+    original_rows = _validate_saved_rows(original, original_renders, original_physical, original_fixed, snapshot=base)
+    if not enabled:
+        if (physical != original_physical or renders != original_renders
+                or proposal != original or fixed != original_fixed):
+            raise ValueError('WIRE_PULL_SAVED_PHYSICAL_IDENTITY_CHANGED')
+        return original_rows
+    def bounds(geometry):
+        return triangle_bounds(tuple(t for part in geometry.parts for t in part.formed_world_triangles))
+    if (proposal != original or fixed != original_fixed
+            or physical != seal.geometry
+            or physical.joints != original_physical.joints
+            or bounds(physical) != bounds(original_physical)
+            or tuple(m.feature.diameter for m in seal.members) != (13., 16., 13., 16.)):
+        raise ValueError('WIRE_PULL_SAVED_PHYSICAL_IDENTITY_CHANGED')
+
+    cover = original_physical.part('rear_flat_cover')
+    x0, y0, x1, y1 = _face(cover, 'outer').flat_bounds
+    spec = original.spec
+    bare = resolve(_bare_proposal(original).spec,
+                   rear_flat_cover=(x1-x0, y1-y0, spec.rear_flat_cover_thickness_mm))
+    joint = next(j for j in original_physical.joints if j.joint_id == original_fixed.joint_id)
+    return _validate_attached_cover_rows(physical, renders, bare,
+        cover_joint=joint, cover_thickness=spec.rear_flat_cover_thickness_mm,
+        body_thickness=spec.thickness)
 
 
 def _validate_saved_rows(proposal, renders, physical, fixed, *, snapshot=None):
@@ -493,11 +694,26 @@ def _validate_saved_rows(proposal, renders, physical, fixed, *, snapshot=None):
     # Circular cover pairs remain CHECK-only; do not misclassify their cut
     # as an unverified overlay contact gap.
     standard = snapshot.get('wire_pull_standard') if isinstance(snapshot, dict) else None
-    if isinstance(standard, dict) and standard.get('version') == 12:
+    if isinstance(standard, dict) and standard.get('version') == 18:
+        return _head_fastener_manufacturing_rows(
+            snapshot, proposal=proposal, renders=renders, physical=physical,
+        )
+    # V17 adds only source-bound, operator-confirmed fixed-band CHECK inputs
+    # around the already validated v16 overlay. It never grants output.
+    if isinstance(standard, dict) and standard.get('version') == 17:
+        raise ValueError('WIRE_PULL_HEAD_TAIL_FASTENER_BAND_CHECK_ONLY')
+    # _read has already authenticated and replayed v16 through its Project owner.
+    # Preserve its physical rows for diagnosis, but never classify this CHECK as
+    # an unrelated rear-cover joint failure or grant formal export permission.
+    if isinstance(standard, dict) and standard.get('version') in (16,20):
+        raise ValueError('WIRE_PULL_HEAD_TAIL_FLAT_COVER_CHECK_ONLY')
+    if isinstance(standard, dict) and standard.get('version') == 15:
+        return _validate_enabled_rear_seal_rows(snapshot, proposal, physical, renders, fixed)
+    if isinstance(standard, dict) and standard.get('version') in (12,13):
         from .wire_pull_left_seal_project import saved_manufacturing_base
         base, enabled = saved_manufacturing_base(snapshot)
         if enabled:
-            return _validate_enabled_left_seal_rows(snapshot, physical, renders)
+            return _validate_enabled_side_seal_rows(snapshot, physical, renders)
         # Restore returned the original physical rows, but the writer still
         # binds the transaction to the outer project and its fingerprint.
         snapshot = base
@@ -573,6 +789,18 @@ def _validate_saved_rows(proposal, renders, physical, fixed, *, snapshot=None):
         cover_thickness=spec.rear_flat_cover_thickness_mm, body_thickness=spec.thickness)
 
 
+def _head_fastener_manufacturing_rows(snapshot, *, proposal=None, renders=None, physical=None):
+    """Requalify the exact head-only v18 source through its Project owner."""
+    from .wire_pull_head_tail_fastener_manufacturing_project import saved_export_rows
+
+    saved_proposal, saved_renders, saved_physical, rows = saved_export_rows(snapshot)
+    if ((proposal is not None and proposal != saved_proposal)
+            or (renders is not None and renders != saved_renders)
+            or (physical is not None and physical != saved_physical)):
+        raise ValueError('WIRE_PULL_SAVED_PHYSICAL_IDENTITY_CHANGED')
+    return rows
+
+
 
 def _row_signature(rows):
     return tuple((key,name,tuple(render.scene.primitives),render.material.wkb,
@@ -588,6 +816,8 @@ class _SavedProjectRows:
     rows: tuple
     signature: tuple
     operator_guard: object
+    composed_geometry: object
+    split_blocker: str | None
 
     def __init__(self, project_path, expected_source_sha256, operator_guard=None):
         if operator_guard is not None and not callable(operator_guard):
@@ -596,13 +826,40 @@ class _SavedProjectRows:
                 or any(c not in '0123456789abcdef' for c in expected_source_sha256)):
             raise ValueError('WIRE_PULL_SAVED_SOURCE_FINGERPRINT_REQUIRED')
         path=Path(project_path).absolute()
-        digest, proposal, renders, snapshot, physical, fixed = _read(path,expected_source_sha256)
-        rows=_validate_saved_rows(proposal,renders,physical,fixed,snapshot=snapshot)
+        digest, proposal, renders, snapshot, physical, fixed, scoped_rows = _read_for_saved_export(path,expected_source_sha256)
+        rows=(scoped_rows if scoped_rows is not None else
+              _validate_saved_rows(proposal,renders,physical,fixed,snapshot=snapshot))
         object.__setattr__(self,'path',path)
         object.__setattr__(self,'digest',digest)
         object.__setattr__(self,'rows',rows)
         object.__setattr__(self,'signature',_row_signature(rows))
         object.__setattr__(self,'operator_guard',operator_guard)
+        geometry = None
+        if _uses_composed_scoped_output(snapshot, scoped_rows):
+            from .wire_pull_project import _resolved_geometry
+            geometry = _resolved_geometry(physical)
+        object.__setattr__(self, 'composed_geometry', geometry)
+        split_blocker = (
+            'WIRE_PULL_HEAD_TAIL_FASTENER_COMPOSED_DXF_REQUIRED'
+            if snapshot.get('wire_pull_standard', {}).get('version') == 18 else None
+        )
+        if snapshot.get('wire_pull_standard', {}).get('version') in (22, 27):
+            from .wire_pull_three_cover_manufacturing_project import COMPOSED_REQUIRED
+            split_blocker = COMPOSED_REQUIRED
+        if snapshot.get('wire_pull_standard', {}).get('version') == 24:
+            from .wire_pull_dual_endcap_fastener_manufacturing_project import COMPOSED_REQUIRED
+            split_blocker = COMPOSED_REQUIRED
+        if snapshot.get('wire_pull_standard', {}).get('version') == 29:
+            from .wire_pull_opposed_right_seal_manufacturing_project import COMPOSED_REQUIRED
+            split_blocker = COMPOSED_REQUIRED
+        if snapshot.get('wire_pull_standard', {}).get('version') in (26, 31, 33):
+            split_blocker = 'WIRE_PULL_MIXED_STRIP_COMPOSED_DXF_REQUIRED'
+        if snapshot.get('wire_pull_standard', {}).get('version') == 39:
+            split_blocker = 'WIRE_PULL_RIGHT_FULL_PAIRS_COMPOSED_DXF_REQUIRED'
+        if snapshot.get('wire_pull_standard', {}).get('version') == 35:
+            from .wire_pull_folded_cover_manufacturing_project import COMPOSED_REQUIRED
+            split_blocker = COMPOSED_REQUIRED
+        object.__setattr__(self, 'split_blocker', split_blocker)
         self.assert_current()
 
     def assert_rows(self, rows):
@@ -610,6 +867,14 @@ class _SavedProjectRows:
                 or any(a[2] is not b[2] for a,b in zip(rows,self.rows))):
             raise ValueError('WIRE_PULL_SAVED_EXPORT_ROWS_CHANGED')
         self.assert_current()
+
+    def verified_composed_parts(self, geometry):
+        if (geometry is None or geometry is not self.composed_geometry
+                or tuple(p.part_key for p in geometry.parts) != tuple(key for key, _, _ in self.rows)
+                or any(p.render_data is not render for p, (_, _, render) in zip(geometry.parts, self.rows))):
+            raise ValueError('WIRE_PULL_SAVED_COMPOSED_SOURCE_MISMATCH')
+        self.assert_rows(self.rows)
+        return tuple((key, render) for key, _, render in self.rows)
 
     def assert_current(self):
         if self.operator_guard is not None:
@@ -620,11 +885,26 @@ class _SavedProjectRows:
             raise ValueError('WIRE_PULL_SAVED_EXPORT_ROWS_CHANGED')
 
 
+def save_composed(project_path, output_path, *, expected_source_sha256, overwrite=False, pre_commit_guard=None):
+    from ..composed_panel_dxf import save_composed_panel_dxf
+    from ..manufacturing_export import require_dxf_overwrite_boolean
+    require_dxf_overwrite_boolean(overwrite)
+    source = _SavedProjectRows(project_path, expected_source_sha256, pre_commit_guard)
+    if source.composed_geometry is None:
+        raise ValueError('WIRE_PULL_SAVED_COMPOSED_SOURCE_UNSUPPORTED')
+    return save_composed_panel_dxf(
+        (('拉線箱', source.composed_geometry),), output_path, overwrite=overwrite,
+        pre_commit_guard=source.assert_current, _wire_pull_saved_source=source,
+    )
+
+
 def save(project_path, output_dir, *, expected_source_sha256, overwrite=False, pre_commit_guard=None):
     from .. import manufacturing_export
     from ..dxf_serialization import save_scene_dxf
     manufacturing_export.require_dxf_overwrite_boolean(overwrite)
     source=_SavedProjectRows(project_path,expected_source_sha256,pre_commit_guard)
+    if source.split_blocker is not None:
+        raise ValueError(source.split_blocker)
     # Reuse the original stage, writer, independent reopen and rollback. No
     # generic caller render is ever relabeled as manufacturing_verified.
     return manufacturing_export._save_resolved_rows_atomic(

@@ -97,13 +97,13 @@ def resolve_inner_door_hole_editor_context(input_snapshot, part_key: str) -> Inn
     )
 
 
-def _saved_upper_panel_context(snapshot, part_key, *, expected_owner):
+def _saved_upper_panel_context(snapshot, part_key, *, expected_owner, explicit_owner=False):
     """Read the existing AB/DC authority from the explicitly saved occupant.
 
     This is a source proof only, not a marking receipt or an export route.
     A distinct occupant may have identical stock: the caller must supply the
-    independently opened owner receipt. Feature-bearing and NFB assemblies
-    are intentionally outside this first proof.
+    independently opened owner receipt. Only the saved Bay's ordinary hole
+    features are eligible; NFB and ambiguous feature stores remain excluded.
     """
     from collections.abc import Mapping
     from . import manufacturing_api as api
@@ -111,10 +111,20 @@ def _saved_upper_panel_context(snapshot, part_key, *, expected_owner):
 
     if not isinstance(expected_owner, ReceivingUpperInnerPanelOwnerReceipt):
         raise ValueError('RECEIVING_UPPER_PANEL_OWNER_RECEIPT_REQUIRED')
+    set_index = bay_index = 0
+    if explicit_owner:
+        layout = api.normalize_receiving_layout(snapshot['receiving_layout'])
+        addresses = [(si, bi) for si, group in enumerate(layout['sets'])
+                     if group['stable_id'] == expected_owner.set_id
+                     for bi, bay in enumerate(group['bays'])
+                     if bay['stable_id'] == expected_owner.bay_id]
+        if len(addresses) != 1:
+            raise ValueError('RECEIVING_UPPER_PANEL_OWNER_STALE')
+        set_index, bay_index = addresses[0]
     owner = api.open_receiving_upper_inner_panel_owner_receipt(
-        snapshot, part_key, set_index=0, bay_index=0, expected=expected_owner)
+        snapshot, part_key, set_index=set_index, bay_index=bay_index, expected=expected_owner)
     layout = api.normalize_receiving_layout(snapshot['receiving_layout'])
-    if len(layout['sets']) != 1 or len(layout['sets'][0]['bays']) != 1:
+    if not explicit_owner and (len(layout['sets']) != 1 or len(layout['sets'][0]['bays']) != 1):
         raise ValueError('RECEIVING_UPPER_PANEL_SAVED_SCOPE_UNSUPPORTED')
     workspace = snapshot.get('workspace', {})
     settings = snapshot.get('settings', {})
@@ -123,14 +133,40 @@ def _saved_upper_panel_context(snapshot, part_key, *, expected_owner):
     for field in ('t', 'door_gap_w', 'door_gap_h'):
         if field not in snapshot or (field in settings and settings[field] != snapshot[field]):
             raise ValueError('RECEIVING_UPPER_PANEL_SAVED_SOURCE_REQUIRED:' + field)
-    source = api.project_receiving_bay_legacy_aliases(snapshot, set_index=0, bay_index=0)
+    source = api.project_receiving_bay_legacy_aliases(snapshot, set_index=set_index, bay_index=bay_index)
     if any(row.get('nfb_config') or row.get('nfb_config_submitted') for row in (snapshot, source)):
         raise ValueError('RECEIVING_UPPER_PANEL_SAVED_FEATURE_SCOPE_UNSUPPORTED')
+    # The same per-Bay shared setting used by normal manufacturing owns the
+    # holes. Root/workspace aliases are witnesses, never independent owners.
+    from .receiving_shared_settings import setting_value
+    from .sheetmetal_feature_core import CircleFeature, RectFeature, ProfileFeature
+    features = tuple(setting_value(layout['sets'][set_index], bay_index, 'inner_door_features').get(part_key, ()))
+    feature_error = 'RECEIVING_UPPER_PANEL_SAVED_FEATURE_SCOPE_UNSUPPORTED'
     for container in (snapshot, workspace, source):
-        for field in ('part_features', 'part_face_features'):
+        rows = container.get('part_features', {})
+        if not isinstance(rows, Mapping):
+            raise ValueError(feature_error)
+        if part_key in rows and (not isinstance(rows[part_key], (tuple, list))
+                                 or tuple(rows[part_key]) != features):
+            raise ValueError(feature_error)
+        for field in ('part_face_features', 'surface_features'):
             rows = container.get(field, {})
             if not isinstance(rows, Mapping) or rows.get(part_key):
-                raise ValueError('RECEIVING_UPPER_PANEL_SAVED_FEATURE_SCOPE_UNSUPPORTED')
+                raise ValueError(feature_error)
+    # This is ordinary hole stock only, not another source for authored ink,
+    # NFB openings, face projections or a mixed-layer automatic feature. The
+    # canonical pipe-catalog BLIND_HOLE circle carries its drawing centerline
+    # as a DATUM primitive, so keep that existing single-layer hole semantic.
+    for feature in features:
+        if (not isinstance(feature, (CircleFeature, RectFeature, ProfileFeature))
+                or feature.layer not in ('CUTTING', 'BLIND_HOLE')
+                or api.is_manual_mark(feature)
+                or str(feature.source_type or '').startswith(('NFB', 'PAD_SELECTED_NFB'))
+                or (getattr(feature, 'add_centerline', False)
+                    and not (isinstance(feature, CircleFeature) and feature.layer == 'BLIND_HOLE'))
+                or any(layer not in ('CUTTING', 'BLIND_HOLE') or not closed
+                       for layer, _, closed in getattr(feature, 'layered_profiles', ()))):
+            raise ValueError(feature_error)
     # The initial proof only covers the original AB/DC dependencies, not
     # a custom joint or relief which might alter the panel's FinalScene.
     joints = snapshot.get('assembly_joints') or ()
@@ -141,11 +177,17 @@ def _saved_upper_panel_context(snapshot, part_key, *, expected_owner):
             or snapshot.get('joint_relief_state')):
         raise ValueError('RECEIVING_UPPER_PANEL_SAVED_DEPENDENCY_SCOPE_UNSUPPORTED')
     context = resolve_inner_door_hole_editor_context(source, part_key)
+    if features:
+        from dataclasses import replace
+        from .manufacturing_scene_orchestration import build_inner_door_panel_render_data
+        # Exactly the renderer used by the original inner-panel normal output.
+        context = replace(context, render=build_inner_door_panel_render_data(
+            context.panel, features=features))
     return owner, source, context
 
 
 def require_saved_receiving_upper_panel_source(snapshot, geometry, part_key, *, expected_owner):
-    """Bind the saved, unmodified upper AB/DC sheet to the selected FinalScene."""
+    """Bind the saved upper AB/DC sheet including ordinary holes to the selected FinalScene."""
     from . import manufacturing_api as api
 
     owner, source, context = _saved_upper_panel_context(snapshot, part_key, expected_owner=expected_owner)
@@ -161,7 +203,7 @@ def require_saved_receiving_upper_panel_source(snapshot, geometry, part_key, *, 
 
 
 def resolve_saved_receiving_upper_panel_source(snapshot, part_key):
-    """Replay existing certified blank AB/DC stock, never a caller render.
+    """Replay existing certified AB/DC stock, never a caller render.
 
     Only the same saved upper occupant accepted by the existing source proof
     is eligible. The common saved-copy path still independently opens the
@@ -175,6 +217,16 @@ def resolve_saved_receiving_upper_panel_source(snapshot, part_key):
     expected = api.open_receiving_upper_inner_panel_owner_receipt(
         snapshot, part_key, set_index=0, bay_index=0)
     owner, source, context = _saved_upper_panel_context(snapshot, part_key, expected_owner=expected)
+    api.require_verified_operator_baseline_sources(source['model'])
+    api._require_single_part_dxf_source(context.render)
+    return owner, api.selected_normal_marking_inventory(part_key, context.render)
+
+
+def resolve_saved_receiving_upper_panel_source_for_owner(snapshot, part_key, *, expected_owner):
+    """Replay only a persisted explicit donor; normal editor/output admission is unchanged."""
+    from . import manufacturing_api as api
+    owner, source, context = _saved_upper_panel_context(
+        snapshot, part_key, expected_owner=expected_owner, explicit_owner=True)
     api.require_verified_operator_baseline_sources(source['model'])
     api._require_single_part_dxf_source(context.render)
     return owner, api.selected_normal_marking_inventory(part_key, context.render)

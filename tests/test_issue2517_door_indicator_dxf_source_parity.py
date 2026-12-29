@@ -157,7 +157,7 @@ def test_door_preview_and_export_reject_same_invalid_mode_before_reading_groups(
 
 
 @pytest.mark.parametrize("box,direct", [(True, False), (False, True), (True, True)])
-def test_live_door_preview_and_legacy_export_share_real_cutting(tmp_path, box, direct):
+def test_live_door_preview_and_legacy_export_share_real_cutting(tmp_path, monkeypatch, box, direct):
     import ezdxf
     from ae_engine.contracts import ManufacturingContext
 
@@ -183,6 +183,15 @@ def test_live_door_preview_and_legacy_export_share_real_cutting(tmp_path, box, d
         exports.append(render)
         return manufacturing_api.save_part_render_data_dxf(render, path, verify_reopen=True)
 
+    authority_calls = []
+    original_project = manufacturing_api.project_operator_single_door_indicator_inputs
+
+    def observe_shared_engine(mode, **inputs):
+        result = original_project(mode, **inputs)
+        authority_calls.append((mode, inputs, result))
+        return result
+
+    monkeypatch.setattr(manufacturing_api, "project_operator_single_door_indicator_inputs", observe_shared_engine)
     host._export_authoritative_part = save
     preview = single_door_render_snapshot(host)
     names, errors = export._export_selected_parts(
@@ -190,8 +199,24 @@ def test_live_door_preview_and_legacy_export_share_real_cutting(tmp_path, box, d
     )
     assert not errors and names == ["door_unfold.dxf"]
     assert len(exports) == 1
+    assert len(authority_calls) == 2 and authority_calls[0] == authority_calls[1]
     rendered = preview["render_data"]
     assert rendered.material.equals(exports[0].material)
     assert rendered.scene.primitives == exports[0].scene.primitives
     doc = ezdxf.readfile(tmp_path / names[0])
     assert doc.header["$INSUNITS"] == 4 and not doc.audit().errors
+
+
+def test_shared_single_door_indicator_inputs_have_a_headless_engine_entry():
+    project = manufacturing_api.project_operator_single_door_indicator_inputs
+    wanted_hole = manufacturing_api.indicator_box_opening_size((2,), thickness=2.0)
+    assert project('both', thickness=2.0, box_groups=('02',), direct_groups=('3', '2')) == (
+        wanted_hole, (3, 2),
+    )
+    assert project('none', thickness=2.0, box_groups=(0,), direct_groups=('bad',)) == (None, None)
+    with pytest.raises(ValueError):
+        project('indicator', thickness=2.0, direct_groups=('bad',))
+    with pytest.raises(ValueError):
+        project('indicator_box', thickness=2.0, box_groups=())
+    with pytest.raises(ValueError, match='DOOR_OPERATOR_INDICATOR_MODE_INVALID'):
+        project('unknown', thickness=2.0, box_groups=(2,))

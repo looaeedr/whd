@@ -10,7 +10,7 @@ whd_schema: WHD_DOC_META_V1
 
 # Ask Matt
 
-這是 repo Skill router。Filesystem `.agents/skills/**/SKILL.md` 只提供 **inventory evidence**；`.agents/skills/skill_catalog.json` 是 active **classification** authority，只有 `canonical` 預設是 WHD active Skill。README 只是導覽，Registry 是技能／必要參考資料的路由資訊，**不是已退役 Phase6 Preflight receipt 或施工授權**；`reference/upstream-beta/tool-specific/retired` 不得因檔案存在就自動成為 current routing owner。**CURRENT 施工規則只能從 GitHub `ref=localX` exact HEAD 讀取**，正式 `ref=cleanup/2d-3d-sync` 只作當次 `/推推` 發布及受信任 X gate 查核；GitHub 預設 `main` 只作歷史參考。
+這是 repo Skill router。Filesystem `.agents/skills/**/SKILL.md` 只提供 **inventory evidence**；`.agents/skills/skill_catalog.json` 是 active **classification** authority，只有 `canonical` 預設是 WHD active Skill。README 只是導覽，Registry 是技能／必要參考資料的路由資訊，**不是已退役 Phase6 Preflight receipt 或施工授權**；`reference/upstream-beta/tool-specific/retired` 不得因檔案存在就自動成為 current routing owner。**CURRENT 施工規則只能從 GitHub `ref=localX` exact HEAD 讀取**，正式 `ref=cleanup/2d-3d-sync` 只作當次 `/推推` 發布及受信任 X gate 查核；GitHub 預設分支為 `localX`；`main` 只作歷史參考，預設分支不代替 explicit ref。
 
 ## Main flow：idea → ship
 

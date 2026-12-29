@@ -17,6 +17,7 @@ from .manufacturing_quantity import ResolvedQuantityVersion
 from .quantity_manufacturing_groups import QuantityManufacturingBatch
 from .receiving_quantity_box import project_common_box, require_valid_quantity_features
 from .receiving_quantity_versions import QuantityModel
+from .project_feature_codec import restore_quantity_feature_from_manufacturing_transport
 from .receiving_layout import project_receiving_bay_legacy_aliases
 from .receiving_nfb_pad_delivery import pad_bom_demands_from_committed_snapshot
 
@@ -32,8 +33,14 @@ def build_operator_quantity_manufacturing_requests(base_request, workspace_snaps
     source.update(thaw_manufacturing_value(base_request.settings))
     source.update(thaw_manufacturing_value(base_request.box_dimensions))
     source["model"] = base_request.cabinet_model
-    require_valid_quantity_features(source)
     owner = QuantityModel.from_payload(live["quantity"])
+    quantity = owner.snapshot()
+    for row in quantity["versions"]:
+        for k in ("head_features", "tail_features"):
+            row[k] = [restore_quantity_feature_from_manufacturing_transport(f) for f in row[k]]
+    owner = QuantityModel.from_payload(quantity)
+    source["quantity"] = owner.snapshot()
+    require_valid_quantity_features(source)
     if canonical_family_name(source) == "受電箱":
         source = project_common_box(source)
     base = base_request

@@ -55,7 +55,7 @@ class AssemblyPhysicalCollisionAudit:
 def collision_part_display_name(key):
     """Operator-facing names for exact audited physical part IDs."""
     names = {
-        "head": "封頭", "tail": "封尾",
+        "head": "封頭", "tail": "封尾", "box_body": "箱身",
         "box_body:left_side": "左側板", "box_body:right_side": "右側板",
         "box_body:back": "後面板",
     }
@@ -170,10 +170,12 @@ def _certified_pair_allowances(diagnostics):
 
 def audit_all_physical_part_pairs(world_triangles_by_part, *,
                                   visible_part_keys=None, tolerance=1e-5,
-                                  certified_relief_diagnostics=()):
+                                  certified_relief_diagnostics=(),
+                                  include_integral_box_body=False):
     """Check every unordered distinct piece pair with broad-phase AABB pruning.
 
     Composite 'box_body' is excluded in favor of its independent, named pieces.
+    A caller with a source-owned integral body can explicitly include that sheet.
     All other generated parts (including future panels/frames/endcaps) participate.
     Missing selected mesh is a hard error, never a misleading zero result.
     """
@@ -189,8 +191,11 @@ def audit_all_physical_part_pairs(world_triangles_by_part, *,
         raise ValueError("ASSEMBLY_COLLISION_INVALID_TOLERANCE")
     raw = dict(world_triangles_by_part or {})
     selected = None if visible_part_keys is None else frozenset(visible_part_keys)
-    keys = tuple(sorted(k for k, v in raw.items()
-                        if k != "box_body" and v and (selected is None or k in selected)))
+    if type(include_integral_box_body) is not bool:
+        raise ValueError("ASSEMBLY_COLLISION_INVALID_INTEGRAL_BODY_FLAG")
+    keys = tuple(sorted(k for k, v in raw.items() if
+                        (include_integral_box_body or k != "box_body")
+                        and v and (selected is None or k in selected)))
     if selected is not None:
         # A visible, named sheet with no triangles is NOT a checked sheet.
         # Omitting it from the pair list would produce a false "no collision".

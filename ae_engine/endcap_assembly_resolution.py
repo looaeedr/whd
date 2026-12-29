@@ -8,7 +8,7 @@ from .relief_commit_policy import endcap_relief_solution_committable
 def solve_endcap_assembly_relief(
     body_part, endcap_part, *, finished_dimensions, sheet_thickness,
     clearance, assembly_intent, assembly_graph, cabinet_family,
-    allow_3d_fallback,
+    allow_3d_fallback, part_input=None,
 ):
     """Route already-resolved physical parts to the existing Engine solver.
 
@@ -16,6 +16,15 @@ def solve_endcap_assembly_relief(
     Never derive manufacturing geometry from GUI presentation state.
     """
     from .assembly_collision import solve_world_backprojected_endcap_relief
+
+    from .endcap_verified_replay import render_endcap_cut_source
+
+    cut_source = {}
+    if part_input is not None and part_input.part_spec is not None:
+        def render_cut_source(cut):
+            return render_endcap_cut_source(part_input, cut)
+
+        cut_source["render_cut_source"] = render_cut_source
 
     offset = tuple(getattr(endcap_part, "offset", (0.0, 0.0, 0.0)))
     pose = {"endcap_offset": offset} if any(offset) else {}
@@ -35,6 +44,7 @@ def solve_endcap_assembly_relief(
         cabinet_family=cabinet_family,
         allow_3d_fallback=allow_3d_fallback,
         assembly_joint=None,
+        **cut_source,
         **pose,
     )
 

@@ -88,7 +88,7 @@ def test_rear_opening_gui_confirm_cancel_reopen_preserves_four_dxf(tmp_path, mon
     root = tk.Tk()
     try:
         host, designer, window = _main_open(root, monkeypatch, source)
-        assert window.rear_face_bounds.get().startswith('Engine rear 範圍：')
+        assert window.rear_face_bounds.get().startswith('後面範圍：')
         assert not window.rear_opening_enabled.get()
         from tests.test_issue3508_wire_pull_front_face_selection import _click_face
         window.axis.view_init(elev=20, azim=215, vertical_axis='y')

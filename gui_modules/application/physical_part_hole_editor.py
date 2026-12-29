@@ -31,7 +31,33 @@ def open_workspace_sheet_editor(host, key, *, verified_only=False):
     snapshot = current_workspace_marking_source(app, include_saved_c=False)
     top_owner = manufacturing_api.resolve_saved_upper_top_frame_marking_owner(snapshot, key)
     saved_c_owner = manufacturing_api.resolve_saved_c_marking_owner(snapshot, key)
+    selected_c_scope = manufacturing_api.selected_receiving_c_marking_scope(
+        snapshot, key, current_workspace=host.workspace_controller.workspace_snapshot(),
+    ) if saved_c_owner is None and getattr(host, "workspace_controller", None) is not None else None
+    if selected_c_scope is not None:
+        from tkinter import messagebox
+        if not messagebox.askyesno(
+            '選擇中隔板', '只對目前選取的格位中隔板打標？', parent=host,
+        ):
+            return None
+        return _open_selected_c_divider_marking_editor(host, key, selected_c_scope[2])
     side_owner = manufacturing_api.resolve_saved_upper_side_frame_occupant(snapshot, key)
+    if side_owner is None:
+        selected_owner = manufacturing_api.select_saved_selected_side_frame_marking_owner(
+            snapshot, part_key=key,
+        )
+        if selected_owner is not None:
+            from tkinter import messagebox
+            if not messagebox.askyesno(
+                '選擇實體板件',
+                f'只對目前組合體選取的上層內門{manufacturing_api.upper_side_frame_marking_side_label(key)}側框打標？\n'
+                f'Set ID：{selected_owner.set_id}\nBay ID：{selected_owner.bay_id}',
+                parent=host,
+            ):
+                return None
+            return _open_selected_side_frame_marking_editor(
+                host, key, selected_owner,
+            )
     marking_entry = None
     if top_owner is not None:
         epoch = host.project_controller.project_load_epoch
@@ -292,6 +318,48 @@ def _open_custom_saved_marking_editor(host, key, expected_owner, before_present)
                                           opened.context, draft.saved_marks, opened, confirm)
 
 
+def _open_selected_c_divider_marking_editor(host, key, expected_owner):
+    from ae_engine import manufacturing_api as api
+    import fold_designer_bridge as bridge
+
+    app = host.fold_designer_app
+    workspace = app.designer_workspace
+    epoch = host.project_controller.project_load_epoch
+
+    def read_current():
+        _require_current_project(host, app, workspace, epoch)
+        snapshot = current_workspace_marking_source(app, host=host)
+        selected = api.selected_receiving_c_marking_scope(
+            snapshot, key, current_workspace=host.workspace_controller.workspace_snapshot(),
+        )
+        if selected is None or selected[2] != expected_owner:
+            raise ValueError("中隔板的格位或來源已改變，請重新選取。")
+        i, j, _ = selected
+        request = bridge._phase6_composition(app).receiving_bay_preview_request(vars(bridge), i, j)
+        bound = api.resolve_receiving_bound_bay_export_geometry(
+            request, snapshot["receiving_layout"], set_index=i, bay_index=j,
+        )
+        return snapshot, bound
+
+    snapshot, bound = read_current()
+    receipt, draft = api.open_selected_receiving_c_marking_draft(
+        snapshot, expected_owner, bound_geometry=bound,
+    )
+
+    def confirm(pending):
+        if workspace.commit_saved_selected_c_divider_marking(
+            expected_owner, draft, pending, read_current=read_current,
+        ):
+            app._phase6_publish_live_state(force=True)
+            app.root.after_idle(lambda: app.submit_update_intent("display", commit=True))
+
+    return _present_physical_sheet_editor(
+        host, key, "目前格位的中隔板打標", receipt.context,
+        draft.saved_marks, receipt, confirm,
+        solid_marking_only=("circle" not in receipt.allowed_tools),
+    )
+
+
 def _open_saved_c_divider_marking_editor(host, key, *, before_present, expected_owner):
     from ae_engine import manufacturing_api as api
     return _open_saved_derived_marking_editor(
@@ -358,6 +426,51 @@ def _open_saved_derived_marking_editor(host, key, *, before_present, expected_ow
     return _present_physical_sheet_editor(
         host, key, operator_part_label(key, snapshot=snapshot), receipt.context,
         draft.saved_marks, receipt, confirm,
+    )
+
+
+def _open_selected_side_frame_marking_editor(host, key, expected_owner):
+    from ae_engine import manufacturing_api as api
+    app = host.fold_designer_app
+    workspace = app.designer_workspace
+    epoch = host.project_controller.project_load_epoch
+
+    def read_current():
+        _require_current_project(host, app, workspace, epoch)
+        snapshot = current_workspace_marking_source(app, host=host)
+        api.require_current_selected_side_frame_marking_owner(
+            snapshot, host.workspace_controller.workspace_snapshot(), expected_owner,
+            require_selected=True,
+        )
+        receipt, _draft = api.open_selected_side_frame_marking_draft(
+            snapshot, expected_owner,
+        )
+        return snapshot, receipt
+
+    snapshot, receipt = read_current()
+    receipt, draft = api.open_selected_side_frame_marking_draft(
+        snapshot, expected_owner,
+    )
+
+    def confirm(pending):
+        current, fresh = read_current()
+        accepted = api.validate_physical_sheet_marking_draft(receipt, pending)
+        update = api.prepare_selected_side_frame_marking_commit(
+            current, draft, fresh, accepted, expected_owner,
+        )
+        if workspace.commit_saved_selected_side_frame_marking(
+            update, read_current=read_current, expected_owner=expected_owner,
+        ):
+            app._phase6_publish_live_state(force=True)
+            mode = getattr(app, '_phase6_3d_display_mode', None)
+            if mode in {'single', 'assembly'}:
+                app.root.after_idle(lambda: app.submit_update_intent('display', commit=True))
+
+    return _present_physical_sheet_editor(
+        host, key,
+        f'上層內門{api.upper_side_frame_marking_side_label(key)}側框 — {expected_owner.set_id} / {expected_owner.bay_id}',
+        receipt.context, draft.saved_marks, receipt, confirm,
+        solid_marking_only=('circle' not in receipt.allowed_tools),
     )
 
 

@@ -237,6 +237,10 @@ The Fold Designer `_payload_policy` GUI adapter sends only operator source and E
 
 `fold_designer_bridge._phase6_is_unknown_baseline` delegates to this public readback with the saved `_baseline_unknown_value`; the constructor's missing-label default also comes from the public Engine. Saved legacy names still match; other Vault/Receiving model names are not silently treated as custom. This affects only operator corner editing visibility and saved model identity readback, not CornerType material geometry, CUTTING/BEND, certified rules or DXF manufacturing release. Regression: `tests/test_issue2517_fold_unknown_baseline_public_api.py`. Windows GUI visual acceptance remains separate.
 
+## #2517 Door Hole Editor physical reference measurements through public Engine (2026-12-24)
+
+`manufacturing_api.project_operator_door_enclosure_reference_guide(finished_guide, frame_edges, *, frame_width, thickness, gap_w, gap_h)`, `project_operator_door_enclosure_reference_offsets(frame_edges, *, frame_width, thickness, gap_w, gap_h)`, and `project_operator_hole_reference_distances(surface, features, current_index, anchor, width, height, reference_guide=None)` (also root `ae_engine`) are identity-preserving exports of the original canonical Engine owners. They supply the actual reference geometry and measurements to the same Hole Editor transaction and existing public feature movement API; no new calculation, manufacturing qualification, or export route is introduced.
+
 ## #2517 Canvas CUTTING surface and Hole Editor catalog root through public Engine (2026-11-07)
 
 `manufacturing_api.project_operator_feature_surface_from_drawing_scene(surface_id, scene)` (also root `ae_engine`) is the exact canonical `ae_door_indicator.feature_surface_from_drawing_scene` callable; invalid primary CUTTING contours remain rejected. `gui_modules/rendering/canvas_2d.py` and main `gui.py` use the existing public `manufacturing_api.resolve_hole_editor_canvas_features` for preview holes. `manufacturing_api.operator_hole_catalog_root_path()` (also root `ae_engine`) is the exact `ae_endcap.baseline_hole_catalog_root_path` callable; the unified Hole Editor loads both catalogs from this canonical source and no longer requires the GUI's `ae` module.
@@ -2031,6 +2035,21 @@ positive W/H validation and canonical cell projection apply in GUI and
 headless paths. The existing GUI DoorLayoutController signatures remain
 compatibility forwarding adapters; Tk variables, operator selection and
 presentation effects stay in GUI. No new DXF/CUTTING authorization.
+
+`manufacturing_api.plan_operator_door_grid_deletion(columns, *, total_width,
+total_height, operation, column_index, row_index=None)` preflights the surviving
+partition using the same Engine recomputation before the caller applies the
+existing physical-source remap. Deleting the last fixed row restores the
+ordinary full-height auto remainder, as deleting the last fixed column restores
+the ordinary auto column. Invalid physical totals or surviving partitions reject
+before any source is remapped; deleting an auto row/column is a no-op. This is
+an operator transition, not a new manufacturing writer.
+
+An automatic-width column retains its explicitly authored row heights through
+the same height partition solver. Width edits or recomputations that would
+consume the entire authored automatic column reject before replacing its
+physical rows; promotion of its width preserves the rows. Saved numeric
+column/row values and the existing manufacturing contract are unchanged.
 
 ## Receiving Base Plate operator physical preflight (#2517)
 

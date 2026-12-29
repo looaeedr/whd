@@ -429,6 +429,27 @@ class SharedWorkspaceState:
         from .receiving_saved_c_divider_source import resolve_saved_c_marking_owner
         return self._commit_saved_derived_marking(update, read_current=read_current, resolve_owner=resolve_saved_c_marking_owner)
 
+    def commit_saved_selected_c_divider_marking(self, expected_owner, opened, marks, *, read_current):
+        """Use the current bound Bay stock and shared marking ledger atomically."""
+        from .operator_root_marking_store import _root_store
+        from .receiving_selected_c_marking import commit_selected_receiving_c_marking_draft
+
+        if not callable(read_current):
+            raise ValueError("ROOT_MARKING_CURRENT_SOURCE_REQUIRED")
+        expected_store = deepcopy(self._root_marking_store)
+        snapshot, bound_geometry = read_current()
+        if _root_store(snapshot) != expected_store or self._root_marking_store != expected_store:
+            raise ValueError("ROOT_MARKING_WORKSPACE_STALE")
+        accepted = commit_selected_receiving_c_marking_draft(
+            snapshot, expected_owner, opened, marks, bound_geometry=bound_geometry,
+        )
+        if self._root_marking_store != expected_store:
+            raise ValueError("ROOT_MARKING_WORKSPACE_STALE")
+        if accepted == expected_store:
+            return False
+        self._root_marking_store = accepted
+        return True
+
     def commit_saved_upper_panel_marking(self, update, *, read_current):
         from .receiving_upper_inner_panel_owner import resolve_saved_upper_panel_marking_owner
         return self._commit_saved_derived_marking(update, read_current=read_current, resolve_owner=resolve_saved_upper_panel_marking_owner)
@@ -440,6 +461,31 @@ class SharedWorkspaceState:
     def commit_saved_upper_side_frame_marking(self, update, *, read_current):
         from .receiving_upper_inner_side_frame_owner import resolve_saved_upper_side_frame_occupant
         return self._commit_saved_derived_marking(update, read_current=read_current, resolve_owner=resolve_saved_upper_side_frame_occupant)
+
+    def commit_saved_selected_left_side_frame_marking(self, update, *, read_current, expected_owner):
+        from .receiving_upper_inner_side_frame_owner import KEYS
+        if getattr(expected_owner, "part_key", None) != KEYS["left"]:
+            raise ValueError("SIDE_FRAME_MARKING_SCOPE_UNSUPPORTED")
+        return self.commit_saved_selected_side_frame_marking(
+            update, read_current=read_current, expected_owner=expected_owner,
+        )
+
+    def commit_saved_selected_side_frame_marking(self, update, *, read_current, expected_owner):
+        from .operator_root_marking_store import _root_store
+        from .receiving_upper_inner_side_frame_marking import (
+            apply_selected_side_frame_marking_commit,
+        )
+        if not callable(read_current):
+            raise ValueError("ROOT_MARKING_CURRENT_SOURCE_REQUIRED")
+        snapshot, receipt = read_current()
+        if _root_store(snapshot) != self._root_marking_store:
+            raise ValueError("ROOT_MARKING_WORKSPACE_STALE")
+        accepted = apply_selected_side_frame_marking_commit(
+            snapshot, update, receipt, expected_owner,
+        )
+        changed = accepted != self._root_marking_store
+        self._root_marking_store = accepted
+        return changed
 
     def _commit_saved_derived_marking(self, update, *, read_current, resolve_owner):
         """Reuse the shared ledger CAS with live Bay authority, not root presence."""

@@ -49,13 +49,16 @@ class TailIllustratedSideV90Flat:
 
 
 def project_tail_illustrated_side_v90_flat(
-    spec: EndCapPartSpec, render: PartRenderData,
+    spec: EndCapPartSpec, render: PartRenderData, *,
+    preserve_finite_bends: bool = False,
 ) -> TailIllustratedSideV90Flat:
     """One very specific confirmed image -> true Factory source CUTTING.
 
     Preserve the original CUTTING holes and marking and all unselected BEND
     primitives. Change only the two source corner V's and the two operator-
     corrected physical side BEND lower endpoints (Y=49 -> real bottom Y=0).
+    With preserve_finite_bends, use the same cuts but keep the original BEND
+    primitives. The historical illustrated and trial routes are unchanged.
     Never extend an unrelated BEND or alter the production Factory.
     """
     if (not isinstance(spec,EndCapPartSpec)
@@ -148,7 +151,7 @@ def project_tail_illustrated_side_v90_flat(
         if id(original_side) in side_bend_replacements:
             raise GeometryError("TAIL_IMAGE_V90_SIDE_BEND_NOT_UNIQUE")
         corrected_side=(
-            original_side if abs(original_start-mother.bounds[1])<=tol else
+            original_side if preserve_finite_bends or abs(original_start-mother.bounds[1])<=tol else
             LinePrimitive(
                 p1=Vec2(original_side.p1.x,
                         mother.bounds[1] if original_side.p1.y==original_start else original_side.p1.y),
@@ -158,8 +161,9 @@ def project_tail_illustrated_side_v90_flat(
             )
         )
         side_bend_replacements[id(original_side)]=corrected_side
-        side_bend_extensions.append((float(apex[0]),float(original_start),
-                                     float(mother.bounds[1]),float(original_end)))
+        if not preserve_finite_bends:
+            side_bend_extensions.append((float(apex[0]),float(original_start),
+                                         float(mother.bounds[1]),float(original_end)))
         side_x=mother.bounds[0] if key=="bottom_left" else mother.bounds[2]
         if (abs(apex[1]-float(spec.fold_bottom))>tol or
                 not mother.bounds[0]+tol < apex[0] < mother.bounds[2]-tol):
@@ -246,6 +250,8 @@ def project_tail_illustrated_side_v90_flat(
         original_factory_restored_mother=restored,
         cut_wedges=tuple(wedges),opening_source_points_xy=tuple(openings),
         side_bend_source_extensions=tuple(side_bend_extensions),
+        status=("SHARP_V_2D_FINITE_BENDS_PREVIEW_ONLY" if preserve_finite_bends
+                else TailIllustratedSideV90Flat.status),
     )
 
 

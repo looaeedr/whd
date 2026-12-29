@@ -1,12 +1,96 @@
 """Real SaveAs/Read and old-DXF protection for the CHECK strip lifecycle."""
 from copy import deepcopy
+from dataclasses import replace
 from hashlib import sha256
 import pytest
 
 from ae_engine import manufacturing_api as api
+from ae_engine.contracts import FoldProfileSegment as Segment
 from ae_engine.cabinet_types.wire_pull_shared_opening_strip_check import StripScrewPlacement
 from phase6_project_file import PROJECT_SCHEMA, read_project, write_project
 from tests.test_issue3509_left_shared_opening_folded_strip_check import make
+
+
+@pytest.mark.parametrize('profile,part_key,folds', [
+    ((Segment(12., -90., phase6_key='left_leg'), Segment(48., core='W', phase6_key='seat')),
+     'left_shared_opening_l_strip', 1),
+    ((Segment(48., -90., core='W', phase6_key='seat'), Segment(12., phase6_key='right_leg')),
+     'left_shared_opening_l_strip', 1),
+    ((Segment(50., core='W', phase6_key='seat'),), 'left_shared_opening_flat_strip', 0),
+])
+def test_profile_check_has_distinct_saved_owner_and_replays_without_export_admission(
+        tmp_path, profile, part_key, folds):
+    original = make(25., 3.)
+    expected = deepcopy(original)
+    inputs = dict(identity=('box_body', 'left'), seam_u=130., strip_thickness_mm=2.,
+                  cover_thickness_mm=2., profile=profile,
+                  screws=(StripScrewPlacement('left-a', 0, 117., 180., 9., 13., 0, 5.3),
+                          StripScrewPlacement('left-b', 1, 143., 180., 9., 13., 90, 5.3)))
+
+    saved, check = api.confirm_wire_pull_left_shared_opening_strip_check(
+        original, expected_snapshot=expected, **inputs)
+
+    assert saved['wire_pull_standard']['version'] == 40
+    assert saved['wire_pull_standard']['left_shared_opening_strip_profile_check']['identity'] == [
+        'box_body', 'left']
+    path = write_project(tmp_path / 'profile-check.p6fold',
+                         {'schema': PROJECT_SCHEMA, 'snapshot': saved})
+    reopened = read_project(path)['snapshot']
+    replay = api.project_wire_pull_left_shared_opening_strip_check_view(reopened)
+    assert replay.strip.part_key == part_key
+    assert len(replay.strip.render_data.fold_guides) == folds
+    assert replay.strip.world_triangles == check.strip.world_triangles
+    assert tuple(c.world_triangles for c in replay.covers) == tuple(
+        c.world_triangles for c in check.covers)
+    assert replay.end_contacts == check.end_contacts
+    assert replay.screw_pairs == check.screw_pairs
+    _, workspace, _ = api.project_wire_pull_left_shared_opening_strip_workspace(reopened)
+    assert workspace.diagnostics.warnings == (
+        'WIRE_PULL_SHARED_STRIP_SAVED_EXPORT_REQUIRES_VALIDATION',)
+    common = api.resolve_manufacturing_request(
+        api.ManufacturingResolveRequest(input_snapshot=reopened))
+    assert common == workspace
+    assert api.withdraw_wire_pull_left_shared_opening_strip_check(
+        reopened, expected_snapshot=reopened) == original
+
+    with pytest.raises(ValueError, match='WIRE_PULL_SHARED_OPENING_STRIP_PROFILE_CHECK_ONLY'):
+        api.inspect_wire_pull_saved_export(path, expected_snapshot=reopened)
+    output = tmp_path / 'sentinel.dxf'
+    output.write_bytes(b'old dxf bytes')
+    old = output.read_bytes(), output.stat().st_mtime_ns
+    with pytest.raises(ValueError, match='WIRE_PULL_SHARED_OPENING_STRIP_PROFILE_CHECK_ONLY'):
+        api.save_wire_pull_saved_project_dxf(
+            path, output.parent / 'profile-export', expected_source_sha256=sha256(path.read_bytes()).hexdigest())
+    assert (output.read_bytes(), output.stat().st_mtime_ns) == old
+
+
+def test_profile_check_rejects_stale_and_tampered_owner_data():
+    original = make(25., 3.)
+    profile = (Segment(12., -90., phase6_key='left_leg'),
+               Segment(48., core='W', phase6_key='seat'))
+    inputs = dict(identity=('box_body', 'left'), seam_u=130., strip_thickness_mm=2.,
+                  cover_thickness_mm=2., profile=profile,
+                  screws=(StripScrewPlacement('left-a', 0, 117., 180., 9., 13., 0, 5.3),
+                          StripScrewPlacement('left-b', 1, 143., 180., 9., 13., 90, 5.3)))
+    with pytest.raises(ValueError, match='SOURCE_CHANGED'):
+        api.confirm_wire_pull_left_shared_opening_strip_check(
+            original, expected_snapshot={}, **inputs)
+    saved, _ = api.confirm_wire_pull_left_shared_opening_strip_check(
+        original, expected_snapshot=original, **inputs)
+
+    wrong_owner = deepcopy(saved)
+    wrong_owner['wire_pull_standard']['left_shared_opening_strip_profile_check']['identity'] = [
+        'box_body', 'right']
+    with pytest.raises(ValueError, match='SOURCE_CHANGED|SCHEMA_INVALID|RECORD_CHANGED'):
+        api.project_wire_pull_left_shared_opening_strip_check_view(wrong_owner)
+    wrong_profile = deepcopy(saved)
+    wrong_profile['wire_pull_standard']['left_shared_opening_strip_profile_check']['profile'][0]['length'] = 13.
+    with pytest.raises(ValueError, match='SOURCE_CHANGED|PHYSICAL_SOURCE_CHANGED|RECORD_CHANGED'):
+        api.project_wire_pull_left_shared_opening_strip_check_view(wrong_profile)
+    changed_parent = deepcopy(saved)
+    changed_parent['wire_pull_standard']['spec']['width'] += 1
+    with pytest.raises(ValueError, match='SOURCE_CHANGED'):
+        api.project_wire_pull_left_shared_opening_strip_check_view(changed_parent)
 
 
 def test_saved_shared_opening_strip_replays_exact_parts_and_withdraws(tmp_path):
@@ -46,11 +130,15 @@ def test_saved_shared_opening_strip_replays_exact_parts_and_withdraws(tmp_path):
         expected_source_sha256=api.inspect_wire_pull_saved_export(source).source_sha256)
     old = {p.name:(p.read_bytes(),p.stat().st_mtime_ns) for p in output.glob('*.dxf')}
     assert old
+    diagnostic,_=api.confirm_wire_pull_left_shared_opening_strip_check(
+        original,expected_snapshot=original,
+        **{**inputs,'screws':tuple(replace(s,strip_diameter_mm=5.1) for s in inputs['screws'])})
+    unqualified=write_project(tmp_path/'nonstandard.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':diagnostic})
     with pytest.raises(ValueError,match='WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY'):
-        api.inspect_wire_pull_saved_export(target)
+        api.inspect_wire_pull_saved_export(unqualified)
     with pytest.raises(ValueError,match='WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY'):
-        api.save_wire_pull_saved_project_dxf(target,output,overwrite=True,
-            expected_source_sha256=sha256(target.read_bytes()).hexdigest())
+        api.save_wire_pull_saved_project_dxf(unqualified,output,overwrite=True,
+            expected_source_sha256=sha256(unqualified.read_bytes()).hexdigest())
     assert old == {p.name:(p.read_bytes(),p.stat().st_mtime_ns) for p in output.glob('*.dxf')}
 
     drift = deepcopy(reopened)
@@ -62,3 +150,128 @@ def test_saved_shared_opening_strip_replays_exact_parts_and_withdraws(tmp_path):
     with pytest.raises(ValueError,match='MATERIAL_OR_OVERLAP|CONTACT_REQUIRED'):
         write_project(target,{'schema':PROJECT_SCHEMA,'snapshot':bad})
     assert read_project(target)['snapshot'] == reopened
+
+
+@pytest.mark.parametrize('strip_t',[2.,4.])
+def test_standard_saved_strip_writer_rolls_back_real_outputs_after_late_source_drift(
+        tmp_path,monkeypatch,strip_t):
+    import os
+    from pathlib import Path
+    import ezdxf
+
+    original=make(25.,3.)
+    updated,view=api.confirm_wire_pull_left_shared_opening_strip_check(
+        original,expected_snapshot=original,identity=('box_body','left'),seam_u=130.,
+        strip_thickness_mm=strip_t,cover_thickness_mm=2.5,
+        screws=(StripScrewPlacement('a',0,117.,180.,9.,13.,0,5.3),
+                StripScrewPlacement('b',1,143.,180.,9.,13.,90,5.3)))
+    project=write_project(tmp_path/'formal.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':updated})
+    original_bytes=project.read_bytes()
+    receipt=api.inspect_wire_pull_saved_export(project,expected_snapshot=updated)
+    assert receipt.manufacturing_blocker is None
+    out=tmp_path/'original-dxfs'
+    rows=api.save_wire_pull_saved_project_dxf(project,out,expected_source_sha256=receipt.source_sha256)
+    assert set(rows)==set(receipt.part_keys)
+    for name,path in rows.items():
+        drawing=ezdxf.readfile(path)
+        assert drawing.units==4 and not drawing.audit().errors
+        if name==view.strip.part_key:
+            assert sum(e.dxf.layer=='CUTTING' and e.dxf.radius==2.65
+                       for e in drawing.modelspace().query('CIRCLE'))==2
+    before={p.name:(p.read_bytes(),p.stat().st_mtime_ns) for p in out.iterdir()}
+    # Preserve the old transaction checks and mutate only after one actual
+    # staged file was atomically published; then all old files must return.
+    replace_file=os.replace
+    published=[]
+    def replace_with_late_drift(source,destination):
+        replace_file(source,destination)
+        dst=Path(destination)
+        if dst.parent==out and dst.suffix=='.dxf' and not published:
+            published.append(dst)
+            project.write_bytes(original_bytes+b'\n')
+    monkeypatch.setattr(os,'replace',replace_with_late_drift)
+    with pytest.raises(ValueError,match='WIRE_PULL_SAVED_SOURCE_CHANGED'):
+        api.save_wire_pull_saved_project_dxf(project,out,overwrite=True,expected_source_sha256=receipt.source_sha256)
+    assert published
+    assert before=={p.name:(p.read_bytes(),p.stat().st_mtime_ns) for p in out.iterdir()}
+    assert read_project(project)['snapshot']==updated
+
+
+def test_saved_top_bottom_strip_reopens_and_qualifies_through_existing_writer(tmp_path, monkeypatch):
+    source = make(25., 3.)
+    original = write_project(tmp_path/'base.p6fold', {'schema':PROJECT_SCHEMA,'snapshot':source})
+    before = original.read_bytes()
+    raw_rows = [dict(group_id=key,cover_index=i,host_u=130.,host_v=v,cover_slot_width_mm=9.,
+                     cover_slot_length_mm=13.,cover_slot_rotation_deg=i*90,strip_diameter_mm=5.3)
+                for i,(key,v) in enumerate((('bottom',185.),('top',205.)))]
+    saved, check = api.confirm_wire_pull_operator_left_shared_opening_strip_check(source,
+        expected_snapshot=source,identity=('box_body','left'),seam_v=195.,strip_thickness_mm=3.,screw_rows=raw_rows)
+    path = write_project(tmp_path/'top-bottom.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':saved})
+    raw = path.read_bytes()
+    reopened = read_project(path)['snapshot']
+    assert reopened == saved and api.withdraw_wire_pull_left_shared_opening_strip_check(reopened) == source
+    new = api.project_wire_pull_left_shared_opening_strip_check_view(reopened)
+    assert new.seam_v == 195. and new.seam_u is None
+    assert tuple(p.world_triangles for p in (new.strip,*new.covers)) == tuple(
+        p.world_triangles for p in (check.strip,*check.covers))
+    assert new.end_contacts == check.end_contacts and new.screw_pairs == check.screw_pairs
+    from ae_engine.cabinet_types import wire_pull_shared_opening_strip_project as owner
+    import ezdxf
+
+    _, workspace, _ = api.project_wire_pull_left_shared_opening_strip_workspace(reopened)
+    assert workspace.diagnostics.warnings == ('WIRE_PULL_SHARED_STRIP_SAVED_EXPORT_REQUIRES_VALIDATION',)
+    common = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=reopened))
+    assert common == workspace
+    float_source = deepcopy(reopened)
+    float_source['wire_pull_standard']['version'] = 11.0
+    with pytest.raises(ValueError, match='WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY'):
+        api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=float_source))
+    drifted = deepcopy(reopened)
+    drifted['wire_pull_standard']['left_shared_opening_strip_check']['base_sha256'] = '0' * 64
+    with pytest.raises(ValueError, match='SOURCE_CHANGED'):
+        api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=drifted))
+    receipt = api.inspect_wire_pull_saved_export(path, expected_snapshot=reopened)
+    assert receipt.composed_output and receipt.manufacturing_blocker is None and len(receipt.part_keys)==7
+    output=tmp_path/'single-v.dxf'
+    api.save_wire_pull_saved_project_composed_dxf(path,output,expected_source_sha256=receipt.source_sha256)
+    assert list(tmp_path.glob('*.dxf')) == [output]
+    doc=ezdxf.readfile(output)
+    assert doc.units==4 and not doc.audit().errors
+    labels=[e.text for e in doc.modelspace().query('MTEXT') if e.dxf.layer=='CHECK']
+    assert sorted(labels)==sorted((*receipt.part_keys,'拉線箱'))
+    old=(output.read_bytes(),output.stat().st_mtime_ns)
+    invalid_rows=[{**r,'strip_diameter_mm':5.1} for r in raw_rows]
+    unchecked,_=api.confirm_wire_pull_operator_left_shared_opening_strip_check(
+        source,expected_snapshot=source,identity=('box_body','left'),seam_v=195.,
+        strip_thickness_mm=3.,screw_rows=invalid_rows)
+    refused=write_project(tmp_path/'nonstandard.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':unchecked})
+    # The dedicated warning alone cannot distinguish this saved CHECK from a
+    # qualified source of the same version.
+    unchecked_workspace = api.project_wire_pull_left_shared_opening_strip_workspace(unchecked)[1]
+    assert unchecked_workspace.diagnostics.warnings == workspace.diagnostics.warnings
+    with pytest.raises(ValueError, match='WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY'):
+        api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=read_project(refused)['snapshot']))
+    with pytest.raises(ValueError,match='WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY'):
+        api.inspect_wire_pull_saved_export(refused)
+    with pytest.raises(ValueError,match='WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY'):
+        api.save_wire_pull_saved_project_composed_dxf(refused,output,overwrite=True,
+            expected_source_sha256=sha256(refused.read_bytes()).hexdigest())
+    assert (output.read_bytes(),output.stat().st_mtime_ns)==old
+
+    replay=owner._replay
+    def wrong_terminal(base,row):
+        result=replay(base,row)
+        first,second=result.end_contacts
+        bad=replace(first,locator_region=replace(first.locator_region,region_id='left_opening:v_min'))
+        return replace(result,end_contacts=(bad,second))
+    with monkeypatch.context() as m:
+        m.setattr(owner,'_replay',wrong_terminal)
+        with pytest.raises(ValueError,match='WIRE_PULL_SHARED_STRIP_TERMINAL_SOURCE_CHANGED'):
+            api.save_wire_pull_saved_project_composed_dxf(path,output,overwrite=True,
+                expected_source_sha256=receipt.source_sha256)
+    assert (output.read_bytes(),output.stat().st_mtime_ns)==old
+    bad = deepcopy(reopened)
+    bad['wire_pull_standard']['left_shared_opening_strip_check']['seam_u']=130.
+    with pytest.raises(ValueError):
+        write_project(path,{'schema':PROJECT_SCHEMA,'snapshot':bad})
+    assert path.read_bytes()==raw and original.read_bytes()==before

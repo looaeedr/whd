@@ -141,9 +141,9 @@ def test_front_and_rear_share_true_main_window_without_crossing_sources(tmp_path
             ('head', 'outer'), ('tail', 'outer'),
         )
         assert tuple(loaded._mesh_face_selector['values']) == (
-            '未選取', '前面（lid/outer）', '後面（box_body/rear）',
-            '左側（box_body/left）', '右側（box_body/right）',
-            '封頭上面（head/outer）', '封尾下面（tail/outer）',
+            '未選取', '前面', '後面',
+            '左側', '右側',
+            '封頭上面', '封尾下面',
         )
         assert loaded._mesh_selected_face == ('box_body', 'rear')
         assert loaded._mesh_face_selector.current() == 2

@@ -207,7 +207,8 @@ def test_c_saved_source_native_ordinary_copy_and_reopen(donor, target_key, kind,
         # A file change after placement must stop real Confirm, not only pick.
         source_path.write_bytes(original_source+b'\n')
         _actual_editor_confirm(modal);root.update()
-        assert modal.winfo_exists() and any('MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED' in text for _,text in failures),failures
+        assert modal.winfo_exists() and ("跨板打標無法確認", "來源專案儲存後已變更。請重新選擇來源專案。") in failures,failures
+        assert 'MANUAL_COPY_SOURCE_SAVED_SOURCE_CHANGED' not in str(failures)
         assert fingerprint(target_path)==old_file and fingerprint(before)==old_dxf
         assert api.resolve_workspace_physical_root_owner(live(),target_key)==opened.owner_id
         assert live()==before_live

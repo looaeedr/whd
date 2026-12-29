@@ -20,6 +20,10 @@ except ModuleNotFoundError:  # python tools/quick_test.py
     from change_test_profile import build_fast_feedback, _is_governance_support_path
 
 ROOT = Path(__file__).resolve().parents[1]
+_CI_PR_WINDOWS = sys.platform == "win32"
+# The #1959 Windows workflow owns this test and supplies publisher-verified
+# CADCraft executables. Linux preflight has neither those binaries nor Win32 Tk.
+_WINDOWS_NATIVE_CADCRAFT_TEST = "tests/test_issue1959_native_windows_whd_button_e2e.py"
 
 
 def _git_paths(root: Path) -> tuple[str, ...]:
@@ -81,7 +85,8 @@ def _product_path(path: str) -> bool:
 def _ci_pr_inputs(root: Path) -> tuple[tuple[str, ...], tuple[str, ...], bool]:
     """Select from the exact localX PR diff, not mutable worktree guesses.
 
-    Changed test files are always included. An existing test may be named in
+    Changed tests are included unless Windows owns the native CADCraft test.
+    An existing test may be named in
     the PR body as: Fast-Feedback-Tests: tests/test_a.py::test_case
     This is only a selection hint: the runner itself must execute pytest.
     """
@@ -124,6 +129,13 @@ def _ci_pr_inputs(root: Path) -> tuple[tuple[str, ...], tuple[str, ...], bool]:
     if len(markers) > 1:
         raise ValueError("CI_PR_DUPLICATE_FEEDBACK_MARKER")
     requested = tuple(markers[0].split()) if markers else ()
+    if not _CI_PR_WINDOWS:
+        if any(node.partition("::")[0] == _WINDOWS_NATIVE_CADCRAFT_TEST
+               for node in requested):
+            raise ValueError("CI_PR_WINDOWS_NATIVE_TEST_REQUIRES_DEDICATED_WORKFLOW")
+        if _WINDOWS_NATIVE_CADCRAFT_TEST in changed:
+            print("WHD_CI_PR_NATIVE_CADCRAFT=DEDICATED_WINDOWS_WORKFLOW", flush=True)
+            changed = tuple(path for path in changed if path != _WINDOWS_NATIVE_CADCRAFT_TEST)
     required = any(_product_path(path) for path in changed)
     changed_product_tests = [
         path for path in changed

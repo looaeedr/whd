@@ -37,8 +37,9 @@ def _native_callback_host(monkeypatch, snapshot, calls):
     provider, _seen = _provider(snapshot)
 
     class CanonicalComposition:
-        def receiving_bay_preview_request(self, namespace, si, bi):
+        def receiving_bay_preview_request(self, namespace, si, bi, *, preview_layout=None, selected_export_flags=None):
             assert namespace is bridge.__dict__, "use genuine Phase6 callback namespace"
+            assert selected_export_flags is not None
             calls.append((si,bi))
             real=provider(si,bi)
             anchor=receiving_bay_assembly_offsets(
@@ -145,8 +146,9 @@ def test_gui_multi_bay_second_source_missing_no_partial_output(
     import fold_designer_bridge as bridge
     source_composition=bridge._phase6_composition(host.fold_designer_app)
     actual=source_composition.receiving_bay_preview_request
-    def missing(namespace,si,bi):
-        request=actual(namespace,si,bi)
+    def missing(namespace,si,bi,*,preview_layout=None,selected_export_flags=None):
+        request=actual(namespace,si,bi,preview_layout=preview_layout,
+                       selected_export_flags=selected_export_flags)
         if bi==1:
             parts=tuple(p for p in request.render_data.assembly_parts
                         if p.part_key!="base_plate")

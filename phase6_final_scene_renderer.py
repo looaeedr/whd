@@ -85,6 +85,7 @@ class Phase6FinalSceneRenderer(Phase6FinalSceneRenderHelpersMixin):
         self.zoom_scale = 1.0
         self.view_initialized = False
         self.base_renderer_render = None
+        self._one_shot_view_request = None
         self.scroll_cid = None
         self.last_interference_diagnostic = None
         self.last_all_parts_collision_audit = None
@@ -95,6 +96,12 @@ class Phase6FinalSceneRenderer(Phase6FinalSceneRenderHelpersMixin):
         # rendered, visible FinalScene material. No mesh is rebuilt for picks.
         self._hole_pick_artists = []
         self._formed_pick_meshes = {}
+        # Optional display tap. Leave disabled for the regular renderer.
+        self.capture_embedded_assembly = False
+        self.embedded_assembly_context_provider = None
+        self.embedded_display_sync = None
+        self.embedded_assembly_frame = None
+        self.embedded_assembly_context = None
         self._hole_double_click_handler = None
         self._hole_double_click_cid = None
 
@@ -139,6 +146,8 @@ class Phase6FinalSceneRenderer(Phase6FinalSceneRenderHelpersMixin):
         return max(hits)[2] if hits else None
 
     def render(self, request: FinalSceneViewRequest | None):
+        self.embedded_assembly_frame = None
+        self.embedded_assembly_context = None
         # Never keep the pick IDs from a prior rendered Bay / visibility state.
         self._hole_pick_artists = []
         self._formed_pick_meshes = {}
@@ -175,6 +184,7 @@ class Phase6FinalSceneRenderer(Phase6FinalSceneRenderHelpersMixin):
                     pass
             triangles = []
             materials = []
+            display_rows = [] if self.capture_embedded_assembly else None
             box_body_piece_dimension_lines = []
             physical_dimension_lines = []
             show_operator_marking = getattr(request, "show_operator_marking", True)
@@ -225,6 +235,8 @@ class Phase6FinalSceneRenderer(Phase6FinalSceneRenderHelpersMixin):
                         ax.add_collection3d(poly)
                         self._hole_pick_artists.append((poly, part_key))
                         self._formed_pick_meshes[poly] = formed_world
+                        if display_rows is not None:
+                            display_rows.append((part_key, part_data.scene, tuple(formed_world)))
                         triangles.extend(formed_world)
                         materials.append(part_data.material)
                     continue
@@ -388,6 +400,8 @@ class Phase6FinalSceneRenderer(Phase6FinalSceneRenderHelpersMixin):
                                 # A box body is several distinct editable
                                 # physical sheets, not one arbitrary "box_body".
                                 self._hole_pick_artists.append((poly, piece_key))
+                                if display_rows is not None:
+                                    display_rows.append((piece_key, piece.render_data.scene, tuple(piece_placed)))
                                 piece_role = str(getattr(piece, "role", "") or "").strip()
                                 # Mesh feature extraction can turn individually
                                 # triangulated/nonplanar skins into a visible grid.
@@ -463,6 +477,8 @@ class Phase6FinalSceneRenderer(Phase6FinalSceneRenderHelpersMixin):
                 )
                 ax.add_collection3d(poly)
                 self._hole_pick_artists.append((poly, part_key))
+                if display_rows is not None:
+                    display_rows.append((part_key, part_data.scene, tuple(placed)))
                 if is_outer_door or is_inner_panel:
                     # CUTTING holes must be real material interiors, not
                     # tessellation outlines. Folded-door crease/BEND geometry
@@ -546,9 +562,7 @@ class Phase6FinalSceneRenderer(Phase6FinalSceneRenderHelpersMixin):
                 bool(getattr(render_data, "show_interference", False))
                 and request.finished_dimensions
                 and any(
-                    str(p.part_key) == "box_body"
-                    and tuple(getattr(p.render_data, "pieces", ()) or ())
-                    for p in assembly_parts
+                    str(p.part_key) == "box_body" for p in assembly_parts
                 )
             ):
                 # A renderer instance persists across 3D redraws: reuse a verified
@@ -615,8 +629,20 @@ class Phase6FinalSceneRenderer(Phase6FinalSceneRenderHelpersMixin):
                 ax.set_box_aspect(spans)
             if request.finished_dimensions and callable(getattr(ax, "text2D", None)):
                 text = " × ".join(self._number_text(v) for v in request.finished_dimensions)
+                dimension_scope = getattr(request, "finished_dimensions_scope", None)
+                dimension_heading = "組合體 3D："
+                if dimension_scope:
+                    dimension_heading += str(dimension_scope) + " "
+                dimension_heading += f"W × H × D = {text} mm"
                 warnings = tuple(getattr(render_data, "warnings", ()) or ()) + tuple(owner_warnings)
-                warning_text = "\n警告：" + "；".join(str(getattr(w, "message", w)) for w in warnings) if warnings else ""
+                warning_labels = {
+                    "WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY":
+                        "雙蓋與固定條只供檢查，不可正式出圖。",
+                }
+                warning_messages = [str(getattr(w, "message", w)) for w in warnings]
+                warning_text = "\n警告：" + "；".join(
+                    warning_labels.get(message, message) for message in warning_messages
+                ) if warnings else ""
                 diagnostic = self.last_interference_diagnostic
                 collision_text = ""
                 if bool(getattr(render_data, "show_interference", False)):
@@ -652,7 +678,7 @@ class Phase6FinalSceneRenderer(Phase6FinalSceneRenderHelpersMixin):
                             )
                 ax.text2D(
                     0.015, 0.985,
-                    f"組合體 3D：W × H × D = {text} mm{warning_text}{collision_text}"
+                    f"{dimension_heading}{warning_text}{collision_text}"
                     + (("\n" + "\n".join(box_body_piece_dimension_lines)) if box_body_piece_dimension_lines else "")
                     + (("\n" + "\n".join(physical_dimension_lines)) if physical_dimension_lines else "")
                     + (f"\n{request.unfolded_blank_text}" if request.unfolded_blank_text else ""),
@@ -660,6 +686,16 @@ class Phase6FinalSceneRenderer(Phase6FinalSceneRenderHelpersMixin):
                 )
             self.last_cutting_mesh = triangles
             self.last_cutting_material = tuple(materials)
+            if display_rows is not None:
+                # EAR/PAD and diagnostic material are not silently promoted
+                # into selectable manufacturing sheets. The view can decline
+                # a frame whose secondary layers it cannot represent yet.
+                context_provider = self.embedded_assembly_context_provider
+                self.embedded_assembly_context = context_provider() if callable(context_provider) else None
+                self.embedded_assembly_frame = (
+                    request, tuple(display_rows),
+                    tuple((skin.part_id, skin.role, tuple(skin.world_triangles)) for skin in trial_skins),
+                )
             return triangles
         if getattr(render_data, "pieces", None):
             meshes = _phase6_box_body_structure_meshes(render_data, thickness=request.thickness)
@@ -800,6 +836,21 @@ class Phase6FinalSceneRenderer(Phase6FinalSceneRenderHelpersMixin):
         self.last_cutting_material = material
         return triangles
 
+    def render_view_only_request(self, request):
+        """Render one detached display request through the installed Main lifecycle.
+
+        The one-shot request is consumed by the existing 3D wrapper, which
+        clears the previous axes and preserves the current camera before
+        delegating to this renderer. It never becomes project state.
+        """
+        if self.base_renderer_render is None:
+            return self.render(request)
+        self._one_shot_view_request = request
+        try:
+            return self.renderer.render()
+        finally:
+            self._one_shot_view_request = None
+
     def configure_3d_only_figure(self):
         _configure_3d_only_figure(self.renderer)
 
@@ -847,6 +898,8 @@ class Phase6FinalSceneRenderer(Phase6FinalSceneRenderHelpersMixin):
             except AttributeError:
                 elev, azim = 30, -45
             ax.clear()
+            self.embedded_assembly_frame = None
+            self.embedded_assembly_context = None
             self._hole_pick_artists = []
             self._formed_pick_meshes = {}
             ax2d = getattr(self.renderer, "ax2d", None)
@@ -855,8 +908,12 @@ class Phase6FinalSceneRenderer(Phase6FinalSceneRenderHelpersMixin):
                 ax2d.axis("off")
             apply_mpl_dark_theme(getattr(ax, "figure", None), (ax, ax2d))
             self.configure_3d_only_figure()
+            request = self._one_shot_view_request
+            self._one_shot_view_request = None
+            detached = request is not None
             try:
-                request = request_provider()
+                if request is None:
+                    request = request_provider()
                 if generation != self._view_render_generation:
                     return None  # Superseded while querying FinalScene.
                 self.render(request)
@@ -868,6 +925,8 @@ class Phase6FinalSceneRenderer(Phase6FinalSceneRenderHelpersMixin):
                     return None  # Do not publish an old error on a newer view.
                 self.last_cutting_mesh = []
                 self.last_cutting_material = None
+                self.embedded_assembly_frame = None
+                self.embedded_assembly_context = None
                 self.cutting_mesh_error = str(exc)
                 reporter = self._error_reporter
                 if callable(reporter):
@@ -902,6 +961,10 @@ class Phase6FinalSceneRenderer(Phase6FinalSceneRenderHelpersMixin):
                 return None
             if callable(requested_draw):
                 requested_draw()
+            if generation == self._view_render_generation and callable(self.embedded_display_sync):
+                self.embedded_display_sync(
+                    committed=not detached and self.cutting_mesh_error is None,
+                )
             return None
 
         self.renderer.render = render_3d_only

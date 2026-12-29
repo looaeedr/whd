@@ -1,0 +1,146 @@
+"""True Main route for the saved, explicitly confirmed L-primary source."""
+import os
+import sys
+import tkinter as tk
+from tkinter import filedialog, messagebox
+from hashlib import sha256
+from pathlib import Path
+
+import ezdxf
+import pytest
+
+from ae_engine import manufacturing_api as api
+from phase6_project_file import PROJECT_SCHEMA, read_project, write_project
+from tests.test_issue3509_l_primary_main import _base
+from tests.test_issue3509_mixed_formal_source import _rows, _source
+
+
+pytestmark = [pytest.mark.requires_tk_display,
+    pytest.mark.skipif(sys.platform.startswith('linux') and not os.environ.get('DISPLAY'),
+                       reason='requires native Tk display')]
+
+
+def _body_text(rows):
+    return '; '.join(','.join(map(str, (
+        row['group_id'], row['cover_id'].rsplit('_', 1)[-1], row['host_u'], row['host_v'],
+        row['cover_slot_width_mm'], row['cover_slot_length_mm'],
+        row['cover_slot_rotation_deg'], row['strip_diameter_mm'],
+    ))) for row in rows)
+
+
+def test_l_formal_main_confirm_save_open_and_single_dxf(tmp_path, monkeypatch):
+    from gui import Phase6PrimaryApplication
+
+    base = _base()
+    check, _ = api.confirm_wire_pull_operator_l_primary_check(
+        base, expected_snapshot=base, side='right', seat_mm=48., leg_mm=12.)
+    source_path = Path(write_project(
+        tmp_path / 'saved-v30.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': check}))
+    source_bytes = source_path.read_bytes()
+
+    legal = Path(write_project(
+        tmp_path / 'ordinary.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': _source()}))
+    old_folder = tmp_path / 'old-dxfs'
+    old_dxf = Path(next(iter(api.save_wire_pull_saved_project_dxf(
+        legal, old_folder, expected_source_sha256=sha256(legal.read_bytes()).hexdigest()).values())))
+    old_doc = ezdxf.readfile(old_dxf)
+    assert old_doc.units == 4 and not old_doc.audit().errors
+    old_state = old_dxf.read_bytes(), old_dxf.stat().st_mtime_ns
+
+    saved_as = tmp_path / 'saved-v31.p6fold'
+    output = tmp_path / 'l-formal-composed.dxf'
+    errors, callbacks, dialogs = [], [], []
+    root = tk.Tk()
+    root.geometry('1500x1000+0+0')
+    root.report_callback_exception = lambda *args: callbacks.append(args[-1])
+    monkeypatch.setattr(messagebox, 'showerror', lambda title, text, **kw: errors.append((title, text)))
+    monkeypatch.setattr(messagebox, 'showinfo', lambda *args, **kw: None)
+    monkeypatch.setattr(messagebox, 'showwarning', lambda *args, **kw: None)
+    monkeypatch.setattr(filedialog, 'askdirectory', lambda **kw: dialogs.append(('directory', kw)) or '')
+    monkeypatch.setattr(filedialog, 'asksaveasfilename', lambda **kw: dialogs.append(('save', kw)) or '')
+    try:
+        host = Phase6PrimaryApplication(root)
+        root.update()
+        app = host.fold_designer_app
+        controller = host.project_controller
+
+        monkeypatch.setattr(filedialog, 'askopenfilename', lambda **kw: str(source_path))
+        app.project_file_menu.invoke(0)
+        root.update()
+        assert not errors and not callbacks
+        controls = app._wire_pull_source_controls
+        pairs = app._wire_pull_mixed_body_pairs_controls
+        assert controller.committed_snapshot() == check
+        assert check['wire_pull_standard']['version'] == 30
+        assert pairs.frame.winfo_manager() and pairs.entry.instate(('!disabled',))
+
+        # A saved v30 CHECK remains blocked before either output chooser.
+        dialogs.clear()
+        app.output_export_button.invoke()
+        root.update()
+        assert errors and not dialogs
+        assert 'L 型主固定條只供檢查' in errors[-1][1]
+        errors.clear()
+
+        _strip_rows, body_rows = _rows()
+        pairs.rows.set(_body_text(body_rows))
+        original_rows = pairs.rows.get()
+        monkeypatch.setattr(messagebox, 'askyesno', lambda *args, **kw: False)
+        pairs.button.invoke()
+        root.update()
+        assert controller.committed_snapshot() == check
+        assert pairs.rows.get() == original_rows and source_path.read_bytes() == source_bytes
+        assert '已取消確認' in pairs.status.get()
+
+        monkeypatch.setattr(messagebox, 'askyesno', lambda *args, **kw: True)
+        pairs.button.invoke()
+        root.update()
+        confirmed = controller.committed_snapshot()
+        assert confirmed['wire_pull_standard']['version'] == 31
+        assert source_path.read_bytes() == source_bytes
+        assert len(app._phase6_committed_source_result.geometry.parts) == 11
+        print('Main confirmed explicit L body pairs; v30 file remained unchanged', flush=True)
+
+        monkeypatch.setattr(filedialog, 'asksaveasfilename', lambda **kw: str(saved_as))
+        app.project_file_menu.invoke(2)
+        root.update()
+        assert read_project(saved_as)['snapshot'] == confirmed
+        monkeypatch.setattr(filedialog, 'askopenfilename', lambda **kw: str(saved_as))
+        app.project_file_menu.invoke(0)
+        root.update()
+        assert not errors and not callbacks and controller.committed_snapshot() == confirmed
+        controls = app._wire_pull_source_controls
+        pairs = app._wire_pull_mixed_body_pairs_controls
+        assert pairs.entry.instate(('disabled',)) and pairs.button.instate(('disabled',))
+        assert pairs.rows.get() == _body_text(body_rows)
+        assert '正式出圖' in controls.status.get()
+
+        proposal, expected, _bounds, _dimensions, fields = (
+            api.project_wire_pull_left_mixed_l_manufacturing_workspace(confirmed))
+        assert fields[0] == 'right'
+        actual = app._phase6_committed_source_result
+        assert tuple(p.part_key for p in actual.geometry.parts) == tuple(
+            p.part_key for p in expected.geometry.parts)
+        for part in expected.geometry.parts:
+            replayed = actual.geometry.part(part.part_key)
+            assert replayed.formed_world_triangles == part.formed_world_triangles
+            assert replayed.render_data.material.equals(part.render_data.material)
+        primary = next(p for p in expected.geometry.parts if p.part_key == 'left_mixed_l_strip_primary')
+        assert app.activate_part(primary.part_key)
+        root.update()
+        assert app.final_scene_view.last_cutting_material[0].equals(primary.render_data.material)
+        print('Save/Open 2D material and 3D triangles match the same Engine projection', flush=True)
+
+        dialogs.clear()
+        monkeypatch.setattr(filedialog, 'asksaveasfilename', lambda **kw: str(output))
+        app.output_export_button.invoke()
+        root.update()
+        assert output.exists() and not errors and not callbacks
+        exported = ezdxf.readfile(output)
+        assert exported.units == 4 and not exported.audit().errors
+        assert (old_dxf.read_bytes(), old_dxf.stat().st_mtime_ns) == old_state
+        assert source_path.read_bytes() == source_bytes
+        assert not (tmp_path / 'l-formal-composed').exists()
+        print('Main formal button wrote one composed DXF; mm/audit 0; prior DXF preserved', flush=True)
+    finally:
+        root.destroy()

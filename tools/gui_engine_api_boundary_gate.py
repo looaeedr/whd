@@ -1,4 +1,4 @@
-"""Executable, fail-closed non-regrowth guard for the GUI -> Engine API seam.
+"""Executable, fail-closed non-regrowth guard for GUI API ownership and operator text.
 
 Compares AST violation fingerprints between exact PR base/head. Existing
 legacy crossings are not automatically claimed fixed, but may not increase.
@@ -33,6 +33,86 @@ FABRICATION_VALUES = {
 }
 
 
+# Keep abbreviations, units, schema keys and diagnostics distinct from GUI copy.
+_OPERATOR_RAW_ID = re.compile(
+    r"(?<![\w./-])(?:"
+    r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+){2,}|"
+    r"[a-z][a-z0-9]*(?:_[a-z0-9]+){2,}|"
+    r"(?:lid|head|tail|box_body)[/:][a-z][a-z0-9_]*"
+    r")(?![\w./-])", re.ASCII
+)
+_OPERATOR_ENGLISH = re.compile(r"[A-Za-z]+(?:[ -][A-Za-z]+)+")
+_DIALOG_METHODS = {
+    "showerror", "showwarning", "showinfo", "askyesno", "askyesnocancel",
+    "askokcancel", "askretrycancel", "askquestion",
+}
+
+
+def _operator_text_arguments(call: ast.Call):
+    """Yield visible text arguments, not technical keys or arbitrary .set()."""
+    name = ast.unparse(call.func)
+    method = name.rsplit(".", 1)[-1]
+    for keyword in call.keywords:
+        if keyword.arg in {"text", "label", "title", "message"}:
+            yield name, keyword.value
+    if method in _DIALOG_METHODS:
+        yield from ((name, arg) for arg in call.args[:2])
+    elif isinstance(call.func, ast.Attribute) and method == "set" and (
+        name.split(".")[-2].endswith(("status", "status_var"))
+    ):
+        yield from ((name, arg) for arg in call.args[:1])
+
+
+def _is_raw_exception(node: ast.AST, name: str) -> bool:
+    if isinstance(node, ast.Name):
+        return node.id == name
+    if isinstance(node, ast.Call):
+        return (
+            isinstance(node.func, ast.Name) and node.func.id in {"str", "repr", "format"}
+            and bool(node.args) and _is_raw_exception(node.args[0], name)
+        )
+    if isinstance(node, (ast.Attribute, ast.Subscript, ast.FormattedValue)):
+        return _is_raw_exception(node.value, name)
+    if isinstance(node, ast.JoinedStr):
+        return any(_is_raw_exception(value, name) for value in node.values)
+    if isinstance(node, ast.BinOp):
+        return _is_raw_exception(node.left, name) or _is_raw_exception(node.right, name)
+    return False
+
+
+def _operator_findings(root: ast.AST, findings: Counter[str]) -> None:
+    """Count new direct violations; indirect flows require operator-entry tests."""
+    def inspect(origin: str, value: ast.AST) -> None:
+        texts = value.values if isinstance(value, ast.JoinedStr) else (value,)
+        for part in texts:
+            if not isinstance(part, ast.Constant) or not isinstance(part.value, str):
+                continue
+            copy = part.value.strip()
+            for token in _OPERATOR_RAW_ID.findall(copy):
+                findings[f"GUI_OPERATOR_RAW_IDENTIFIER:{origin}:{token}"] += 1
+            if _OPERATOR_ENGLISH.fullmatch(copy) and re.search(r"[a-z]", copy):
+                findings[f"GUI_OPERATOR_ENGLISH_COPY:{origin}:{copy}"] += 1
+
+    for node in ast.walk(root):
+        if isinstance(node, ast.Call):
+            for origin, value in _operator_text_arguments(node):
+                inspect(origin, value)
+        elif isinstance(node, ast.Assign) and isinstance(node.value, ast.Dict):
+            if any(isinstance(target, ast.Name) and target.id == "_FACE_LABELS"
+                   for target in node.targets):
+                for value in node.value.values:
+                    inspect("_FACE_LABELS", value)
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            for statement in node.body:
+                for call in ast.walk(statement):
+                    if not isinstance(call, ast.Call):
+                        continue
+                    for origin, value in _operator_text_arguments(call):
+                        if _is_raw_exception(value, node.name):
+                            findings[f"GUI_OPERATOR_RAW_EXCEPTION:{origin}"] += 1
+
+
+
 class BoundaryGateError(RuntimeError):
     pass
 
@@ -64,6 +144,8 @@ def violations(source: str, path: str) -> Counter[str]:
         root = ast.parse(source, filename=path)
     except SyntaxError as exc:
         raise BoundaryGateError(f"{path}: invalid Python syntax: {exc}") from exc
+    if gui:
+        _operator_findings(root, findings)
     for node in ast.walk(root):
         if isinstance(node, ast.Import):
             for alias in node.names:

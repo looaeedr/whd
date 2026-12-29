@@ -7,6 +7,8 @@ save-reload acceptance case automatically.
 """
 from __future__ import annotations
 
+from dataclasses import asdict
+import json
 import time
 import tkinter as tk
 
@@ -108,8 +110,48 @@ def test_registered_assembly_intent_gui_2d_3d_collision_and_reload_matrix(
         designer._phase6_3d_display_mode = "assembly"
         bundle = bridge._phase6_final_scene_adapter(designer).query_assembly_render_data()
 
-        assert dict(getattr(designer, "_phase6_last_relief_errors", {}) or {}) == {}
+        relief_errors = dict(getattr(designer, "_phase6_last_relief_errors", {}) or {})
         solutions = dict(getattr(designer, "_phase6_last_relief_solutions", {}) or {})
+        if relief_errors and intent.value == "OVERLAY":
+            from phase6_manufacturing_adapter import operator_finished_dimensions_for_app
+
+            def source_row(part):
+                data = part.render_data
+                return {
+                    "part": part.part_key,
+                    "placement": part.placement,
+                    "offset": part.offset,
+                    "x_profile": part.x_profile,
+                    "y_profile": part.y_profile,
+                    "material_wkb": data.material.wkb_hex,
+                    "fold_guides": [asdict(guide) for guide in data.fold_guides],
+                }
+
+            # Print only this repository test's failed geometry. Capture the
+            # original cap render and resolved body before making any change.
+            print("WHD_RELIEF_GUI_FAILURE=", json.dumps({
+                "intent": intent.value,
+                "dimensions": operator_finished_dimensions_for_app(designer),
+                "settings_t": designer._settings_values.get("t"),
+                "snapshot_t": designer._phase6_input_snapshot.get("t"),
+                "sources": [
+                    source_row(part) for part in bundle.assembly_parts
+                    if part.part_key == "box_body"
+                ] + [source_row(part) for part in bundle.interference_probe_parts],
+                "solutions": {
+                    key: {
+                        "shadow": solution.shadow_validation,
+                        "residual": asdict(solution.residual_projection)
+                        if solution.residual_projection is not None else None,
+                        "material_wkb": solution.solved_render_data.material.wkb_hex,
+                        "fold_guides": [
+                            asdict(guide) for guide in solution.solved_render_data.fold_guides
+                        ],
+                    }
+                    for key, solution in solutions.items()
+                },
+            }, ensure_ascii=False, default=repr, sort_keys=True))
+        assert relief_errors == {}
         assert set(solutions) >= {"head", "tail"}
         for key in ("head", "tail"):
             solution = solutions[key]

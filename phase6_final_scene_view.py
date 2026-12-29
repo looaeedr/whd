@@ -65,9 +65,15 @@ from phase6_final_scene_renderer import (
 )
 
 
-def build_wire_pull_committed_view_request(source, dimensions, visible_part_keys):
+def build_wire_pull_committed_view_request(
+    source, dimensions, visible_part_keys, *, finished_dimensions_scope=None,
+):
     """Project a resolved WirePull source into its assembly display request."""
     width, height, depth, thickness = dimensions
+    if finished_dimensions_scope is None:
+        measured = manufacturing_api.project_wire_pull_plain_overlay_view_dimensions(source.geometry)
+        if measured is not None:
+            width, height, depth = measured
     render_data = _project_assembly_scene_render_data(
         assembly_parts=source.geometry.parts,
         visible_part_keys=visible_part_keys,
@@ -76,6 +82,7 @@ def build_wire_pull_committed_view_request(source, dimensions, visible_part_keys
     return FinalSceneViewRequest(
         render_data, (), (), "assembly",
         finished_dimensions=(width, height, depth), thickness=thickness,
+        finished_dimensions_scope=finished_dimensions_scope,
     )
 
 
@@ -431,7 +438,8 @@ class Phase6FinalSceneViewAdapter:
     def build_request(self):
         dependencies = self.dependencies
         active_part = str(dependencies.active_part() or "")
-        if not active_part:
+        view_mode = str(dependencies.display_mode() or "single")
+        if not active_part and view_mode != "assembly":
             return None
 
         snapshot = dict(dependencies.input_snapshot() or {})
@@ -439,7 +447,6 @@ class Phase6FinalSceneViewAdapter:
         thickness = _operator_final_scene_thickness(snapshot, settings)
         alpha_bend = float(dependencies.alpha_bend())
         dimensions = dependencies.operator_dimensions
-        view_mode = str(dependencies.display_mode() or "single")
 
         if view_mode == "assembly":
             provider = dependencies.assembly_render_provider

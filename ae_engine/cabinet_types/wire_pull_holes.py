@@ -37,6 +37,9 @@ class HoleOptions:
     opposite_diagonal: bool = False
     # Legacy persisted snapshots omit this key and retain their exact pitch.
     fixed_layout: str = FIXED_LAYOUT_LEGACY
+    # None preserves the legacy rear-only automatic anchor source. An explicit
+    # tuple is the Engine-owned set of original physical faces to generate.
+    anchor_faces: tuple[tuple[str, str], ...] | None = None
 
 
 def _fixed_division_count(span, options):
@@ -62,11 +65,75 @@ class HoleMember:
 
 @dataclass(frozen=True)
 class HoleAddition:
-    """Operator-owned stable group ID; one record adds the whole pair."""
+    """A stable explicit group: legacy world XY or selected-face flat UV.
+
+    A selected-face UV source may name one of the original physical plates.
+    Old rear XY and body-side UV records retain their original owner encoding.
+    """
     group_id: str
     kind: str
     face_id: str
-    xy: tuple[float, float]
+    xy: tuple[float, float] | None
+    face_uv: tuple[float, float] | None = None
+    part_key: str | None = None
+
+
+_BODY_UV_ANCHOR_NORMALS = {("box_body", "left"): (-1, 0, 0),
+                           ("box_body", "right"): (1, 0, 0)}
+_OUTER_UV_ANCHOR_NORMALS = {("head", "outer"): (0, 1, 0),
+                            ("tail", "outer"): (0, -1, 0),
+                            ("lid", "outer"): (0, 0, 1)}
+UV_ANCHOR_NORMALS = {**_BODY_UV_ANCHOR_NORMALS, **_OUTER_UV_ANCHOR_NORMALS}
+
+
+def addition_owner(addition):
+    """Resolve the discriminated source identity, never infer an outer owner."""
+    if not isinstance(addition.face_id, str) or (addition.part_key is not None and not isinstance(addition.part_key, str)):
+        raise ValueError("WIRE_PULL_HOLE_ADDITION_OWNER_UNSUPPORTED")
+    identity = (addition.part_key, addition.face_id)
+    if addition.part_key is None:
+        if addition.face_id == "outer":
+            raise ValueError("WIRE_PULL_HOLE_ADDITION_OWNER_UNSUPPORTED")
+        return ("box_body", addition.face_id)
+    if (addition.kind != "anchor" or identity not in _OUTER_UV_ANCHOR_NORMALS
+            or addition.xy is not None or addition.face_uv is None):
+        raise ValueError("WIRE_PULL_HOLE_ADDITION_OWNER_UNSUPPORTED")
+    return identity
+
+
+def addition_position_space(kind, face_id, part_key=None):
+    if not isinstance(face_id, str) or (part_key is not None and not isinstance(part_key, str)):
+        return "XY"
+    identity = ("box_body" if part_key is None else part_key, face_id)
+    return "UV" if kind == "anchor" and identity in UV_ANCHOR_NORMALS else "XY"
+
+
+def _side_source(addition):
+    return addition_position_space(addition.kind, addition.face_id, addition.part_key) == "UV"
+
+
+def group_position(proposal, group_id):
+    """Project the current group input in the same coordinate space it owns."""
+    addition = next((a for a in proposal.additions if a.group_id == group_id), None)
+    auto_identity = None
+    if isinstance(group_id, str):
+        parts = group_id.split(":")
+        if len(parts) == 4 and parts[:2] == ["anchor", "auto"]:
+            auto_identity = next(((owner, face_id) for name, owner, face_id in _AUTO_ANCHOR_FACE_OWNERS
+                                  if name == parts[2]), None)
+    uv = (addition is not None and _side_source(addition)) or auto_identity is not None
+    if uv:
+        owner, face_id = addition_owner(addition) if addition is not None else auto_identity
+        matches = [m for m in proposal.members if m.group_id == group_id
+                   and (m.part_key, m.face_id) == (owner, face_id)]
+    else:
+        matches = [m for m in proposal.members if m.group_id == group_id and m.part_key == "box_body"]
+    if len(matches) != 1:
+        raise ValueError("WIRE_PULL_HOLE_GROUP_SOURCE_REQUIRED")
+    member = matches[0]
+    if uv:
+        return "UV", (member.feature.offset.x, member.feature.offset.y)
+    return "XY", member.world[:2]
 
 
 @dataclass(frozen=True)
@@ -186,6 +253,36 @@ def _anchor_points(bounds, d):
     return points
 
 
+_AUTO_ANCHOR_FACE_OWNERS = (
+    ("rear", "box_body", "rear"),
+    ("left", "box_body", "left"),
+    ("right", "box_body", "right"),
+    ("head", "head", "outer"),
+    ("tail", "tail", "outer"),
+    ("lid", "lid", "outer"),
+)
+
+
+def _formed_face_plane_bounds(part, face):
+    """Measure the real formed skin in the MountFace's own world datum."""
+    origin = face.world_origin
+    normal = face.outward_normal
+    points = []
+    for triangle in part.world_triangles:
+        if all(abs(sum((point[i] - origin[i]) * normal[i] for i in range(3))) <= TOL
+               for point in triangle):
+            points.extend(triangle)
+    if not points:
+        raise ValueError("WIRE_PULL_ANCHOR_FACE_SOURCE_REQUIRED:" + face.face_id)
+    projected = [
+        (sum((point[i] - origin[i]) * face.u_direction[i] for i in range(3)),
+         sum((point[i] - origin[i]) * face.v_direction[i] for i in range(3)))
+        for point in points
+    ]
+    return tuple((min(point[axis] for point in projected),
+                  max(point[axis] for point in projected)) for axis in (0, 1))
+
+
 def _slot(width, length):
     width,length=_positive(width),_positive(length)
     if length<=width:
@@ -200,7 +297,12 @@ def _member(group, kind, part, face, xy, diameter, *, slot_rotation=None):
     # front/rear only, and the two paired world points are deliberately distinct.
     if face.outward_normal not in ((0,0,1),(0,0,-1)):
         raise ValueError("WIRE_PULL_HOLE_DIRECTION_UNSUPPORTED")
-    p=(xy[0],xy[1],face.world_origin[2]); u,v=_uv(face,p)
+    p=(xy[0],xy[1],face.world_origin[2])
+    return _member_at_world(group, kind, part, face, p, diameter, slot_rotation=slot_rotation)
+
+
+def _member_at_world(group, kind, part, face, p, diameter, *, slot_rotation=None):
+    u,v=_uv(face,p)
     kw=dict(anchor=FeatureAnchor.ABSOLUTE_FINISHED_FACE,offset=Vec2(u,v),
             layer="CUTTING",source_type="WIRE_PULL_"+kind.upper(),
             source_params=(("group_id",group),("face_id",face.face_id)))
@@ -761,6 +863,16 @@ def _build(spec, options, *, manual=(), overrides=(), additions=(), removed=(), 
     for v in vars(options.defaults).values(): _positive(v)
     if any(type(v) is not bool for v in (options.fixed,options.seal,options.anchor,options.opposite_diagonal)):
         raise ValueError("WIRE_PULL_HOLE_ENABLE_INVALID")
+    if options.anchor_faces is not None:
+        valid_identities = tuple((owner, face_id) for _name, owner, face_id in _AUTO_ANCHOR_FACE_OWNERS)
+        if (not isinstance(options.anchor_faces, tuple)
+                or any(not isinstance(identity, tuple) or len(identity) != 2
+                       or any(type(value) is not str for value in identity)
+                       for identity in options.anchor_faces)
+                or len(set(options.anchor_faces)) != len(options.anchor_faces)
+                or tuple(identity for identity in valid_identities if identity in options.anchor_faces)
+                != options.anchor_faces):
+            raise ValueError("WIRE_PULL_ANCHOR_FACE_SELECTION_INVALID")
     if options.fixed_layout not in (FIXED_LAYOUT_LEGACY, FIXED_LAYOUT_SPAN_TIERS):
         raise ValueError("WIRE_PULL_FIXED_LAYOUT_INVALID")
     d=options.defaults
@@ -825,25 +937,62 @@ def _build(spec, options, *, manual=(), overrides=(), additions=(), removed=(), 
             pair(f"seal:{face.face_id}","seal",face,sum(b[0])/2,
                  b[1][1]-d.seal_offset if top else b[1][0]+d.seal_offset)
     if options.anchor:
-        for label,x,y in _anchor_points(_rear_bounds(body,rear),d):
-            group="anchor:"+label
-            center=xy(group,x,y)
-            if group not in removed_ids:
-                members.append(_member(group,"anchor",body,rear,center,16.))
+        selected_anchor_faces = ((("box_body", "rear"),) if options.anchor_faces is None
+                                 else options.anchor_faces)
+        by_face = {(owner, face_id): (name, topology.part(owner), _face(topology.part(owner), face_id))
+                   for name, owner, face_id in _AUTO_ANCHOR_FACE_OWNERS}
+        for identity in selected_anchor_faces:
+            selected, part, face = by_face[identity]
+            bounds = (_rear_bounds(body, face) if selected == "rear"
+                      else _formed_face_plane_bounds(part, face))
+            for label, x, y in _anchor_points(bounds, d):
+                group = "anchor:" + label if selected == "rear" else "anchor:auto:" + selected + ":" + label
+                used.add(group)
+                if group in removed_ids:
+                    continue
+                if selected == "rear":
+                    center = moves.get(group, (x, y))
+                    members.append(_member(group, "anchor", part, face, center, 16.))
+                else:
+                    default_world = tuple(face.world_origin[i] + x * face.u_direction[i]
+                                          + y * face.v_direction[i] for i in range(3))
+                    default_uv = _uv(face, default_world)
+                    uv = moves.get(group, default_uv)
+                    if (not isinstance(uv, tuple) or len(uv) != 2
+                            or any(isinstance(value, bool) or not isinstance(value, (int, float))
+                                   or not isfinite(value) for value in uv)):
+                        raise ValueError("WIRE_PULL_HOLE_OVERRIDE_INVALID")
+                    world = _world(face, *uv)
+                    members.append(_member_at_world(group, "anchor", part, face, world, 16.))
     # Additional groups are explicit sources, never guessed new support faces.
     for a in additions:
-        face=_face(body,a.face_id)
-        if (a.kind=="anchor" and face.face_id!="rear") or (a.kind!="anchor" and face not in tuple(f for f,_ in supports)):
+        identity = addition_owner(a)
+        owner, face_id = identity
+        part = topology.part(owner)
+        face = _face(part, face_id)
+        side = _side_source(a)
+        if (a.kind == "anchor" and identity not in UV_ANCHOR_NORMALS and identity != ("box_body", "rear")
+                or a.kind != "anchor" and (owner != "box_body" or face not in tuple(f for f,_ in supports))):
             raise ValueError("WIRE_PULL_HOLE_ADDITION_FACE_UNSUPPORTED")
-        if not isinstance(a.xy,tuple) or len(a.xy)!=2 or any(isinstance(v,bool) or not isinstance(v,(int,float)) or not isfinite(v) for v in a.xy):
+        if side and a.xy is not None or not side and a.face_uv is not None:
+            raise ValueError("WIRE_PULL_HOLE_ADDITION_POSITION_INVALID")
+        point = a.face_uv if side else a.xy
+        if not isinstance(point,tuple) or len(point)!=2 or any(isinstance(v,bool) or not isinstance(v,(int,float)) or not isfinite(v) for v in point):
             raise ValueError("WIRE_PULL_HOLE_ADDITION_POSITION_INVALID")
         used.add(a.group_id)
         if not getattr(options,a.kind) or a.group_id in removed_ids:
             continue
-        if a.kind=="anchor":
-            members.append(_member(a.group_id,a.kind,body,face,xy(a.group_id,*a.xy),16.))
+        if side:
+            # Selected physical MountFace owns its UV input and override.
+            # Keep the actual world transform and require the recognized orientation.
+            if face.outward_normal != UV_ANCHOR_NORMALS[identity]:
+                raise ValueError("WIRE_PULL_HOLE_DIRECTION_UNSUPPORTED")
+            world = _world(face, *xy(a.group_id, *point))
+            members.append(_member_at_world(a.group_id,"anchor",part,face,world,16.))
+        elif a.kind=="anchor":
+            members.append(_member(a.group_id,a.kind,body,face,xy(a.group_id,*point),16.))
         else:
-            pair(a.group_id,a.kind,face,*a.xy,0 if a.kind=="fixed" else None)
+            pair(a.group_id,a.kind,face,*point,0 if a.kind=="fixed" else None)
     def dormant_kind(key):
         # Disabling a category hides only its derived members. Retain explicit
         # operator edit sources, so re-enable can replay them. Unrecognized
@@ -855,7 +1004,17 @@ def _build(spec, options, *, manual=(), overrides=(), additions=(), removed=(), 
         if len(parts)==2 and parts[0]=="seal" and parts[1] in {f.face_id for f,_ in supports}:
             return "seal" if not options.seal else None
         if len(parts)==2 and parts[0]=="anchor" and parts[1] in ("bl","br","tl","tr","bottom-mid","top-mid","left-mid","right-mid"):
-            return "anchor" if not options.anchor else None
+            rear_selected = (options.anchor_faces is None
+                             or ("box_body", "rear") in options.anchor_faces)
+            return "anchor" if not options.anchor or not rear_selected else None
+        if (len(parts) == 4 and parts[:2] == ["anchor", "auto"]
+                and parts[2] in {row[0] for row in _AUTO_ANCHOR_FACE_OWNERS}
+                and parts[3] in ("bl", "br", "tl", "tr", "bottom-mid", "top-mid", "left-mid", "right-mid")):
+            selected = set((("box_body", "rear"),) if options.anchor_faces is None
+                           else options.anchor_faces)
+            identity = next(((owner, face_id) for name, owner, face_id in _AUTO_ANCHOR_FACE_OWNERS
+                             if name == parts[2]), None)
+            return "anchor" if not options.anchor or identity not in selected else None
         return None
     if any(not dormant_kind(k) for k in (set(moves)|removed_ids)-used):
         conflicts.append("WIRE_PULL_HOLE_OVERRIDE_SOURCE_CHANGED")
@@ -888,13 +1047,17 @@ def _build(spec, options, *, manual=(), overrides=(), additions=(), removed=(), 
                 raise ValueError("WIRE_PULL_HOLE_SIZE_OVERRIDE_KIND_MISMATCH")
             feature=replace(m.feature,points=_slot(edit.slot_width,edit.slot_length))
         members[i]=replace(m,feature=feature)
-    added_kinds={a.group_id:a.kind for a in additions}
+    added_by_group = {a.group_id:a for a in additions}
     for group,part_key in set(by_member)-found:
-        kind=added_kinds.get(group) or dormant_kind(group)
+        addition = added_by_group.get(group)
+        kind = addition.kind if addition is not None else dormant_kind(group)
         if kind is None and group in used and group in removed_ids:
             kind=group.split(":")[0]
-        if (kind not in ("fixed","seal","anchor") or part_key not in
-                (("box_body",) if kind=="anchor" else ("box_body","lid"))
+        if kind == "anchor":
+            owners = (addition_owner(addition)[0],) if addition is not None else ("box_body",)
+        else:
+            owners = ("box_body", "lid")
+        if (kind not in ("fixed","seal","anchor") or part_key not in owners
                 or (group not in removed_ids and getattr(options,kind))):
             conflicts.append("WIRE_PULL_HOLE_SIZE_OVERRIDE_SOURCE_CHANGED")
     # Canonical existing feature renderer preserves manual CUTTING and MARKING.
@@ -962,6 +1125,8 @@ def propose(spec, options=HoleOptions(), *, manual=(), overrides=(), additions=(
     if not plan.conflicts or any("FACE_MATERIAL_INSUFFICIENT" in c for c in plan.conflicts):
         return plan
     alternatives=[]
+    # Existing alternatives are limited to body groups. A conflict on a
+    # separate physical outer plate is refused, never relocated to another face.
     groups={m.group_id:m for m in plan.members if m.part_key=="box_body"}
     moved=dict(plan.overrides)
     # A narrow support cannot be repaired by sliding its holes along the rail.
@@ -969,7 +1134,7 @@ def propose(spec, options=HoleOptions(), *, manual=(), overrides=(), additions=(
                   and (":OVERLAP:" in c or ":EXISTING_" in c) for c in plan.conflicts)]
     relevant.sort(key=lambda k:(k not in moved,groups[k].kind!="seal",k))
     for key in relevant[:4]:
-        member=groups[key]; x,y=member.world[:2]
+        member=groups[key]; _, (x,y)=group_position(plan,key)
         directions=((0,1),(0,-1)) if member.kind!="anchor" else ((0,1),(0,-1),(1,0),(-1,0))
         for distance in (5.,10.,15.,20.,30.,40.,60.,80.,100.):
             for dx,dy in directions:
@@ -999,7 +1164,8 @@ def choose_alternative(spec, proposal, alternative, *, manual=()):
     return chosen
 
 
-def _confirmed_renders(spec, proposal, *, manual=(), rear_flat_cover=None, left_flat_cover=None):
+def _confirmed_renders(spec, proposal, *, manual=(), rear_flat_cover=None, left_flat_cover=None,
+                       physical_feature_additions=None):
     """One source check and canonical render owner, independent of hole meshing."""
     if rear_flat_cover is None and left_flat_cover is None:
         source=resolve(spec)
@@ -1014,10 +1180,45 @@ def _confirmed_renders(spec, proposal, *, manual=(), rear_flat_cover=None, left_
         raise ValueError("WIRE_PULL_HOLE_SOURCE_CHANGED")
     if fresh.conflicts:
         raise ValueError("WIRE_PULL_HOLE_CONFLICT:"+";".join(fresh.conflicts))
+    additions_by_part = {} if physical_feature_additions is None else dict(physical_feature_additions)
+    def valid_head_tail_fixed_additions(key, rows):
+        if key not in {"head", "tail"} or not isinstance(rows, (tuple, list)) or len(rows) < 2:
+            return False
+        groups = []
+        band_groups = []
+        group_indices = []
+        for feature in rows:
+            if (not isinstance(feature, CircleFeature)
+                    or feature.diameter != 5.3
+                    or feature.anchor is not FeatureAnchor.ABSOLUTE_FINISHED_FACE
+                    or feature.layer != "CUTTING" or feature.add_centerline
+                    or feature.rotation_deg != 0
+                    or feature.source_type != "WIRE_PULL_FIXED"
+                    or len(feature.source_params) != 2
+                    or feature.source_params[1] != ("face_id", "outer")):
+                return False
+            group = feature.source_params[0][1]
+            if (feature.source_params[0][0] != "group_id"
+                    or type(group) is not str
+                    or not group.startswith(f"fixed:{key}_flat_cover:")
+                    or not group.rsplit(":", 1)[-1].isdigit()):
+                return False
+            groups.append(group)
+            band_groups.append(group.rsplit(":", 1)[0])
+            group_indices.append(int(group.rsplit(":", 1)[-1]))
+        return (len(set(groups)) == len(rows)
+                and len(set(band_groups)) == 1
+                and sorted(group_indices) == list(range(len(rows))))
+
+    if (len(additions_by_part) > 1
+            or any(not valid_head_tail_fixed_additions(key, rows)
+                   for key, rows in additions_by_part.items())):
+        raise ValueError("WIRE_PULL_ENDCAP_DETACHED_FEATURE_SOURCE_INVALID")
     old=dict(fresh.manual)
     def render_transform(key, render):
         return with_physical_sheet_features(key,render,
-                   (*old.get(key,()),*(m.feature for m in fresh.members if m.part_key==key)))
+                   (*old.get(key,()),*(m.feature for m in fresh.members if m.part_key==key),
+                    *additions_by_part.get(key,())))
     # Reuse the existing topology owner's material/identity/hinge checks.
     # Use the original physical part's canonical scene, including dual-axis end caps.
     from .wire_pull_topology import _render_with_features
@@ -1029,32 +1230,40 @@ def _confirmed_renders(spec, proposal, *, manual=(), rear_flat_cover=None, left_
 
 
 def confirm_topology(spec, proposal, *, manual=(), rear_flat_cover=None, left_flat_cover=None,
-                     _head_rear_amount_check=None):
+                     physical_feature_additions=None, _head_rear_amount_check=None,
+                     _tail_rear_amount_check=None):
     """Atomic confirmed canonical scene + matching closed physical mesh."""
     source,renders=_confirmed_renders(spec,proposal,manual=manual,
-        rear_flat_cover=rear_flat_cover,left_flat_cover=left_flat_cover)
+        rear_flat_cover=rear_flat_cover,left_flat_cover=left_flat_cover,
+        physical_feature_additions=physical_feature_additions)
     by_key=dict(renders)
     from .wire_pull_topology import resolve as resolve_physical
     # Consume the already-confirmed renders. The physical resolver retains
     # its own source identity, exact triangulation and closed-shell checks.
     def render_transform(key, render):
-        if key != "head" or _head_rear_amount_check is None:
+        check_amount = (_head_rear_amount_check if key == "head"
+                        else _tail_rear_amount_check if key == "tail" else None)
+        if check_amount is None:
             return by_key[key]
         # Apply the original feature sources to the new structural scene, not
         # the old CUTTING. The shared feature owner rejects invalid stock.
         features = (*dict(manual).get(key, ()),
-                    *(member.feature for member in proposal.members if member.part_key == key))
+                    *(member.feature for member in proposal.members if member.part_key == key),
+                    *(dict(physical_feature_additions or ()).get(key, ())))
         return with_physical_sheet_features(key, render, features)
 
     result=resolve_physical(spec,render_transform=render_transform,
                             rear_flat_cover=rear_flat_cover,left_flat_cover=left_flat_cover,
-                            _head_rear_amount_check=_head_rear_amount_check)
-    if _head_rear_amount_check is not None:
-        old_material = by_key["head"].material
-        new_material = result.part("head").render_data.material
+                            _head_rear_amount_check=_head_rear_amount_check,
+                            _tail_rear_amount_check=_tail_rear_amount_check)
+    check_part = ("head" if _head_rear_amount_check is not None else
+                  "tail" if _tail_rear_amount_check is not None else None)
+    if check_part is not None:
+        old_material = by_key[check_part].material
+        new_material = result.part(check_part).render_data.material
         if (new_material.difference(old_material).area > TOL
                 or not old_material.covers(new_material)):
-            raise ValueError("WIRE_PULL_HEAD_REAR_CORNER_CHECK_ADDS_MATERIAL")
+            raise ValueError(f"WIRE_PULL_{check_part.upper()}_REAR_CORNER_CHECK_ADDS_MATERIAL")
     if (result.joint_graph!=source.joint_graph or result.manufacturing_verified
             or any(a.mounting_faces!=b.mounting_faces for a,b in zip(result.parts,source.parts))
             or any(abs(a-b)>TOL for ab,bb in zip(result.outside_bounds,source.outside_bounds) for a,b in zip(ab,bb))):

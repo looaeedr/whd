@@ -12,9 +12,32 @@ from mpl_toolkits.mplot3d import proj3d
 import pytest
 
 from ae_engine import WirePullBoxSpec, manufacturing_api as api
+from ae_engine.manufacturing_contracts import ManufacturingResolveRequest
 from ae_engine.sheetmetal_feature_core import CircleFeature, FeatureAnchor
 from ae_engine.sheetmetal_geometry import Vec2
 from phase6_project_file import PROJECT_SCHEMA, read_project, write_project
+
+
+def test_actual_engine_face_ids_have_chinese_operator_labels():
+    from gui_modules.application.wire_pull_source_controls import _FACE_LABELS
+
+    spec = WirePullBoxSpec(637, 411, 223, 3)
+    proposal = api.propose_wire_pull_holes(spec)
+    snapshot = api.build_wire_pull_project_snapshot(spec, proposal)
+    geometry = api.resolve_manufacturing_request(
+        ManufacturingResolveRequest(input_snapshot=snapshot)
+    ).geometry
+    faces = api.wire_pull_selectable_face_ids(geometry)
+    expected = {
+        ('lid', 'outer'): '前面',
+        ('box_body', 'rear'): '後面',
+        ('box_body', 'left'): '左側',
+        ('box_body', 'right'): '右側',
+        ('head', 'outer'): '封頭上面',
+        ('tail', 'outer'): '封尾下面',
+    }
+    assert set(faces) == set(expected)
+    assert {face: _FACE_LABELS[face] for face in faces} == expected
 
 
 def _fingerprints(folder):
@@ -115,9 +138,9 @@ def test_front_face_list_3d_cancel_and_p1_source_unchanged(tmp_path, monkeypatch
         head_base_color = head_artist.get_facecolor()[0].copy()
         tail_base_color = tail_artist.get_facecolor()[0].copy()
         assert tuple(win._mesh_face_selector['values']) == (
-            '未選取', '前面（lid/outer）', '後面（box_body/rear）',
-            '左側（box_body/left）', '右側（box_body/right）',
-            '封頭上面（head/outer）', '封尾下面（tail/outer）',
+            '未選取', '前面', '後面',
+            '左側', '右側',
+            '封頭上面', '封尾下面',
         )
         assert win._mesh_selected_face is None
         assert win._mesh_face_selector.current() == 0
