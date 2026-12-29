@@ -580,14 +580,14 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_head_tail_flat_cover_check.py": 12,
     "tests/test_issue3508_head_tail_dual_project.py": 0,
     "tests/test_issue3508_head_tail_flat_cover_check_main.py": 13,
-    "tests/test_issue3508_head_tail_dual_main_transaction.py": 10,
+    "tests/test_issue3508_head_tail_dual_main_transaction.py": 4,
     # #3508: persisted head/tail fixed-band CHECK Engine replay.
     "tests/test_issue3508_head_tail_fastener_band_project.py": 6,
     "tests/test_issue3509_wire_pull_split_openings.py": 5,
     "tests/test_issue3509_independent_cover_fixed_pairs.py": 4,
     "tests/test_issue3509_wire_pull_split_main.py": 10,
     "tests/test_issue3509_wire_pull_fixed_pairs_main.py": 15,
-    "tests/test_issue3509_three_cover_check_main.py": 5,
+    "tests/test_issue3509_three_cover_check_main.py": 13,
     "tests/test_issue3509_wire_pull_saved_diagnostics_main.py": 12,
     "tests/test_issue3509_independent_cover_saved_export.py": 17,
     "tests/test_issue3509_wire_pull_split_view.py": 14,
@@ -619,14 +619,14 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_right_cover_seal_pairs.py": 17,
     "tests/test_issue3508_opposed_right_seal_check.py": 9,
     "tests/test_issue3508_opposed_right_seal_saved_check.py": 11,
-    "tests/test_issue3508_opposed_right_seal_main.py": 16,
+    "tests/test_issue3508_opposed_right_seal_main.py": 6,
     "tests/test_issue3508_opposed_right_seal_composed.py": 13,
-    "tests/test_issue3508_opposed_right_seal_composed_main.py": 14,
+    "tests/test_issue3508_opposed_right_seal_composed_main.py": 15,
     "tests/test_issue3508_right_cover_seal_main.py": 0,
     "tests/test_issue3508_rear_cover_seal_project.py": 5,
     "tests/test_issue3508_rear_cover_seal_main.py": 16,
     "tests/test_issue3508_left_fixed_pair_main.py": 3,
-    "tests/test_issue3508_left_fixed_pair_formal_main.py": 9,
+    "tests/test_issue3508_left_fixed_pair_formal_main.py": 2,
     "tests/test_issue3508_fw_opening_defaults.py": 11,
     "tests/test_issue3508_fixed_screw_thresholds.py": 6,
     "tests/test_issue3508_left_fixed_pair_drift_main.py": 1,
@@ -640,7 +640,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3414_custom_source_owner_transaction.py": 8,
     "tests/test_issue3414_custom_formal_stock_witness.py": 4,
     "tests/test_issue3414_custom_target_main.py": 6,
-    "tests/test_issue3414_door_to_custom_target.py": 8,
+    "tests/test_issue3414_door_to_custom_target.py": 12,
     "tests/test_issue3414_r4_c_project_switch_probe.py": 12,
     "tests/test_issue3414_receiving_horizontal_divider_owner.py": 3,
     "tests/test_issue3414_saved_c_copy_source.py": 17,
@@ -674,7 +674,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_primary_source_workspace.py": 16,
     "tests/test_issue3508_wire_pull_physical_face_selection_engine_api.py": 11,
     "tests/test_issue3508_rear_fixed_pairs_project_persistence.py": 4,
-    "tests/test_issue3508_remove_confirmed_rear_cover_main.py": 9,
+    "tests/test_issue3508_remove_confirmed_rear_cover_main.py": 11,
     "tests/test_issue3511_primary_wire_pull_main_export.py": 11,
     "tests/test_issue3508_primary_part_dimensions_and_angles.py": 13,
     "tests/test_issue3508_head_corner_parameter_main.py": 2,
@@ -697,7 +697,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_rear_fixed_pairs_confirm_main.py": 16,
     "tests/test_issue3508_rear_fixed_pairs_left_after_main.py": 15,
     "tests/test_issue3414_upper_side_frame_owner.py": 8,
-    "tests/test_issue3414_upper_side_frame_marking.py": 10,
+    "tests/test_issue3414_upper_side_frame_marking.py": 11,
     "tests/test_issue3414_upper_side_frame_copy_source.py": 10,
     "tests/test_issue3414_selected_side_frame_marking.py": 17,
     "tests/test_issue3414_selected_c_marking_main.py": 7,
@@ -716,7 +716,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # 522s and 593s for lanes 16, 3 and 2. Main measured 84s locally;
     # the source replay and physical selection files measured about 19s together.
     # #3662 run 50509541667: existing Main exhausted lane 16 twice; retain the whole file.
-    "tests/test_issue3509_three_cover_main_transaction.py": 5,
+    "tests/test_issue3509_three_cover_main_transaction.py": 13,
     "tests/test_issue3509_three_cover_pick.py": 3,
     "tests/test_issue3509_three_cover_persistence.py": 2,
     "tests/test_issue3509_three_cover_reattach.py": 10,
@@ -729,7 +729,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_dual_fastener_main_routing.py": 2,
     "tests/test_issue3508_dual_fastener_main_native.py": 10,
     # #3508/#3509: narrow endcap overlay selection regressions.
-    "tests/test_issue3508_dual_fastener_face_reopen_native.py": 8,
+    "tests/test_issue3508_dual_fastener_face_reopen_native.py": 12,
     "tests/test_issue3508_endcap_selection_joint_contact.py": 10,
     "tests/test_issue3508_v23_selectable_face_contract.py": 4,
     # #3509 v21/v22: keep the two native Tk paths on separate lanes.
@@ -761,7 +761,7 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_l_formal_candidate.py": 4,
     # #3508 folded-cover pair CHECK: keep saved-source and live Main on separate lanes.
     "tests/test_issue3508_folded_pair_check_project.py": 12,
-    "tests/test_issue3508_folded_pair_check_main.py": 3,
+    "tests/test_issue3508_folded_pair_check_main.py": 7,
     # #3509 flat primary: keep the real Main flow separate from Engine replay.
     # PR #3666 run 50638483263: lane 4 timed out twice; lane 15 had spare capacity.
     "tests/test_issue3509_flat_formal_main.py": 15,
