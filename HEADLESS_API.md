@@ -252,6 +252,8 @@ The existing public `project_operator_resolved_feature_drawing_primitives` remai
 The same public callable from ae_engine and ae_engine.manufacturing_api is project_operator_quantity_version_controls(payload). Its source is the original QuantityModel saved payload. The Engine validates all existing version identities and piece counts and projects detached versions, selected_version_id, version_count, total_piece_count, selected_piece_count and can_delete_selected. Both Vault and Receiving Quantity GUI clients only display the projection. All writes still use commit_operator_quantity_version_action; this projection does not create physical Bays, change Feature/BEND geometry, or authorize DXF.
 
 
+`manufacturing_api.project_operator_quantity_live_selected_version(live_source)` (also root `ae_engine`) projects the detached selected `(version_id, row)` from the same QuantityModel for the Main live-sync geometry refresh decision. Absent Quantity returns None; explicitly conflicting top/Workspace live mirrors fail before commit. The original saved legacy migration and DXF authority are unchanged; inactive version edits remain saved without scheduling the current view merely because another physical version changed.
+
 ## #2517 Receiving inner-door source readback uses the same atomic owner (2026-11-07)
 
 `manufacturing_api.project_operator_receiving_inner_door_cell_source(rows, *, cell_key) -> dict | None`, also publicly exported at root `ae_engine`, selects one operator-staged Receiving Door cell only **after** checking the entire saved source list for malformed rows and duplicate Door-cell/physical stable identities. Returns an isolated copy; absent remains `None`. The main GUI's enabled checkbox and inward mm display consume it, while the preexisting `resolve_operator_receiving_inner_door_inward_offset` owns Family-default and finite saved mm semantics. No NFB feature, CUTTING, BEND or DXF certification is inferred. Regression: `tests/test_issue2517_receiving_inner_door_atomic_source_transactions.py`.
@@ -2647,3 +2649,8 @@ For a genuinely submitted Bay, manufacturing_api.receiving_committed_nfb_pair_re
 - `normalize_endcap_live_v_miter_check_snapshot(record)` 只驗證及複製紀錄結構，供檔案開啟使用，不重新求解。
 - `replay_endcap_live_v_miter_check_snapshot(part_spec, render_data, record)` 以當前選擇的同一板件及實體折線重算 CHECK；來源不符會拒絕。不得用舊角度或相鄰 BEND 代替。
 - Live records are independent of historical V1/V2 relief or measured-R/BA trial records; they do not certify R/BA fit, production output, or add Door support.
+
+
+### Receiving project-global candidate library projection
+
+`manufacturing_api.project_operator_receiving_candidate_libraries(snapshot, *, live_source=None, committed_source=None, read_committed_source=None)` (also exported by `ae_engine`) projects the three existing project-global candidate/mark ledgers for Main Save. The current same-Family live source replaces missing ledgers; an eligible committed fallback only supplements keys it carries. The optional reader is consulted only when needed. The same Engine normalization transaction transfers ledgers between Receiving mode buffers. Source state and physical Bay data are not mutated; no new manufacturing approval or DXF route is created.
