@@ -3,9 +3,9 @@
   "version": 1,
   "status": "CURRENT",
   "production_branch": "cleanup/2d-3d-sync",
-  "default_branch": "main",
+  "default_branch": "localX",
   "policy": "MAIN_HISTORICAL_UNMANAGED_EXPLICIT_X_ONLY",
-  "reason": "User-directed main freeze: main is an unmanaged historical/default-branch snapshot, not a production execution or governance authority. No main cleanup, mirror, synchronization, branch switch, or tombstone rewrite is required.",
+  "reason": "User changed GitHub default branch to localX on 2026-12-29; localX remains the explicit development/governance authority. main is unmanaged historical context only, never production or execution authority. No main cleanup, mirror, synchronization, or tombstone rewrite is required.",
   "main_disposition": "HISTORICAL_UNMANAGED_DO_NOT_MUTATE",
   "main_automatic_mutations_forbidden": [
     "cleanup",
@@ -18,7 +18,7 @@
     "force_push"
   ],
   "canonical_read_ref": "cleanup/2d-3d-sync",
-  "unspecified_ref_policy": "FAIL_CLOSED_REQUIRE_EXPLICIT_X",
+  "unspecified_ref_policy": "FAIL_CLOSED_REQUIRE_EXPLICIT_REF_BY_SCOPE",
   "main_read_policy": "HISTORICAL_CONTEXT_ONLY_NO_EXECUTION_AUTHORITY",
   "retired_main_tree_policy": {
     "name": "MAIN_MINIMAL_TOMBSTONE_TREE",
@@ -32,5 +32,7 @@
     "governance parity/mirror/ancestry execution",
     "repository mutation implementation"
   ],
-  "recovery": "Explicitly bind all current WHD canonical reads and actions to live cleanup/2d-3d-sync; if a tool defaults to main, re-read with explicit X ref before any action or fail closed. Do not alter main."
+  "recovery": "Explicitly bind development/governance reads and actions to exact localX; formally authorized release checks only to live cleanup/2d-3d-sync. A GitHub default branch is not implicit execution or release authorization. Re-read the correct explicit ref or fail closed; do not alter main.",
+  "development_read_ref": "localX",
+  "canonical_read_ref_scope": "FORMAL_RELEASE_ONLY"
 }

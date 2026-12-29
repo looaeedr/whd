@@ -1,4 +1,4 @@
-"""Keep GitHub's default main branch historical and require explicit WHD X refs."""
+"""Keep localX as GitHub default and explicit development ref; main historical, X release-only."""
 import json
 from pathlib import Path
 import unittest
@@ -13,7 +13,8 @@ class DefaultBranchExplicitXContract(unittest.TestCase):
         doc = json.loads(CONTRACT.read_text(encoding="utf-8"))
         self.assertEqual(doc["status"], "CURRENT")
         self.assertEqual(doc["production_branch"], "cleanup/2d-3d-sync")
-        self.assertEqual(doc["default_branch"], "main")
+        self.assertEqual(doc["default_branch"], "localX")
+        self.assertEqual(doc["development_read_ref"], "localX")
         self.assertEqual(doc["policy"], "MAIN_HISTORICAL_UNMANAGED_EXPLICIT_X_ONLY")
         self.assertEqual(doc["main_disposition"], "HISTORICAL_UNMANAGED_DO_NOT_MUTATE")
         self.assertNotIn("required_main_stub_paths", doc)
@@ -22,6 +23,17 @@ class DefaultBranchExplicitXContract(unittest.TestCase):
                    "synchronize", "merge", "rebase", "force_push"):
             with self.subTest(op=op):
                 self.assertIn(op, doc["main_automatic_mutations_forbidden"])
+
+    def test_current_public_pointers_match_default_without_implicit_authorization(self):
+        for relative in ("README.md", "handoff/00_AI_HANDOFF_README.md",
+                         ".agents/skills/engineering/ask-matt/SKILL.md",
+                         ".agents/skills/engineering/派工/SKILL.md",
+                         ".agents/skills/productivity/MCP工具操作/SKILL.md"):
+            with self.subTest(relative=relative):
+                text = (ROOT / relative).read_text(encoding="utf-8")
+                self.assertIn("GitHub 預設分支為 `localX`", text)
+                self.assertNotIn("GitHub 預設 `main`", text)
+                self.assertIn("明確", text)
 
     def test_20260928_main_sync_manifest_is_history_not_a_live_requirement(self):
         path = ROOT / "docs/governance/main_cleanup_governance_sync_20260928.json"
@@ -39,11 +51,13 @@ class DefaultBranchExplicitXContract(unittest.TestCase):
     def test_canonical_reads_fail_closed_when_ref_unspecified(self):
         doc = json.loads(CONTRACT.read_text(encoding="utf-8"))
         self.assertEqual(doc["canonical_read_ref"], doc["production_branch"])
-        self.assertEqual(doc["unspecified_ref_policy"], "FAIL_CLOSED_REQUIRE_EXPLICIT_X")
+        self.assertEqual(doc["canonical_read_ref_scope"], "FORMAL_RELEASE_ONLY")
+        self.assertEqual(doc["unspecified_ref_policy"], "FAIL_CLOSED_REQUIRE_EXPLICIT_REF_BY_SCOPE")
         self.assertEqual(doc["main_read_policy"], "HISTORICAL_CONTEXT_ONLY_NO_EXECUTION_AUTHORITY")
         agents = AGENTS.read_text(encoding="utf-8")
         for required in ("MAIN_HISTORICAL_UNMANAGED_EXPLICIT_X_ONLY",
-                         "ref=cleanup/2d-3d-sync", "不清理", "不得再次啟動 `main` 清理"):
+                         "ref=cleanup/2d-3d-sync", "不清理", "不得再次啟動 `main` 清理",
+                         "GitHub 預設 `localX`", "預設分支不取代明確 ref"):
             with self.subTest(required=required):
                 self.assertIn(required, agents)
 

@@ -9,7 +9,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from gui_modules.application.embedded_wire_pull_canvas import rendered_assembly_payload
+from gui_modules.application.embedded_wire_pull_canvas import _drawing, rendered_assembly_payload
 
 
 def test_render_only_rows_have_no_flat_drawing_and_duplicate_ids_refuse():
@@ -65,7 +65,23 @@ def test_saved_vault_embeds_original_scene_then_closes_on_same_path_reload(tmp_p
         assert control.button.winfo_viewable() and frame is not None
         expected = json.loads(control._encode_candidate(frame))
         assert [row["id"] for row in expected["parts"]] == ["box_body", "head", "tail", "door", "base_plate"]
-        assert sum(len(row["triangles"]) for row in expected["parts"]) == 1142
+        # The native Engine render is the authority, not a fixed tessellation
+        # count from an earlier relief-rule revision. Check every physical row,
+        # every triangle and the complete matching flat scene.
+        request, native_rows, auxiliary = frame
+        assert auxiliary == ()
+        native_scenes = {
+            part.part_key: part.render_data.scene
+            for part in request.render_data.assembly_parts
+        }
+        for row, (key, scene, mesh) in zip(expected["parts"], native_rows, strict=True):
+            assert row["id"] == key and scene is native_scenes[key]
+            assert mesh and scene.primitives
+            assert row["triangles"] == json.loads(json.dumps(mesh, allow_nan=False))
+            assert row["flat"] == json.loads(json.dumps(
+                [_drawing(primitive) for primitive in scene.primitives],
+                allow_nan=False,
+            ))
         assert expected["auxiliary"] == []
         # A verified assembly gets the accelerated view without a button press.
         assert settle(18, lambda: control.session is not None and (control.session[0] / "ready").is_file()), control.owner.status.get()

@@ -83,3 +83,124 @@ def test_main_opposed_cover_install_cancel_export_withdraw(tmp_path,monkeypatch,
         assert not errors and fp(old_dir.glob('*.dxf'))==old_files
     finally:
         root.destroy()
+
+
+@pytest.mark.requires_tk_display
+@pytest.mark.skipif(sys.platform.startswith('linux') and not os.environ.get('DISPLAY'),
+                    reason='requires native Tk or X display')
+def test_main_saved_side_overlays_edit_defaults_without_losing_covers(tmp_path, monkeypatch):
+    import gui
+    from ezdxf.lldxf.tagwriter import TagCollector
+
+    spec = WirePullBoxSpec(637, 411, 223, 4, model_name='拉線箱')
+    bare_proposal = api.propose_wire_pull_holes(spec)
+    bare_proposal = api.set_wire_pull_right_opening(bare_proposal, flat_bounds=(900, 100, 960, 150))
+    bare = api.build_wire_pull_project_snapshot(spec, bare_proposal)
+    right = api.edit_wire_pull_right_flat_cover_source(bare, enabled=True, cover_thickness_mm=3)
+    both = api.edit_wire_pull_left_flat_cover_source(right, enabled=True, cover_thickness_mm=4)
+    path = write_project(tmp_path/'old-v6.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': both})
+    original_bytes = path.read_bytes()
+    original_dir = tmp_path/'old-formal'
+    receipt = api.inspect_wire_pull_saved_export(path, expected_snapshot=both)
+    api.save_wire_pull_saved_project_dxf(path, original_dir, expected_source_sha256=receipt.source_sha256)
+    old_files = fp(original_dir.glob('*.dxf'))
+    assert len(old_files) == 6
+    root = tk.Tk(); root.geometry('1400x900+0+0')
+    errors, messages, pickers = [], [], []
+    root.report_callback_exception = lambda *a: errors.append(a)
+    monkeypatch.setattr(messagebox, 'showerror', lambda *a, **kw: messages.append(a))
+    monkeypatch.setattr(messagebox, 'showinfo', lambda *a, **kw: None)
+    monkeypatch.setattr(messagebox, 'askyesno', lambda *a, **kw: True)
+    try:
+        host = gui.Phase6PrimaryApplication(root); root.update()
+        app, controller = host.fold_designer_app, host.project_controller
+        def opened(source_path):
+            monkeypatch.setattr(filedialog, 'askopenfilename', lambda **kw: str(source_path))
+            app.project_file_menu.invoke(0); root.update()
+            if not app.parameter_settings_window.winfo_viewable():
+                app.parameter_lock_button.invoke(); root.update()
+            controls = app._wire_pull_source_controls._hole_defaults_controls
+            assert controls.frame.winfo_viewable() and controls.entries['anchor_near'].instate(['!disabled'])
+            return controls
+        def save_as(target):
+            monkeypatch.setattr(filedialog, 'asksaveasfilename', lambda **kw: str(target))
+            app.project_file_menu.invoke(2); root.update()
+        controls = opened(path)
+        controls.fields['anchor_near'].set('90')
+        controls.anchor_face_vars['rear'].set(False)
+        controls.anchor_face_vars['right'].set(True)
+        assert not controls.preview_button.invoke()
+        root.update()
+        assert '右側蓋接觸面未通過孔位檢查' in controls.status.get()
+        assert 'WIRE_PULL_' not in controls.status.get()
+        assert controller.committed_snapshot() == both and not controls._pending
+        assert fp(original_dir.glob('*.dxf')) == old_files and path.read_bytes() == original_bytes
+        controls.anchor_face_vars['right'].set(False)
+        def edit(c, near):
+            c.fields['anchor_near'].set(str(near))
+            c.anchor_face_vars['rear'].set(False)
+            c.anchor_face_vars['lid'].set(True)
+        edit(controls, 110)
+        assert controls.preview_button.invoke() == 1, controls.status.get()
+        root.update()
+        assert controls._pending and controller.committed_snapshot() == both
+        monkeypatch.setattr(filedialog, 'askdirectory', lambda **kw: pickers.append(kw) or str(original_dir))
+        app.output_export_button.invoke(); root.update()
+        assert not pickers and messages and fp(original_dir.glob('*.dxf')) == old_files
+        messages.clear()
+        controls.cancel_button.invoke(); root.update()
+        assert controller.committed_snapshot() == both and not controls._pending
+        assert controls.anchor_face_vars['rear'].get() and not controls.anchor_face_vars['lid'].get()
+        edit(controls, 110)
+        assert controls.preview_button.invoke() == 1, controls.status.get()
+        controls.confirm_button.invoke(); root.update()
+        candidate = controller.committed_snapshot()
+        row = candidate['wire_pull_standard']
+        assert row['version'] == 6 and row['options']['defaults']['anchor_near'] == 110.
+        assert row['options']['anchor_faces'] == [['lid','outer']]
+        for field in ('left_flat_cover','right_flat_cover','manual','spec'):
+            assert row[field] == both['wire_pull_standard'][field]
+        saved = tmp_path/'new-v6.p6fold'; save_as(saved)
+        controls = opened(saved)
+        assert read_project(saved)['snapshot'] == controller.committed_snapshot() == candidate
+        assert controls.anchor_face_vars['lid'].get() and not controls.anchor_face_vars['rear'].get()
+        new_dir = tmp_path/'new-formal'
+        monkeypatch.setattr(filedialog, 'askdirectory', lambda **kw: str(new_dir))
+        app.output_export_button.invoke(); root.update()
+        assert not messages and not errors, (messages,errors)
+        assert {p.name for p in new_dir.glob('*.dxf')} == set(old_files)
+        def tags(p):
+            doc = ezdxf.readfile(p); assert doc.units == 4 and not doc.audit().errors
+            return sorted(repr([(t.code,t.value) for t in TagCollector.dxftags(e)
+                                if t.code not in (5,330)]) for e in doc.modelspace())
+        assert {p.stem for p in new_dir.glob('*.dxf') if tags(p) != tags(original_dir/p.name)} == {'box_body','lid'}
+        # The same Main controls remain available on the saved single right cover.
+        right_path = write_project(tmp_path/'old-v5.p6fold', {'schema':PROJECT_SCHEMA,'snapshot':right})
+        controls = opened(right_path)
+        edit(controls, 110)
+        assert controls.preview_button.invoke() == 1, controls.status.get()
+        controls.confirm_button.invoke(); root.update()
+        right_candidate = controller.committed_snapshot()
+        assert right_candidate['wire_pull_standard']['version'] == 5
+        assert right_candidate['wire_pull_standard']['right_flat_cover'] == right['wire_pull_standard']['right_flat_cover']
+        saved_right = tmp_path/'new-v5.p6fold'; save_as(saved_right); opened(saved_right)
+        assert read_project(saved_right)['snapshot'] == controller.committed_snapshot() == right_candidate
+        left = api.edit_wire_pull_left_flat_cover_source(
+            api.build_wire_pull_project_snapshot(spec, api.propose_wire_pull_holes(spec)),
+            enabled=True, cover_thickness_mm=4)
+        left_path = write_project(tmp_path/'old-v4.p6fold', {'schema':PROJECT_SCHEMA,'snapshot':left})
+        left_raw = left_path.read_bytes()
+        controls = opened(left_path)
+        edit(controls, 110)
+        assert controls.preview_button.invoke() == 1, controls.status.get()
+        controls.confirm_button.invoke(); root.update()
+        left_candidate = controller.committed_snapshot()
+        assert left_candidate['wire_pull_standard']['version'] == 4
+        assert left_candidate['wire_pull_standard']['left_flat_cover'] == left['wire_pull_standard']['left_flat_cover']
+        saved_left = tmp_path/'new-v4.p6fold'; save_as(saved_left); opened(saved_left)
+        assert read_project(saved_left)['snapshot'] == controller.committed_snapshot() == left_candidate
+        assert left_path.read_bytes() == left_raw
+        assert path.read_bytes() == original_bytes and fp(original_dir.glob('*.dxf')) == old_files
+        assert not messages and not errors, (messages,errors)
+    finally:
+        root.destroy()
