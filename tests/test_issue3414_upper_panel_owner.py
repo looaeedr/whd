@@ -1,5 +1,6 @@
 """Upper panel identity must survive persistence but not physical replacement."""
 from copy import deepcopy
+from pathlib import Path
 from collections import Counter
 
 import ezdxf
@@ -201,3 +202,86 @@ def test_saved_upper_source_rejects_foreign_geometry_and_retired_owner(actual_so
     missing.pop('door_gap_w')
     with pytest.raises(ValueError, match='UPPER_PANEL_SAVED_SOURCE_REQUIRED'):
         api.require_saved_receiving_upper_panel_source(missing, ga, KEY, expected_owner=opened)
+
+
+def test_upper_panel_owner_and_ink_survive_independent_lower_panel(tmp_path):
+    """An added sibling is not removal/replacement of the real upper panel."""
+    from ae_engine.operator_root_marking_store import apply_workspace_owner_marking_commit
+    from ae_engine.sheetmetal_geometry import Vec2
+    from tests.test_issue3414_box_body_piece_marking_export import _raw
+
+    source = saved(tmp_path, 'original', fresh())
+    upper = KEY
+    lower = 'inner_door:lower:panel'
+
+    def inventory(snapshot, keys):
+        projected = api.project_receiving_bay_legacy_aliases(snapshot, set_index=0, bay_index=0)
+        return ResolvedManufacturingGeometry(tuple(
+            ResolvedManufacturingPart(key, api.resolve_inner_door_hole_editor_context(projected, key).render)
+            for key in keys))
+
+    initial = inventory(source, (upper,))
+    opened = api.open_selected_ordinary_marking_modal_source(source, initial, upper)
+    draft = api.open_workspace_owner_marking_draft(source, opened)
+    p = opened.context.render_data.material.representative_point()
+    ink = api.create_physical_sheet_mark(opened, (), tool='line',
+                                        midpoint=Vec2(p.x, p.y), length=5, angle_deg=0)
+    update = api.prepare_workspace_owner_marking_commit(source, draft, opened, (ink,))
+    source[api.ROOT_MARKING_STORE_KEY] = apply_workspace_owner_marking_commit(source, update, opened)
+    source = saved(tmp_path, 'marked', source)
+    previous = api.save_selected_resolved_manufacturing_dxf(
+        source, initial, {'door': True}, tmp_path / 'before',
+        read_current_owner_source=lambda: (source, initial))
+    original_door = deepcopy(bay(source)['door_state'])
+    both_door = deepcopy(original_door)
+    both_door['inner_doors'].append({
+        'stable_id': 'lower', 'cell_key': '0:1',
+        'included_frame_sides': ['top', 'left', 'right']})
+    both = saved(tmp_path, 'both', replace_door(source, both_door))
+    after = inventory(both, (upper, lower))
+    current = api.open_selected_ordinary_marking_modal_source(both, after, upper)
+    assert current.owner_id == opened.owner_id
+    assert current.source_sha256 == opened.source_sha256
+    assert api.open_workspace_owner_marking_draft(both, current).saved_marks == (ink,)
+    assert api.project_operator_detached_root_marking_count(both) == 0
+    with pytest.raises(ValueError, match='PHYSICAL_MARKING_NORMAL_OUTPUT_UNSUPPORTED'):
+        api.open_selected_ordinary_marking_modal_source(both, after, lower)
+    outputs = api.save_selected_resolved_manufacturing_dxf(
+        both, after, {'door': True}, tmp_path/'after',
+        read_current_owner_source=lambda: (both, after))
+    assert set(outputs) == {upper, lower}
+    for path in (*previous.values(), *outputs.values()):
+        doc = ezdxf.readfile(path)
+        assert doc.units == 4 and not doc.audit().errors
+    layers = {'CUTTING', 'BEND', 'BLIND_HOLE', 'MARKING'}
+    assert _raw(previous[upper], layers) == _raw(outputs[upper], layers)
+    assert not _raw(outputs[lower], {'MARKING'})
+    old = {key: Path(path).read_bytes() for key, path in outputs.items()}
+    legacy = deepcopy(both)
+    bay(legacy).pop('upper_inner_panel_occupancy')
+    legacy = saved(tmp_path, 'legacy_both', legacy)
+    assert 'upper_inner_panel_occupancy' not in bay(legacy)
+    with pytest.raises(ValueError, match='PHYSICAL_MARKING_DURABLE_OWNER_REQUIRED'):
+        api.open_selected_ordinary_marking_modal_source(legacy, after, upper)
+    resized = deepcopy(both)
+    resized['receiving_layout'] = api.update_receiving_bay(
+        both['receiving_layout'], set_index=0, bay_index=0, width=900.)
+    assert receipt(resized).owner_id == opened.owner_id
+    with pytest.raises(ValueError, match='RECEIVING_UPPER_PANEL_SAVED_SOURCE_MISMATCH'):
+        api.open_selected_ordinary_marking_modal_source(resized, after, upper)
+    with pytest.raises(ValueError, match='RECEIVING_UPPER_PANEL_SAVED_SOURCE_MISMATCH|ROOT_MARKING_SOURCE_STALE'):
+        api.save_selected_resolved_manufacturing_dxf(
+            both, after, {'door': True}, tmp_path/'after',
+            read_current_owner_source=lambda: (resized, after))
+    assert {key: Path(path).read_bytes() for key, path in outputs.items()} == old
+
+    reverted = saved(tmp_path, 'reverted', replace_door(both, original_door))
+    assert receipt(reverted).owner_id == opened.owner_id
+    only_lower = {**both_door, 'inner_doors': [both_door['inner_doors'][1]]}
+    removed = saved(tmp_path, 'removed_upper', replace_door(both, only_lower))
+    with pytest.raises(ValueError, match='UPPER_PANEL_OWNER_STALE'):
+        receipt(removed, expected=receipt(both))
+    restored = saved(tmp_path, 'restored_upper', replace_door(removed, both_door))
+    new = api.open_selected_ordinary_marking_modal_source(restored, inventory(restored, (upper, lower)), upper)
+    assert new.owner_id != opened.owner_id
+    assert not api.open_workspace_owner_marking_draft(restored, new).saved_marks

@@ -1,7 +1,8 @@
 """Persistent occupant of the existing upper Receiving inner-door panel.
 
 The canonical panel key is a locator, not an occupant ID. This small contract
-covers the single upper panel of the existing one-column/two-row Bay source.
+covers the single upper panel of the existing one-column/two-row Bay source,
+independent of the optional lower panel; the lower panel gains no receipt.
 It grants no marking or manufacturing capability. Legacy reads never mint.
 """
 from collections.abc import Mapping
@@ -24,9 +25,16 @@ def _locator(bay):
     if not normalize_operator_settings_boolean(door.get('multi_door_enabled', False)):
         return None
     rows = door.get('inner_doors')
-    if (not isinstance(rows, (tuple, list)) or len(rows) != 1
-            or not isinstance(rows[0], Mapping)
-            or rows[0].get('stable_id') != 'upper' or rows[0].get('cell_key') != '0:0'):
+    # The upper sheet's physical slot does not disappear when the known
+    # independent lower cell gains or loses its panel. Keep the original
+    # one-column/two-row scope and reject ambiguous/unknown sibling locators.
+    if not isinstance(rows, (tuple, list)) or not 1 <= len(rows) <= 2:
+        return None
+    if any(not isinstance(row, Mapping) for row in rows):
+        return None
+    locators = [(row.get('stable_id'), row.get('cell_key')) for row in rows]
+    if (locators.count(('upper', '0:0')) != 1
+            or any(item not in (('upper', '0:0'), ('lower', '0:1')) for item in locators)):
         return None
     columns = door.get('door_layout_columns') or ()
     if not columns:
@@ -37,7 +45,7 @@ def _locator(bay):
     scope = door.get('door_layout_scope')
     if not isinstance(scope, str) or not scope.strip():
         return None
-    return (UPPER_PANEL_KEY, scope.strip(), rows[0]['cell_key'])
+    return (UPPER_PANEL_KEY, scope.strip(), '0:0')
 
 
 def _new_occupant(bay):
