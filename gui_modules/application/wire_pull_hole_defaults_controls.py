@@ -112,12 +112,12 @@ class WirePullHoleDefaultsControls:
         self.confirm_button.configure(state="disabled")
         self.cancel_button.configure(state="disabled")
         supported = (proposal is not None and snapshot is not None
-                     and snapshot.get("wire_pull_standard", {}).get("version") in (1, 3, 15))
+                     and api.supports_wire_pull_hole_defaults_source(snapshot))
         for widget in (*self.entries.values(), *self.anchor_face_controls.values(),
                        self.preview_button, self.reset_button):
             widget.configure(state="normal" if supported else "disabled")
         if not supported:
-            self.mode_text.set("只支援主畫面已開啟的標準原板、已確認後蓋配對孔或後蓋封印專案。")
+            self.mode_text.set("目前此專案的孔位預設尚未支援編輯。")
             return
         for key, value in self._values(proposal).items():
             self.fields[key].set(str(value))
@@ -134,7 +134,7 @@ class WirePullHoleDefaultsControls:
         if (self.controller.has_draft or self.source._dirty or self.source._preview is not None
                 or current != self._source_snapshot
                 or self.source._source_snapshot != self._source_snapshot
-                or current.get("wire_pull_standard", {}).get("version") not in (1, 3, 15)):
+                or not api.supports_wire_pull_hole_defaults_source(current)):
             raise ValueError("WIRE_PULL_HOLE_DEFAULTS_SOURCE_CHANGED")
         return current
 
@@ -146,12 +146,11 @@ class WirePullHoleDefaultsControls:
                 source, expected_snapshot=self._source_snapshot, defaults=values,
                 anchor_faces=self._selected_anchor_faces(),
             )
-            result = api.resolve_manufacturing_request(
-                api.ManufacturingResolveRequest(input_snapshot=candidate),
-            )
+            from gui_modules.project_actions import _source_view_result
+            result, dimensions = _source_view_result(None, candidate)
             if self.controller.committed_snapshot() != source:
                 raise ValueError("WIRE_PULL_HOLE_DEFAULTS_SOURCE_CHANGED")
-            self._pending = (deepcopy(source), values, proposal, candidate, result)
+            self._pending = (deepcopy(source), values, proposal, candidate, result, dimensions)
             self.designer._phase6_preview_source_result = result
             import fold_designer_bridge as bridge
             bridge._phase6_render_committed_view(self.designer)
@@ -175,7 +174,7 @@ class WirePullHoleDefaultsControls:
         try:
             if self._pending is None:
                 raise ValueError("WIRE_PULL_HOLE_DEFAULTS_PREVIEW_REQUIRED")
-            expected, values, proposal, candidate, preview_result = self._pending
+            expected, values, proposal, candidate, preview_result, preview_dimensions = self._pending
             source = self._require_source()
             if source != expected or self._defaults_from_controls(self.fields) != values:
                 raise ValueError("WIRE_PULL_HOLE_DEFAULTS_SOURCE_CHANGED")
@@ -185,10 +184,11 @@ class WirePullHoleDefaultsControls:
             )
             if replay != proposal or replayed_candidate != candidate:
                 raise ValueError("WIRE_PULL_HOLE_DEFAULTS_SOURCE_CHANGED")
-            result = api.resolve_manufacturing_request(
-                api.ManufacturingResolveRequest(input_snapshot=candidate),
-            )
-            if result.geometry != preview_result.geometry:
+            from gui_modules.project_actions import _source_view_result
+            result, dimensions = _source_view_result(None, candidate)
+            if (result.geometry != preview_result.geometry
+                    or result.diagnostics.warnings != preview_result.diagnostics.warnings
+                    or dimensions != preview_dimensions):
                 raise ValueError("WIRE_PULL_HOLE_DEFAULTS_SOURCE_CHANGED")
             if self.controller.committed_snapshot() != expected:
                 raise ValueError("WIRE_PULL_HOLE_DEFAULTS_SOURCE_CHANGED")
@@ -245,7 +245,15 @@ class WirePullHoleDefaultsControls:
     def _message(exc):
         text = str(exc)
         if "VERSION_UNSUPPORTED" in text:
-            return "只支援標準原板、已確認後蓋配對孔或後蓋封印專案。"
+            return "目前此專案的孔位預設尚未支援編輯。"
+        if "WIRE_PULL_RIGHT_COVER_CONTACT_AREA_REQUIRED" in text:
+            return "右側蓋接觸面未通過孔位檢查，未套用設定。請取消右側壁虎選面或改選可用面。"
+        if "WIRE_PULL_LEFT_COVER_CONTACT_AREA_REQUIRED" in text:
+            return "左側蓋接觸面未通過孔位檢查，未套用設定。請取消左側壁虎選面或改選可用面。"
+        if "UNAUTHORIZED_MATERIAL_GAP" in text:
+            return "孔位會破壞既有外貼蓋板的接觸，未套用設定。請改選未被遮住的面。"
+        if "MATERIAL_INSUFFICIENT" in text:
+            return "所選面的板料不足，未套用設定。請核對孔位距離或改選其他面。"
         if "CONFLICT" in text or "INVALID" in text or "REQUIRED" in text:
             return "選面或距離設定不合法、板料不足或孔位衝突，未套用設定。"
         return "專案來源已變更或預覽失效。請重新讀取來源後再操作。"

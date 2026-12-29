@@ -1179,6 +1179,12 @@ def build_wire_pull_project_snapshot(spec, proposal):
 _WIRE_PULL_ANCHOR_FACES_UNSET = object()
 
 
+def supports_wire_pull_hole_defaults_source(snapshot):
+    """Read-only operation availability; the edit still validates the source."""
+    from .cabinet_types.wire_pull_project import supports_wire_pull_hole_defaults_source as supports
+    return supports(snapshot)
+
+
 def propose_wire_pull_hole_defaults(snapshot, *, expected_snapshot, defaults,
                                     anchor_faces=_WIRE_PULL_ANCHOR_FACES_UNSET):
     """Return a detached, stale-source-guarded standard hole-default edit."""
