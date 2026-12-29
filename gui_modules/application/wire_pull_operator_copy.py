@@ -107,10 +107,16 @@ _AUTHORED_STRIP_INSTRUCTIONS = frozenset({
 
 
 _PART_FOLD_ERRORS = {
+    'WIRE_PULL_ORDINARY_EDIT_SOURCE_REQUIRED': '目前專案已有組合或配對來源，請使用該組合的專用變更操作，不可用一般設定重建原板。',
     'WIRE_PULL_PART_FOLD_ANGLE_UNSUPPORTED': '此板件目前只支援既有直角折彎，請恢復原折彎角度後再預覽。',
     'WIRE_PULL_PART_DIMENSION_SOURCE_UNSUPPORTED': '此尺寸無法獨立變更，請核對相連板件尺寸與原折彎資料後再預覽。',
     'WIRE_PULL_PART_FOLD_OPENING_SOURCE_INVALID': '開口來源資料不完整，請核對原開口與所選板件。',
     'WIRE_PULL_PART_FOLD_SOURCE_REQUIRED': '請先選取原板件，再編輯折彎資料。',
+    'WIRE_PULL_PART_FOLD_COMPOSED_SOURCE_REQUIRED': '已有組合蓋板或配對資料，請先使用原組合的變更或撤除操作，再編輯原板件。',
+    'WIRE_PULL_HEAD_TAIL_FLAT_COVER_FOLD_OPENINGS_CHANGED': '編輯原板尺寸時不能同時變更已儲存的蓋板開口，請恢復原開口後再預覽。',
+    'WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_CHANGED': '專案來源或目前編輯已變更，請確認原檔後重新選取板件預覽。',
+    'WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_STALE': '請先確認或取消其他預覽，再編輯原板尺寸。',
+    'WIRE_PULL_HEAD_TAIL_FLAT_COVER_SAVED_PROJECT_REQUIRED': '請先儲存專案，再編輯有蓋板的原板尺寸。',
     'WIRE_PULL_PART_FOLD_AXIS_INVALID': '折彎方向無效，請重新選取板件與折彎軸。',
     'WIRE_PULL_PART_FOLD_ROWS_INVALID': '折彎欄位格式無效，請逐列核對料長及角度。',
     'WIRE_PULL_PART_FOLD_TOPOLOGY_UNSUPPORTED': '目前不能增加、刪除或改變原折彎分段，請恢復原板件折彎資料。',
@@ -299,3 +305,17 @@ def opposed_seal_error_text(error: Exception) -> str:
     if detail.endswith('RETAINED_RIM_REQUIRED'):
         return '找不到合法的右側開口留邊，不能排封印孔。'
     return '右側封印未變更，請檢查來源與留邊設定。'
+
+
+def manual_hole_error_text(error: Exception) -> str:
+    detail = str(error)
+    _LOG.warning("Wire-pull manual hole rejected: %s", detail)
+    if "STALE" in detail or "SOURCE_CHANGED" in detail or "UNSAVED_PREVIEW" in detail:
+        return "人工孔來源或選取板件已變更，請重新選取並確認。"
+    if "PROJECT_EDIT_REQUIRED" in detail or "PROJECT_SOURCE_REQUIRED" in detail or "CHECK_ONLY" in detail:
+        return "此蓋板來源尚未支援人工孔編輯，原專案不變。"
+    if "PART_UNKNOWN" in detail:
+        return "請選取可編輯的原實體板件。"
+    if "MATERIAL" in detail or "CUTTING" in detail or "OVERLAP" in detail or "CONFLICT" in detail:
+        return "人工孔與現有孔位、開口、打標或板料範圍衝突，請調整孔位。"
+    return "人工孔編輯未完成，請核對板件、實體來源及孔位。"

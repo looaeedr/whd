@@ -285,3 +285,121 @@ def test_public_opening_proposal_distinguishes_omitted_left_from_explicit_none()
             removed=stale_proposal.removed,
             sizes=stale_proposal.sizes,
         )
+
+
+def test_base_fold_edit_cannot_reinterpret_saved_cover_check_or_confirmed_source(tmp_path):
+    """The ordinary Fold writer may not silently replace a composed owner."""
+    from pathlib import Path
+    from collections import Counter
+    from ezdxf.lldxf.tagwriter import TagCollector
+    import ezdxf
+    from phase6_project_file import PROJECT_SCHEMA, read_project, write_project
+    from tests._issue3508_head_tail_fastener_test_support import _saved_v16_cover
+
+    check, path, _, joint = _saved_v16_cover(
+        tmp_path, "head", opening=True, manual_features=True,
+    )
+    check = read_project(path)["snapshot"]
+    originals = (path.read_bytes(), path.stat().st_mtime_ns)
+    receipt = api.inspect_wire_pull_saved_export(path)
+    assert receipt.manufacturing_blocker == "WIRE_PULL_HEAD_TAIL_FLAT_COVER_CHECK_ONLY"
+
+    def attempt(current):
+        proposal, renders = api.restore_wire_pull_project_snapshot(current)
+        assert "head_flat_cover" in dict(renders)
+        topology = api.resolve_standard_cabinet_topology(proposal.spec)
+        rows = list(_operator_rows(_rows(topology, "tail", "X"), proposal.spec.thickness))
+        # No-op source validation must retain the entire saved composed record.
+        assert api.edit_wire_pull_part_fold_source(current, "tail", "X", rows) == current
+        rows[0]["len"] = str(int(rows[0]["len"]) + 3)
+        prior = deepcopy(current)
+        with pytest.raises(ValueError, match="WIRE_PULL_PART_FOLD_COMPOSED_SOURCE_REQUIRED"):
+            api.edit_wire_pull_part_fold_source(current, "tail", "X", rows)
+        assert current == prior
+
+    # The single saved CHECK now has its own replay path. It must retain
+    # the cover and all original source authority, not fall through to v1.
+    from ae_engine.cabinet_types.wire_pull_head_tail_flat_cover_project import validate
+    base, old_proposal, old_cover = validate(check)
+    bounds = api.project_wire_pull_opening_controls(base)[1]
+    rows = list(_operator_rows(_rows(
+        api.resolve_standard_cabinet_topology(old_proposal.spec), "tail", "X"
+    ), old_proposal.spec.thickness))
+    assert api.edit_wire_pull_part_fold_source(check, "tail", "X", rows) == check
+    rows[0]["len"] = str(int(rows[0]["len"]) + 3)
+    original_snapshot = deepcopy(check)
+    candidate = api.edit_wire_pull_part_fold_source(check, "tail", "X", rows,
+                                                   opening_bounds=bounds)
+    assert candidate["wire_pull_standard"]["version"] == 16
+    assert check == original_snapshot
+    revised_path = Path(write_project(tmp_path/"revised-cover.p6fold",
+        {"schema":PROJECT_SCHEMA, "snapshot":candidate}))
+    revised = read_project(revised_path)["snapshot"]
+    assert revised == candidate
+    new_base, new_proposal, new_cover = validate(revised)
+    assert new_proposal.spec.tail_left_material_mm == old_proposal.spec.tail_left_material_mm + 3
+    assert new_proposal.manual == old_proposal.manual
+    assert api.project_wire_pull_opening_controls(new_base)[1] == bounds
+    assert new_cover.identity == old_cover.identity and new_cover.thickness_mm == old_cover.thickness_mm
+    assert new_cover.contact_area_mm2 == old_cover.contact_area_mm2 > 0
+    assert new_cover.geometry.joints == old_cover.geometry.joints
+    assert tuple(p.part_key for p in new_cover.geometry.parts) == tuple(p.part_key for p in old_cover.geometry.parts)
+    for key in ("box_body", "head", "lid", "head_flat_cover"):
+        assert new_cover.geometry.part(key) == old_cover.geometry.part(key)
+    assert new_cover.geometry.part("tail").formed_world_triangles != old_cover.geometry.part("tail").formed_world_triangles
+    assert new_cover.geometry.part("tail").render_data.scene != old_cover.geometry.part("tail").render_data.scene
+    resolved = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=revised))
+    assert resolved.geometry == new_cover.geometry
+    assert receipt.manufacturing_blocker in resolved.diagnostics.warnings
+    revised_receipt = api.inspect_wire_pull_saved_export(revised_path, expected_snapshot=revised)
+    assert revised_receipt.manufacturing_blocker == receipt.manufacturing_blocker
+    wrong_bounds = (*bounds[:3], None, bounds[4])
+    with pytest.raises(ValueError, match="WIRE_PULL_HEAD_TAIL_FLAT_COVER_FOLD_OPENINGS_CHANGED"):
+        api.edit_wire_pull_part_fold_source(check, "tail", "X", rows, opening_bounds=wrong_bounds)
+    corrupted = deepcopy(check)
+    corrupted["wire_pull_standard"]["head_tail_flat_cover"]["record_sha256"] = "0"*64
+    with pytest.raises(ValueError, match="WIRE_PULL_HEAD_TAIL_FLAT_COVER_RECORD_CHANGED"):
+        api.edit_wire_pull_part_fold_source(corrupted, "tail", "X", rows)
+    assert check == original_snapshot
+    assert (path.read_bytes(), path.stat().st_mtime_ns) == originals
+    v17 = api.confirm_wire_pull_head_tail_fastener_band_check_source(
+        check, expected_snapshot=check, identity=("head", "outer"),
+        band_id="operator-head-band-A",
+        band_polygon_uv=((90.,115.),(365.,115.),(365.,145.),(90.,145.)),
+        centerline_uv=((100.,130.),(355.,130.)), overlay_joint=joint.to_dict(),
+    )
+    confirmed = api.confirm_wire_pull_head_fastener_manufacturing_source(
+        v17, expected_snapshot=v17, identity=("head", "outer"),
+        overlay_joint=joint.to_dict(), confirmed=True,
+    )
+    saved_path = Path(write_project(tmp_path/"confirmed.p6fold",
+        {"schema":PROJECT_SCHEMA, "snapshot":confirmed}))
+    reopened = read_project(saved_path)["snapshot"]
+    assert reopened == confirmed
+    saved_original = (saved_path.read_bytes(),saved_path.stat().st_mtime_ns)
+    formal = api.inspect_wire_pull_saved_export(saved_path, expected_snapshot=reopened)
+    assert formal.manufacturing_blocker is None and formal.composed_output
+    def export(name):
+        target = tmp_path/name
+        result = api.save_wire_pull_saved_project_composed_dxf(
+            saved_path, target, expected_source_sha256=formal.source_sha256)
+        assert len(result.sheets)==5
+        doc=ezdxf.readfile(target)
+        assert doc.units==4 and not doc.audit().errors
+        return target,Counter((e.dxftype(),e.dxf.layer,tuple(
+            (t.code,t.value) for t in TagCollector.dxftags(e) if t.code not in (5,330)
+        )) for e in doc.modelspace())
+    previous, tags = export("before.dxf")
+    preserved=(previous.read_bytes(),previous.stat().st_mtime_ns)
+    attempt(reopened)
+    # The independent saved-source writer still sees all five original sheets
+    # and identical physical tags; the earlier output is not rewritten.
+    _, after=export("after.dxf")
+    assert after==tags
+    with pytest.raises(ValueError, match="WIRE_PULL_HEAD_TAIL_FLAT_COVER_CHECK_ONLY"):
+        api.save_wire_pull_saved_project_composed_dxf(
+            revised_path, previous, expected_source_sha256=revised_receipt.source_sha256, overwrite=True,
+        )
+    assert (previous.read_bytes(),previous.stat().st_mtime_ns)==preserved
+    assert (saved_path.read_bytes(),saved_path.stat().st_mtime_ns)==saved_original
+    assert (path.read_bytes(),path.stat().st_mtime_ns)==originals
