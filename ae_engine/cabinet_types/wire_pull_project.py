@@ -19,6 +19,7 @@ from .wire_pull_holes import (
 KEY = 'wire_pull_standard'
 FAMILY = '拉線箱'
 _UNSET_ANCHOR_FACES = object()
+_HOLE_DEFAULT_EDIT_VERSIONS = frozenset((1, 3, 4, 5, 6, 15))
 
 
 def is_wire_pull_project_snapshot(snapshot):
@@ -209,6 +210,13 @@ def build_wire_pull_project_snapshot(spec, proposal):
     return _source_snapshot(spec, proposal)
 
 
+def supports_wire_pull_hole_defaults_source(snapshot):
+    """Read-only control availability; not a source or manufacturing receipt."""
+    row = snapshot.get(KEY) if isinstance(snapshot, Mapping) else None
+    return (isinstance(row, Mapping) and type(row.get("version")) is int
+            and row["version"] in _HOLE_DEFAULT_EDIT_VERSIONS)
+
+
 def propose_wire_pull_hole_defaults(snapshot, *, expected_snapshot, defaults,
                                     anchor_faces=_UNSET_ANCHOR_FACES):
     """Return an immutable six-default edit for an existing standard project.
@@ -225,7 +233,7 @@ def propose_wire_pull_hole_defaults(snapshot, *, expected_snapshot, defaults,
         raise ValueError('WIRE_PULL_PROJECT_SOURCE_CHANGED')
     row = decoded.get(KEY) if isinstance(decoded, dict) else None
     if (not isinstance(row, dict) or type(row.get('version')) is not int
-            or row['version'] not in (1, 3, 15)):
+            or row['version'] not in _HOLE_DEFAULT_EDIT_VERSIONS):
         raise ValueError('WIRE_PULL_HOLE_DEFAULTS_PROJECT_VERSION_UNSUPPORTED')
     if row['version'] == 15:
         from .wire_pull_rear_seal_project import replay_hole_defaults
@@ -236,7 +244,8 @@ def propose_wire_pull_hole_defaults(snapshot, *, expected_snapshot, defaults,
     has_rear_pairs = row['version'] == 3
     if has_rear_pairs != (physical is not None and saved_fixed is not None):
         raise ValueError('WIRE_PULL_HOLE_DEFAULTS_PROJECT_VERSION_UNSUPPORTED')
-    if not has_rear_pairs and physical is not None:
+    has_side_overlays = row['version'] in (4, 5, 6)
+    if not has_rear_pairs and (physical is not None) != has_side_overlays:
         raise ValueError('WIRE_PULL_HOLE_DEFAULTS_PROJECT_VERSION_UNSUPPORTED')
     if isinstance(defaults, HoleDefaults):
         checked_defaults = defaults
@@ -263,6 +272,10 @@ def propose_wire_pull_hole_defaults(snapshot, *, expected_snapshot, defaults,
     )
     if proposal.conflicts:
         raise ValueError('WIRE_PULL_HOLE_DEFAULTS_CONFLICT:' + '|'.join(proposal.conflicts))
+    if has_side_overlays:
+        # Reuse the validated installed-overlay source and canonical owner.
+        proposal = replace(proposal, spec=original.spec)
+        return proposal, _source_snapshot(original.spec, proposal)
     if not has_rear_pairs:
         candidate = build_wire_pull_project_snapshot(proposal.spec, proposal)
         return proposal, candidate
