@@ -403,3 +403,72 @@ def test_base_fold_edit_cannot_reinterpret_saved_cover_check_or_confirmed_source
     assert (previous.read_bytes(),previous.stat().st_mtime_ns)==preserved
     assert (saved_path.read_bytes(),saved_path.stat().st_mtime_ns)==saved_original
     assert (path.read_bytes(),path.stat().st_mtime_ns)==originals
+
+
+def test_saved_rear_cover_check_fold_replays_original_opening_and_keeps_writer_blocked(tmp_path):
+    """The original rear cover owner, never a new v1 or confirmed v3 source."""
+    from pathlib import Path
+    import ezdxf
+    from phase6_project_file import PROJECT_SCHEMA, read_project, write_project
+    from ae_engine.cabinet_types.wire_pull_project import _bare_proposal
+
+    fixtures = Path(__file__).parent / "fixtures"
+    source = fixtures / "issue3508_wire_pull_rear_4mm.p6fold"
+    paired_path = fixtures / "issue3508_wire_pull_rear_fixed_pairs_v3.p6fold"
+    original = read_project(source)["snapshot"]
+    prior = deepcopy(original)
+    proposal, bounds = api.project_wire_pull_opening_controls(original)
+    old = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=original))
+    bare = _bare_proposal(proposal)
+    topology = api.resolve_standard_cabinet_topology(bare.spec)
+    rows = list(_operator_rows(_rows(topology, "head", "X"), proposal.spec.thickness))
+    assert api.edit_wire_pull_part_fold_source(original, "head", "X", rows) == original
+    rows[0]["len"] = str(int(rows[0]["len"]) + 5)
+    candidate = api.edit_wire_pull_part_fold_source(original, "head", "X", rows, opening_bounds=bounds)
+    assert original == prior
+    assert candidate["wire_pull_standard"]["version"] == 2
+    assert candidate["wire_pull_standard"]["rear_flat_cover"] == original["wire_pull_standard"]["rear_flat_cover"]
+    path = write_project(tmp_path/"edited.p6fold", {"schema": PROJECT_SCHEMA, "snapshot": candidate})
+    reopened = read_project(path)["snapshot"]
+    assert reopened == candidate
+    changed, new_bounds = api.project_wire_pull_opening_controls(reopened)
+    result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=reopened))
+    assert new_bounds == bounds
+    assert changed.spec.head_left_material_mm == proposal.spec.head_left_material_mm + 5
+    for field in ("manual", "options", "overrides", "additions", "removed", "sizes"):
+        assert getattr(changed, field) == getattr(proposal, field)
+    assert old.geometry.joints == result.geometry.joints
+    assert old.diagnostics.warnings == result.diagnostics.warnings
+    assert "WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED" in result.diagnostics.warnings
+    assert tuple(p.part_key for p in old.geometry.parts) == tuple(p.part_key for p in result.geometry.parts)
+    for key in ("box_body", "tail", "lid", "rear_flat_cover"):
+        assert old.geometry.part(key) == result.geometry.part(key)
+    assert old.geometry.part("head").formed_world_triangles != result.geometry.part("head").formed_world_triangles
+    # Existing paired formal v3 remains untouched and must not be reauthorized.
+    paired = read_project(paired_path)["snapshot"]
+    paired_before = deepcopy(paired)
+    with pytest.raises(ValueError, match="WIRE_PULL_REAR_COVER_PROJECT_SOURCE_REQUIRED"):
+        api.edit_wire_pull_part_fold_source(paired, "head", "X", rows, opening_bounds=bounds)
+    assert paired == paired_before
+    receipt = api.inspect_wire_pull_saved_export(paired_path)
+    api.save_wire_pull_saved_project_dxf(paired_path, tmp_path/"existing",
+        expected_source_sha256=receipt.source_sha256)
+    files = tuple((tmp_path/"existing").glob("*.dxf"))
+    assert len(files) == 5
+    protected = {f:(f.read_bytes(), f.stat().st_mtime_ns) for f in files}
+    for f in files:
+        doc=ezdxf.readfile(f)
+        assert doc.units==4 and not doc.audit().errors
+    blocked = api.inspect_wire_pull_saved_export(path, expected_snapshot=reopened)
+    assert blocked.manufacturing_blocker == "WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED"
+    with pytest.raises(ValueError, match="WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED"):
+        api.save_wire_pull_saved_project_dxf(path, tmp_path/"existing",
+            expected_source_sha256=blocked.source_sha256, overwrite=True)
+    assert {f:(f.read_bytes(), f.stat().st_mtime_ns) for f in files} == protected
+    # Same source owner still validates wrong identity and stale opening data.
+    corrupt = deepcopy(original); corrupt["wire_pull_standard"]["rear_flat_cover"]["host_face"]="left"
+    with pytest.raises(ValueError, match="WIRE_PULL_REAR_COVER_PROJECT_OWNER_INVALID"):
+        api.edit_wire_pull_part_fold_source(corrupt, "head", "X", rows)
+    with pytest.raises(ValueError, match="WIRE_PULL_REAR_COVER_FOLD_OPENINGS_CHANGED"):
+        api.edit_wire_pull_part_fold_source(original, "head", "X", rows, opening_bounds=(None,*bounds[1:]))
+    assert original == prior

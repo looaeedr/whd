@@ -875,6 +875,29 @@ def _edit_verified_parent_fold_source(base, part_key, axis, operator_rows, *, op
     return updated
 
 
+def _edit_rear_cover_check_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bounds=None):
+    """Replay the saved v2 CHECK using the original opening and cover owners."""
+    from ..project_feature_codec import _decode
+
+    source = _decode(snapshot)
+    original, _, _ = _restore_project(source)
+    cover_t = original.spec.rear_flat_cover_thickness_mm
+    if cover_t is None:
+        raise ValueError("WIRE_PULL_REAR_COVER_PROJECT_SOURCE_REQUIRED")
+    bare = _bare_proposal(original)
+    base = build_wire_pull_project_snapshot(bare.spec, bare)
+    updated = _edit_verified_parent_fold_source(
+        base, part_key, axis, operator_rows, opening_bounds=opening_bounds,
+        error_prefix="WIRE_PULL_REAR_COVER_",
+    )
+    if updated == base:
+        return deepcopy(snapshot)
+    # The original v2 physical resolver rechecks actual rear contact, opening
+    # reprojection, surrounding stock, all holes and cover identity. No v3
+    # pairing receipt or manufacturing qualification is copied or issued.
+    return edit_rear_flat_cover_source(updated, enabled=True, cover_thickness_mm=cover_t)
+
+
 def edit_part_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bounds=None):
     """Build a P1 source candidate from the existing single-part Fold editor.
 
@@ -902,6 +925,9 @@ def edit_part_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bo
         raise ValueError('WIRE_PULL_LEFT_PAIR_PROJECT_EDIT_REQUIRED')
 
     version = snapshot.get(KEY, {}).get("version")
+    if type(version) is int and version == 2:
+        return _edit_rear_cover_check_fold_source(snapshot, part_key, axis, operator_rows,
+                                                 opening_bounds=opening_bounds)
     if type(version) is int and version in (16, 20):
         from .wire_pull_head_tail_flat_cover_project import edit_fold_source
         return edit_fold_source(snapshot, part_key, axis, operator_rows,

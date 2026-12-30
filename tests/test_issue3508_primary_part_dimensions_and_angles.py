@@ -254,7 +254,11 @@ def test_saved_dual_flat_cover_fold_callbacks_keep_source_and_candidate_envelope
     _check_saved_flat_cover_fold_callbacks(tmp_path, dual=True)
 
 
-def _check_saved_flat_cover_fold_callbacks(tmp_path, dual):
+def test_saved_rear_flat_cover_fold_callbacks_keep_source_and_candidate_envelope(tmp_path):
+    _check_saved_flat_cover_fold_callbacks(tmp_path, dual=False, rear=True)
+
+
+def _check_saved_flat_cover_fold_callbacks(tmp_path, dual, rear=False):
     """Real controller + Tcl controls; only drawing widgets are observed."""
     from copy import deepcopy
     from types import SimpleNamespace
@@ -263,7 +267,12 @@ def _check_saved_flat_cover_fold_callbacks(tmp_path, dual):
     from tests._issue3508_head_tail_fastener_test_support import _saved_v16_cover
     from tests.test_issue3508_wire_pull_part_fold_inputs import _rows, _operator_rows
 
-    _, path, _, _ = _saved_v16_cover(tmp_path, "head", opening=True, manual_features=True)
+    if rear:
+        from pathlib import Path
+        path=tmp_path/"rear.p6fold"
+        path.write_bytes((Path(__file__).parent/"fixtures/issue3508_wire_pull_rear_4mm.p6fold").read_bytes())
+    else:
+        _, path, _, _ = _saved_v16_cover(tmp_path, "head", opening=True, manual_features=True)
     saved = read_project(path)["snapshot"]
     if dual:
         saved = api.edit_wire_pull_head_tail_flat_cover_source(
@@ -275,7 +284,14 @@ def _check_saved_flat_cover_fold_callbacks(tmp_path, dual):
     ctl.controller = Phase6ProjectController(read_project=read_project, write_project=write_project,
                                            schema=PROJECT_SCHEMA, route_wire_pull=True)
     ctl.controller.load_wire_pull_preview(path)
-    proposal, old_check = api.project_wire_pull_head_tail_flat_cover_source(saved)
+    if rear:
+        proposal, _ = api.restore_wire_pull_project_snapshot(saved)
+        from ae_engine.cabinet_types.wire_pull_project import _bare_proposal
+        source_spec=_bare_proposal(proposal).spec
+        old_check=None
+    else:
+        proposal, old_check = api.project_wire_pull_head_tail_flat_cover_source(saved)
+        source_spec=proposal.spec
     result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=saved))
     ctl.designer = SimpleNamespace(
         _phase6_3d_display_mode="single", _phase6_input_snapshot=deepcopy(saved),
@@ -301,7 +317,8 @@ def _check_saved_flat_cover_fold_callbacks(tmp_path, dual):
     interp = tk.Tcl()
     ctl.status = tk.StringVar(interp)
     ctl._assembly_face_mode = tk.StringVar(interp, value="opening")
-    ctl.cover_enabled = tk.BooleanVar(interp, value=False)
+    ctl.cover_enabled = tk.BooleanVar(interp, value=rear)
+    ctl.cover_thickness = tk.StringVar(interp,value=str(proposal.spec.rear_flat_cover_thickness_mm) if rear else "")
     ctl.left_cover_enabled = tk.BooleanVar(interp, value=False)
     ctl.right_cover_enabled = tk.BooleanVar(interp, value=False)
     assert ctl._cover_transaction(), "saved CHECK must not enter ordinary source reconstruction"
@@ -311,7 +328,7 @@ def _check_saved_flat_cover_fold_callbacks(tmp_path, dual):
         setattr(ctl,name+"_opening_fields",{
             str(index):tk.StringVar(interp,value=value) for index,value in enumerate(bounds or ("",)*4)
         })
-    inputs = _operator_rows(_rows(api.resolve_standard_cabinet_topology(proposal.spec), "tail", "X"), proposal.spec.thickness)
+    inputs = _operator_rows(_rows(api.resolve_standard_cabinet_topology(source_spec), "tail", "X"), proposal.spec.thickness)
     fields = [{k:tk.StringVar(interp,value=v) for k,v in row.items()} for row in inputs]
     rendered = []
     def display(current, result, **kw):
@@ -339,13 +356,15 @@ def _check_saved_flat_cover_fold_callbacks(tmp_path, dual):
     assert all(states[key]==("!disabled",) for key in states) and len(states)==3
     ctl.designer._phase6_3d_display_mode="assembly"
     ctl._sync_flat_cover_fold_buttons()
-    assert all(value==("disabled",) for value in states.values())
+    # Rear cover already had ordinary assembly cover/withdraw transactions.
+    # Returning from the Fold view must preserve their enabled buttons.
+    assert all(value==(("!disabled",) if rear else ("disabled",)) for value in states.values())
     ctl.designer._phase6_3d_display_mode="single"
     ctl._sync_flat_cover_fold_buttons()
     assert all(value==("!disabled",) for value in states.values())
 
-    core = next(i for i,row in enumerate(_rows(api.resolve_standard_cabinet_topology(proposal.spec),"tail","X"))
-                if row.phase6_key == "endcap_w_core")
+    core = (0 if rear else next(i for i,row in enumerate(_rows(api.resolve_standard_cabinet_topology(source_spec),"tail","X"))
+                if row.phase6_key == "endcap_w_core"))
     ctl.stage_part_fold_inputs("X", fields)
     assert ctl.preview_part_fold_inputs()
     assert ctl._flat_cover_fold_edit is None and ctl._preview is None
@@ -358,11 +377,22 @@ def _check_saved_flat_cover_fold_callbacks(tmp_path, dual):
     stage()
     assert ctl.controller.committed_snapshot() == saved
     candidate = ctl._preview[1]
-    assert candidate["wire_pull_standard"]["version"] == (20 if dual else 16)
-    new_proposal, new_check = api.project_wire_pull_head_tail_flat_cover_source(candidate)
-    assert new_proposal.spec.width == proposal.spec.width + 4
-    assert new_check.preview_envelope_dimensions != old_check.preview_envelope_dimensions
-    assert rendered[-1][2] == (*new_check.preview_envelope_dimensions, proposal.spec.thickness)
+    assert candidate["wire_pull_standard"]["version"] == (2 if rear else 20 if dual else 16)
+    if rear:
+        new_proposal,_=api.restore_wire_pull_project_snapshot(candidate)
+        assert new_proposal.spec.tail_left_material_mm==proposal.spec.tail_left_material_mm+4
+        assert rendered[-1][1].geometry.part("rear_flat_cover")==result.geometry.part("rear_flat_cover")
+        assert rendered[-1][2]==(proposal.spec.width,proposal.spec.height,proposal.spec.depth,proposal.spec.thickness)
+        old_cover_t=ctl.cover_thickness.get()
+        ctl.cover_thickness.set("5")
+        assert not ctl.confirm()
+        assert ctl.controller.committed_snapshot()==saved
+        ctl.cover_thickness.set(old_cover_t)
+    else:
+        new_proposal, new_check = api.project_wire_pull_head_tail_flat_cover_source(candidate)
+        assert new_proposal.spec.width == proposal.spec.width + 4
+        assert new_check.preview_envelope_dimensions != old_check.preview_envelope_dimensions
+        assert rendered[-1][2] == (*new_check.preview_envelope_dimensions, proposal.spec.thickness)
     ctl._assembly_face_mode.set("cover")
     ctl._assembly_face_mode_changed()
     assert ctl._assembly_face_mode.get()=="opening" and ctl._preview[1]==candidate
@@ -396,7 +426,7 @@ def _check_saved_flat_cover_fold_callbacks(tmp_path, dual):
     target=write_project(tmp_path/"confirmed-fold.p6fold", {"schema":PROJECT_SCHEMA,"snapshot":final})
     assert read_project(target)["snapshot"] == final
     receipt=api.inspect_wire_pull_saved_export(target)
-    assert receipt.manufacturing_blocker == "WIRE_PULL_HEAD_TAIL_FLAT_COVER_CHECK_ONLY"
+    assert receipt.manufacturing_blocker == ("WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED" if rear else "WIRE_PULL_HEAD_TAIL_FLAT_COVER_CHECK_ONLY")
     assert path.read_bytes() == old_bytes
 
 
@@ -610,3 +640,64 @@ def test_saved_formal_cover_generic_preview_cannot_discard_composed_source(tmp_p
     assert ctl.controller.committed_snapshot()==ordinary
     assert path.read_bytes()==source_bytes
     assert (output.read_bytes(),output.stat().st_mtime_ns)==original_output
+
+
+@pytest.mark.requires_tk_display
+@pytest.mark.skipif(not os.environ.get("DISPLAY") and os.name != "nt", reason="requires a real Tk display")
+def test_saved_rear_flat_cover_fold_main_open_preview_cancel_confirm_reopen(tmp_path, monkeypatch):
+    """Real Main uses the same original Fold transaction for v2 rear CHECK."""
+    from pathlib import Path
+    from tkinter import messagebox
+    import gui
+    path=tmp_path/"rear-check.p6fold"
+    path.write_bytes((Path(__file__).parent/"fixtures/issue3508_wire_pull_rear_4mm.p6fold").read_bytes())
+    saved=read_project(path)["snapshot"]
+    original_bytes=path.read_bytes()
+    proposal, _=api.restore_wire_pull_project_snapshot(saved)
+    old=api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=saved))
+    errors=[]
+    root=tk.Tk()
+    try:
+        host=gui.Phase6PrimaryApplication(root);root.update()
+        designer,controller=host.fold_designer_app,host.project_controller
+        monkeypatch.setattr(messagebox,"showerror",lambda *a,**kw:errors.append(a))
+        monkeypatch.setattr(filedialog,"askopenfilename",lambda **kw:str(path))
+        designer.project_file_menu.invoke(0);root.update()
+        ctl=designer._wire_pull_source_controls
+        ctl.assembly_opening_mode_button.invoke()
+        _menu_choice(designer.part_choice_menu,"封頭");root.update()
+        assert designer._phase6_3d_display_mode=="single" and ctl.cover_enabled.get()
+        assert designer.designer_workspace.active_part=="head"
+        assert all(b.instate(("!disabled",)) for b in (ctl.preview_button,ctl.confirm_button,ctl.cancel_button))
+        def stage():
+            v=designer.bend_ui.controls[0]["len"]
+            v.set(str(int(v.get())+5));_settle(root)
+            assert ctl._preview is not None,ctl.status.get()
+            assert controller.committed_snapshot()==saved
+            assert ctl._preview[1]["wire_pull_standard"]["version"]==2
+            assert ctl._preview[2].geometry.part("rear_flat_cover")==old.geometry.part("rear_flat_cover")
+        stage()
+        expected=ctl._preview[1]
+        assert ctl._preview[0].spec.head_left_material_mm==proposal.spec.head_left_material_mm+5
+        assert ctl.cancel_button.invoke();root.update()
+        assert controller.committed_snapshot()==saved and path.read_bytes()==original_bytes
+        stage()
+        path.write_bytes(original_bytes+b"\n")
+        try:
+            assert not ctl.confirm_button.invoke()
+            assert controller.committed_snapshot()==saved
+        finally:
+            path.write_bytes(original_bytes)
+        assert ctl.cancel_button.invoke();root.update()
+        stage()
+        assert ctl.confirm_button.invoke(),ctl.status.get()
+        root.update()
+        assert controller.committed_snapshot()==expected
+        designer.project_file_menu.invoke(1);root.update()
+        assert read_project(path)["snapshot"]==expected
+        assert api.inspect_wire_pull_saved_export(path).manufacturing_blocker=="WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED"
+        designer.project_file_menu.invoke(0);root.update()
+        assert controller.committed_snapshot()==expected
+        assert not errors,errors
+    finally:
+        root.destroy()
