@@ -2008,19 +2008,41 @@ def _install_manual_marking_actions(s):
                 binding={"project_path":path,"project_sha256":sha256(path.read_bytes()).hexdigest(),
                          "saved_snapshot":read_project(path)["snapshot"]}
                 rows=api.list_saved_scoped_body_piece_copy_candidates(**verified_copy_args(binding))
-                if not rows:
-                    raise ValueError("MANUAL_COPY_SOURCE_GROUP_MISSING")
                 labels={"base_plate":"底板","box_body:left_side":"箱身左側片",
                         "box_body:back":"箱身後片","box_body:right_side":"箱身右側片"}
                 kinds={"line":"直線","circle":"圓","l":"L","cross":"十字","pair_l":"雙L","four_l":"四角L"}
-                lines=[]
-                for index,(si,bi,part,owner,token,kind,x,y,size) in enumerate(rows,1):
-                    size_text=f" {size:.2f} mm" if size is not None else ""
-                    lines.append(f"{index}. 第{si+1}套／第{bi+1}連{labels[part]}：{kinds.get(kind,kind)}{size_text}，X={x:.2f}，Y={y:.2f}")
+
+                def describe_rows(options):
+                    lines=[]
+                    for index,(si,bi,part,owner,token,kind,x,y,size) in enumerate(options,1):
+                        size_text=f" {size:.2f} mm" if size is not None else ""
+                        lines.append(f"{index}. 第{si+1}套／第{bi+1}連{labels[part]}：{kinds.get(kind,kind)}{size_text}，X={x:.2f}，Y={y:.2f}")
+                    return lines
+
+                lines=describe_rows(rows)
+                lines.append(f"{len(rows)+1}. 選擇其他已儲存受電箱專案的實體分片／底板")
                 choice=simpledialog.askinteger("選擇來源板件","選擇本專案已儲存的實體墨線：\n"+"\n".join(lines),
-                    parent=s.editor,minvalue=1,maxvalue=len(rows))
+                    parent=s.editor,minvalue=1,maxvalue=len(lines))
                 if choice is None:
                     return False
+                if choice==len(lines):
+                    source_project=filedialog.askopenfilename(
+                        parent=s.editor,title="選擇已儲存受電箱來源專案 .p6fold",
+                        filetypes=(("WHD 專案","*.p6fold"),))
+                    if not source_project:
+                        return False
+                    source_path=Path(source_project).resolve(strict=True)
+                    binding={**binding,"external_source":{
+                        "source_project_path":source_path,
+                        "source_project_sha256":sha256(source_path.read_bytes()).hexdigest(),
+                        "source_snapshot":read_project(source_path)["snapshot"]}}
+                    rows=api.list_saved_scoped_body_piece_copy_candidates(**verified_copy_args(binding))
+                    if not rows:
+                        raise ValueError("MANUAL_COPY_SOURCE_GROUP_MISSING")
+                    choice=simpledialog.askinteger("選擇其他專案來源板件","\n".join(describe_rows(rows)),
+                        parent=s.editor,minvalue=1,maxvalue=len(rows))
+                    if choice is None:
+                        return False
                 row=rows[choice-1]
                 receipt={**binding,"source_group_id":row[4]}
                 api.verify_saved_scoped_body_piece_copy(**verified_copy_args(receipt))
