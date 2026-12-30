@@ -588,7 +588,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_wire_pull_split_main.py": 11,
     "tests/test_issue3509_wire_pull_fixed_pairs_main.py": 0,
     "tests/test_issue3509_three_cover_check_main.py": 13,
-    "tests/test_issue3509_wire_pull_saved_diagnostics_main.py": 12,
+    # Run 52636909430 measured whole module 259.03s; lane 12 1488.28s, lane 7 723.42s before reassignment.
+    "tests/test_issue3509_wire_pull_saved_diagnostics_main.py": 7,
     "tests/test_issue3509_independent_cover_saved_export.py": 17,
     "tests/test_issue3509_wire_pull_split_view.py": 14,
     "tests/test_issue3509_left_shared_opening_folded_strip_check.py": 17,
@@ -599,7 +600,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # whole selector separately from the new Engine-only persistence test.
     "tests/test_issue3509_right_strip_dual_endcaps_main.py": 0,
     "tests/test_issue3509_right_strip_saved_source.py": 9,
-    "tests/test_issue3509_right_individual_thickness.py": 17,
+    # Run 52636909430 measured whole module 257.32s; lane 17 1358.81s, lane 5 766.47s.
+    "tests/test_issue3509_right_individual_thickness.py": 5,
     "tests/test_issue3509_right_full_pairs_formal.py": 11,
     # v39 withdrawal: native Main and persisted Engine replay remain separate.
     # New base 6f5bad72: lane 5 = 831.07s, lane 13 = 967.35s; v39 actual passes observed ~408s / ~211s.
@@ -611,7 +613,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_change_direction_main.py": 13,
     "tests/test_issue3509_left_mixed_strip_main.py": 8,
     "tests/test_issue3509_left_shared_opening_strip_project.py": 6,
-    "tests/test_issue3509_left_shared_opening_strip_main.py": 6,
+    # Run 52636909430 measured whole module 262.66s; lane 6 1399.01s, lane 16 745.46s.
+    "tests/test_issue3509_left_shared_opening_strip_main.py": 16,
     "tests/test_issue3508_left_fixed_pair_check.py": 14,
     "tests/test_issue3508_left_cover_seal_pairs_check.py": 1,
     "tests/test_issue3508_left_cover_seal_main.py": 3,
@@ -694,7 +697,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_tail_opening_main.py": 17,
     "tests/test_issue3508_rear_flat_cover_main.py": 1,
     "tests/test_issue3508_rear_fixed_pairs_main_gui.py": 0,
-    "tests/test_issue3508_rear_fixed_pairs_confirm_main.py": 3,
+    # Run 52636909430 measured whole module 203.66s; lane 3 1418.43s, lane 13 862.37s.
+    "tests/test_issue3508_rear_fixed_pairs_confirm_main.py": 13,
     "tests/test_issue3508_rear_fixed_pairs_left_after_main.py": 15,
     "tests/test_issue3414_upper_side_frame_owner.py": 9,
     "tests/test_issue3414_upper_side_frame_marking.py": 11,
@@ -708,10 +712,12 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # pytest baselines were 666.61s and 457.29s, both below the 1200s limit.
     "tests/test_issue3508_head_fastener_v18_engine.py": 7,
     # #3653: lane 6 reached 1500s twice. Lane 15 observed max 1010s; node ~247–267s in hosted CI.
-    "tests/test_issue3508_head_fastener_v18_main.py": 9,
+    # Run 52636909430 measured whole module 229.66s; lane 9 timeout, lane 8 743.13s.
+    "tests/test_issue3508_head_fastener_v18_main.py": 8,
     # #3508 tail v18: #3603 measured lanes 10=561s and 11=501s.
     "tests/test_issue3508_tail_fastener_v18_engine.py": 1,
-    "tests/test_issue3508_tail_fastener_v18_main.py": 15,
+    # Run 52636909430 measured whole module 166.34s; lane 15 1491.20s, lane 7 723.42s.
+    "tests/test_issue3508_tail_fastener_v18_main.py": 7,
     # #3509 three-cover: run 48125903186 job wall times were 515s,
     # 522s and 593s for lanes 16, 3 and 2. Main measured 84s locally;
     # the source replay and physical selection files measured about 19s together.
