@@ -1698,10 +1698,18 @@ class Phase6ApplicationHost:
         # The public Engine interprets raw operator/serialized booleans.
         # Preserve an authored "false" instead of Python truthiness.
         enabled = manufacturing_api.normalize_operator_settings_boolean(var.get())
+        previous_rows = getattr(self, "receiving_inner_doors", None)
         self._set_receiving_inner_door_enabled(key, enabled)
         # Commit the accepted presence edit before idle refresh can hide a
         # removal/recreation of the physical upper panel. Engine owns identity.
-        _door_layout_host_adapter._commit_main_door_grid_edit(self)
+        try:
+            _door_layout_host_adapter._commit_main_door_grid_edit(
+                self, publish_receiving_designer=True,
+            )
+        except Exception:
+            self.receiving_inner_doors = previous_rows
+            var.set(self._receiving_inner_door_enabled(key))
+            raise
         entry = dict(getattr(self, "door_layout_inner_door_offset_entries", {}) or {}).get(key)
         if entry is not None:
             try:

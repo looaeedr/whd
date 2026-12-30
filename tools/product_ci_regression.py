@@ -588,7 +588,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_wire_pull_split_main.py": 11,
     "tests/test_issue3509_wire_pull_fixed_pairs_main.py": 0,
     "tests/test_issue3509_three_cover_check_main.py": 13,
-    "tests/test_issue3509_wire_pull_saved_diagnostics_main.py": 12,
+    # Run 52641956877: lane 12 timeout, whole module 261.72s, lane 7 871.59s.
+    "tests/test_issue3509_wire_pull_saved_diagnostics_main.py": 7,
     "tests/test_issue3509_independent_cover_saved_export.py": 17,
     "tests/test_issue3509_wire_pull_split_view.py": 14,
     "tests/test_issue3509_left_shared_opening_folded_strip_check.py": 17,
@@ -600,18 +601,21 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_right_strip_dual_endcaps_main.py": 0,
     "tests/test_issue3509_right_strip_saved_source.py": 9,
     "tests/test_issue3509_right_individual_thickness.py": 17,
-    "tests/test_issue3509_right_full_pairs_formal.py": 11,
+    # Successful run 52653612600 measured complete suite 249.58s; lane 11 1342.22s, lane 16 950.65s.
+    "tests/test_issue3509_right_full_pairs_formal.py": 16,
     # v39 withdrawal: native Main and persisted Engine replay remain separate.
     # New base 6f5bad72: lane 5 = 831.07s, lane 13 = 967.35s; v39 actual passes observed ~408s / ~211s.
     "tests/test_issue3509_right_full_pairs_withdrawal_main.py": 2,
-    "tests/test_issue3509_saved_v39_withdraw_preview.py": 13,
+    # Successful run 52653612600 measured complete suite 119.55s; lane 13 1355.52s, projected lane 4 1073.40s.
+    "tests/test_issue3509_saved_v39_withdraw_preview.py": 4,
     "tests/test_issue3509_right_individual_thickness_main.py": 8,
     "tests/test_issue3509_left_mixed_strip_junction.py": 9,
     "tests/test_issue3509_left_mixed_strip_project.py": 9,
     "tests/test_issue3509_change_direction_main.py": 13,
     "tests/test_issue3509_left_mixed_strip_main.py": 8,
     "tests/test_issue3509_left_shared_opening_strip_project.py": 6,
-    "tests/test_issue3509_left_shared_opening_strip_main.py": 6,
+    # Run 52641956877: lane 6 timeout, module 318.77s; balance lane 5 after its 252.31s module moves to 17.
+    "tests/test_issue3509_left_shared_opening_strip_main.py": 5,
     "tests/test_issue3508_left_fixed_pair_check.py": 14,
     "tests/test_issue3508_left_cover_seal_pairs_check.py": 1,
     "tests/test_issue3508_left_cover_seal_main.py": 3,
@@ -626,10 +630,12 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_rear_cover_seal_project.py": 5,
     "tests/test_issue3508_rear_cover_seal_main.py": 16,
     "tests/test_issue3508_left_fixed_pair_main.py": 3,
-    "tests/test_issue3508_left_fixed_pair_formal_main.py": 5,
+    # Run 52641956877: module 252.31s, lane 5 1157.59s, lane 17 857.33s.
+    "tests/test_issue3508_left_fixed_pair_formal_main.py": 17,
     "tests/test_issue3508_fw_opening_defaults.py": 11,
     "tests/test_issue3508_fixed_screw_thresholds.py": 6,
-    "tests/test_issue3508_left_fixed_pair_drift_main.py": 1,
+    # Successful run 52653612600 measured complete suite 186.07s; lane 1 1342.26s, lane 14 915.47s.
+    "tests/test_issue3508_left_fixed_pair_drift_main.py": 14,
     "tests/test_issue3508_folded_cover_edge_check.py": 2,
     "tests/test_issue3508_folded_cover_project.py": 2,
     "tests/test_issue3508_folded_cover_check_main.py": 3,
@@ -656,7 +662,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_front_seal_option_main.py": 2,
     # #3508: left flat-cover Main/Engine acceptance and malformed-joint guards.
     "tests/test_issue3508_left_flat_cover_main.py": 14,
-    "tests/test_issue3508_right_cover_projection.py": 17,
+    # Successful run 52653612600 measured complete suite 105.87s; lane 17 1294.70s, projected lane 10 1034.80s.
+    "tests/test_issue3508_right_cover_projection.py": 10,
     "tests/test_issue3508_opposed_side_covers.py": 10,
     "tests/test_issue3508_opposed_side_covers_openings.py": 1,
     "tests/test_issue3508_opposed_side_covers_main.py": 7,
@@ -693,7 +700,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_head_opening_main.py": 17,
     "tests/test_issue3508_tail_opening_main.py": 17,
     "tests/test_issue3508_rear_flat_cover_main.py": 1,
-    "tests/test_issue3508_rear_fixed_pairs_main_gui.py": 0,
+    # Successful run 52653612600 measured complete suite 257.61s; lane 0 1396.34s, lane 4 815.79s.
+    "tests/test_issue3508_rear_fixed_pairs_main_gui.py": 4,
     "tests/test_issue3508_rear_fixed_pairs_confirm_main.py": 3,
     "tests/test_issue3508_rear_fixed_pairs_left_after_main.py": 15,
     "tests/test_issue3414_upper_side_frame_owner.py": 9,
@@ -761,7 +769,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_l_formal_candidate.py": 4,
     # #3508 folded-cover pair CHECK: keep saved-source and live Main on separate lanes.
     "tests/test_issue3508_folded_pair_check_project.py": 12,
-    "tests/test_issue3508_folded_pair_check_main.py": 10,
+    # Successful run 52653612600 measured complete suite 428.21s; lane 10 1463.01s, lane 9 824.09s.
+    "tests/test_issue3508_folded_pair_check_main.py": 9,
     # #3509 flat primary: keep the real Main flow separate from Engine replay.
     # PR #3666 run 50638483263: lane 4 timed out twice; lane 15 had spare capacity.
     "tests/test_issue3509_flat_formal_main.py": 15,
@@ -1217,9 +1226,12 @@ def run(index: int = 0, count: int = 1, junit_out: Path | None = None) -> int:
         report = junit_out or (Path(tmp) / "product-regression.xml")
         report.parent.mkdir(parents=True, exist_ok=True)
         # Canonical GUI shards include real save/reopen and geometry replay.
-        # Allow 25 minutes for pytest within the 30-minute CI job; a timed-out
-        # shard still fails, and canonical acceptance requires its full JUnit.
-        budget_seconds = 1500 if count == 18 else 900
+        # Hosted runs 52665798558 (lane 6 twice) and 52669721820 (lanes 6,
+        # 9, 17) reached the 25-minute limit without assertion failures;
+        # lane 6 in the latter completed all 1167 tests at 1503.20 seconds.
+        # Allow 35 minutes within the 45-minute shard job, retaining bounded
+        # failure, all selectors, and mandatory complete canonical JUnit.
+        budget_seconds = 2100 if count == 18 else 900
         try:
             rc = subprocess.call(_pytest_command(report, selected), cwd=ROOT,
                                  timeout=budget_seconds)
