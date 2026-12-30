@@ -1,11 +1,10 @@
 """Explicit manufacturing source for the verified right shared-cover pair set."""
 from contextvars import ContextVar
 from copy import deepcopy
-from dataclasses import asdict, replace
-from types import SimpleNamespace
+from dataclasses import asdict
 from .wire_pull_folded_cover_project import _digest
-from .wire_pull_project import KEY, _strict_record, _resolved_geometry
-from .wire_pull_right_shared_corners_project import _canonical
+from .wire_pull_project import KEY, _strict_record
+from .wire_pull_right_shared_corners_project import _canonical, _compose_verified_right_pair_geometry
 from . import wire_pull_right_shared_strip_project as check
 from .wire_pull_right_shared_full_pairs_check import resolve
 
@@ -70,15 +69,8 @@ def _replay_uncached(source, row):
     # The corner owner already validated the exact derived v37 on the verified
     # dual-endcap source, including its physical assembly and export-row witness.
     # Reuse only that fresh internal result; independent calls still fully replay.
-    proposal, result, _, base_rows = validated_strip
-    geometry=result.geometry;keys=('box_body','head','tail','lid','head_flat_cover','tail_flat_cover','right_shared_opening_cover_a','right_shared_opening_cover_b','right_shared_opening_u_strip')
-    if tuple(p.part_key for p in geometry.parts)!=keys or tuple(k for k,_,_ in base_rows)!=keys[:6]: raise ValueError(CHANGED)
-    old=geometry.part('box_body').render_data;new=view.body.render_data
-    if not old.material.covers(new.material) or any(p not in new.scene.primitives for p in old.scene.primitives): raise ValueError(CHANGED)
-    if tuple(p.part_key for p in (*view.covers,view.strip))!=keys[6:]: raise ValueError(CHANGED)
-    replacement=_resolved_geometry(SimpleNamespace(parts=(view.body,*view.covers,view.strip),joints=geometry.joints))
-    bykey={p.part_key:p for p in replacement.parts};parts=tuple(bykey.get(p.part_key,p) for p in geometry.parts)
-    geometry=replace(geometry,parts=parts)
+    proposal, _, geometry = _compose_verified_right_pair_geometry(view, validated_strip, source_changed=CHANGED)
+    parts = geometry.parts
     from ..assembly_geometry import diagnose_world_mesh_triangle_edge_incidence
     from .wire_pull_saved_export import _validate_process_shapes,verify_manual_marking_output
     for p in parts:

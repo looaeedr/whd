@@ -17,7 +17,7 @@ def _canonical(bounds, pitch):
                    'first_rotation_deg': row['first_rotation_deg']}
              for key, row in bounds.items()}, float(pitch))
 
-def validate(snapshot):
+def validate(snapshot, *, _return_validated_strip=False):
     source = deepcopy(_strict_record(snapshot, ('model', KEY)))
     raw = source[KEY]
     if type(raw) is not dict or type(raw.get('version')) is not int or raw['version'] != VERSION:
@@ -27,7 +27,8 @@ def validate(snapshot):
     bounds, pitch = _canonical(row['bounds_by_cover'], row['max_pitch_mm'])
     if row['base_sha256'] != _digest(source) or row['record_sha256'] != _digest({k: v for k, v in row.items() if k != 'record_sha256'}):
         raise ValueError(CHANGED)
-    return source, resolve(source, expected_snapshot=source, bounds_by_cover=bounds, max_pitch_mm=pitch)
+    return source, resolve(source, expected_snapshot=source, bounds_by_cover=bounds, max_pitch_mm=pitch,
+                           _return_validated_strip=_return_validated_strip)
 
 def confirm(snapshot, *, expected_snapshot, bounds_by_cover, max_pitch_mm):
     if snapshot != expected_snapshot:
@@ -50,3 +51,29 @@ def withdraw(snapshot, *, expected_snapshot):
     if snapshot != expected_snapshot:
         raise ValueError(CHANGED)
     return base
+
+def _compose_verified_right_pair_geometry(view, validated_strip, *, source_changed):
+    """Project only exact validated replacements over the original nine-part owner."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from .wire_pull_project import _resolved_geometry
+    proposal, result, _, base_rows = validated_strip
+    geometry=result.geometry;keys=('box_body','head','tail','lid','head_flat_cover','tail_flat_cover','right_shared_opening_cover_a','right_shared_opening_cover_b','right_shared_opening_u_strip')
+    if tuple(p.part_key for p in geometry.parts)!=keys or tuple(k for k,_,_ in base_rows)!=keys[:6]: raise ValueError(source_changed)
+    old=geometry.part('box_body').render_data;new=view.body.render_data
+    if not old.material.covers(new.material) or any(p not in new.scene.primitives for p in old.scene.primitives): raise ValueError(source_changed)
+    if tuple(p.part_key for p in (*view.covers,view.strip))!=keys[6:]: raise ValueError(source_changed)
+    replacement=_resolved_geometry(SimpleNamespace(parts=(view.body,*view.covers,view.strip),joints=geometry.joints))
+    bykey={p.part_key:p for p in replacement.parts};parts=tuple(bykey.get(p.part_key,p) for p in geometry.parts)
+    geometry=replace(geometry,parts=parts)
+    return proposal, result, geometry
+
+
+def project_workspace(snapshot):
+    """Read-only v38 CHECK: actual saved corner cuts, never formal admission."""
+    from dataclasses import replace
+    _, (view, validated_strip) = validate(snapshot, _return_validated_strip=True)
+    proposal, result, geometry = _compose_verified_right_pair_geometry(
+        view, validated_strip, source_changed=CHANGED)
+    return proposal, replace(result, geometry=geometry,
+        diagnostics=replace(result.diagnostics, warnings=(CHECK_ONLY,))), validated_strip[2]

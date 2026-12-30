@@ -97,3 +97,46 @@ def test_individual_right_covers_confirm_save_reopen_and_export_one_dxf(tmp_path
     with pytest.raises(ValueError, match='SOURCE_CHANGED'):
         write_project(tmp_path / 'invalid.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': tampered})
     assert not (tmp_path / 'invalid.p6fold').exists()
+
+
+def test_v38_actual_view_keeps_original_physical_owner_and_formal_writer(tmp_path):
+    from pathlib import Path
+    from phase6_project_controller import Phase6ProjectController
+    path=Path(__file__).parent/'fixtures'/'issue3509_right_shared_corners_v38.p6fold'
+    old=(path.read_bytes(),path.stat().st_mtime_ns)
+    # Fixture identity is newline-stable across Git checkouts; writer guards use raw bytes.
+    assert sha256(old[0].replace(b'\r\n', b'\n')).hexdigest() == 'b6450928fa3ad63d99063288bcdd997ad067cf3268c97bfb0cf514bff75b9fea'
+    source=read_project(path)['snapshot']; assert source['wire_pull_standard']['version']==38
+    proposal,result,bounds=api.project_wire_pull_right_shared_corners_workspace(source)
+    check=api.project_wire_pull_right_shared_corners_check_source(source)
+    base=api.withdraw_wire_pull_right_shared_corners_check_source(source,expected_snapshot=source)
+    p0,base_view,b0=api.project_wire_pull_right_shared_strip_check_source(base)
+    assert proposal==p0 and bounds==b0 and len(check.pairs)==8
+    assert result.diagnostics.warnings==('WIRE_PULL_RIGHT_SHARED_CORNERS_CHECK_ONLY',)
+    keys=tuple(x.part_key for x in base_view.geometry.parts)
+    assert len(keys)==9 and tuple(x.part_key for x in result.geometry.parts)==keys
+    assert result.geometry.joints==base_view.geometry.joints
+    replacement={p.part_key:p for p in (check.body,*check.covers,check.strip)}
+    for key in keys:
+        actual=result.geometry.part(key); prior=base_view.geometry.part(key)
+        if key in replacement:
+            assert actual.render_data==replacement[key].render_data
+            assert actual.formed_world_triangles==replacement[key].world_triangles
+        else: assert actual==prior
+    controller=Phase6ProjectController(read_project=read_project,write_project=write_project,schema=PROJECT_SCHEMA,route_wire_pull=True)
+    restored,_,rows=controller.load_wire_pull_preview(path,snapshot=source)
+    assert restored==source and tuple(rows)==tuple((p.part_key,p.render_data) for p in result.geometry.parts)
+    invalid=deepcopy(source);invalid['wire_pull_standard']['right_shared_corners_check']['base_sha256']='0'*64
+    with pytest.raises(ValueError,match='SOURCE_CHANGED'):
+        controller.load_wire_pull_preview(path,snapshot=invalid)
+    assert controller.committed_snapshot()==source
+    with pytest.raises(ValueError,match='CHECK_ONLY'):
+        api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=source))
+    formal_path=Path(__file__).parent/'fixtures'/'issue3509_right_full_pairs_v39.p6fold'; receipt=api.inspect_wire_pull_saved_export(formal_path); assert receipt.manufacturing_blocker is None
+    prior_dxf=tmp_path/'old-formal.dxf';api.save_wire_pull_saved_project_composed_dxf(formal_path,prior_dxf,expected_source_sha256=receipt.source_sha256)
+    doc=ezdxf.readfile(prior_dxf); audit=doc.audit();assert doc.units==4 and not audit.errors and not audit.fixes
+    old_dxf=prior_dxf.read_bytes(),prior_dxf.stat().st_mtime_ns
+    with pytest.raises(ValueError,match='CHECK_ONLY'):
+        api.save_wire_pull_saved_project_composed_dxf(path,prior_dxf,overwrite=True,expected_source_sha256=sha256(old[0]).hexdigest())
+    assert (prior_dxf.read_bytes(),prior_dxf.stat().st_mtime_ns)==old_dxf
+    assert (path.read_bytes(),path.stat().st_mtime_ns)==old
