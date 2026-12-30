@@ -91,6 +91,17 @@ def test_project_snapshot_saves_all_available_parts_not_only_active_part():
     assert set(saved["final_geometry"]) == {"box_body", "head", "tail", "door"}
     assert all(row["material"]["geometry_type"] == "Polygon" for row in saved["final_geometry"].values())
 
+    # The live trial capture uses the same real composition/workspace owner.
+    # It must not depend on a nonexistent Designer instance compatibility method
+    # or consult the display scene callback to obtain authored source.
+    holder._scene_query_callback = lambda *args: pytest.fail("display geometry consulted")
+    live = bridge.capture_live_designer_project_source(holder)
+    manufacturing_api.require_tail_v_review_source_unchanged(
+        live, bridge.capture_live_designer_project_source(holder),
+    )
+    assert live["workspace"]["active_part"] == "door"
+    assert live["part_profiles"] == saved["snapshot"]["part_profiles"]
+
 
 
 def test_project_file_controls_are_global_not_embedded_in_3d_settings_footer():

@@ -2262,6 +2262,8 @@ manufacturing_api.folded_material_mid_mesh、project_box_body_structure_world_po
 
 
 
+**#3725 封尾 Ø4 首件試作（非量產）獨立當前來源**：公開 `save_live_tail_d4_trial_dxf` 只消費當前金庫型封尾單片操作來源、明確兩角同一第一折及現行 Factory／D4 幾何，無需儲存或重開。從原有限 BEND owner 重新繫結當次所選軸與當前實體；當前真 Factory 方標記可投影為 MARKING，不借用舊保存收據、不重新簽署正式來源，不將其他孔誤作標記。當前操作 W/H/D/T 與實際板件來源不一致、未選折、多片、STOCK、組合及來源中途漂移拒絕。沿原單片 TRIAL serializer、未認證 label（包含 W/H/D/FW/T、第一折、未量測項、live snapshot SHA256／scene SHA256）、mm DXF 稽核、byte seal 與禁止覆寫；普通製造 writer、已保存審閱／試作 API、Registry 及 CHECK 資格不放寬。實際加工與試折量測仍由使用者決定，trial 不具正式 CNC 量產資格。
+
 **#3503 標準拉線箱 P1：已存來源／正式四片 DXF 的 Engine 權威（2026-11-27）**
 
 - WHD GUI 只收輸入、顯示、經既有專案控制器保存與重開；由公開 `manufacturing_api.resolve_standard_cabinet_topology` 解析四片成形包外與實體身分。箱身、折邊封頭尾及平板外蓋的展開、折後厚板網格與接合取自同一份 Engine 拓樸；封頭尾零間隙 INSERT，外蓋四邊只在平面各內縮 1 mm。Q61 僅沿用金庫型後方左右截角規則，不沿用其前角或深度補償。

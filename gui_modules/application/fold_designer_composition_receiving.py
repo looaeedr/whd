@@ -1149,6 +1149,7 @@ def settings_panel(self, namespace):
             namespace, choice_var
         ),
         tail_d4_check_requested=lambda: self.show_tail_d4_check(namespace),
+        tail_d4_trial_requested=lambda: getattr(app, "_phase6_tail_trial_export_callback", lambda: None)(),
         tail_lower_v_first_bends_selected=lambda left_var, right_var: self.select_tail_lower_v_first_bends(
             namespace, left_var, right_var,
         ),

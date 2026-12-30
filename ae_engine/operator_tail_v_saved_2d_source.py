@@ -124,15 +124,15 @@ def resolve_saved_tail_v_review_snapshot(project_path, committed, runtime, *, ex
     return saved
 
 
-def apply_confirmed_factory_square_to_flat(flat, record, *, raw_spec, raw, resolved):
-    """One signed marking source before either the 2D or folded projection."""
-    from .manufacturing_contracts import manufacturing_fingerprint
+def _project_current_factory_square_ink(flat, *, required=True):
+    """Move only the actual Factory square owner to ink; never move another cut."""
     from shapely.geometry import Polygon
-    record = validate_tail_v_review_marking_record(record)
     owners = [row for row in flat.result_scene.primitives
               if getattr(row, "semantic_id", None) == VAULT_TAIL_FACTORY_SQUARE_ID]
     original_owners = [row for row in flat.original_scene.primitives
                        if getattr(row, "semantic_id", None) == VAULT_TAIL_FACTORY_SQUARE_ID]
+    if not required and not owners and not original_owners:
+        return flat
     if (len(owners) != 1 or len(original_owners) != 1
             or owners[0] is not original_owners[0]
             or not isinstance(owners[0], PolylinePrimitive)
@@ -145,14 +145,21 @@ def apply_confirmed_factory_square_to_flat(flat, record, *, raw_spec, raw, resol
     material = material_polygon_from_final_scene(scene)
     if not region.is_valid or region.is_empty or not material.covers(region):
         raise ValueError("V_MITER_FACTORY_SQUARE_MARKING_NOT_ON_INTACT_MATERIAL")
-    observed = manufacturing_fingerprint((
-        raw_spec, raw.scene.primitives, resolved.scene.primitives, scene.primitives,
-    ))
-    if observed != record["source_sha256"]:
-        raise ValueError("V_MITER_FACTORY_SQUARE_MARKING_SOURCE_CHANGED")
     original = DrawingScene(tuple(ink if row is owner else row for row in flat.original_scene.primitives))
     return replace(flat, original_scene=original, result_scene=scene)
 
+
+def apply_confirmed_factory_square_to_flat(flat, record, *, raw_spec, raw, resolved):
+    """One signed marking source before either the 2D or folded projection."""
+    from .manufacturing_contracts import manufacturing_fingerprint
+    record = validate_tail_v_review_marking_record(record)
+    marked = _project_current_factory_square_ink(flat)
+    observed = manufacturing_fingerprint((
+        raw_spec, raw.scene.primitives, resolved.scene.primitives, marked.result_scene.primitives,
+    ))
+    if observed != record["source_sha256"]:
+        raise ValueError("V_MITER_FACTORY_SQUARE_MARKING_SOURCE_CHANGED")
+    return marked
 
 def _resolve_saved_marked_tail_inputs(snapshot, *, require_marking=True):
     from .cabinet_types.policy import canonical_family_name

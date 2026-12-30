@@ -589,8 +589,11 @@ class Phase6FoldDesignerComposition:
     def serialize_assembly_relief_state(self, namespace):
         return _composition_state.serialize_assembly_relief_state(self, namespace)
 
-    def build_project_snapshot(self, namespace):
-        return _composition_state.build_project_snapshot(self, namespace)
+    def build_project_snapshot(self, namespace, *, source_only=False):
+        return _composition_state.build_project_snapshot(self, namespace, source_only=source_only)
+
+    def capture_live_tail_trial_project_source(self, namespace):
+        return _composition_state.capture_live_tail_trial_project_source(self, namespace)
 
     def load_project_file(self, namespace):
         return _composition_state.load_project_file(self, namespace)

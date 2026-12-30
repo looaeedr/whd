@@ -538,7 +538,7 @@ def serialize_assembly_relief_state(self, namespace):
         clearance=clearance,
     )
 
-def build_project_snapshot(self, namespace):
+def build_project_snapshot(self, namespace, *, source_only=False):
     """Capture one complete reloadable Fold Designer project payload."""
     app = self.app
     required = lambda name: self._required(namespace, name)
@@ -553,11 +553,18 @@ def build_project_snapshot(self, namespace):
     ).strip()
     owner_workspace = app.designer_workspace.snapshot()
     workspace = self.collect_workspace_state(namespace)
+    if source_only:
+        # Collection may resolve existing assembly placements. Capture their
+        # current owner after collection so the first and repeat witnesses agree.
+        owner_workspace = app.designer_workspace.snapshot()
     base_snapshot = deepcopy(
         getattr(app, "_phase6_input_snapshot", {}) or {}
     )
     callback = getattr(app, "_scene_query_callback", None)
-    final_geometry = required("collect_final_geometry_diagnostics")(
+    # A live trial uses the current authored in-memory source only. It
+    # independently resolves D4 in Engine; old display diagnostics are not
+    # a source requirement and no project I/O is performed.
+    final_geometry = {} if source_only else required("collect_final_geometry_diagnostics")(
         list(owner_workspace.get("existing_parts") or ()),
         lambda key: required("_phase6_scene_query_payload_for_part")(app, key),
         callback if callable(callback) else None,
@@ -589,11 +596,37 @@ def build_project_snapshot(self, namespace):
         box_body_profile=required("clone_profile")(
             workspace.get("box_body_profile", [])
         ),
-        assembly_relief=self.serialize_assembly_relief_state(
-            namespace
-        ),
+        # Source capture must not bind a cached old relief polygon to fresh
+        # dimensions. A live trial separately obtains a fresh Engine solve.
+        assembly_relief=(deepcopy(base_snapshot.get("assembly_relief") or {})
+                         if source_only else self.serialize_assembly_relief_state(namespace)),
         final_geometry=final_geometry,
     )
+
+def capture_live_tail_trial_project_source(self, namespace):
+    """Re-solve current pre-V assembly relief before a detached trial export."""
+    snapshot = self.build_project_snapshot(namespace, source_only=True)["snapshot"]
+    request, _raw_tail, _choice, _record, _detached, require_current = (
+        self._capture_selected_tail_original_request()
+    )
+    require_current()
+    result = manufacturing_api.resolve_manufacturing_request(request)
+    require_current()
+    required_parts = tuple(key for key in ("head", "tail") if key in request.canonical_part_keys)
+    solutions = dict(result.diagnostics.relief_solutions.items())
+    if not manufacturing_api.endcap_relief_transaction_committable(required_parts, solutions):
+        raise ValueError("V_D4_TRIAL_CURRENT_RELIEF_UNVERIFIED")
+    # Only the just-resolved true Engine solutions may receive the current
+    # source signature. Do not re-sign the former display cache or fall back
+    # to previously committed polygons on a change of dimensions.
+    signature = self.current_relief_source_signature(namespace, required_parts)
+    snapshot["assembly_relief"] = manufacturing_api.build_persisted_relief_state(
+        required_parts=required_parts, solutions=solutions, source_signature=signature,
+        prior_state=None, fallback_enabled=request.allow_3d_fallback,
+        clearance=request.relief_clearance,
+    )
+    require_current()
+    return snapshot
 
 def load_project_file(self, namespace):
     """Open a Phase6 project through the existing host project-load callback."""
