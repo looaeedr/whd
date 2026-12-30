@@ -503,6 +503,7 @@ def show_tail_d4_check(self, namespace):
             snapshot=dict(request.input_snapshot)
             snapshot.pop(manufacturing_api.TAIL_LOWER_V_SNAPSHOT_KEY,None)
             snapshot.pop(manufacturing_api.TAIL_LOWER_V_FIRST_BENDS_KEY,None)
+            snapshot.pop("tail_lower_v_factory_square_marking",None)
             plain=replace(request,input_snapshot=snapshot)
             plain=replace(
                 plain,source_fingerprint=manufacturing_request_fingerprint(plain),
@@ -513,11 +514,12 @@ def show_tail_d4_check(self, namespace):
             if (raw_tail is None or raw_tail.render_data is None
                     or body is None or body.render_data is None):
                 raise ValueError("TAIL_D4_CHECK_GUI_BODY_AND_TAIL_REQUIRED")
+            current=dict(getattr(app,"_phase6_input_snapshot",{}) or {})
             flat,checks=manufacturing_api.build_operator_tail_d4_check_from_original(
                 spec,original_render_data=raw,
                 resolved_render_data=raw_tail.render_data,
+                factory_square_marking=current.get("tail_lower_v_factory_square_marking"),
             )
-            current=dict(getattr(app,"_phase6_input_snapshot",{}) or {})
             # Source identity, not an X/Y display label, is authoritative.
             # A recorded finite BEND can become stale without changing the
             # operator's selected axis. Validate against the SAME detached
@@ -597,6 +599,7 @@ def show_tail_d4_check(self, namespace):
             ),
             world_source_uv=source_uv if candidate is not None else None,
             world_candidate=candidate,
+            trial_callback=getattr(app, "_phase6_tail_trial_export_callback", None),
         )
     except (ValueError,TypeError,OSError) as exc:
         status=getattr(app,"settings_status_var",None)

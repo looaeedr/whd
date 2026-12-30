@@ -55,6 +55,7 @@ def _original_factory_source(spec):
 
 def build_tail_d4_check_from_original(
     spec, *, original_render_data=None, resolved_render_data=None,
+    factory_square_marking=None,
 ):
     """Take the same authoritative source as native V, never test fixtures.
 
@@ -109,6 +110,33 @@ def build_tail_d4_check_from_original(
                 flat,original_render=base,
                 resolved_render=resolved_render_data,
             )
+    if factory_square_marking is not None:
+        if original_render_data is None or resolved_render_data is None:
+            raise GeometryError("TAIL_D4_CHECK_MARKING_REAL_SOURCE_REQUIRED")
+        from .operator_tail_lower_v import project_operator_tail_lower_v_2d_render
+        from .sheetmetal_features import VAULT_TAIL_FACTORY_SQUARE_ID
+        # The signed receipt binds the original sharp, finite-BEND source.
+        # Independently replay that owner first; the D4 source carries a
+        # distinct reference-line projection, so re-signing it is forbidden.
+        verified = project_operator_tail_lower_v_2d_render(
+            spec, original_render_data, choice="v90",
+            resolved_render_data=resolved_render_data,
+            factory_square_marking=factory_square_marking,
+        )
+        inks = tuple(p for p in verified.scene.primitives
+                     if getattr(p, "semantic_id", None) == VAULT_TAIL_FACTORY_SQUARE_ID)
+        owners = tuple(p for p in flat.original_scene.primitives
+                       if getattr(p, "semantic_id", None) == VAULT_TAIL_FACTORY_SQUARE_ID)
+        if (len(inks) != 1 or inks[0].layer != "MARKING"
+                or len(owners) != 1 or owners[0].layer != "CUTTING"
+                or replace(owners[0], layer="MARKING", color=211) != inks[0]
+                or sum(p is owners[0] for p in flat.result_scene.primitives) != 1):
+            raise GeometryError("TAIL_D4_CHECK_MARKING_OWNER_CHANGED")
+        def marked(scene):
+            return DrawingScene(tuple(inks[0] if p is owners[0] else p
+                                      for p in scene.primitives))
+        flat = replace(flat, original_scene=marked(flat.original_scene),
+                       result_scene=marked(flat.result_scene))
     items=tuple(flat.result_scene.primitives)
     outer=tuple(p for p in items if isinstance(p,PolylinePrimitive)
                 and p.layer=="CUTTING" and p.closed
