@@ -1601,6 +1601,56 @@ def test_receiving_two_bay_direct_mark_commit_and_bound_writer(tmp_path, monkeyp
         else:
             assert after_marks==orig_marks
     assert targets==2
+    # Real manufacturing resolver adds receiver-owned Joint/Pairing MARKING
+    # before the EAR writer. Prove exact original automatic marks independently
+    # and reject even one fabricated extra line, not a layer-only whitelist.
+    from ae_engine.receiving_box_body_piece_owner import _require_actual_scope_stock
+    from ae_engine.manufacturing_scene_access import owner_render_data, replace_owner_render_data
+    from ae_engine.manufacturing_export_selection import require_receiving_bound_bay_export_geometry
+    from ae_engine.sheetmetal_drawing import DrawingScene, LinePrimitive
+    from dataclasses import replace
+    auto_provider=_bound_body_mark_test_provider(final,automatic=True)
+    handoff=auto_provider(0,0)
+    live_geometry=require_receiving_bound_bay_export_geometry(handoff,final["receiving_layout"],set_index=0,bay_index=0)
+    for selected_key in ("box_body:right_side","box_body:left_side"):
+        opened=open_draft(final,selected_key,set_index=0,bay_index=0)
+        actual=owner_render_data(live_geometry,selected_key)
+        assert actual.scene!=opened.receipt.context.render_data.scene
+        assert actual.metadata["joint_markings"]
+        _require_actual_scope_stock(final,opened,live_geometry,set_index=0,bay_index=0)
+        invented=LinePrimitive(Vec2(17,20),Vec2(19,20),"MARKING",211)
+        corrupt=replace_owner_render_data(live_geometry,selected_key,
+            replace(actual,scene=DrawingScene([*actual.scene.primitives,invented])))
+        with pytest.raises(ValueError,match="RECEIVING_BODY_PIECE_SAVED_SOURCE_MISMATCH"):
+            _require_actual_scope_stock(final,opened,corrupt,set_index=0,bay_index=0)
+        if selected_key=="box_body:right_side":
+            # Main can display the already verified EAR overlay. Check the
+            # complete original overlay through the same public preview seam.
+            active=api.project_receiving_bay_legacy_aliases(final,set_index=0,bay_index=0)
+            piece,=tuple(p for p in live_geometry.part("box_body").render_data.pieces if p.render_data is actual)
+            ear=api.project_receiving_ear_side_piece_2d_preview(active,piece,piece_key=selected_key,
+                geometry=live_geometry,dimensions=tuple(active[k] for k in ("w","h","d")),
+                sheet_thickness=active["t"],display_only_marking_overlap=True).render_data
+            shown=api.project_workspace_owner_marking_display(active,selected_key,ear,resolve_geometry=lambda:live_geometry)
+            assert api.OWNER_MARKING_VIEW_DIAGNOSTIC not in shown.metadata
+            assert shown.scene.primitives[:-1]==ear.scene.primitives
+            assert len(shown.scene.primitives)==len(ear.scene.primitives)+1
+            forged=replace(ear,scene=DrawingScene([*ear.scene.primitives,invented]))
+            rejected=api.project_workspace_owner_marking_display(active,selected_key,forged,resolve_geometry=lambda:live_geometry)
+            assert rejected.scene==forged.scene and api.OWNER_MARKING_VIEW_DIAGNOSTIC in rejected.metadata
+    auto_prior=api.export_current_receiving_multibay_dxf(src,physical_bay_geometry_provider=_bound_body_mark_test_provider(src,automatic=True),
+        require_bay_identity=True,flags={"box_body":True},output_dir=tmp_path/"auto-prior",pre_commit_guard=lambda:None)
+    auto_after=api.export_current_receiving_multibay_dxf(final,physical_bay_geometry_provider=auto_provider,
+        require_bay_identity=True,flags={"box_body":True},output_dir=tmp_path/"auto-after",pre_commit_guard=lambda:None)
+    assert set(auto_prior)==set(auto_after)==set(prior)
+    for part in auto_prior:
+        old_doc,new_doc=(ezdxf.readfile(f) for f in (auto_prior[part],auto_after[part]))
+        assert old_doc.units==new_doc.units==4 and not old_doc.audit().errors and not new_doc.audit().errors
+        layers={e.dxf.layer for e in old_doc.modelspace()}|{e.dxf.layer for e in new_doc.modelspace()}
+        assert _raw(auto_prior[part],layers-{"MARKING"})==_raw(auto_after[part],layers-{"MARKING"})
+        orig_ink,new_ink=_raw(auto_prior[part],{"MARKING"}),_raw(auto_after[part],{"MARKING"})
+        assert new_ink[:len(orig_ink)]==orig_ink
+        assert len(new_ink)==len(orig_ink)+(part.endswith("box_body_right_side"))
     with pytest.raises(ValueError,match="RECEIVING_BAY_EXPORT_IDENTITY_MISMATCH"):
         api.export_current_receiving_multibay_dxf(final,physical_bay_geometry_provider=_bound_body_mark_test_provider(final,swap=True),
             require_bay_identity=True,flags={"box_body":True},output_dir=tmp_path/"prior",overwrite=True,pre_commit_guard=lambda:None)
@@ -1810,7 +1860,7 @@ def test_receiving_two_bay_direct_mark_commit_and_bound_writer(tmp_path, monkeyp
         group_path.write_bytes(old_bytes)
 
 
-def _bound_body_mark_test_provider(snapshot, *, swap=False):
+def _bound_body_mark_test_provider(snapshot, *, swap=False, automatic=False):
     from tests.test_issue1502_current_csv_multi_bay_once import _provider
     from phase6_final_scene_contracts import AssemblyScenePart, AssemblySceneRenderData, FinalSceneViewRequest
     real_provider,_ = _provider(snapshot)
@@ -1819,6 +1869,16 @@ def _bound_body_mark_test_provider(snapshot, *, swap=False):
         if swap:
             bi=1-bi
         geometry=real_provider(si,bi)
+        if automatic:
+            from ae_engine.assembly_geometry import build_joint_world_geometry
+            from ae_engine.receiving_joint_marking import resolve_receiving_joint_markings
+            from ae_engine.receiving_pairing_marking import resolve_receiving_pairing_marking
+            live=api.project_receiving_bay_legacy_aliases(snapshot,set_index=si,bay_index=bi)
+            dims=tuple(live[k] for k in ("w","h","d")); t=live["t"]
+            world=build_joint_world_geometry(geometry.parts,dims,t)
+            joined=resolve_receiving_joint_markings(live,geometry,dimensions=dims,sheet_thickness=t,
+                                                   cabinet_family="受電箱",world_geometry=world)
+            geometry=resolve_receiving_pairing_marking(live,joined.geometry,world_geometry=world).geometry
         placed=api.project_receiving_bay_preview_assembly_members(layout,geometry.parts,set_index=si,bay_index=bi)
         group=layout["sets"][si]
         pieces=tuple(AssemblyScenePart(part_key=part.part_key,render_data=part.render_data,

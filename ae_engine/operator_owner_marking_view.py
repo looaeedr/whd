@@ -36,12 +36,34 @@ def _structural_piece_display_ink(snapshot, part_key, render, resolve_geometry):
         draft = open_receiving_body_piece_marking_draft(snapshot,part_key,set_index=si,bay_index=bi)
         if not draft.saved_marks:
             return ()
+        geometry = resolve_geometry()
         actual,selected = _require_actual_scope_stock(
-            snapshot,draft,resolve_geometry(),set_index=si,bay_index=bi,
+            snapshot,draft,geometry,set_index=si,bay_index=bi,
         )
-        if (render.scene != actual.scene or not render.material.equals(actual.material)
+        if (not render.material.equals(actual.material)
                 or render.unfolded_topology != actual.unfolded_topology or render.fold_guides != actual.fold_guides):
             raise ValueError("ROOT_MARKING_DISPLAY_SOURCE_MISMATCH")
+        if render.scene != actual.scene:
+            # Main's SIDE view may include the existing, display-only EAR
+            # overlay. Re-run its original owner, compare all primitives;
+            # metadata or layer membership alone cannot authorize new ink.
+            meta = render.metadata or {}
+            if (part_key not in ("box_body:left_side", "box_body:right_side")
+                    or meta.get("ear_side_mark_preview_only") is not True
+                    or meta.get("ear_side_mark_preview_owner") != part_key):
+                raise ValueError("ROOT_MARKING_DISPLAY_SOURCE_MISMATCH")
+            from .receiving_layout import project_receiving_bay_legacy_aliases
+            from .receiving_ear_side_preview import project_receiving_ear_side_piece_2d_preview
+            projected = project_receiving_bay_legacy_aliases(snapshot, set_index=si, bay_index=bi)
+            body = geometry.part("box_body").render_data
+            piece, = (p for p in body.pieces if p.render_data is actual)
+            expected = project_receiving_ear_side_piece_2d_preview(
+                projected, piece, piece_key=part_key, geometry=geometry,
+                dimensions=tuple(projected[k] for k in ("w","h","d")), sheet_thickness=projected["t"],
+                display_only_marking_overlap=meta.get("ear_side_existing_marking_overlap_display_mode") is True,
+            ).render_data
+            if render.scene != expected.scene:
+                raise ValueError("ROOT_MARKING_DISPLAY_SOURCE_MISMATCH")
         return project_selected_physical_marking_features(selected,draft.saved_marks,_allow_shapes=True)
     owner = box_body_piece_marking_owner(snapshot, part_key)
     if owner is None or read_workspace_marking_owner_record(snapshot, owner) is None:

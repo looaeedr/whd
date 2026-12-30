@@ -311,6 +311,35 @@ def plan_scoped_body_piece_export(snapshot, flags, *, group_mode=None,
     return tuple(witnesses)
 
 
+def _replayed_scope_marking_scene(snapshot, draft, actual_geometry, canonical):
+    """Re-derive original receiver-owned Joint/Pairing marks, not user's ink.
+
+    The bound FinalScene can already include the automatic inner-door datum
+    lines and left pairing symbol, unlike the saved single-stock replay.
+    Replace only the verified target stock in an isolated copy, then run the
+    very same Engine owners used by the manufacturing resolver. Never accept
+    additional MARKING by layer, color, metadata alone, or approximate length.
+    """
+    from .manufacturing_scene_access import owner_render_data, replace_owner_render_data
+    from .assembly_geometry import build_joint_world_geometry
+    from .receiving_joint_marking import resolve_receiving_joint_markings
+    from .receiving_pairing_marking import resolve_receiving_pairing_marking
+
+    clean = replace_owner_render_data(actual_geometry, draft.part_key, canonical)
+    dims = tuple(float(snapshot[k]) for k in ("w", "h", "d"))
+    thickness = float(snapshot["t"])
+    world = build_joint_world_geometry(clean.parts, dims, thickness)
+    joined = resolve_receiving_joint_markings(
+        snapshot, clean, dimensions=dims, sheet_thickness=thickness,
+        cabinet_family="受電箱", world_geometry=world,
+    )
+    paired = resolve_receiving_pairing_marking(snapshot, joined.geometry, world_geometry=world)
+    expected = owner_render_data(paired.geometry, draft.part_key)
+    if expected is None:
+        raise ValueError("RECEIVING_BODY_PIECE_SAVED_SOURCE_MISMATCH")
+    return expected.scene
+
+
 def _require_actual_scope_stock(snapshot, draft, actual_geometry, *, set_index, bay_index):
     from . import manufacturing_api as api
     from .operator_selected_marking_receipt import _source_sha256
@@ -333,6 +362,12 @@ def _require_actual_scope_stock(snapshot, draft, actual_geometry, *, set_index, 
         "source_sha": _source_sha256(projected, selected) == draft.source_sha256,
     }
     failed = tuple(key for key, equal in comparisons.items() if not equal)
+    if failed == ("scene",):
+        # The original saved-stock seal deliberately covers CUTTING/BEND,
+        # not automatic assembly ink. Prove every original mark by replay.
+        # Any other mismatch remains an immediate hard rejection.
+        if _replayed_scope_marking_scene(projected, draft, actual_geometry, canonical) == actual.scene:
+            failed = ()
     if failed:
         from collections import Counter
         import logging
