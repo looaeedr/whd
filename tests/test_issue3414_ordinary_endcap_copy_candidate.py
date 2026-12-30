@@ -1262,3 +1262,90 @@ def make_same_project_scoped_split_donor(path):
     mark=api.create_physical_sheet_mark(donor,(),tool="line",midpoint=centre,length=8.,angle_deg=90)
     source[api.SCOPED_BASE_PLATE_MARKS]=api.commit_physical_sheet_marking(donor,donor,(mark,)).scoped_store
     return write_project(path,{"schema":PROJECT_SCHEMA,"snapshot":source})
+
+
+@pytest.mark.parametrize("key,second_back_mode", [
+    ("box_body:right_side", "FULL"), ("box_body:back", "HALF"),
+])
+def test_expanded_receiving_root_piece_marks_cannot_disappear_in_multibay_writer(tmp_path, key, second_back_mode):
+    """The single-Bay root occupant is not a per-Bay export witness."""
+    from copy import deepcopy
+    from hashlib import sha256
+    from pathlib import Path
+    import ezdxf
+    from phase6_project_file import PROJECT_SCHEMA, write_project
+    from phase6_designer_workspace import Phase6DesignerWorkspace
+    from tests.test_issue3414_box_body_piece_marking_confirm import marks
+    from tests.test_issue3414_scoped_marking_proto import _real_source, _resize
+    from tests.test_issue1502_current_csv_multi_bay_once import _provider
+    from ae_engine.operator_box_body_piece_marking import box_body_piece_marking_owner
+
+    single = read_project(make_same_project_scoped_split_donor(tmp_path / "one.p6fold"))["snapshot"]
+    live = {**single, "box_body_structure": single["workspace"]["box_body_structure"]}
+    geometry = api.resolve_saved_ordinary_copy_geometry(single, key)
+    draft, _ = api.open_box_body_piece_marking_modal_source(live, geometry, key)
+    workspace = Phase6DesignerWorkspace.from_snapshot(single)
+    assert workspace.commit_box_body_piece_marking(draft, (*draft.saved_marks, *marks(geometry, key)),
+        read_current=lambda: (live, geometry))
+    state = workspace.snapshot()
+    marked = read_project(write_project(tmp_path / "one-marked.p6fold", {"schema": PROJECT_SCHEMA,
+        "snapshot": {**single, "workspace": state, api.ROOT_MARKING_STORE_KEY: state[api.ROOT_MARKING_STORE_KEY]}}))["snapshot"]
+    marked = {**marked, "box_body_structure": marked["workspace"]["box_body_structure"]}
+    confirmed, _ = api.open_box_body_piece_marking_modal_source(marked,
+        api.resolve_saved_ordinary_copy_geometry(marked, key), key)
+    assert confirmed.owner_id and len(confirmed.saved_marks) == 2
+
+    expanded = _resize(deepcopy(marked), 2)
+    real = _real_source()
+    for i in range(2):
+        config = real["receiving_layout"]["sets"][0]["bays"][i]["nfb_config"]
+        expanded["receiving_layout"] = api.update_receiving_bay(
+            expanded["receiving_layout"], set_index=0, bay_index=i,
+            nfb_config_submitted=True, nfb_config=deepcopy(config))
+    expanded["receiving_layout"] = api.update_receiving_bay(
+        expanded["receiving_layout"], set_index=0, bay_index=1, back_panel_mode=second_back_mode)
+    expanded = api.project_receiving_bay_legacy_aliases(expanded, set_index=0, bay_index=0)
+    path = write_project(tmp_path / "two-marked-root.p6fold", {"schema": PROJECT_SCHEMA,
+        "snapshot": expanded})
+    saved = read_project(path)["snapshot"]
+    assert box_body_piece_marking_owner(saved, key) == confirmed.owner_id
+    assert saved[api.ROOT_MARKING_STORE_KEY]["records"][confirmed.owner_id]["features"] == confirmed.saved_marks
+    with pytest.raises(ValueError, match="ROOT_MARKING_EXISTING_NORMAL_ROUTE_REQUIRED"):
+        api.require_existing_normal_owner_marking_route(saved, {"box_body": True}, ordinary=False)
+
+    # Produce a true prior unmarked batch; a renderer may not silently discard
+    # the saved occupant's ink just because it supplies ordinary fresh stock.
+    clean = deepcopy(saved)
+    clean[api.ROOT_MARKING_STORE_KEY] = {"schema_version": 1, "records": {}}
+    clean["workspace"][api.ROOT_MARKING_STORE_KEY] = clean[api.ROOT_MARKING_STORE_KEY]
+    flags = {"box_body": True}
+    folder = tmp_path / "existing"
+    provider, _ = _provider(clean)
+    prior = api.export_current_receiving_multibay_dxf(clean, physical_bay_geometry_provider=provider,
+        flags=flags, output_dir=folder, pre_commit_guard=lambda: None)
+    assert len(prior) == 12
+    for value in prior.values():
+        d = ezdxf.readfile(value)
+        assert d.units == 4 and not d.audit().errors
+    def fingerprint(p):
+        p = Path(p)
+        return sha256(p.read_bytes()).hexdigest(), p.stat().st_mtime_ns
+    protected = {p: fingerprint(p) for p in (*prior.values(), path)}
+    # A runtime-only alias for another Bay is not retirement of the saved
+    # singleton root owner, even if that Bay has a different rear panel mode.
+    for current in (saved, api.project_receiving_bay_legacy_aliases(saved, set_index=0, bay_index=1)):
+        provider, calls = _provider(current)
+        for export, extra in ((api.export_current_receiving_multibay_dxf, {}),
+                              (api.export_grouped_receiving_multibay_dxf, {"group_mode": "ALL"})):
+            with pytest.raises(ValueError, match=f"ROOT_MARKING_EXISTING_NORMAL_ROUTE_REQUIRED.*{key}"):
+                export(current, physical_bay_geometry_provider=provider, flags=flags, output_dir=folder,
+                    pre_commit_guard=lambda: None, overwrite=True, **extra)
+        assert not calls
+    assert all(fingerprint(p) == value for p, value in protected.items())
+    # Unselected body ink must not block independently verified head export.
+    outputs = api.export_current_receiving_multibay_dxf(saved, physical_bay_geometry_provider=provider,
+        flags={"head": True}, output_dir=tmp_path / "head", pre_commit_guard=lambda: None)
+    assert len(outputs) == 2
+    for value in outputs.values():
+        d = ezdxf.readfile(value)
+        assert d.units == 4 and not d.audit().errors

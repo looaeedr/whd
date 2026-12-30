@@ -243,6 +243,14 @@ def export_current_receiving_multibay_dxf(
         raise ValueError("RECEIVING_MULTIBAY_CURRENT_FAMILY_REQUIRED")
     if saved_snapshot.get("active_mode","set_bay")!="set_bay":
         raise ValueError("RECEIVING_MULTIBAY_NOT_QUANTITY_MODE")
+    # This per-Bay writer has no scope witness for a single-Bay root piece
+    # ledger. Match the original Main admission even when a headless caller
+    # supplies a fresh, unmarked geometry provider. Do not affect the existing
+    # verified scoped C/side-frame/BasePlate output routes.
+    from .operator_root_marking_store import selected_box_body_piece_root_marking_keys
+    root_piece_keys = selected_box_body_piece_root_marking_keys(saved_snapshot, flags)
+    if root_piece_keys:
+        raise ValueError("ROOT_MARKING_EXISTING_NORMAL_ROUTE_REQUIRED: " + ", ".join(root_piece_keys))
     if (selected_left_side_frame_marking_witness is not None
             and selected_side_frame_marking_witness is not None):
         raise ValueError("SIDE_FRAME_MARKING_EXPORT_SCOPE_UNSUPPORTED")

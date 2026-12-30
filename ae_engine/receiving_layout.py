@@ -541,12 +541,16 @@ def ensure_receiving_layout(snapshot: Mapping[str, object] | None) -> dict[str, 
     return result
 
 
-def _set_transient_back_panel_mode(snapshot: dict[str, object], mode: str) -> None:
+def _set_transient_back_panel_mode(snapshot: dict[str, object], mode: str, *, multi_bay=False) -> None:
     from ae_engine.cabinet_types import receiving
-    from .box_body_structure_state import set_side_back_back_panel_mode
+    from .box_body_structure_state import (
+        set_side_back_back_panel_mode, _project_multi_bay_back_panel_mode,
+    )
 
     def projected(state: object) -> dict[str, object]:
         resolved = receiving.resolve_box_body_structure_state(state if isinstance(state, Mapping) else None)
+        if multi_bay:
+            return _project_multi_bay_back_panel_mode(resolved, mode)
         return set_side_back_back_panel_mode(resolved, mode)
 
     workspace = snapshot.get("workspace")
@@ -1036,7 +1040,10 @@ def project_receiving_bay_legacy_aliases(
     result["w"] = float(bay["width"])
     result["h"] = float(bay["height"])
     result["d"] = float(bay["depth"])
-    _set_transient_back_panel_mode(result, str(bay["back_panel_mode"]))
+    _set_transient_back_panel_mode(
+        result, str(bay["back_panel_mode"]),
+        multi_bay=not is_quantity_mode and sum(len(group["bays"]) for group in normalized["sets"]) > 1,
+    )
     should_project_settings = "settings" in selected or (
         not is_quantity_mode
         and any("settings" in row for row in normalized["sets"])
