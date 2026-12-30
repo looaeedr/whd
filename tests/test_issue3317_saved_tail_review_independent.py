@@ -308,3 +308,205 @@ def test_native_marked_nominal_v_carry_same_source(tmp_path, monkeypatch,left,ri
         assert before==(source.read_bytes(),source.stat().st_mtime_ns)
     finally:
         root.destroy()
+
+
+def _selected_d4_trial_source(tmp_path, axes=("x","x")):
+    from ae_engine.operator_tail_v_saved_2d_source import _resolve_saved_marked_tail_inputs
+    source, snapshot = saved(tmp_path)
+    spec, raw, _, _ = _resolve_saved_marked_tail_inputs(snapshot)
+    selected = api.commit_operator_tail_lower_v_first_bends(
+        snapshot, dict(zip(("bottom_left","bottom_right"), axes)),
+        spec=spec, render_data=raw,
+    )
+    payload = project.read_project(source)
+    payload["snapshot"] = selected
+    target = tmp_path / "selected.p6fold"
+    project.write_project(target, payload)
+    readback = project.read_project(target)["snapshot"]
+    return target, readback, sha256(target.read_bytes()).hexdigest()
+
+
+@pytest.mark.parametrize("axis", ("x", "y"))
+def test_saved_d4_first_article_is_explicit_same_stock_uncertified(tmp_path, axis):
+    from shapely.geometry import LineString
+    from shapely.ops import unary_union
+    from ae_engine.operator_tail_v_saved_2d_source import _resolve_saved_marked_tail_inputs
+    from ae_engine.dxf_acceptance import _actual_material
+    source, snapshot, digest = _selected_d4_trial_source(tmp_path, (axis,axis))
+    before = source.read_bytes(), source.stat().st_mtime_ns
+    spec, raw, resolved, record = _resolve_saved_marked_tail_inputs(snapshot)
+    flat, proof = api.build_operator_tail_d4_check_from_original(
+        spec, original_render_data=raw, resolved_render_data=resolved,
+        factory_square_marking=record,
+    )
+    assert not proof[axis].manufacturing_approved
+    from ae_engine.manufacturing_render_data import material_polygon_from_final_scene
+    stock = material_polygon_from_final_scene(flat.result_scene)
+    dest = tmp_path/"one_TRIAL_UNCERTIFIED_1PC.dxf"
+    out = api.save_saved_tail_d4_trial_dxf(
+        source,snapshot,dest,expected_source_sha256=digest,confirmed=True,
+        pre_commit_guard=lambda:None,
+    )
+    assert Path(out)==dest
+    doc=ezdxf.readfile(dest)
+    assert doc.units==4 and not doc.audit().errors
+    assert _actual_material(doc.modelspace(),1e-6).symmetric_difference(stock).area < 1e-6
+    assert {p.dxf.layer for p in doc.modelspace()} == {"CUTTING","BEND","MARKING","CHECK"}
+    ink,=doc.modelspace().query('LWPOLYLINE[layer=="MARKING"]')
+    assert Polygon(ink.get_points("xy")).bounds==(3.,18.,7.,22.)
+    assert stock.covers(Polygon(ink.get_points("xy")))
+    label,=doc.modelspace().query('MTEXT[layer=="CHECK"]')
+    assert "TRIAL - UNCERTIFIED - ONE PIECE ONLY - NOT PRODUCTION" in label.text
+    assert "NOT MEASURED" in label.text and digest in label.text
+    assert f"first {axis.upper()}/{axis.upper()}" in label.text
+    originals=unary_union([LineString(((p.p1.x,p.p1.y),(p.p2.x,p.p2.y)))
+                          for p in raw.scene.primitives if p.layer=="BEND"])
+    bends=unary_union([LineString((tuple(p.dxf.start)[:2],tuple(p.dxf.end)[:2]))
+                      for p in doc.modelspace().query('LINE[layer=="BEND"]')])
+    assert bends.difference(originals.buffer(1e-7)).length<1e-7
+    for row in doc.modelspace().query('LINE[layer=="MARKING"]'):
+        segment=LineString((tuple(row.dxf.start)[:2],tuple(row.dxf.end)[:2]))
+        assert segment.difference(bends.buffer(1e-7)).length<1e-7
+        assert segment.difference(stock.buffer(1e-7)).length<1e-7
+    assert len(doc.modelspace().query('LINE[layer=="MARKING"]'))>0
+    old=dest.read_bytes(),dest.stat().st_mtime_ns
+    with pytest.raises(FileExistsError):
+        api.save_saved_tail_d4_trial_dxf(source,snapshot,dest,expected_source_sha256=digest,
+                                         confirmed=True,pre_commit_guard=lambda:None)
+    assert (dest.read_bytes(),dest.stat().st_mtime_ns)==old
+    assert (source.read_bytes(),source.stat().st_mtime_ns)==before
+    assert (FIXTURE.read_bytes() and sha256(FIXTURE.read_bytes()).hexdigest()==SHA)
+    preview = api.project_saved_tail_v_marking_preview(source,snapshot,expected_source_sha256=digest)
+    with pytest.raises(ValueError):
+        api.save_part_render_data_dxf(preview,tmp_path/"ordinary.dxf")
+    assert not (tmp_path/"ordinary.dxf").exists()
+
+
+def test_saved_d4_trial_rejects_unselected_unconfirmed_drift_and_wrong_filename(tmp_path):
+    source,snapshot=saved(tmp_path)
+    dest=tmp_path/"bad_TRIAL_UNCERTIFIED_1PC.dxf"
+    call=api.save_saved_tail_d4_trial_dxf
+    with pytest.raises(ValueError,match="EXPLICIT_SAME_AXIS"):
+        call(source,snapshot,dest,expected_source_sha256=SHA,confirmed=True,pre_commit_guard=lambda:None)
+    with pytest.raises(ValueError,match="CONFIRMATION"):
+        call(source,snapshot,dest,expected_source_sha256=SHA,confirmed=False,pre_commit_guard=lambda:None)
+    with pytest.raises(ValueError,match="FILENAME"):
+        call(source,snapshot,tmp_path/"ordinary.dxf",expected_source_sha256=SHA,confirmed=True,pre_commit_guard=lambda:None)
+    selected,ss,digest=_selected_d4_trial_source(tmp_path,("x","y"))
+    with pytest.raises(ValueError,match="EXPLICIT_SAME_AXIS"):
+        call(selected,ss,dest,expected_source_sha256=digest,confirmed=True,pre_commit_guard=lambda:None)
+    with pytest.raises(ValueError,match="BYTES_CHANGED"):
+        call(selected,ss,dest,expected_source_sha256="0"*64,confirmed=True,pre_commit_guard=lambda:None)
+    assert not dest.exists() and not (tmp_path/"ordinary.dxf").exists()
+
+
+def test_saved_d4_trial_rejects_late_stage_mark_edit_and_preserves_source(tmp_path):
+    source,snapshot,digest=_selected_d4_trial_source(tmp_path)
+    dest=tmp_path/"late_TRIAL_UNCERTIFIED_1PC.dxf"
+    original=source.read_bytes()
+    seen=[]
+    def drift():
+        staged=tuple(tmp_path.glob(".whd-tail-trial-*/"+dest.name))
+        if staged and not seen:
+            doc=ezdxf.readfile(staged[0])
+            mark=doc.modelspace().query('LINE[layer=="MARKING"]')[0]
+            mark.translate(1.,0.,0.)
+            doc.saveas(staged[0])
+            seen.append(staged[0])
+    with pytest.raises(ValueError,match="WHD_STAGED_DXF_VERIFIED_BYTES_CHANGED"):
+        api.save_saved_tail_d4_trial_dxf(source,snapshot,dest,expected_source_sha256=digest,
+                                         confirmed=True,pre_commit_guard=drift)
+    assert seen and not dest.exists()
+    assert source.read_bytes()==original
+    assert not tuple(tmp_path.glob(".whd-tail-trial-*"))
+
+
+def test_native_saved_d4_window_explicit_trial_and_review_stay_separate(tmp_path, monkeypatch):
+    import os
+    if os.name!="nt" and not os.environ.get("DISPLAY"):
+        pytest.skip("native Tk display unavailable")
+    import tkinter as tk
+    from tkinter import filedialog, messagebox
+    import gui
+    source, snapshot, digest = _selected_d4_trial_source(tmp_path)
+    out=tmp_path/"trial";out.mkdir()
+    review=tmp_path/"review";review.mkdir()
+    errors=[];callbacks=[];consents=[]
+    root=tk.Tk();root.geometry("1600x1050+0+0")
+    root.report_callback_exception=lambda *args:callbacks.append(args[-1])
+    monkeypatch.setattr(messagebox,"showerror",lambda title,text,**kw:errors.append((title,text)))
+    monkeypatch.setattr(messagebox,"showinfo",lambda *args,**kw:None)
+    monkeypatch.setattr(messagebox,"askyesno",lambda title,text,**kw:consents.append(title) or True)
+    monkeypatch.setattr(filedialog,"askdirectory",lambda **kw:str(out))
+    try:
+        host=gui.Phase6PrimaryApplication(root);root.update()
+        host.load_phase6_project(source,open_designer=True);root.update()
+        designer=host.fold_designer_app
+        designer.activate_part("tail");root.update()
+        for name in ("export_z_var","export_head_var","export_tail_var","export_door_var",
+                     "export_base_plate_var","export_ib_var","export_ib_door_var"):
+            getattr(host,name).set(name=="export_tail_var")
+        host.draw_stock_var.set(False);root.update()
+        page=designer.settings_panel.render_context("tail")
+        page["extension_state"]["tail_d4_check_widget"].invoke()
+        root.update()
+        windows=[w for w in designer.root.winfo_children()
+                 if isinstance(w,tk.Toplevel) and "CHECK_NOT_CNC" in w.title()]
+        assert len(windows)==1, designer.settings_status_var.get()
+        win=windows[0]
+        def widgets(w):
+            for child in w.winfo_children():
+                yield child
+                yield from widgets(child)
+        button,=[w for w in widgets(win) if w.winfo_class() in ("TButton","Button")
+                  and w.cget("text")=="首件試作匯出（未認證）"]
+        button.invoke();root.update()
+        assert not errors and not callbacks,(errors,callbacks)
+        assert consents==["封尾 Ø4 首件試作匯出"]
+        trial,=out.glob("*.dxf")
+        assert trial.name.endswith("_TRIAL_UNCERTIFIED_1PC.dxf")
+        doc=ezdxf.readfile(trial)
+        assert doc.units==4 and not doc.audit().errors
+        from ae_engine.dxf_acceptance import _actual_material
+        from ae_engine.manufacturing_render_data import material_polygon_from_final_scene
+        assert _actual_material(doc.modelspace(),1e-6).symmetric_difference(
+            material_polygon_from_final_scene(win._tail_d4_check_flat.result_scene)).area < 1e-6
+        assert len(doc.modelspace().query('LWPOLYLINE[layer=="MARKING"]'))==1
+        win.destroy()
+        monkeypatch.setattr(filedialog,"askdirectory",lambda **kw:str(review))
+        designer.output_export_button.invoke();root.update()
+        assert not errors and not callbacks,(errors,callbacks)
+        verify(review/"tail_V_2D_REVIEW_ONLY_NOT_FOR_NC.dxf")
+        assert sha256(source.read_bytes()).hexdigest()==digest
+    finally:
+        root.destroy()
+
+
+
+def test_saved_d4_trial_same_rule_without_square_marking_receipt(tmp_path):
+    # Explicit unmarked source variant: use the actual saved Factory spec,
+    # do not silently reinterpret the user's signed marked original.
+    from ae_engine.operator_tail_v_saved_2d_source import _resolve_saved_marked_tail_inputs
+    source, snapshot = saved(tmp_path)
+    original=source.read_bytes()
+    snapshot.pop("tail_lower_v_factory_square_marking")
+    spec, raw, _, _ = _resolve_saved_marked_tail_inputs(snapshot, require_marking=False)
+    snapshot=api.commit_operator_tail_lower_v_first_bends(
+        snapshot,{"bottom_left":"x","bottom_right":"x"},spec=spec,render_data=raw,
+    )
+    payload=project.read_project(source);payload["snapshot"]=snapshot
+    trial_source=tmp_path/"unmarked_source.p6fold"
+    project.write_project(trial_source,payload)
+    restored=project.read_project(trial_source)["snapshot"]
+    digest=sha256(trial_source.read_bytes()).hexdigest()
+    api.resolve_saved_tail_v_review_snapshot(trial_source,restored,restored,
+                                               expected_source_sha256=digest,for_trial=True)
+    target=tmp_path/"unmarked_TRIAL_UNCERTIFIED_1PC.dxf"
+    api.save_saved_tail_d4_trial_dxf(trial_source,restored,target,expected_source_sha256=digest,
+                                     confirmed=True,pre_commit_guard=lambda:None)
+    doc=ezdxf.readfile(target)
+    assert doc.units==4 and not doc.audit().errors
+    assert not tuple(doc.modelspace().query('LWPOLYLINE[layer=="MARKING"]'))
+    assert any(Polygon(e.get_points("xy")).bounds==(3.,18.,7.,22.)
+               for e in doc.modelspace().query('LWPOLYLINE[layer=="CUTTING"]'))
+    assert source.read_bytes()==original
