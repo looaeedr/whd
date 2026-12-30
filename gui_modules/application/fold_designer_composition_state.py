@@ -553,6 +553,10 @@ def build_project_snapshot(self, namespace, *, source_only=False):
     ).strip()
     owner_workspace = app.designer_workspace.snapshot()
     workspace = self.collect_workspace_state(namespace)
+    if source_only:
+        # Collection may resolve existing assembly placements. Capture their
+        # current owner after collection so the first and repeat witnesses agree.
+        owner_workspace = app.designer_workspace.snapshot()
     base_snapshot = deepcopy(
         getattr(app, "_phase6_input_snapshot", {}) or {}
     )

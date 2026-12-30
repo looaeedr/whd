@@ -1266,10 +1266,11 @@ def _export_confirmed_tail_v_first_article(designer, flags, draw_stock, group_mo
 
 def _capture_live_tail_d4_trial_source(designer):
     """Use the existing complete in-memory Designer source projection."""
-    capture = getattr(designer, "_phase6_build_project_snapshot", None)
-    if not callable(capture):
+    if (getattr(designer, "designer_workspace", None) is None
+            or not callable(getattr(designer, "_save_current_part", None))):
         raise ValueError("V_D4_TRIAL_LIVE_SOURCE_REQUIRED")
-    return capture(source_only=True)["snapshot"]
+    from fold_designer_bridge import capture_live_designer_project_source
+    return capture_live_designer_project_source(designer)
 
 
 def _export_live_tail_d4_trial(designer, runtime, flags, live_dimensions, draw_stock, group_mode, guard):

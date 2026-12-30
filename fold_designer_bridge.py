@@ -1131,9 +1131,14 @@ def _phase6_publish_live_state(self, *, force=False):
     return _phase6_composition(self).publish_live_state(globals(), force=force)
 
 
-def _phase6_build_project_snapshot(self, *, source_only=False):
+def _phase6_build_project_snapshot(self):
     """Compatibility port: composition owns project snapshot orchestration."""
-    return _phase6_composition(self).build_project_snapshot(globals(), source_only=source_only)
+    return _phase6_composition(self).build_project_snapshot(globals())
+
+
+def capture_live_designer_project_source(app):
+    """Capture authored source through the direct composition owner, not a class facade."""
+    return _phase6_composition(app).build_project_snapshot(globals(), source_only=True)["snapshot"]
 
 
 def _phase6_load_project_file(self):
