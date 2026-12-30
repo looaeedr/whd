@@ -74,6 +74,125 @@ def test_issue1500_main_gui_project_snapshot_carries_live_version_library():
     assert len(source["receiving_inner_door_candidates"]["versions"]) == 1
 
 
+def test_public_candidate_library_projection_reuses_real_saved_mode_owner(tmp_path):
+    import ae_engine
+    import pytest
+    from ae_engine import manufacturing_api as api
+
+    source, candidate, part_id, version_id = _source_with_saved_version()
+    before = deepcopy(source)
+    assert ae_engine.project_operator_receiving_candidate_libraries is api.project_operator_receiving_candidate_libraries
+    target = dict(source)
+    target.pop("receiving_inner_door_candidates")
+    target.pop("receiving_hole_candidates")
+    target_before = deepcopy(target)
+
+    # The real live source suppresses the committed fallback. No source or
+    # physical layout may be mutated when preparing a project Save.
+    def forbidden_fallback():
+        raise AssertionError("live authority must not read committed fallback")
+
+    projected = api.project_operator_receiving_candidate_libraries(
+        target, live_source=source, read_committed_source=forbidden_fallback,
+    )
+    assert projected == source and source == before and target == target_before
+    assert projected["receiving_inner_door_candidates"] is not source["receiving_inner_door_candidates"]
+    saved = write_project(tmp_path / "direct.p6fold", {
+        "schema": PROJECT_SCHEMA, "snapshot": projected,
+    })
+    reopened = read_project(saved)["snapshot"]
+    assert inner_config(reopened["receiving_inner_door_candidates"], version_id) == candidate
+    assert part_id in candidate["features"]
+    original_file = write_project(tmp_path / "original.p6fold", {
+        "schema": PROJECT_SCHEMA, "snapshot": source,
+    })
+    assert reopened["receiving_layout"] == read_project(original_file)["snapshot"]["receiving_layout"]
+    assert reopened["receiving_layout"]["sets"][0]["bays"][0]["nfb_config_submitted"] is True
+
+    # Project-global version continuity uses the same rule even on mode change.
+    session = api.ReceivingModeSession(source)
+    assert session.switch("quantity", dimensions={"w":800,"h":1600,"d":350})
+    quantity = session.snapshot()
+    assert quantity["receiving_inner_door_candidates"] == source["receiving_inner_door_candidates"]
+    quantity.pop("receiving_inner_door_candidates")
+    assert session.switch("set_bay", current_snapshot=quantity)
+    back = session.snapshot()
+    assert "receiving_inner_door_candidates" not in back
+    assert back["receiving_layout"] == before["receiving_layout"]
+    # An invalid third library on a buffered mode switch must leave every
+    # session owner unchanged, including the inactive mode buffer.
+    saved_buffers = deepcopy(session._buffers)
+    saved_mode = session._mode
+    bad_switch = dict(back, **{api.SCOPED_BASE_PLATE_MARKS: "invalid"})
+    with pytest.raises(ValueError, match="SCOPED_MARK_LEDGER_INVALID"):
+        session.switch("quantity", current_snapshot=bad_switch)
+    assert session.snapshot() == back
+    assert session._mode == saved_mode and session._buffers == saved_buffers
+    assert session.switch("quantity", current_snapshot=back)
+    assert session.snapshot()["active_mode"] == "quantity"
+
+    # Live deletion is authoritative; a closed committed fallback only copies
+    # present entries. Failure in the third library cannot publish the first two.
+    deleted = dict(source)
+    deleted.pop("receiving_inner_door_candidates")
+    assert "receiving_inner_door_candidates" not in api.project_operator_receiving_candidate_libraries(
+        source, live_source=deleted, committed_source=source,
+    )
+    assert api.project_operator_receiving_candidate_libraries(
+        source, committed_source=deleted,
+    )["receiving_inner_door_candidates"] == source["receiving_inner_door_candidates"]
+    assert api.project_operator_receiving_candidate_libraries(
+        target, live_source={"model":"金庫型"}, read_committed_source=lambda: source,
+    ) == source
+    invalid = dict(source, **{api.SCOPED_BASE_PLATE_MARKS: "invalid"})
+    with pytest.raises(ValueError, match="SCOPED_MARK_LEDGER_INVALID"):
+        api.project_operator_receiving_candidate_libraries(target, live_source=invalid)
+    assert target == target_before and source == before
+
+    def failed_committed_reader():
+        raise RuntimeError("committed source unavailable")
+
+    with pytest.raises(RuntimeError, match="committed source unavailable"):
+        api.project_operator_receiving_candidate_libraries(
+            target, read_committed_source=failed_committed_reader,
+        )
+    assert target == target_before and source == before
+
+
+def test_public_candidate_projection_keeps_scoped_mark_owner_and_real_dxf(tmp_path):
+    import ezdxf
+    from ezdxf.lldxf.tagwriter import TagCollector
+    from collections import Counter
+    from ae_engine import manufacturing_api as api
+    from tests.test_issue3414_scoped_singleton_base_plate import _narrowed, _export
+
+    source, _ = _narrowed(tmp_path)
+    target = deepcopy(source)
+    target.pop(api.SCOPED_BASE_PLATE_MARKS)
+    before = deepcopy(target)
+    result = api.project_operator_receiving_candidate_libraries(target, live_source=source)
+    assert result == source and target == before
+    assert result[api.SCOPED_BASE_PLATE_MARKS] is not source[api.SCOPED_BASE_PLATE_MARKS]
+    assert api.scoped_base_plate_mark_status(result) == api.scoped_base_plate_mark_status(source)
+    restored = read_project(write_project(tmp_path / "projected.p6fold", {
+        "schema": PROJECT_SCHEMA, "snapshot": result,
+    }))["snapshot"]
+    outputs = []
+    for current, name in ((source, "baseline"), (restored, "projected")):
+        paths = _export(current, tmp_path / name)
+        assert len(paths) == 1
+        key, path = next(iter(paths.items()))
+        doc = ezdxf.readfile(path)
+        assert doc.units == 4 and not doc.audit().errors
+        assert len([e for e in doc.modelspace() if e.dxf.layer == "MARKING"]) == 1
+        outputs.append((key, Counter(
+            (e.dxftype(), e.dxf.layer, tuple((t.code,t.value) for t in TagCollector.dxftags(e)
+                                            if t.code not in (5,330)))
+            for e in doc.modelspace()
+        )))
+    assert outputs[0] == outputs[1]
+
+
 def test_issue1500_native_candidate_main_save_reload_second_bay_apply(tmp_path):
     source, original_candidate, part_id, version_id = _source_with_saved_version()
     host = _live_host(source)

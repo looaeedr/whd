@@ -963,6 +963,8 @@ whd_schema: WHD_DOC_META_V1
 
 
 
+- `manufacturing_api.project_operator_quantity_live_selected_version(live_source)`（根包 `ae_engine` 同 callable）由既有 QuantityModel 驗證且回傳 detached `(selected_version_id, selected_row)`；未有版本資料回 None。即時同步的 root／Workspace 明確鏡像不一致拒絕，不改舊專案保存遷移規則。Main 在 quantity-only 提交前比較兩次 Engine 投影，只有可見版本來源變更才安排目前 Head/Tail 幾何刷新；inactive 版本仍按原 owner 保存。此為即時來源／快取刷新決策，不新增製造資格、尺寸／孔位規則或 DXF 出口。
+
 ## [CURRENT] #2517 Receiving Head/Tail 候選數量草稿增減只由公開 Engine 管理（2026-11-07）
 
 - 原 `ReceivingQuantityAllocationUI._count` 在 GUI 自行取草稿數量並以 `max(0, current + delta)` 決定 Head/Tail 候選版本的下限，繞過統一的 Engine 編輯來源判準。此規則不應留在操作畫面。
@@ -3252,3 +3254,6 @@ Fold Designer `save_current_part` 不應根據 GUI 內的 `model` 字面值或�
 - 自動新建 Bay 的 candidate_receiving_nfb_csv_for_fresh_bay 會依 WHD 數值 CSV 建立 NFB_CSV_SOURCE，保留 source_params.placement=native_editor_initial，並額外標記 source_params.fresh_bay_auto_unconfirmed=True。CSV SHA、矩形尺寸、Bay 及 slot 身份成立，只證明來源正確與編輯器初始顯示位置；預設 X 即使是 0 也未經操作者確認。
 - WHD 的 _source_world_x_from_committed_editor_feature 只對 fresh_bay_auto_unconfirmed=True 的自動候選拒絕回推出 world X；manual_x_mm=None／UNVERIFIED_BASIS 保持未確認，export_current_csv_nfb_pair_from_request 對這種唯一來源必須拒絕且不輸出 DXF。**不能**一律阻擋 native_editor_initial：既有 WHD GUI 原 Hole Editor「確定全部」是獨立、由操作者實際確認的來源路徑，原 Feature 即使保留 native_editor_initial 也不得因此被誤封鎖；仍須通過原 CSV 型號、輪廓、Y、實體身份等 Engine 驗證。已明確確認且受持續 datum 保護的 CONFIRMED X 也保留原生 FinalScene、PAD／底板及 2D／3D／DXF 功能。
 - 不建立新 X 規格、不填補 CSV 缺數據、不覆蓋 R5 現場 NFB數值規格.csv，不放寬多 Bay PAD／EAR 或整箱 DXF 認證。
+
+
+**#2517 受電箱專案級候選庫來源投影**：公開 `manufacturing_api.project_operator_receiving_candidate_libraries` 與原 `ReceivingModeSession.switch` 共用三庫既有 normalizer 的原子投影。Main Save 只交當前 live／已提交來源；同 Family live 缺鍵表示撤回，已提交 fallback 只補現存鍵，異 Family 不匯入，三庫任一非法不半套寫入。既有候選版本、底板物理 owner/SHA、Set/Bay／Quantity 路線、Save→Reload 及正式出圖資格不變；不新增製造規則。
