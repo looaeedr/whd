@@ -579,7 +579,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # #3508: end-cap detached overlay Engine and Main CHECK preview.
     "tests/test_issue3508_head_tail_flat_cover_check.py": 12,
     "tests/test_issue3508_head_tail_dual_project.py": 0,
-    "tests/test_issue3508_head_tail_flat_cover_check_main.py": 13,
+    # Run 52818190962: lane 13 exit 124 at 2100s, 99%; whole suite 477.28s; lane 8 789.59s.
+    "tests/test_issue3508_head_tail_flat_cover_check_main.py": 8,
     "tests/test_issue3508_head_tail_dual_main_transaction.py": 4,
     # #3508: persisted head/tail fixed-band CHECK Engine replay.
     "tests/test_issue3508_head_tail_fastener_band_project.py": 6,
@@ -606,7 +607,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # v39 withdrawal: native Main and persisted Engine replay remain separate.
     # New base 6f5bad72: lane 5 = 831.07s, lane 13 = 967.35s; v39 actual passes observed ~408s / ~211s.
     # Run 52764249321: lane 2 timed out; whole suite 513.91s, lane 1 892.77s.
-    "tests/test_issue3509_right_full_pairs_withdrawal_main.py": 1,
+    # Run 52830717541: lane 1 exit124 at 84%, whole suite 536.19s; lane 4 902.54s (1281.67s on 52821778387).
+    "tests/test_issue3509_right_full_pairs_withdrawal_main.py": 4,
     # Successful run 52653612600 measured complete suite 119.55s; lane 13 1355.52s, projected lane 4 1073.40s.
     "tests/test_issue3509_saved_v39_withdraw_preview.py": 4,
     "tests/test_issue3509_right_individual_thickness_main.py": 8,
@@ -621,19 +623,23 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # Run 52641956877: lane 6 timeout, module 318.77s; balance lane 5 after its 252.31s module moves to 17.
     "tests/test_issue3509_left_shared_opening_strip_main.py": 5,
     "tests/test_issue3508_left_fixed_pair_check.py": 14,
-    "tests/test_issue3508_left_cover_seal_pairs_check.py": 1,
+    # Run 52830717541: whole suite 519.20s; lane 15 773.80s (1152.22s on 52821778387).
+    "tests/test_issue3508_left_cover_seal_pairs_check.py": 15,
     "tests/test_issue3508_left_cover_seal_main.py": 3,
     "tests/test_issue3508_left_cover_auto_seal_main.py": 11,
     "tests/test_issue3508_right_cover_seal_pairs.py": 17,
     "tests/test_issue3508_opposed_right_seal_check.py": 9,
     "tests/test_issue3508_opposed_right_seal_saved_check.py": 11,
     "tests/test_issue3508_opposed_right_seal_main.py": 6,
-    "tests/test_issue3508_opposed_right_seal_composed.py": 13,
+    # Run 52818190962: lane 13 exit 124 at 2100s, 99%; whole suite 145.73s; lane 15 997.26s.
+    "tests/test_issue3508_opposed_right_seal_composed.py": 15,
     "tests/test_issue3508_opposed_right_seal_composed_main.py": 15,
     "tests/test_issue3508_right_cover_seal_main.py": 0,
     "tests/test_issue3508_rear_cover_seal_project.py": 5,
     "tests/test_issue3508_rear_cover_seal_main.py": 16,
-    "tests/test_issue3508_left_fixed_pair_main.py": 3,
+    # Run 52821778387: lane 3 1869.31s, whole suite 338.41s; lane 2 already 1605.92s.
+    # Lane 5 max 1408.80s across both runs +338.41s; lane 11 already receives 422.78s.
+    "tests/test_issue3508_left_fixed_pair_main.py": 5,
     # Run 52641956877: module 252.31s, lane 5 1157.59s, lane 17 857.33s.
     "tests/test_issue3508_left_fixed_pair_formal_main.py": 17,
     "tests/test_issue3508_fw_opening_defaults.py": 11,
@@ -680,7 +686,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_rear_opening_gui.py": 14,
     "tests/test_issue3508_wire_pull_front_face_selection.py": 10,
     "tests/test_issue3508_common_resolved_source.py": 1,
-    "tests/test_issue3508_manual_hole_editor_source.py": 13,
+    # Run 52818190962: lane 13 exit 124 at 2100s, 99%; whole suite 422.67s; lane 11 844.76s.
+    "tests/test_issue3508_manual_hole_editor_source.py": 11,
     "tests/test_issue3508_primary_fixed_group_batch.py": 4,
     "tests/test_issue3508_primary_source_workspace.py": 9,
     "tests/test_issue3508_wire_pull_physical_face_selection_engine_api.py": 11,
