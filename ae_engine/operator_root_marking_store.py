@@ -357,12 +357,26 @@ def selected_workspace_owner_marking_keys(
         selected_left_side_frame_marking_owner=selected_left_side_frame_marking_owner,
         selected_side_frame_marking_owner=selected_side_frame_marking_owner,
     )
-    if not flags.get("box_body"):
-        return ordinary
+    return ordinary + selected_box_body_piece_root_marking_keys(snapshot, flags)
+
+
+def selected_box_body_piece_root_marking_keys(snapshot, flags):
+    """Read active root piece marks, without borrowing scoped Bay ownership.
+
+    The original single-Bay witness may remain persisted after a resize.
+    A different writer must not silently discard that intent or duplicate it.
+    """
+    from .manufacturing_export_selection import normalize_operator_selected_export_flags
+    if not normalize_operator_selected_export_flags(flags).get("box_body"):
+        return ()
     from .box_body_structure_state import _SIDE_BACK_PIECES
     from .operator_box_body_piece_marking import box_body_piece_marking_owner
-    return ordinary + tuple(key for key in sorted(_SIDE_BACK_PIECES)
-                            if box_body_piece_marking_owner(snapshot, key) in store)
+    active = tuple((key, box_body_piece_marking_owner(snapshot, key))
+                   for key in sorted(_SIDE_BACK_PIECES))
+    if not any(owner is not None for _, owner in active):
+        return ()
+    records = _root_store(snapshot)["records"]
+    return tuple(key for key, owner in active if owner in records)
 
 
 def require_existing_normal_owner_marking_route(

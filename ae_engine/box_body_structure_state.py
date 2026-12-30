@@ -287,6 +287,20 @@ def set_side_back_back_panel_mode(
     )
 
 
+def _project_multi_bay_back_panel_mode(state, mode):
+    """A Bay alias changes geometry inputs, not the unresolved root identity.
+
+    The old single-Bay root cannot be admitted as any multi-Bay owner.
+    Preserve its recorded token so the original export guard can reject it;
+    actual structure/back-panel replacement still retires it on mutation.
+    """
+    original = normalize_box_body_structure_state(state)
+    result = set_side_back_back_panel_mode(original, mode)
+    if _PIECE_OCCUPANCY_KEY in original:
+        result[_PIECE_OCCUPANCY_KEY] = original[_PIECE_OCCUPANCY_KEY]
+    return result
+
+
 def update_structure_config(
     state: Mapping[str, object] | None,
     type_id,
