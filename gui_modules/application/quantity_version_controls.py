@@ -82,7 +82,19 @@ class QuantityVersionControls:
         try:
             self.ports["count"](self.count_var.get())
         except ValueError as exc:
-            messagebox.showwarning("件數未更新", str(exc), parent=self.frame)
+            logging.getLogger(__name__).warning("Quantity count update rejected: %s", exc, exc_info=True)
+            detail = str(exc)
+            if detail == "件數必須為正整數":
+                guidance = "件數必須為正整數，請重新輸入。"
+            elif detail in ("QUANTITY_VERSION_SOURCE_DRIFT", "QUANTITY_VERSION_SELECTED_ID_DRIFT", "QUANTITY_VERSION_CHANGED_DURING_VALIDATION", "QUANTITY_VERSION_COMMITTED_SOURCE_DRIFT"):
+                guidance = "孔型版本來源已變更，請重新選取版本後再修改件數。"
+            elif detail in ("目前不是數量模式", "QUANTITY_VERSION_SOURCE_REQUIRED"):
+                guidance = "目前數量模式來源無效，請重新選取數量模式。"
+            elif detail.startswith("不能輸出 DXF："):
+                guidance = "有孔型版本的封頭或封尾孔位越界或失效，請核對各版本孔位後再修改件數。"
+            else:
+                guidance = "件數未能更新，請核對目前孔型版本及輸入件數後再試。"
+            messagebox.showwarning("件數未更新", guidance, parent=self.frame)
             self.refresh()
             return False
         self.refresh()

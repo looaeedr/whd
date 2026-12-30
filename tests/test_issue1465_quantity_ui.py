@@ -314,3 +314,29 @@ def test_quantity_missing_hole_editor_warning_keeps_technical_text_in_log(monkey
     assert len(visible) == 1 and "孔位編輯器" in visible[0][1]
     assert "Hole Editor" not in visible[0][1]
     assert "Hole Editor" in caplog.text
+
+
+def test_quantity_count_source_drift_warning_is_localized_and_keeps_owner(monkeypatch, caplog):
+    from types import SimpleNamespace
+    from tkinter import messagebox
+    from gui_modules.application.quantity_version_controls import QuantityVersionControls
+    from gui_modules.application.quantity_version_ports import quantity_ports
+    model = QuantityModel()
+    before = model.snapshot()
+    stale = deepcopy(before)
+    stale["versions"][0]["piece_count"] = 9
+    workspace = SimpleNamespace(quantity_model=model, active_part="box_body",
+        snapshot=lambda: {"active_mode": "quantity", "quantity": stale})
+    app = SimpleNamespace(designer_workspace=workspace, _phase6_input_snapshot={},
+        _settings_values={}, _phase6_box_whd={}, baseline_model_var=SimpleNamespace(get=lambda: "金庫型"))
+    ports = quantity_ports(SimpleNamespace(app=app), None)
+    visible = []
+    monkeypatch.setattr(messagebox, "showwarning", lambda title, body, **kw: visible.append((title, body)))
+    controls = QuantityVersionControls(None, None, SimpleNamespace(get=lambda: "2"), None, ports)
+    refreshed = []
+    controls.refresh = lambda: refreshed.append(ports["snapshot"]())
+    assert controls.commit_count() is False
+    assert model.snapshot() == before and len(refreshed) == 1
+    assert refreshed[0]["selected_piece_count"] == 1
+    assert "來源" in visible[0][1] and "QUANTITY_VERSION" not in visible[0][1]
+    assert "QUANTITY_VERSION_SOURCE_DRIFT" in caplog.text
