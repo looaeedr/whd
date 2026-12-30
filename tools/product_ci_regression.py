@@ -605,7 +605,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_right_full_pairs_formal.py": 16,
     # v39 withdrawal: native Main and persisted Engine replay remain separate.
     # New base 6f5bad72: lane 5 = 831.07s, lane 13 = 967.35s; v39 actual passes observed ~408s / ~211s.
-    "tests/test_issue3509_right_full_pairs_withdrawal_main.py": 2,
+    # Run 52764249321: lane 2 timed out; whole suite 513.91s, lane 1 892.77s.
+    "tests/test_issue3509_right_full_pairs_withdrawal_main.py": 1,
     # Successful run 52653612600 measured complete suite 119.55s; lane 13 1355.52s, projected lane 4 1073.40s.
     "tests/test_issue3509_saved_v39_withdraw_preview.py": 4,
     "tests/test_issue3509_right_individual_thickness_main.py": 8,
@@ -615,7 +616,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_change_direction_main.py": 13,
     # Same run: lane 8 timed out at 2100s, 99%; this whole Main suite ~808s; lane 2 836.48s.
     "tests/test_issue3509_left_mixed_strip_main.py": 2,
-    "tests/test_issue3509_left_shared_opening_strip_project.py": 6,
+    # Same run: lane 6 timed out; whole suite 601.90s, lane 10 799.71s.
+    "tests/test_issue3509_left_shared_opening_strip_project.py": 10,
     # Run 52641956877: lane 6 timeout, module 318.77s; balance lane 5 after its 252.31s module moves to 17.
     "tests/test_issue3509_left_shared_opening_strip_main.py": 5,
     "tests/test_issue3508_left_fixed_pair_check.py": 14,
@@ -685,7 +687,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_rear_fixed_pairs_project_persistence.py": 4,
     "tests/test_issue3508_remove_confirmed_rear_cover_main.py": 11,
     "tests/test_issue3511_primary_wire_pull_main_export.py": 11,
-    "tests/test_issue3508_primary_part_dimensions_and_angles.py": 12,
+    # Same run: lane 12 timed out; whole suite 622.96s, lane 13 988.84s.
+    "tests/test_issue3508_primary_part_dimensions_and_angles.py": 13,
     "tests/test_issue3508_head_corner_parameter_main.py": 2,
     "tests/test_issue3508_tail_corner_check_engine_api.py": 3,
     "tests/test_issue3508_tail_corner_parameter_main.py": 7,

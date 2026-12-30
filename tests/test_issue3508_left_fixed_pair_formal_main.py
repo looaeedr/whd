@@ -121,6 +121,9 @@ def test_main_open_saved_v9_slot_uses_official_formal_export_button(tmp_path,mon
         assert not getattr(d._wire_pull_source_controls,'_dirty',False)
         expected=api.inspect_wire_pull_saved_export(project,expected_snapshot=pair)
         assert expected.manufacturing_blocker is None
+        warnings=d._phase6_committed_source_result.diagnostics.warnings
+        assert 'WIRE_PULL_LEFT_PAIR_CHECK_ONLY' not in warnings
+        assert 'WIRE_PULL_LEFT_SIDE_OPENING_UNVERIFIED' not in warnings
         d.output_export_button.invoke();root.update()
         assert len(pickers)==1 and not errors and not callbacks
         outputs={p.stem:p for p in out.glob('*.dxf')}
