@@ -1141,6 +1141,11 @@ def capture_live_designer_project_source(app):
     return _phase6_composition(app).build_project_snapshot(globals(), source_only=True)["snapshot"]
 
 
+def capture_live_tail_trial_source(app):
+    """Direct composition port for a fresh pre-V Engine relief transaction."""
+    return _phase6_composition(app).capture_live_tail_trial_project_source(globals())
+
+
 def _phase6_load_project_file(self):
     """Compatibility port: composition owns project-load application effects."""
     return _phase6_composition(self).load_project_file(globals())

@@ -625,6 +625,71 @@ def test_live_d4_trial_rejects_invalid_intent_and_late_source_change(tmp_path):
     assert dest.read_bytes()==b"old" and dest.stat().st_mtime_ns==stamp
 
 
+
+def test_live_d4_trial_recomputes_current_relief_not_resigned_cached_cut(tmp_path):
+    """Replay the actual W400 native failure: W620 polygons with W400 signature."""
+    from types import SimpleNamespace
+    from phase6_designer_workspace import Phase6DesignerWorkspace
+    from gui_modules.project.export_actions import _capture_live_tail_d4_trial_source
+    from ae_engine.operator_tail_v_saved_2d_source import (
+        _resolve_saved_marked_tail_inputs, _typed_snapshot,
+    )
+    from ae_engine.v_miter_tail_d4_delivery import build_tail_d4_check_from_original
+    _, original, _ = _selected_d4_trial_source(tmp_path)
+    source = _live_trial_dimensions(original,400.,500.,200.)
+    source["active_part"] = source["workspace"]["active_part"] = "tail"
+    workspace = Phase6DesignerWorkspace.from_snapshot(source)
+    signature = api.build_operator_current_relief_source_signature(
+        scalar_source=source, joint_state=source,
+        structure_state=workspace.box_body_structure_state(),
+        box_body_profile=source["box_body_profile"],
+        part_profiles={key:source["part_profiles"][key] for key in ("head","tail")},
+    )
+    old_relief=deepcopy(source["assembly_relief"])
+    # The actual failing Main had copied the former verified solution polygons
+    # while replacing source dimensions and Fold signature with current values.
+    signature["registry_rules"]=deepcopy(old_relief["source"]["registry_rules"])
+    source["assembly_relief"]["source"]=signature
+    spec,raw,resolved,_=_resolve_saved_marked_tail_inputs(source,require_marking=False)
+    assert raw.material.symmetric_difference(resolved.material).area == pytest.approx(600.)
+    with pytest.raises(ValueError, match="V_MITER_REPLAY_FINITE_BEND_CHANGED"):
+        build_tail_d4_check_from_original(spec,original_render_data=raw,resolved_render_data=resolved)
+    before=_typed_snapshot(source)
+    app=SimpleNamespace(
+        _phase6_input_snapshot=source, _settings_values=source["settings"],
+        _phase6_box_whd={key:source[key] for key in ("w","h","d")},
+        _phase6_corner_state=source.get("corner_state",{}),
+        _phase6_corner_pair_same=source.get("corner_pair_same",{}),
+        _phase6_endcap_fw_state=source.get("endcap_fw",{}),
+        _phase6_endcap_bottom_wrap_state=source.get("endcap_bottom_wrap",{}),
+        _phase6_assembly_type=source.get("assembly_type"),
+        _phase6_sync_revision=0, _phase6_baseline_initial_model=source["model"],
+        active_part_key="tail", designer_workspace=workspace,
+        state=SimpleNamespace(
+            profiles=deepcopy(source["part_profiles"]["tail"]),
+            profiles_vault={"箱身":deepcopy(source["box_body_profile"])},
+        ),
+        baseline_model_var=SimpleNamespace(get=lambda:source["model"]),
+        assembly_relief_clearance_var="0", assembly_ignore_fixed_corner_var=True,
+        _save_current_part=lambda notify=False:None,
+        _scene_query_callback=lambda *args:pytest.fail("old display consulted"),
+    )
+    fresh=_capture_live_tail_d4_trial_source(app)
+    api.require_tail_v_review_source_unchanged(fresh,_capture_live_tail_d4_trial_source(app))
+    assert _typed_snapshot(source)==before
+    spec,raw,resolved,_=_resolve_saved_marked_tail_inputs(fresh,require_marking=False)
+    assert raw.material.symmetric_difference(resolved.material).area < 1e-7
+    assert fresh["assembly_relief"]["parts"]["tail"]["cuts"] != old_relief["parts"]["tail"]["cuts"]
+    dest=tmp_path/"fresh_TRIAL_UNCERTIFIED_1PC.dxf"
+    api.save_live_tail_d4_trial_dxf(
+        fresh,{"tail":True},dest,live_dimensions={"w":400.,"h":500.,"d":200.,"t":2.},
+        draw_stock=False,group_mode=None,confirmed=True,pre_commit_guard=lambda:None,
+    )
+    doc=ezdxf.readfile(dest)
+    assert doc.units==4 and not doc.audit().errors
+    assert _typed_snapshot(source)==before
+
+
 @pytest.mark.requires_tk_display
 def test_native_live_d4_direct_button_after_dimension_edit_no_save(tmp_path, monkeypatch):
     import os

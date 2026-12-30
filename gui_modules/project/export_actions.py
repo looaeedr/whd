@@ -1269,8 +1269,8 @@ def _capture_live_tail_d4_trial_source(designer):
     if (getattr(designer, "designer_workspace", None) is None
             or not callable(getattr(designer, "_save_current_part", None))):
         raise ValueError("V_D4_TRIAL_LIVE_SOURCE_REQUIRED")
-    from fold_designer_bridge import capture_live_designer_project_source
-    return capture_live_designer_project_source(designer)
+    from fold_designer_bridge import capture_live_tail_trial_source
+    return capture_live_tail_trial_source(designer)
 
 
 def _export_live_tail_d4_trial(designer, runtime, flags, live_dimensions, draw_stock, group_mode, guard):
