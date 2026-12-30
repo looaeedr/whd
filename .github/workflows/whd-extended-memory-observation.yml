@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: whd-extended-memory-observation-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   long-memory-observation:
     name: 30-cycle real Tk memory observation (one process per topology)
@@ -28,6 +32,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements.txt
       - name: Install GUI test dependencies
         run: |
           set -euo pipefail

@@ -10,6 +10,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: whd-threebay-cold-project-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   measured-three-bay-cold:
     runs-on: ubuntu-24.04
@@ -27,6 +31,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements.txt
       - name: Install benchmark GUI dependencies
         run: |
           set -euo pipefail

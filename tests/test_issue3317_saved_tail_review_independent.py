@@ -654,6 +654,25 @@ def test_native_live_d4_direct_button_after_dimension_edit_no_save(tmp_path, mon
         host.draw_stock_var.set(False);root.update()
         monkeypatch.setattr(host.project_controller,"save",
                             lambda *args,**kw:pytest.fail("live trial required project save"))
+        # Observe the real request only if the existing trial guard rejects it.
+        # The exact finite endpoints and verified relief owner matter more than
+        # a generic dialog, and the original API/guard still executes unchanged.
+        original_trial=api.save_live_tail_d4_trial_dxf
+        def observed_trial(snapshot, flags, dest, **kwargs):
+            try:
+                return original_trial(snapshot, flags, dest, **kwargs)
+            except ValueError:
+                from ae_engine.operator_tail_v_saved_2d_source import _resolve_saved_marked_tail_inputs
+                spec,raw,resolved,_=_resolve_saved_marked_tail_inputs(snapshot, require_marking=False)
+                def bends(render):
+                    return [(p.p1.x,p.p1.y,p.p2.x,p.p2.y,p.color)
+                            for p in render.scene.primitives if p.layer=="BEND"]
+                print("D4 NATIVE TRACE", kwargs["live_dimensions"], "spec", spec,
+                      "RAW BENDS", bends(raw), "RESOLVED BENDS", bends(resolved),
+                      "MATERIAL DELTA", raw.material.symmetric_difference(resolved.material).area,
+                      "RELIEF", snapshot.get("assembly_relief"), flush=True)
+                raise
+        monkeypatch.setattr(api,"save_live_tail_d4_trial_dxf",observed_trial)
         monkeypatch.setattr(filedialog,"askopenfilename",
                             lambda **kw:pytest.fail("live trial required project reopen"))
         for w,h,d in ((400,500,200),(800,1000,300)):

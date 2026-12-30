@@ -23,8 +23,8 @@ env:
   TZ: Asia/Taipei
 
 concurrency:
-  group: whd-cadcraft-hole-preview-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: whd-cadcraft-hole-preview-crosscheck-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   independent-dxf-preview:
@@ -41,6 +41,8 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements.txt
       - name: Install WHD dependencies
         run: python -m pip install -r requirements.txt ezdxf pytest
       - name: Verify app-relative GUI and CLI lookup without env/PATH
