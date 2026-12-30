@@ -247,10 +247,27 @@ def export_current_receiving_multibay_dxf(
     # ledger. Match the original Main admission even when a headless caller
     # supplies a fresh, unmarked geometry provider. Do not affect the existing
     # verified scoped C/side-frame/BasePlate output routes.
-    from .operator_root_marking_store import selected_box_body_piece_root_marking_keys
-    root_piece_keys = selected_box_body_piece_root_marking_keys(saved_snapshot, flags)
+    from .operator_root_marking_store import selected_unscoped_box_body_piece_root_marking_keys
+    root_piece_keys = selected_unscoped_box_body_piece_root_marking_keys(saved_snapshot, flags)
     if root_piece_keys:
         raise ValueError("ROOT_MARKING_EXISTING_NORMAL_ROUTE_REQUIRED: " + ", ".join(root_piece_keys))
+    from .receiving_box_body_piece_owner import (
+        plan_scoped_body_piece_export, apply_scoped_body_piece_export,
+    )
+    body_piece_witnesses = plan_scoped_body_piece_export(saved_snapshot, flags,
+        group_mode=group_mode, require_bay_identity=require_bay_identity, guard=pre_commit_guard)
+    if body_piece_witnesses and (nfb_pair_requests is not None or emit_debug
+            or include_saved_nfb_pairs or selected_c_marking_owner is not None
+            or selected_left_side_frame_marking_witness is not None
+            or selected_side_frame_marking_witness is not None):
+        raise ValueError("RECEIVING_BODY_PIECE_SCOPE_UNSUPPORTED")
+    scoped_body_by_sheet = {
+        (w.set_index,w.bay_index,w.physical_key):w for w in body_piece_witnesses
+    }
+    if len(scoped_body_by_sheet) != len(body_piece_witnesses):
+        raise ValueError("RECEIVING_BODY_PIECE_OCCUPANCY_INVALID")
+    scoped_body_seen = set()
+    scoped_body_files = {}
     if (selected_left_side_frame_marking_witness is not None
             and selected_side_frame_marking_witness is not None):
         raise ValueError("SIDE_FRAME_MARKING_EXPORT_SCOPE_UNSUPPORTED")
@@ -310,6 +327,15 @@ def export_current_receiving_multibay_dxf(
             pre_commit_guard()
             if saved_snapshot != original_snapshot or source_flags != original_flags:
                 raise ValueError("SCOPED_MARK_SAVED_SOURCE_CHANGED_DURING_OUTPUT")
+
+    if body_piece_witnesses:
+        original_scope_guard = scoped_guard
+        body_snapshot = deepcopy(saved_snapshot)
+        body_flags = deepcopy(flags)
+        def scoped_guard():
+            original_scope_guard()
+            if saved_snapshot != body_snapshot or flags != body_flags:
+                raise ValueError("SCOPED_BODY_PIECE_SOURCE_CHANGED_DURING_OUTPUT")
 
     if c_marking is not None:
         original_scoped_guard = scoped_guard
@@ -383,7 +409,7 @@ def export_current_receiving_multibay_dxf(
                 )
                 for si,bi in all_bays
             )
-    scoped_singleton = len(all_bays) == 1 and bool(scoped_marks)
+    scoped_singleton = len(all_bays) == 1 and bool(scoped_marks or body_piece_witnesses)
     if scoped_singleton:
         from .manufacturing_export_selection import normalize_operator_selected_export_flags
         # Use exactly the same checked intent as the scoped owner planner.
@@ -619,6 +645,15 @@ def export_current_receiving_multibay_dxf(
                 c_marking_output = filename
             if selected_side_frame_row:
                 selected_side_frame_marking_files[filename] = selected_side_frame_row
+            body_sheet = (si,bi,key)
+            body_witness = scoped_body_by_sheet.get(body_sheet)
+            if body_witness is not None:
+                if body_sheet in scoped_body_seen:
+                    raise ValueError("RECEIVING_BODY_PIECE_DUPLICATE_OUTPUT")
+                original_render = render
+                render = apply_scoped_body_piece_export(saved_snapshot, actual, render, body_witness)
+                scoped_body_files[filename] = (original_render,render,tuple(render.scene.primitives))
+                scoped_body_seen.add(body_sheet)
             if filename in expected_keys:
                 raise ValueError("RECEIVING_MULTIBAY_OUTPUT_NAMESPACE_COLLISION")
             expected_keys.add(filename)
@@ -677,14 +712,17 @@ def export_current_receiving_multibay_dxf(
         if is_csv and body_selected:
             for side in ("box_body:left_side","box_body:right_side"):
                 owner=owner_render_data(selected,side)
-                matches=tuple((key,name) for ns0,key,name,render in output_rows
-                              if ns0==ns and render is owner)
+                matches=tuple((key,name,render) for ns0,key,name,render in output_rows
+                              if ns0==ns and (render is owner
+                                or (name in scoped_body_files and scoped_body_files[name][0] is owner)))
                 if len(matches)!=1:
                     raise ValueError("RECEIVING_MULTIBAY_SIDE_SHEET_OWNER_AMBIGUOUS")
                 marking_proofs.append((matches[0][1],tuple(
                     seg for receipt in uv if receipt.side_piece_id==side
                     for seg in receipt.marking_segments
-                ),owner.scene))
+                ),matches[0][2].scene))
+    if scoped_body_seen != set(scoped_body_by_sheet):
+        raise ValueError("RECEIVING_BODY_PIECE_SELECTED_SHEET_MISSING")
     if c_marking is not None and c_marking_output is None:
         raise ValueError("C_DIVIDER_MARKING_SCOPE_UNSUPPORTED")
     if scoped_seen != set(scoped_marks):
@@ -693,9 +731,9 @@ def export_current_receiving_multibay_dxf(
         raise ValueError("SIDE_FRAME_MARKING_SELECTED_SHEET_MISSING")
     if owner_guard_sink is not None and not callable(owner_guard_sink):
         raise ValueError("PHYSICAL_MARKING_OWNER_GUARD_SINK_INVALID")
-    if owner_guard_sink is not None and current_side_frame_witness is None and c_marking is None:
+    if owner_guard_sink is not None and current_side_frame_witness is None and c_marking is None and not body_piece_witnesses:
         raise ValueError("PHYSICAL_MARKING_OWNER_GUARD_WITNESS_REQUIRED")
-    if scoped_marks:
+    if scoped_marks or body_piece_witnesses:
         scoped_guard()
     if not output_rows and nfb_pair_requests is None:
         raise ValueError("RECEIVING_MULTIBAY_NO_SELECTED_PHYSICAL_SHEETS")
@@ -722,6 +760,7 @@ def export_current_receiving_multibay_dxf(
         raise ValueError("RECEIVING_MULTIBAY_NO_SELECTED_PHYSICAL_SHEETS")
     with TemporaryDirectory(prefix=".whd-multibay-csv-",dir=root) as staging:
         staged={}
+        body_byte_seals = {} if body_piece_witnesses else None
         for namespace,key,filename,render in output_rows:
             path=Path(staging)/filename
             if filename in selected_side_frame_marking_files:
@@ -737,6 +776,14 @@ def export_current_receiving_multibay_dxf(
                 # DrawingScene serializer and required saved-DXF readback.
                 from .dxf_serialization import save_scene_dxf
                 save_scene_dxf(path,render.scene)
+            elif filename in scoped_body_files:
+                # The single ordinary stock gate and bound Bay overlay were
+                # verified before changing the scene; same verified writer.
+                proof = scoped_body_files[filename]
+                if proof[1] is not render or tuple(render.scene.primitives) != proof[2]:
+                    raise ValueError("RECEIVING_BODY_PIECE_OUTPUT_SOURCE_MISMATCH")
+                from .dxf_serialization import save_scene_dxf
+                save_scene_dxf(path, render.scene)
             elif filename == c_marking_output:
                 # This exact Bay's already-certified stock and original marks
                 # were independently replayed before adding its saved ink.
@@ -755,6 +802,9 @@ def export_current_receiving_multibay_dxf(
                 # Keep the owner-aware diagnosis before the shared receipt;
                 # both checks still run on every valid scoped staged sheet.
                 verify_scoped_base_plate_dxf(render, path)
+            if body_byte_seals is not None:
+                from .manufacturing_export import verified_dxf_content_digest
+                body_byte_seals[namespace+":"+key] = verified_dxf_content_digest(path)
             if not verify_saved_part_render_data_dxf(render,path).ok:
                 raise ValueError("RECEIVING_MULTIBAY_SAVED_DXF_ROUNDTRIP_FAILED:"+
                                  namespace+":"+key)
@@ -778,7 +828,7 @@ def export_current_receiving_multibay_dxf(
             # Recheck after every true physical CUTTING/BEND DXF has been
             # independently reopened, immediately before the atomic publish.
             pre_commit_guard()
-        if owner_guard_sink is not None and c_marking is not None:
+        if owner_guard_sink is not None and (c_marking is not None or body_piece_witnesses):
             from .manufacturing_export import verified_dxf_content_digest
             scoped_guard()
             verified_bytes = tuple(
@@ -806,5 +856,5 @@ def export_current_receiving_multibay_dxf(
             owner_guard_sink(assert_side_frame_owner_current, verified_bytes)
         return _atomic_commit_staged_dxfs(
             staged,root,overwrite=overwrite,
-            pre_commit_guard=scoped_guard,
+            pre_commit_guard=scoped_guard, verified_byte_seals=body_byte_seals,
         )

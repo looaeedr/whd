@@ -657,3 +657,164 @@ def test_primary_scoped_receiving_external_scoped_base_plate_copy(tmp_path, monk
 def test_primary_scoped_receiving_donor_to_vault_head(tmp_path,monkeypatch):
     from tests.test_issue3414_scoped_marking_proto import test_true_main_scoped_donor_to_vault_head
     test_true_main_scoped_donor_to_vault_head(tmp_path,monkeypatch)
+
+
+@pytest.mark.requires_tk_display
+def test_primary_two_bay_body_piece_marking_save_reopen_original_dxf(tmp_path, monkeypatch):
+    """Native user-facing path for the independently owned two-Bay sheets."""
+    from copy import deepcopy
+    from collections import Counter
+    from ezdxf.lldxf.tagwriter import TagCollector
+    import fold_designer_bridge as bridge
+    from gui import Phase6PrimaryApplication
+    from gui_modules.project.export_actions import export_selected_dxf
+    from tests.test_issue3414_ordinary_endcap_copy_candidate import make_same_project_scoped_split_donor
+    from tests.test_issue3414_scoped_marking_proto import _real_source, _resize, _state
+    from phase6_project_file import write_project, PROJECT_SCHEMA
+    start=read_project(make_same_project_scoped_split_donor(tmp_path/"one.p6fold"))["snapshot"]
+    start=_resize(start,2)
+    original=_real_source()
+    for i in range(2):
+        cfg=original["receiving_layout"]["sets"][0]["bays"][i]["nfb_config"]
+        start["receiving_layout"]=api.update_receiving_bay(start["receiving_layout"],set_index=0,bay_index=i,
+            nfb_config_submitted=True,nfb_config=deepcopy(cfg))
+    target=write_project(tmp_path/"two.p6fold",{"schema":PROJECT_SCHEMA,"snapshot":start})
+    key="box_body:right_side"
+    errors=[]
+    monkeypatch.setattr(messagebox,"showerror",lambda *a,**kw:errors.append(a))
+    monkeypatch.setattr(messagebox,"showwarning",lambda *a,**kw:errors.append(a))
+    monkeypatch.setattr(messagebox,"showinfo",lambda *a,**kw:None)
+    monkeypatch.setattr(messagebox,"askyesno",lambda *a,**kw:True)
+    root=tk.Tk();root.geometry("1400x900+0+0")
+    try:
+        host=Phase6PrimaryApplication(root);app=host.fold_designer_app
+        def load(path):
+            monkeypatch.setattr(filedialog,"askopenfilename",lambda **kw:str(path))
+            app.project_file_menu.invoke(0);root.update()
+            assert str(host.project_controller.project_path)==str(path) and not errors,errors
+        def export(path,*,scoped=False):
+            path.mkdir()
+            for attr in ("z","head","tail","door","base_plate","ib","ib_door"):
+                getattr(host,f"export_{attr}_var").set(attr=="z")
+            mode=getattr(host,"receiving_dxf_group_mode_var",None)
+            if mode is not None:
+                assert scoped, "Primary native path must use original ungrouped output before authoring"
+                mode.set(api.SCOPED_BODY_PIECE_PHYSICAL_EXPORT_MODE)
+            monkeypatch.setattr(filedialog,"askdirectory",lambda **kw:str(path))
+            export_selected_dxf(host);root.update()
+            assert not errors,errors
+            files={f.name:f for f in path.glob("*.dxf")}
+            assert len(files)==12
+            return files
+        def select_bay(index):
+            win=bridge._phase6_open_receiving_multi_settings(app);root.update()
+            def find_button(parent):
+                for child in parent.winfo_children():
+                    if child.winfo_class() in ("TButton","Button") and child.cget("text")=="套用":
+                        return child
+                    result=find_button(child)
+                    if result is not None:
+                        return result
+            find_button(win._receiving_multi_rows_host).invoke();root.update()
+            canvas=win._receiving_multi_canvas
+            def click(i):
+                x0,y0,x1,y1=canvas._receiving_bay_hitboxes[i]
+                canvas.event_generate("<ButtonPress-1>",x=round((x0+x1)/2),y=round((y0+y1)/2))
+                canvas.event_generate("<ButtonRelease-1>",x=round((x0+x1)/2),y=round((y0+y1)/2))
+                root.update()
+            for i in tuple(win._receiving_multi_applied["selected_bays"]):
+                if i!=index:
+                    click(i)
+            if index not in win._receiving_multi_applied["selected_bays"]:
+                click(index)
+            assert win._receiving_multi_applied["selected_bays"]==(index,)
+            win._receiving_multi_close();root.update()
+            assert app._phase6_input_snapshot["_receiving_runtime_selection"]["bay_index"]==index
+        load(target)
+        prior=export(tmp_path/"before")
+        for index,length in enumerate((5,7)):
+            select_bay(index)
+            bridge._phase6_show_corner_data(app)
+            assert bridge._phase6_select_corner_data_part(app,key)==key, app.designer_workspace.available_parts
+            root.update()
+            canvas=app.corner_data_canvas
+            assert canvas.winfo_ismapped() and canvas.bind("<Double-Button-1>"), app.corner_data_info_text
+            for tick in (1000+index*500,1050+index*500):
+                canvas.event_generate("<ButtonPress-1>",x=80,y=100,time=tick)
+                canvas.event_generate("<ButtonRelease-1>",x=80,y=100,time=tick)
+            root.update()
+            assert not errors,errors
+            editor=getattr(host,"last_unified_hole_editor",None)
+            assert editor is not None and editor.winfo_exists(), "Selected Bay did not open its physical editor"
+            state=_state(editor)
+            assert state.manual_marking_draft.part_key==key and not state.live_context.feature_list
+            pt=state.manual_marking_draft.context.render_data.material.representative_point()
+            x,y=state.canvas_view.transform.world_to_canvas(Vec2(pt.x,pt.y))
+            state.manual_mark_length.set(str(length));state.manual_mark_angle.set("0")
+            state.manual_mark_draw_button.invoke()
+            state.canvas.event_generate("<ButtonPress-1>",x=round(x),y=round(y))
+            state.canvas.event_generate("<ButtonRelease-1>",x=round(x),y=round(y));root.update()
+            assert len(state.live_context.feature_list)==1
+            _actual_editor_confirm(editor);root.update()
+            assert not editor.winfo_exists() and not errors,errors
+        saved=tmp_path/"reopened.p6fold"
+        monkeypatch.setattr(filedialog,"asksaveasfilename",lambda **kw:str(saved))
+        app.project_file_menu.invoke(2);root.update();load(saved)
+        snap=read_project(saved)["snapshot"]
+        drafts=[api.open_receiving_body_piece_marking_draft(snap,key,set_index=0,bay_index=i) for i in range(2)]
+        assert drafts[0].owner_id!=drafts[1].owner_id and all(len(d.saved_marks)==1 for d in drafts)
+        # Same-project picker must present the saved different physical Bay,
+        # and must keep the other-Bay source untouched after Confirm.
+        from tkinter import simpledialog
+        select_bay(1)
+        bridge._phase6_show_corner_data(app)
+        assert bridge._phase6_select_corner_data_part(app,key)==key, app.designer_workspace.available_parts
+        root.update()
+        canvas=app.corner_data_canvas
+        assert canvas.winfo_ismapped() and canvas.bind("<Double-Button-1>"), app.corner_data_info_text
+        for tick in (3000,3050):
+            canvas.event_generate("<ButtonPress-1>",x=80,y=100,time=tick)
+            canvas.event_generate("<ButtonRelease-1>",x=80,y=100,time=tick)
+        root.update()
+        assert not errors,errors
+        editor=host.last_unified_hole_editor;state=_state(editor)
+        assert state.manual_mark_copy_button.winfo_ismapped()
+        def choose_literal(title,prompt,**kw):
+            rows=[line for line in prompt.splitlines() if "第1套／第1連箱身右側片" in line]
+            assert len(rows)==1 and "第1套／第2連箱身右側片" not in prompt
+            return int(rows[0].split(".")[0].strip())
+        monkeypatch.setattr(simpledialog,"askinteger",choose_literal)
+        state.manual_mark_copy_button.invoke();root.update()
+        assert not errors and "點選目標" in state.manual_mark_status.cget("text"),errors
+        centre=state.manual_marking_draft.context.render_data.material.representative_point()
+        x,y=state.canvas_view.transform.world_to_canvas(Vec2(centre.x,centre.y+30))
+        host.last_hole_editor_canvas.event_generate("<Button-1>",x=round(x),y=round(y));root.update()
+        assert len(state.live_context.feature_list)==2
+        _actual_editor_confirm(editor);root.update();assert not errors and not editor.winfo_exists(),errors
+        copied=tmp_path/"copied.p6fold"
+        monkeypatch.setattr(filedialog,"asksaveasfilename",lambda **kw:str(copied))
+        app.project_file_menu.invoke(2);root.update();load(copied)
+        snap=read_project(copied)["snapshot"]
+        a,b=(api.open_receiving_body_piece_marking_draft(snap,key,set_index=0,bay_index=i) for i in range(2))
+        assert a.saved_marks==drafts[0].saved_marks and len(b.saved_marks)==2
+        after=export(tmp_path/"after",scoped=True)
+        def tags(doc,marking):
+            return Counter(tuple((t.code,t.value) for t in TagCollector.dxftags(e) if t.code not in (5,330))
+                           for e in doc.modelspace() if (e.dxf.layer=="MARKING")==marking)
+        assert set(prior)==set(after)
+        changed=0
+        for name in prior:
+            a,b=(ezdxf.readfile(x) for x in (prior[name],after[name]))
+            assert a.units==b.units==4 and not a.audit().errors and not b.audit().errors
+            assert tags(a,False)==tags(b,False)
+            old,new=tags(a,True),tags(b,True)
+            assert not (old-new)
+            count=sum((new-old).values())
+            if "right_side" in name:
+                assert count in (1,2)
+            else:
+                assert not count
+            changed+=count
+        assert changed==3
+    finally:
+        root.destroy()

@@ -5200,3 +5200,21 @@ from .vault_door_pivot_fit import (
     VaultEndcapHoleSourceWitness, VaultEndcapPivotSourcePair,
     verify_saved_vault_endcap_pivot_world_sources,
 )
+
+# Explicit Receiving Set/Bay physical body-piece marking authority.
+from .receiving_box_body_piece_owner import (
+    SCOPED_BODY_PIECE_PHYSICAL_EXPORT_MODE,
+    supports_scoped_body_piece_physical_export_mode,
+    normalize_scoped_body_piece_export_mode,
+    selected_receiving_body_piece_marking_scope,
+    open_selected_receiving_body_piece_marking_draft,
+    open_receiving_body_piece_marking_draft,
+    prepare_receiving_body_piece_marking_commit,
+    plan_scoped_body_piece_export,
+)
+from .operator_manual_marking_copy import (
+    supports_scoped_body_piece_copy_target,
+    list_saved_scoped_body_piece_copy_candidates,
+    verify_saved_scoped_body_piece_copy,
+    place_saved_scoped_body_piece_copy,
+)
