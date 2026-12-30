@@ -1,5 +1,6 @@
 """Quantity presentation delegates edits to the existing version owner."""
 from dataclasses import dataclass
+import logging
 import tkinter as tk
 from tkinter import ttk, messagebox
 
@@ -62,7 +63,19 @@ class QuantityVersionControls:
         except ValueError as exc:
             # A Receiving quantity session without a common box needs explicit
             # initialization; do not leak an uncaught Tk callback traceback.
-            messagebox.showwarning("孔位編輯未開啟", str(exc), parent=self.frame)
+            logging.getLogger(__name__).warning("Quantity hole editor rejected: %s", exc, exc_info=True)
+            detail = str(exc)
+            if detail == "目前未連接既有 Hole Editor":
+                guidance = "目前無法開啟孔位編輯器，請重新開啟折彎設計畫面後再試。"
+            elif detail == "共用箱體尚未初始化":
+                guidance = "共用箱體尚未初始化，請先完成共用箱體設定。"
+            elif detail == "目前不是數量模式":
+                guidance = "目前不是數量模式，請切換至數量模式。"
+            elif detail.startswith("孔型版本不存在"):
+                guidance = "所選孔型版本已不存在，請重新選取版本。"
+            else:
+                guidance = "孔位編輯來源無效，請核對共用箱體與選取的孔型版本後再試。"
+            messagebox.showwarning("孔位編輯未開啟", guidance, parent=self.frame)
             return False
 
     def commit_count(self, event=None):

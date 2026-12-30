@@ -295,3 +295,22 @@ def test_quantity_edit_survives_semantically_equal_stale_relief_fingerprint():
     assert plan.should_publish
     assert materialize_sync_value(plan.payload)["quantity"]["piece_count"] == 8
     assert materialize_sync_value(plan.delta)["quantity"] == {"piece_count": 8}
+
+
+def test_quantity_missing_hole_editor_warning_keeps_technical_text_in_log(monkeypatch, caplog):
+    from types import SimpleNamespace
+    from tkinter import messagebox
+    from gui_modules.application.quantity_version_controls import QuantityVersionControls
+    from gui_modules.application.quantity_version_ports import quantity_ports
+    model = QuantityModel()
+    before = model.snapshot()
+    app = SimpleNamespace(designer_workspace=SimpleNamespace(quantity_model=model), _scene_query_callback=None)
+    ports = quantity_ports(SimpleNamespace(app=app), None)
+    visible = []
+    monkeypatch.setattr(messagebox, "showwarning", lambda title, body, **kw: visible.append((title, body)))
+    controls = QuantityVersionControls(None, None, None, None, ports)
+    assert controls.edit_holes("head") is False
+    assert model.snapshot() == before
+    assert len(visible) == 1 and "孔位編輯器" in visible[0][1]
+    assert "Hole Editor" not in visible[0][1]
+    assert "Hole Editor" in caplog.text

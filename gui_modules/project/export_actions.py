@@ -1399,7 +1399,12 @@ def export_selected_dxf(self, *, tail_trial=False):
             "v_miter_gui_check_corners": getattr(self, "v_miter_gui_check_corners", {}),
         })
     except (TypeError, ValueError) as exc:
-        messagebox.showerror("V 型斜接尚未認證", str(exc))
+        logging.getLogger(__name__).warning("V miter formal export rejected: %s", exc, exc_info=True)
+        if str(exc).startswith("V_MITER_GUI_CHECK_ONLY_UNCERTIFIED"):
+            guidance = "V 型斜接尚未認證，禁止當作正式加工圖輸出。請取消試算截角後再出圖；封尾首件請使用專用試作匯出。"
+        else:
+            guidance = "截角來源無效，請重新開啟專案並核對板件及截角設定後再出圖。"
+        messagebox.showerror("V 型斜接尚未認證", guidance)
         return
     self._flush_phase6_authoritative_state()
     existing_parts = self._phase6_current_existing_parts()
