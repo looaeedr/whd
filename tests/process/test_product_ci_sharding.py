@@ -250,7 +250,10 @@ def test_eighteen_shard_workflow_keeps_complete_exact_selectors_and_artifact_gat
     assert "shard: [" + ", ".join(map(str, priority)) + "]" in workflow
     assert workflow.count("--shard-count 18") == 2
     # Collection runs alongside the shards without skipping final case proof.
-    assert "needs: [prepare, test-shard, canonical-collection]" in workflow
+    assert "needs: [prepare, focused-preflight, test-shard, canonical-collection]" in workflow
+    assert workflow.count("needs: [prepare, focused-preflight]") == 2
+    assert 'test "$FOCUSED_RESULT" = success' in workflow
+    assert 'test "$FOCUSED_RESULT" = skipped' in workflow
     assert "name: whd-ci-canonical-collection" in workflow
     assert "--collection-file collection/canonical-collection.txt" in workflow
     assert 'test "$(cat collection/canonical-collection-head.txt)" = ' in workflow
@@ -297,7 +300,10 @@ def test_draft_localx_defers_only_full_canonical_and_ready_retriggers(tmp_path):
     assert "types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]" in workflow
     assert "defer_full: ${{ steps.phase.outputs.defer_full }}" in workflow
     assert "if: steps.phase.outputs.defer_full == 'false'" in workflow
-    assert workflow.count("if: needs.prepare.outputs.defer_full == 'false' && needs.prepare.outputs.reuse != 'true'") == 2
+    assert workflow.count("needs.prepare.outputs.defer_full == 'false' && needs.prepare.outputs.reuse != 'true'") == 2
+    assert workflow.count("needs.focused-preflight.result == 'success'") == 2
+    assert workflow.count("needs.focused-preflight.result == 'skipped'") == 2
+    assert "if: needs.prepare.outputs.focus_run == 'true'" in workflow
     assert "steps.green-reuse.outputs.reuse != 'true' && github.event.pull_request.base.ref == 'localX'" in workflow
     script = _workflow_phase_script(workflow, "Select development or full exact-head phase")
     for base, draft, expected in (("localX", "true", "true"), ("localX", "false", "false"),
