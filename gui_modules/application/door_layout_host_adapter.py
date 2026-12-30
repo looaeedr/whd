@@ -6,6 +6,7 @@ Receiving inner-door controls intentionally remain outside this module.
 from __future__ import annotations
 
 import tkinter as tk
+from copy import deepcopy
 
 from ae_engine import manufacturing_api
 from gui_modules.application.door_layout_controller import (
@@ -306,7 +307,7 @@ def toggle_multi_door_layout(self):
 def _reject_door_layout_dimension(self, var, previous_value, message):
     return _reject_door_layout_dimension_impl(self, var, previous_value, message)
 
-def _commit_main_door_grid_edit(self):
+def _commit_main_door_grid_edit(self, *, publish_receiving_designer=False):
     """Publish an accepted edit before a later grid edit can hide a removal."""
     controller = getattr(self, "workspace_controller", None)
     if controller is None:
@@ -325,7 +326,50 @@ def _commit_main_door_grid_edit(self):
         "inner_doors": getattr(self, "receiving_inner_doors", []) or [],
     })
     if layout is not None and layout != current["receiving_layout"]:
-        controller.commit_workspace({**current, "receiving_layout": layout})
+        designer = getattr(self, "fold_designer_app", None) if publish_receiving_designer else None
+        source = getattr(designer, "_phase6_input_snapshot", None)
+        if designer is not None:
+            # The existing singleton Bay operator transaction is the only
+            # source. Do not overwrite a separately edited designer layout.
+            if not isinstance(source, dict) or source.get("receiving_layout") != current["receiving_layout"]:
+                raise ValueError("受電箱內門來源已變更，請重新整理後再操作")
+            from fold_designer_bridge import (
+                _phase6_receiving_adapter,
+                _phase6_sync_receiving_current_bay,
+                _phase6_sync_authoritative_derived_parts,
+            )
+            adapter = _phase6_receiving_adapter(designer)
+            if adapter is None or adapter.layout != current["receiving_layout"]:
+                raise ValueError("受電箱內門來源已變更，請重新整理後再操作")
+        if designer is None:
+            controller.commit_workspace({**current, "receiving_layout": layout})
+            return
+        # Preserve the full live workspace, not just the saved Bay: derived
+        # sync can change Feature stashes even before it finishes publishing.
+        original_source = deepcopy(source)
+        original_workspace = deepcopy(designer.designer_workspace.snapshot())
+        original_dirty = designer.designer_workspace.dirty
+        try:
+            controller.commit_workspace({**current, "receiving_layout": layout})
+            source["receiving_layout"] = deepcopy(layout)
+            _phase6_receiving_adapter(designer, reset=True)
+            if not _phase6_sync_receiving_current_bay(designer):
+                raise ValueError("受電箱內門來源同步失敗")
+            _phase6_sync_authoritative_derived_parts(designer)
+            designer.submit_update_intent("geometry", commit=True)
+        except Exception:
+            # Same existing state-owner restoration pattern as mode switching.
+            # Do not republish a partial owner or discard unsaved Features.
+            controller.commit_workspace(current)
+            designer._phase6_input_snapshot.clear()
+            designer._phase6_input_snapshot.update(original_source)
+            _phase6_receiving_adapter(designer, reset=True)
+            restored = {**original_source, **original_workspace}
+            designer.designer_workspace.replace_receiving_snapshot(restored)
+            if not original_dirty:
+                designer.designer_workspace.mark_clean()
+            raise
+
 
 
 def commit_door_layout_width(self, column_index):
