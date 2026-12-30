@@ -400,14 +400,14 @@ def _build_receiving_settings_editor(parent, *, tk, ttk, ports, common_box=False
     joint_widgets = []
 
     def safely(action):
-        from .receiving_settings_preview_2d import CommittedPreviewError
+        from .receiving_settings_preview_2d import CommittedPreviewError, receiving_settings_error_text
         try:
             action()
             refresh()
         except CommittedPreviewError as exc:
-            messagebox.showwarning("設定已提交；預覽失敗", str(exc), parent=panel.winfo_toplevel())
+            messagebox.showwarning("設定已提交；預覽失敗", receiving_settings_error_text(exc, committed=True), parent=panel.winfo_toplevel())
         except (ValueError, IndexError) as exc:
-            messagebox.showwarning("設定未套用", str(exc), parent=panel.winfo_toplevel())
+            messagebox.showwarning("設定未套用", receiving_settings_error_text(exc), parent=panel.winfo_toplevel())
 
     def refresh(*, load_value=True):
         current = ports["row"]()

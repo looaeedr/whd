@@ -228,3 +228,79 @@ def test_issue1818_2d_overlay_identical_state_does_not_blit_again():
         assert view._bay_overlays[1].get_edgecolor() == pytest.approx(to_rgba("#facc15"))
     finally:
         root.destroy()
+
+
+def _actual_receiving_warning_ports():
+    from gui_modules.application.receiving_set_bay_adapter import ReceivingSetBayAdapter
+    from gui_modules.application.fold_designer_composition_receiving import receiving_settings_ports
+    from tests.test_issue2517_receiving_endcap_hole_context_api import _source
+    snapshot, layout, _, _ = _source()
+    adapter = ReceivingSetBayAdapter(layout)
+    events = []
+    snapshot["receiving_layout"] = deepcopy(layout)
+    app = SimpleNamespace(_phase6_input_snapshot=snapshot, _scene_query_callback=None,
+                          submit_update_intent=lambda *a, **kw: events.append("commit"))
+    comp = SimpleNamespace(app=app, receiving_adapter=lambda ns: adapter,
+                           sync_receiving_current_bay=lambda ns: events.append("sync"))
+    return app, adapter, receiving_settings_ports(comp, None, 0), events
+
+def _warning_widgets(parent):
+    for child in parent.winfo_children():
+        yield child
+        yield from _warning_widgets(child)
+
+def test_actual_receiving_missing_editor_warning_stays_zh_tw(monkeypatch, caplog):
+    from tkinter import messagebox
+    from gui_modules.application.receiving_set_bay_controls import _build_receiving_settings_editor
+    app, adapter, ports, events = _actual_receiving_warning_ports()
+    original = deepcopy(adapter.layout)
+    warnings = []
+    monkeypatch.setattr(messagebox, "showwarning", lambda *a, **kw: warnings.append(a))
+    root = tk.Tk(); root.withdraw()
+    try:
+        panel = _build_receiving_settings_editor(root, tk=tk, ttk=ttk, ports=ports)
+        panel._receiving_kind_var.set("封頭孔"); panel._receiving_select_bay(0)
+        apply = next(w for w in _warning_widgets(panel) if isinstance(w, ttk.Button) and w.cget("text") == "編輯／套用")
+        apply.invoke()
+        assert adapter.layout == original and app._phase6_input_snapshot["receiving_layout"] == original
+        assert not events and len(warnings) == 1 and warnings[0][0] == "設定未套用"
+        assert "孔位編輯器" in warnings[0][1] and "Hole Editor" not in warnings[0][1]
+        assert "Hole Editor" in caplog.text
+    finally:
+        root.destroy()
+
+def test_actual_receiving_bad_committed_preview_is_localized_and_cleared(monkeypatch, caplog):
+    from dataclasses import replace
+    from tkinter import messagebox
+    from gui_modules.application.receiving_set_bay_controls import _build_receiving_settings_editor
+    from gui_modules.application.receiving_settings_preview_2d import ReceivingSettingsPreview2D, refresh_committed_preview
+    from tests.test_piece_level_joint_geometry import _receiving_body_part
+    app, adapter, ports, events = _actual_receiving_warning_ports()
+    body = _receiving_body_part()
+    pieces = body.render_data.pieces
+    damaged = replace(body, render_data=replace(body.render_data, pieces=(replace(pieces[0], formed_w_end=True), *pieces[1:])))
+    def request(part):
+        return FinalSceneViewRequest(AssemblySceneRenderData((part,)), (), (), "assembly", finished_dimensions=(800, 600, 350), thickness=2.0)
+    warnings = []
+    monkeypatch.setattr(messagebox, "showwarning", lambda *a, **kw: warnings.append(a))
+    root = tk.Tk(); root.withdraw()
+    try:
+        panel = _build_receiving_settings_editor(root, tk=tk, ttk=ttk, ports=ports)
+        view = ReceivingSettingsPreview2D(root, tk=tk, ttk=ttk, requests=(request(body),))
+        assert view.tiles
+        ports["subscribe"](lambda: refresh_committed_preview(view, lambda: (request(damaged),)))
+        brand = next(w for w in _warning_widgets(panel) if isinstance(w, ttk.Combobox) and "士林" in w.cget("values"))
+        target = next(x for x in brand.cget("values") if x != brand.get())
+        brand.set(target)
+        next(w for w in _warning_widgets(panel) if isinstance(w, ttk.Button) and w.cget("text") == "套用品牌").invoke()
+        assert adapter.layout["sets"][0]["switch_brand"] == target
+        assert app._phase6_input_snapshot["receiving_layout"] == adapter.layout and events == ["sync", "commit"]
+        assert not view.requests and not view.tiles and len(warnings) == 1
+        assert warnings[0][0] == "設定已提交；預覽失敗"
+        for shown in (warnings[0][1], view.status.get()):
+            assert "箱身" in shown and "BOX_BODY_PIECE" not in shown
+        assert "BOX_BODY_PIECE_OUTSIDE_DATUM_INVALID" in caplog.text
+        view.draw_geometry((request(body),))
+        assert view.tiles and not view.status.get()
+    finally:
+        root.destroy()
