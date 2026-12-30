@@ -35,6 +35,13 @@ _COPY_ERROR_TEXT = {
     "MANUAL_COPY_EXPLICIT_ORDINARY_TARGET_REQUIRED": "目標板件不支援此複製方式。請另選目標。",
     "MANUAL_COPY_EXPLICIT_QUANTITY_VERSION_REQUIRED": "尚未選定來源板件的孔型版本。請重新選擇。",
     "MANUAL_COPY_QUANTITY_VERSION_UNAVAILABLE": "所選孔型版本已不存在。請重新選擇來源版本。",
+    "MANUAL_COPY_SCOPED_VAULT_TARGET_REQUIRED": "目標必須為已驗證的普通金庫型實體板件。請重新選擇目標。",
+    "MANUAL_COPY_SCOPED_ORDINARY_TARGET_REQUIRED": "目標必須為已驗證的普通板件或受電箱箱身實體分片。請重新選擇目標。",
+    "MANUAL_COPY_SCOPED_RECEIVING_PHYSICAL_SOURCE_REQUIRED": "來源必須為已驗證的受電箱實體底板。請重新選擇來源。",
+    "MANUAL_COPY_EXPLICIT_PHYSICAL_SOURCE_REQUIRED": "尚未唯一選定來源板件。請重新選擇來源。",
+    "SCOPED_COPY_SAVED_SOURCE_CHANGED": "來源底板的已存實體資料已變更。請重新選擇來源。",
+    "SCOPED_COPY_OWNER_STALE": "所選底板實體已變更。請重新選擇板件。",
+    "MANUAL_COPY_SCOPED_VAULT_PHYSICAL_SOURCE_REQUIRED": "來源必須為已驗證的普通金庫型實體板件。請重新選擇來源。",
     "MANUAL_COPY_PHYSICAL_OWNER_UNRESOLVED": "無法確認唯一實體板件。請核對來源及目標板件。",
     "MANUAL_COPY_SET_BAY_OWNER_UNRESOLVED": "無法確認來源板件所在的套／連。請重新選擇。",
     "MANUAL_COPY_UPPER_SOURCE_OWNER_UNRESOLVED": "無法確認上層內門面板來源。請重新選擇來源板件。",
@@ -1881,7 +1888,7 @@ def _install_manual_marking_actions(s):
 
     def pick_external_scoped_source(binding, sha256, Path, filedialog, simpledialog, read_project):
         source_project = filedialog.askopenfilename(
-            parent=s.editor, title="選擇已儲存箱身分片來源專案 .p6fold",
+            parent=s.editor, title="選擇已儲存實體板件來源專案 .p6fold",
             filetypes=(("WHD 專案", "*.p6fold"),),
         )
         if not source_project:
@@ -1895,19 +1902,26 @@ def _install_manual_marking_actions(s):
                       target_snapshot=binding["saved_snapshot"],
                       target_live_snapshot=live_copy_target(binding["project_path"])[1],
                       opened_target=s.manual_marking_draft)
-        options = api.list_external_box_piece_scoped_copy_candidates(source=source, target=target)
-        if not options:
+        pieces = api.list_external_box_piece_scoped_copy_candidates(source=source, target=target)
+        scoped_sources = api.list_external_scoped_marking_copy_candidates(source=source, target=target)
+        if not (pieces or scoped_sources):
             raise ValueError("MANUAL_COPY_SOURCE_GROUP_MISSING")
         piece_labels = {"box_body:left_side": "箱身左側片", "box_body:back": "箱身後片",
-                        "box_body:right_side": "箱身右側片"}
-        labels = [f"{i}. {piece_labels[piece]} {'圓徑' if kind == 'circle' else '直線'} {size:.2f} mm，X={x:.2f}, Y={y:.2f}"
-                  for i, (piece, _, kind, x, y, size) in enumerate(options, 1)]
-        picked = simpledialog.askinteger("選擇箱身實體打標", "\n".join(labels),
+                        "box_body:right_side": "箱身右側片",
+                        "head": "金庫型封頭", "tail": "金庫型封尾",
+                        "door": "金庫型門板", "base_plate": "金庫型底板"}
+        options = [(piece_labels[piece], {"source_part_key": piece, "source_group_id": key}, kind, x, y, size)
+                   for piece, key, kind, x, y, size in pieces]
+        options.extend((f"第{si+1}套／第{bi+1}連底板", {"source_owner_id": owner, "source_group_id": key}, kind, x, y, size)
+                       for owner, si, bi, key, kind, x, y, size in scoped_sources)
+        labels = [f"{i}. {label} {'圓徑' if kind == 'circle' else '直線'} {size:.2f} mm，X={x:.2f}, Y={y:.2f}"
+                  for i, (label, _, kind, x, y, size) in enumerate(options, 1)]
+        picked = simpledialog.askinteger("選擇箱身實體打標／普通金庫型板件／受電箱底板", "\n".join(labels),
                                          minvalue=1, maxvalue=len(labels), parent=s.editor)
         if picked is None:
             return None
-        piece, group_id, *_ = options[picked - 1]
-        receipt = dict(source=source, target=target, source_part_key=piece, source_group_id=group_id)
+        _, selected, *_ = options[picked - 1]
+        receipt = dict(source=source, target=target, **selected)
         mark, _ = api.verify_external_box_piece_scoped_copy(**verified_copy_args(receipt))
         anchor = "圓心" if api.is_manual_round_mark(mark) else "中點"
         return receipt, f"打標複製：點選目標{anchor}（Esc 取消）"
@@ -1926,7 +1940,7 @@ def _install_manual_marking_actions(s):
             f"{'圓形 Ø' if key.startswith('circle:') else '直線 '}{size:.2f} mm，X={x:.2f}, Y={y:.2f}"
             for i, (_, si, bi, key, x, y, size) in enumerate(options, 1)
         ]
-        labels.append(f"{len(options)+1}. 選擇其他已儲存專案的箱身實體分片")
+        labels.append(f"{len(options)+1}. 選擇其他已儲存專案的箱身實體分片／普通金庫型板件／受電箱底板")
         picked = simpledialog.askinteger(
             "選擇來源連與打標", "\n".join(labels), minvalue=1, maxvalue=len(labels), parent=s.editor,
         )
@@ -1996,8 +2010,25 @@ def _install_manual_marking_actions(s):
                     target_opened_receipt=(s.manual_marking_draft.witness if custom_copy_target else s.manual_marking_draft),
                     target_version_id=copy_version,
                 )
+                scoped_ordinary_rows = ()
+                scoped_source = dict(source_snapshot=source_data, source_project_path=source_path,
+                                     source_project_sha256=source_sha, source_part_key="base_plate",
+                                     resolve_saved_geometry=api.resolve_saved_ordinary_copy_geometry)
+                scoped_target = dict(target_snapshot=target_data, target_project_path=target_path,
+                                     target_project_sha256=target_sha, target_part_key=s.part_key,
+                                     target_version_id=copy_version,
+                                     resolve_saved_geometry=api.resolve_saved_ordinary_copy_geometry,
+                                     target_opened_receipt=s.manual_marking_draft)
+                if (not source_path.samefile(target_path)
+                        and api.supports_saved_scoped_donor_to_ordinary_target(
+                            copy_opening_snapshot, s.manual_marking_draft, s.part_key, version_id=copy_version)
+                        and api.scoped_base_plate_mark_status(source_data)):
+                    scoped_geometry, scoped_live = live_copy_target(target_path)
+                    scoped_target.update(target_live_snapshot=scoped_live, target_live_geometry=scoped_geometry)
+                    scoped_ordinary_rows = api.list_saved_scoped_donor_to_ordinary_copy_candidates(
+                        source=scoped_source, target=scoped_target)
                 source_role = None
-                if custom_parts or box_body_parts:
+                if custom_parts or box_body_parts or scoped_ordinary_rows:
                     choices = [(label, None) for label in ("封頭", "封尾", "門板", "底板")]
                     choices += [(label, None) for label in (
                         "C 水平中隔", "上層內門面板", "上層內門左側框", "上層內門右側框",
@@ -2008,6 +2039,9 @@ def _install_manual_marking_actions(s):
                         "box_body:right_side": "箱身右側片",
                     }
                     choices.extend((body_labels[key], key) for key in box_body_parts)
+                    scoped_offset = len(choices)
+                    choices.extend((f"受電箱第{si+1}套／第{bi+1}連底板：{'圓徑' if kind == 'circle' else '直線'} {size:.2f} mm，X={x:.2f}, Y={y:.2f}", None)
+                                   for _, si, bi, _, kind, x, y, size in scoped_ordinary_rows)
                     choice = simpledialog.askinteger(
                         "選擇來源板件", "選擇已存來源板件：\n" + "\n".join(
                             f"{i}. {label}" for i, (label, _) in enumerate(choices, 1)
@@ -2015,6 +2049,15 @@ def _install_manual_marking_actions(s):
                     )
                     if choice is None:
                         return False
+                    if choice > scoped_offset:
+                        if original_confirm_features is None:
+                            raise ValueError("MANUAL_COPY_TARGET_EDITOR_CONFIRM_REQUIRED")
+                        owner, _, _, key, *_ = scoped_ordinary_rows[choice - scoped_offset - 1]
+                        receipt = dict(source={**scoped_source, "source_scoped_owner_id": owner},
+                                       target=scoped_target, source_group_id=key)
+                        mark, _ = api.verify_saved_endcap_marking_copy(**verified_copy_args(receipt))
+                        anchor = "圓心" if api.is_manual_round_mark(mark) else "中點"
+                        return stage_copy(receipt, f"打標複製：點選目標{anchor}（Esc 取消）")
                     source_label, source_role = choices[choice - 1]
                 else:
                     source_label = simpledialog.askstring(
