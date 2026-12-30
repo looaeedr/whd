@@ -58,6 +58,8 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements.txt
       # An existing Ubuntu runner image may already provide a working GUI
       # stack. Probe a real Tk window inside Xvfb before skipping any apt step;
       # missing or broken components still use the original install fallback.
