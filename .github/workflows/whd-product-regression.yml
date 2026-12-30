@@ -33,6 +33,7 @@ on:
       - '!tests/test_phase6_skill_preflight_gate.py'
       - 'tools/phase6_bridge_anti_regrowth_guard.py'
       - 'tools/product_ci_regression.py'
+      - 'tools/quick_test.py'
       - 'tools/product_ci_file_duration_manifest_*.json'
       - 'tools/product_ci_green_reuse.py'
       - 'tools/ci_failure_feedback.py'
@@ -65,6 +66,10 @@ jobs:
     outputs:
       reuse: ${{ steps.green-reuse.outputs.reuse }}
       defer_full: ${{ steps.phase.outputs.defer_full }}
+      focus_run: ${{ steps.fast-feedback.outputs.run }}
+      focus_count: ${{ steps.fast-feedback.outputs.focus_count }}
+      focus_sha256: ${{ steps.fast-feedback.outputs.focus_sha256 }}
+      focus_lanes: ${{ steps.fast-feedback.outputs.focus_lanes }}
     steps:
       - name: Select development or full exact-head phase
         id: phase
@@ -148,15 +153,36 @@ jobs:
         run: |
           set -euo pipefail
           python tools/quick_test.py --ci-pr --dry-run
+  focused-preflight:
+    name: Product Focused (${{ matrix.lane }})
+    needs: prepare
+    if: needs.prepare.outputs.focus_run == 'true'
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        lane: ${{ fromJSON(needs.prepare.outputs.focus_lanes || '[0]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout exact PR candidate for mandatory focused lane
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          # quick_test must revalidate actual PR base and exact diff.
+          fetch-depth: 0
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
       - name: Install focused-test dependencies (bounded)
-        if: steps.fast-feedback.outputs.run == 'true'
         shell: bash
         run: |
           set -euo pipefail
           python tools/ci_bounded_install.py --label pip-fast-feedback --attempts 2 --timeout-seconds 240 -- \
             python -m pip install --retries 3 --timeout 20 -r requirements.txt pytest matplotlib ezdxf
       - name: Ensure headless GUI available for focused tests
-        if: steps.fast-feedback.outputs.run == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -167,19 +193,28 @@ jobs:
               sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 install -y -qq xvfb
           fi
       - name: Execute focused tests before all product shards
-        if: steps.fast-feedback.outputs.run == 'true'
+        env:
+          FOCUS_LANE: ${{ matrix.lane }}
+          FOCUS_COUNT: ${{ needs.prepare.outputs.focus_count }}
+          FOCUS_SHA256: ${{ needs.prepare.outputs.focus_sha256 }}
         shell: bash
         run: |
           set -euo pipefail
-          xvfb-run -a python tools/quick_test.py --ci-pr
+          xvfb-run -a python tools/quick_test.py --ci-pr \
+            --focus-lane "$FOCUS_LANE" --focus-count "$FOCUS_COUNT" --focus-sha256 "$FOCUS_SHA256"
 
   # Collect the full parameterized pytest inventory while the 18 test
   # runners execute. The final gate still reconciles every JUnit case,
   # but does not spend another ~40-70s collecting after all shards finish.
   canonical-collection:
     name: Canonical Collection
-    needs: prepare
-    if: needs.prepare.outputs.defer_full == 'false' && needs.prepare.outputs.reuse != 'true'
+    needs: [prepare, focused-preflight]
+    if: >-
+      always() && needs.prepare.result == 'success'
+      && needs.prepare.outputs.defer_full == 'false' && needs.prepare.outputs.reuse != 'true'
+      && ((needs.prepare.outputs.focus_run == 'true' && needs.focused-preflight.result == 'success')
+          || ((needs.prepare.outputs.focus_run == 'false' || github.event.pull_request.base.ref != 'localX')
+              && needs.focused-preflight.result == 'skipped'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -228,8 +263,13 @@ jobs:
 
   test-shard:
     name: Product Shard (${{ matrix.shard }})
-    needs: prepare
-    if: needs.prepare.outputs.defer_full == 'false' && needs.prepare.outputs.reuse != 'true'
+    needs: [prepare, focused-preflight]
+    if: >-
+      always() && needs.prepare.result == 'success'
+      && needs.prepare.outputs.defer_full == 'false' && needs.prepare.outputs.reuse != 'true'
+      && ((needs.prepare.outputs.focus_run == 'true' && needs.focused-preflight.result == 'success')
+          || ((needs.prepare.outputs.focus_run == 'false' || github.event.pull_request.base.ref != 'localX')
+              && needs.focused-preflight.result == 'skipped'))
     strategy:
       fail-fast: false
       matrix:
@@ -322,7 +362,7 @@ jobs:
 
   product-regression:
     name: Canonical Product Regression
-    needs: [prepare, test-shard, canonical-collection]
+    needs: [prepare, focused-preflight, test-shard, canonical-collection]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -349,12 +389,24 @@ jobs:
         shell: bash
         env:
           PREFLIGHT_RESULT: ${{ needs.prepare.result }}
+          FOCUSED_RESULT: ${{ needs.focused-preflight.result }}
+          FOCUS_RUN: ${{ needs.prepare.outputs.focus_run }}
+          PR_BASE: ${{ github.event.pull_request.base.ref }}
           REUSE: ${{ needs.prepare.outputs.reuse }}
           SHARDS_RESULT: ${{ needs.test-shard.result }}
           COLLECTION_RESULT: ${{ needs.canonical-collection.result }}
         run: |
           set -euo pipefail
           test "$PREFLIGHT_RESULT" = success
+          if [ "$REUSE" = true ] || [ "$PR_BASE" != localX ]; then
+            test "$FOCUS_RUN" != true
+            test "$FOCUSED_RESULT" = skipped
+          elif [ "$FOCUS_RUN" = true ]; then
+            test "$FOCUSED_RESULT" = success
+          else
+            test "$FOCUS_RUN" = false
+            test "$FOCUSED_RESULT" = skipped
+          fi
           if [ "$REUSE" = true ]; then
             test "$SHARDS_RESULT" = skipped
             test "$COLLECTION_RESULT" = skipped

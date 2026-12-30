@@ -7,6 +7,7 @@ modifies config.ini or claims the mandatory exact-head GitHub CI has passed.
 from __future__ import annotations
 
 import argparse
+from hashlib import sha256
 import json
 from pathlib import Path
 import os
@@ -156,11 +157,33 @@ def _ci_pr_inputs(root: Path) -> tuple[tuple[str, ...], tuple[str, ...], bool]:
     return changed, requested, required
 
 
-def _ci_output_run(run: bool) -> None:
+def _ci_focus_plan(selectors: tuple[str, ...]) -> tuple[int, str]:
+    """Bound the number of independent GitHub runners, not test coverage."""
+    if not selectors or len(selectors) != len(set(selectors)):
+        raise ValueError("CI_PR_FOCUS_SELECTORS_INVALID")
+    digest = sha256(json.dumps(selectors, ensure_ascii=False,
+                               separators=(",", ":")).encode("utf-8")).hexdigest()
+    return min(len(selectors), 6), digest
+
+
+def _ci_focus_partition(selectors, index, count, digest):
+    expected_count, expected_digest = _ci_focus_plan(selectors)
+    if (type(index) is not int or type(count) is not int
+            or count != expected_count or not 0 <= index < count
+            or digest != expected_digest):
+        raise ValueError("CI_PR_FOCUS_PLAN_CHANGED")
+    return tuple(selectors[index::count])
+
+
+def _ci_output_run(run: bool, selectors: tuple[str, ...] = ()) -> None:
     path = os.environ.get("GITHUB_OUTPUT")
     if path:
+        count, digest = _ci_focus_plan(selectors) if run else (0, "")
         with open(path, "a", encoding="utf-8") as handle:
             handle.write("run=" + ("true" if run else "false") + "\n")
+            handle.write("focus_count=" + str(count) + "\n")
+            handle.write("focus_sha256=" + digest + "\n")
+            handle.write("focus_lanes=" + json.dumps(list(range(count)) or [0]) + "\n")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -175,8 +198,15 @@ def main(argv: list[str] | None = None) -> int:
                         help="Show selected tests; DOES NOT count as a passed test")
     parser.add_argument("--ci-pr", action="store_true",
                         help="GitHub PR exact-head focused-test gate before full CI shards")
+    parser.add_argument("--focus-lane", type=int, help="CI exact selector lane index")
+    parser.add_argument("--focus-count", type=int, help="CI exact selector lane count")
+    parser.add_argument("--focus-sha256", help="CI exact selector plan digest")
     args = parser.parse_args(argv)
     try:
+        lane_args = (args.focus_lane, args.focus_count, args.focus_sha256)
+        has_lane = any(value is not None for value in lane_args)
+        if has_lane and (not args.ci_pr or args.dry_run or any(value is None for value in lane_args)):
+            raise ValueError("CI_PR_FOCUS_LANE_ARGUMENTS_INVALID")
         if args.ci_pr:
             if args.auto or args.test or args.changed_file:
                 raise ValueError("CI_PR_SELECTOR_OVERRIDE_FORBIDDEN")
@@ -184,6 +214,8 @@ def main(argv: list[str] | None = None) -> int:
             if not required and not requested and not any(
                 path.startswith("tests/") and path.endswith(".py") for path in changed
             ):
+                if has_lane:
+                    raise ValueError("CI_PR_FOCUS_NOT_APPLICABLE")
                 print("WHD_CI_PR_FAST_FEEDBACK=NOT_APPLICABLE", flush=True)
                 if args.dry_run:
                     _ci_output_run(False)
@@ -197,6 +229,8 @@ def main(argv: list[str] | None = None) -> int:
             )
             selectors = choose_tests(changed_files=selectable_changed,
                                      tests=requested, root=ROOT)
+            if has_lane:
+                selectors = _ci_focus_partition(selectors, *lane_args)
         else:
             changed = list(args.changed_file)
             if args.auto or not (args.test or args.changed_file):
@@ -206,7 +240,9 @@ def main(argv: list[str] | None = None) -> int:
     except (ValueError, UnicodeError, OSError) as exc:
         print("WHD_QUICK_TEST_BLOCKED=" + str(exc), file=sys.stderr, flush=True)
         return 2
-    command = [sys.executable, "-m", "pytest", "-q", "--tb=short", *selectors]
+    # CI lane logs name real active pytest nodes and are useful on timeout.
+    # Local quick test commands and their selection semantics stay unchanged.
+    command = [sys.executable, "-m", "pytest", "-v" if has_lane else "-q", "--tb=short", *selectors]
     display = (subprocess.list2cmdline(command) if os.name == "nt"
                else __import__("shlex").join(command))
     print("WHD_QUICK_TEST_AUTHORITY=DEVELOPMENT_FEEDBACK_ONLY", flush=True)
@@ -214,7 +250,7 @@ def main(argv: list[str] | None = None) -> int:
     print("WHD_QUICK_TEST_COMMAND=" + display, flush=True)
     if args.dry_run:
         if args.ci_pr:
-            _ci_output_run(True)
+            _ci_output_run(True, selectors)
         print("WHD_QUICK_TEST_NOT_EXECUTED=true", flush=True)
         return 0
     try:
