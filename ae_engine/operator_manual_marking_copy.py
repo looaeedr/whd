@@ -2201,8 +2201,10 @@ def _scoped_body_piece_copy_target(*, project_path, project_sha256, saved_snapsh
 
 
 def _scoped_body_piece_copy_rows(*, project_path,project_sha256,saved_snapshot,
-                                live_snapshot,opened_target,bound_geometry,current_workspace):
+                                live_snapshot,opened_target,bound_geometry,current_workspace,external_source=None):
     from .manufacturing_contracts import freeze_manufacturing_value
+    from .cabinet_types.policy import canonical_family_name
+    from .box_body_structure_state import read_box_body_piece_marking_owner
     from .operator_scoped_base_plate_marks import _current_owners, normalize_scoped_base_plate_marks
     from .receiving_layout import normalize_receiving_layout
     from .receiving_box_body_piece_owner import OCCUPANCY, open_receiving_body_piece_marking_draft
@@ -2211,6 +2213,21 @@ def _scoped_body_piece_copy_rows(*, project_path,project_sha256,saved_snapshot,
         saved_snapshot=saved_snapshot,live_snapshot=live_snapshot,opened_target=opened_target,
         bound_geometry=bound_geometry,current_workspace=current_workspace)
     binding = (current.set_id,current.bay_id,current.part_key,current.owner_id,current.source_sha256)
+    donor_path, donor_file_sha = path, project_sha256
+    external = external_source is not None
+    if external:
+        if not isinstance(external_source, Mapping) or set(external_source) != {
+                "source_project_path", "source_project_sha256", "source_snapshot"}:
+            raise ValueError("MANUAL_COPY_SOURCE_PROJECT_REQUIRED")
+        donor_path, saved = _read_external_scoped_owner_source(external_source, path)
+        donor_file_sha = external_source["source_project_sha256"]
+        binding = (path, project_sha256, *binding)
+        if (canonical_family_name(saved) != "受電箱"
+                or saved.get("active_mode", "set_bay") != "set_bay"
+                or saved.get("receiving_quantity_box")):
+            _file_identity(donor_path,donor_file_sha,"SOURCE")
+            _file_identity(path,project_sha256,"TARGET")
+            return (), current.receipt
     rows=[]
     def append(si,bi,part,owner,seal,marks):
         if owner==current.owner_id:
@@ -2220,7 +2237,7 @@ def _scoped_body_piece_copy_rows(*, project_path,project_sha256,saved_snapshot,
             if key is None:
                 continue
             token = "scoped-body-copy:" + sha256(json.dumps(
-                (path,project_sha256,si,bi,part,owner,seal,key,binding),separators=(",",":")
+                (donor_path,donor_file_sha,si,bi,part,owner,seal,key,binding),separators=(",",":")
             ).encode("utf-8")).hexdigest()
             if is_manual_group(mark):
                 kind=group_parameters(mark)["kind"]
@@ -2237,30 +2254,44 @@ def _scoped_body_piece_copy_rows(*, project_path,project_sha256,saved_snapshot,
         if owner is None or owner not in ledger:
             continue
         try:
-            donor,seal=_open_scoped_copy_owner(saved,owner)
-            live,live_seal=_open_scoped_copy_owner(live_snapshot,owner)
-            if seal!=live_seal or freeze_manufacturing_value(donor.saved_marks)!=freeze_manufacturing_value(live.saved_marks):
-                continue
+            donor,seal=(_open_verified_external_scoped_donor(saved,owner) if external
+                        else _open_scoped_copy_owner(saved,owner))
+            if not external:
+                live,live_seal=_open_scoped_copy_owner(live_snapshot,owner)
+                if seal!=live_seal or freeze_manufacturing_value(donor.saved_marks)!=freeze_manufacturing_value(live.saved_marks):
+                    continue
         except (ValueError,TypeError,KeyError):
             continue
         append(si,bi,"base_plate",owner,seal,donor.saved_marks)
     for si,group in enumerate(normalize_receiving_layout(saved["receiving_layout"])["sets"]):
         for bi,bay in enumerate(group["bays"]):
             for part,occ in bay.get(OCCUPANCY,{}).items():
-                if occ["owner_id"]==current.owner_id or (si,bi,part)==(*opened_target.receiving_body_piece_scope[:2],current.part_key):
+                if occ["owner_id"]==current.owner_id or (not external and
+                        (si,bi,part)==(*opened_target.receiving_body_piece_scope[:2],current.part_key)):
+                    continue
+                # Save As must not turn an earlier, unassigned incarnation of
+                # this same scoped piece into its own external donor.
+                if (external and part == current.part_key and
+                        (group["stable_id"], bay["stable_id"]) == (current.set_id, current.bay_id)
+                        and (current.owner_id is None or occ["structure_owner_id"] ==
+                             read_box_body_piece_marking_owner(current.structure, part))):
                     continue
                 try:
                     donor=open_receiving_body_piece_marking_draft(saved,part,set_index=si,bay_index=bi)
-                    live=open_receiving_body_piece_marking_draft(live_snapshot,part,set_index=si,bay_index=bi)
-                    if (donor.owner_id!=occ["owner_id"] or donor.owner_id!=live.owner_id
-                            or donor.source_sha256!=live.source_sha256
-                            or freeze_manufacturing_value(donor.saved_marks)!=freeze_manufacturing_value(live.saved_marks)):
+                    if donor.owner_id!=occ["owner_id"]:
                         continue
+                    if not external:
+                        live=open_receiving_body_piece_marking_draft(live_snapshot,part,set_index=si,bay_index=bi)
+                        if (donor.owner_id!=live.owner_id or donor.source_sha256!=live.source_sha256
+                                or freeze_manufacturing_value(donor.saved_marks)!=freeze_manufacturing_value(live.saved_marks)):
+                            continue
                 except (ValueError,TypeError,KeyError):
                     continue
                 append(si,bi,part,donor.owner_id,donor.source_sha256,donor.saved_marks)
     if len({row[4] for row,_ in rows})!=len(rows):
         raise ValueError("MANUAL_COPY_SOURCE_GROUP_AMBIGUOUS")
+    if external:
+        _file_identity(donor_path,donor_file_sha,"SOURCE")
     _file_identity(path,project_sha256,"TARGET")
     return tuple(rows),current.receipt
 

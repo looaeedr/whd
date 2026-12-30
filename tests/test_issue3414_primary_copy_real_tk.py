@@ -680,6 +680,17 @@ def test_primary_two_bay_body_piece_marking_save_reopen_original_dxf(tmp_path, m
             nfb_config_submitted=True,nfb_config=deepcopy(cfg))
     target=write_project(tmp_path/"two.p6fold",{"schema":PROJECT_SCHEMA,"snapshot":start})
     key="box_body:right_side"
+    # A separately saved, explicitly authored physical donor (not a cached
+    # drawing or label). The target is the other Bay and remains unmodified.
+    donor_source=deepcopy(start)
+    donor=api.open_receiving_body_piece_marking_draft(donor_source,key,set_index=0,bay_index=0)
+    point=donor.receipt.context.render_data.material.representative_point()
+    original_group=api.create_physical_sheet_mark(donor.receipt,(),tool="l",
+        center=Vec2(point.x,point.y),arm_x=4,arm_y=6)
+    donor_source=api.prepare_receiving_body_piece_marking_commit(donor_source,donor,(original_group,),
+        set_index=0,bay_index=0)
+    donor_path=write_project(tmp_path/"external.p6fold",{"schema":PROJECT_SCHEMA,"snapshot":donor_source})
+    donor_bytes=donor_path.read_bytes()
     errors=[]
     monkeypatch.setattr(messagebox,"showerror",lambda *a,**kw:errors.append(a))
     monkeypatch.setattr(messagebox,"showwarning",lambda *a,**kw:errors.append(a))
@@ -790,13 +801,34 @@ def test_primary_two_bay_body_piece_marking_save_reopen_original_dxf(tmp_path, m
         x,y=state.canvas_view.transform.world_to_canvas(Vec2(centre.x,centre.y+30))
         host.last_hole_editor_canvas.event_generate("<Button-1>",x=round(x),y=round(y));root.update()
         assert len(state.live_context.feature_list)==2
+        # The real dialog must also permit a different saved project. Select
+        # its verified compound group through the same copy/position workflow.
+        def choose_external(title,prompt,**kw):
+            if title=="選擇來源板件":
+                assert "選擇其他已儲存受電箱專案" in prompt
+                return kw["maxvalue"]
+            assert title=="選擇其他專案來源板件"
+            rows=[line for line in prompt.splitlines() if "第1套／第1連箱身右側片：L" in line]
+            assert len(rows)==1
+            return int(rows[0].split(".")[0].strip())
+        monkeypatch.setattr(simpledialog,"askinteger",choose_external)
+        monkeypatch.setattr(filedialog,"askopenfilename",lambda **kw:str(donor_path))
+        state.manual_mark_copy_button.invoke();root.update()
+        assert not errors and "點選目標" in state.manual_mark_status.cget("text"),errors
+        x,y=state.canvas_view.transform.world_to_canvas(Vec2(centre.x,centre.y+60))
+        host.last_hole_editor_canvas.event_generate("<Button-1>",x=round(x),y=round(y));root.update()
+        assert len(state.live_context.feature_list)==3
+        copied_group=state.live_context.feature_list[-1]
+        assert api.group_parameters(copied_group)["group_id"]!=api.group_parameters(original_group)["group_id"]
+        assert api.group_parameters(copied_group)["members"]==api.group_parameters(original_group)["members"]
         _actual_editor_confirm(editor);root.update();assert not errors and not editor.winfo_exists(),errors
+        assert donor_path.read_bytes()==donor_bytes
         copied=tmp_path/"copied.p6fold"
         monkeypatch.setattr(filedialog,"asksaveasfilename",lambda **kw:str(copied))
         app.project_file_menu.invoke(2);root.update();load(copied)
         snap=read_project(copied)["snapshot"]
         a,b=(api.open_receiving_body_piece_marking_draft(snap,key,set_index=0,bay_index=i) for i in range(2))
-        assert a.saved_marks==drafts[0].saved_marks and len(b.saved_marks)==2
+        assert a.saved_marks==drafts[0].saved_marks and len(b.saved_marks)==3
         after=export(tmp_path/"after",scoped=True)
         def tags(doc,marking):
             return Counter(tuple((t.code,t.value) for t in TagCollector.dxftags(e) if t.code not in (5,330))
@@ -811,10 +843,10 @@ def test_primary_two_bay_body_piece_marking_save_reopen_original_dxf(tmp_path, m
             assert not (old-new)
             count=sum((new-old).values())
             if "right_side" in name:
-                assert count in (1,2)
+                assert count in (1,4)
             else:
                 assert not count
             changed+=count
-        assert changed==3
+        assert changed==5
     finally:
         root.destroy()
