@@ -5,7 +5,7 @@ whd_canonical: null
 whd_schema: WHD_DOC_META_V1
 ---
 <!-- WHD_DOC_ROLE role=REFERENCE contract=repo-overview -->
-> **[REFERENCE]** 本 README 只提供專案概覽；其中既有架構描述保留作歷史背景，不擁有 current manufacturing contract。
+> **[REFERENCE]** 本 README 只提供專案概覽；現行架構摘要以 CURRENT 規範及公開 Engine API 為依據，不取代正式製造契約。
 > Current authority pointers：
 - `個人AI檔案庫/第二層_專案與SOP/09_WHD_Canonical_Authority_Map.md` — contract/role ownership map。
 - `個人AI檔案庫/第二層_專案與SOP/04_WHD鈑金展開幾何引擎規範.md` — 現行 `ae_engine` 製造架構、公開 API 與 Certified Registry boundary。
@@ -17,40 +17,44 @@ WHD 鈑金展開自動化系統是一套專為鈑金箱體加工設計的 2D 自
 
 ---
 
-## 💡 核心設計理念與架構宣告
+## 核心製造責任與資料流
 
-> **「告別『新增零件 = 新寫一套外框公式』的傳統思維！」**
+WHD Engine（`ae_engine/`）是唯一製造權威。箱型差異由 Cabinet Family 與 ManufacturingPolicy 管理，實體板件的身分、折彎與裝配由 Topology 定義。現行資料流如下：
 
-在全新幾何引擎中，所有零件外形皆收斂為以下核心公式：
+```text
+操作輸入／已保存 Project（可信 canonical state）
+    ↓
+Cabinet Family + physical-part Topology + Fold／Assembly Intent
+    ↓
+ManufacturingPolicy + ManufacturingContext／PartSpec
+    ↓
+Certified Registry／Family policy resolution
+    ↓
+Engine authoritative Final Material + BEND + Features + FinalScene
+    ↓
+同源 2D 展開／單板與組合 3D／符合資格的 DXF／Save → Reload
+```
 
-Material Polygon = Base Polygon - Relief Polygon
-
-1. **Topology (拓撲結構) 與 Factory Policy (製造規範) 徹底分離**：
-   - **Topology**：定義板材的物理折彎結構（如四邊折彎 FourSideFlange、連續展開條帶 StripFoldChain）。
-   - **Factory Policy**：定義各廠牌或特定箱體類型的裝配退讓（Relief）、過切 clearance 與缺角規則（如金庫型封頭尾裝配插入退讓）。
-2. **新增零件極簡化**：
-   - 未來新增任何新零件類型時，**嚴禁**重新手算 12 點、16 點或 17 點頂點陣列。
-   - 只要既有的 Topology 與 Factory Policy 能描述該結構，新零件**僅需傳入折邊尺寸與裝配扣量**即可自動計算出 100% 精準的 2D 展開幾何。
-3. **Geometry 是唯一真相來源 (Single Source of Truth)**：
-   - GUI 預覽（Canvas）與 DXF 檔案導出統一呼叫 sheetmetal_geometry.py 幾何結果，確保「畫面所見即為 DXF 所出」。
-
----
-
-## 🛠️ 系統分層架構
-
-- **Layer A (sheetmetal_geometry.py)**：純 2D 板金幾何引擎。獨立於 DXF 與 GUI，只負責 Polygon 算術與 Bend 計算。
-- **Layer B (ae.py)**：參數轉接層。讀取 config.ini / CSV 並呼叫幾何引擎生成各加工圖層（CUTTING, BEND, MARKING, CHECK 等）。
-- **Layer C (gui.py / batch_unfolder.py)**：GUI 操作介面與自動化批次處理產線。
+- 公開 Python 製造入口為 [`ae_engine/manufacturing_api.py`](ae_engine/manufacturing_api.py) 與 [`ae_engine/contracts.py`](ae_engine/contracts.py)。以 `ManufacturingResolveRequest` 送入既有實體來源，由 Engine 回傳 `ManufacturingResolveResult`，正式出圖走公開 Engine writer。
+- WHD GUI 負責操作輸入、選取、格式檢查、呼叫 Engine、顯示結果與錯誤；不另算折彎、孔位、截角或 DXF。CADSplit 的整合目標是使用同一公開 API；只存在介面或可預覽並不代表端到端製造接線完成。
+- Certified Registry 命中時採用已認證規則；未命中或來源不足須沿既有候選驗證與拒絕流程。CHECK／預覽不是正式製造資格，禁止以第二套公式或回退出口冒充正式結果。
+- 早期 `sheetmetal_geometry.py → ae.py → gui.py`（Layer A/B/C）為歷史架構，不是現行製造責任鏈。完整規範以 [AI 庫 04《WHD 鈑金展開幾何引擎規範》](./個人AI檔案庫/第二層_專案與SOP/04_WHD鈑金展開幾何引擎規範.md) 的 CURRENT 內容為準。
 
 ---
 
-## 📦 目前已涵蓋的零件拓撲
+## 目前的板件與組合範圍
 
-- Door / Stretched Door (門板 / 延伸門板)
-- Box Body / Stretched Box Body (箱身 / 延伸箱身)
-- End Cap / Tail (金庫型封頭 / 封尾)
-- Indicator Box (指示燈盒子 / 小門)
-- Base Plate (底板)
+以下為程式中已有的板件／操作類別，不表示任意箱型、尺寸、來源及組合已取得正式製造資格；實際能力仍由 Engine Family、公開 API、實體身分及來源驗證決定。
+
+- 門板、延伸門板及多門格。
+- 箱身、延伸箱身、受電箱分片箱身。
+- 封頭／封尾（依各自 Family／PartSpec）。
+- 指示燈盒、小門與底板（含受電箱 NFB 適用配置）。
+- 中隔板（Divider）、內門板及內門框。
+- 自訂折彎板件及適用的固定片、蓋板。
+- 多 Set／Bay 受電箱組合、聯接及適用的拉線箱開口／蓋件。
+
+單板件不需要 Set／Bay 時不強制建立；已實作類別不能取代每個適用製造操作的資格驗證。
 
 ---
 
@@ -63,38 +67,36 @@ Material Polygon = Base Polygon - Relief Polygon
 ## 🚀 快速開始
 
 ### 環境需求
-- Python 3.8+
-- Shapely
-- ezdxf
+
+- Python 3.12：目前產品 CI 與 Windows x64 打包使用的版本；不宣稱未驗證的最低 Python 版本。
+- Tkinter（桌面 GUI）、Shapely、ezdxf、jsonschema、rfc8785；依 `requirements.txt` 安裝必要依賴，實際桌面／測試需依既有 CI 與 GUI 環境安裝相關套件。
+- Windows 正式 EXE 打包依現行官方 Release workflow，與開發環境分開。
 
 ### 安裝依賴
-`ash
-pip install -r requirements.txt
-`
 
-### 執行 GUI 計算器
-`ash
+```bash
+python -m pip install -r requirements.txt
+```
+
+### 啟動 GUI（開發環境）
+
+```bash
 python gui.py
-`
+```
 
-### 執行完整測試套件 (TDD Baseline)
-`ash
-pytest
-`
+### 定向測試
+
+依工單和 `AGENTS.md` 使用 `tools/quick_test.py` 指定實際測試；完整產品回歸以 GitHub Actions 的 WHD Product Regression canonical 測試與分片為準，不以任意本機 `pytest` 宣稱全部驗收。
 
 ---
 
 ## 📖 系統文件與交接指南
 
-更詳細的開發規格與金庫型製造規範請參考專案文件：
+現行權威入口以本頁開頭 AGENTS.md、AI 庫 04／07／09 為準：
 
-- AGENTS.md — 專案核心精神與 AI 開發總覽。
-- handoff/ 目錄：
-  - 00_AI_HANDOFF_README.md — 快速接手說明
-  - 01_ARCHITECTURE.md — 幾何與拓撲分層架構
-  - 02_VAULT_FACTORY_RULES.md — 金庫型製造規範細節
-  - 03_PART_TOPOLOGY_MAP.md — 零件與拓撲對照表
-  - 04_DEVELOPMENT_RULES.md — 開發規範與 TDD 驗證
+- [AGENTS.md](AGENTS.md) — 施工、驗收、明確 ref 及發布權限。
+- [handoff/00_AI_HANDOFF_README.md](handoff/00_AI_HANDOFF_README.md) — 相容入口，僅導向 CURRENT 規範。
+- 其他 handoff 架構／工廠規則／零件對照／開發規範屬歷史快照，不作現行製造權威。
 
 ---
 
