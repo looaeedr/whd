@@ -22,6 +22,27 @@ def _structural_piece_display_ink(snapshot, part_key, render, resolve_geometry):
         box_body_piece_marking_owner, read_persisted_box_body_piece_evidence,
     )
 
+    from .receiving_box_body_piece_owner import (
+        selected_scoped_body_piece_marking_keys, open_receiving_body_piece_marking_draft,
+        _require_actual_scope_stock,
+    )
+    if part_key in selected_scoped_body_piece_marking_keys(snapshot):
+        from .receiving_upper_inner_side_frame_owner import selected_receiving_side_frame_scope
+        from .operator_physical_sheet_marking_preview import project_selected_physical_marking_features
+        scope = selected_receiving_side_frame_scope(snapshot)
+        if scope is None or not callable(resolve_geometry):
+            raise ValueError("ROOT_MARKING_CURRENT_SOURCE_REQUIRED")
+        si,bi,_,_ = scope
+        draft = open_receiving_body_piece_marking_draft(snapshot,part_key,set_index=si,bay_index=bi)
+        if not draft.saved_marks:
+            return ()
+        actual,selected = _require_actual_scope_stock(
+            snapshot,draft,resolve_geometry(),set_index=si,bay_index=bi,
+        )
+        if (render.scene != actual.scene or not render.material.equals(actual.material)
+                or render.unfolded_topology != actual.unfolded_topology or render.fold_guides != actual.fold_guides):
+            raise ValueError("ROOT_MARKING_DISPLAY_SOURCE_MISMATCH")
+        return project_selected_physical_marking_features(selected,draft.saved_marks,_allow_shapes=True)
     owner = box_body_piece_marking_owner(snapshot, part_key)
     if owner is None or read_workspace_marking_owner_record(snapshot, owner) is None:
         return ()

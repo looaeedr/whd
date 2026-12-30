@@ -70,6 +70,16 @@ class ReceivingSetBayAdapter:
     def selection(self) -> ReceivingSelection:
         return self._selection
 
+    def commit_scoped_body_piece_layout(self, expected, candidate, scope):
+        """Transport the Engine-prepared identity-only layout in one assignment."""
+        # Both layouts are complete, validated Engine results. This port
+        # owns only the layout value and selection, not marking authority.
+        if self._layout != expected or (self._selection.set_index, self._selection.bay_index) != scope[:2]:
+            raise ValueError("ROOT_MARKING_WORKSPACE_STALE")
+        normalized = normalize_receiving_layout(candidate)
+        self._layout = normalized
+        return self.layout
+
     def visible_set_numbers(self) -> tuple[int, ...]:
         """Existing Sets plus exactly one progressive next-Set affordance."""
         count = len(self._layout["sets"])

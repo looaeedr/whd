@@ -388,6 +388,10 @@ def _export_selected_resolved_parts(self, folder, flags, *, owner_guard_sink=Non
         from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
         marking_source = current_workspace_marking_source(designer, host=self, include_custom_workspace=True) or mode_source
     group_mode = manufacturing_api.normalize_saved_c_selected_export_mode(marking_source, flags, group_mode)
+    group_mode = manufacturing_api.normalize_scoped_body_piece_export_mode(marking_source,flags,group_mode)
+    scoped_body_witnesses = manufacturing_api.plan_scoped_body_piece_export(
+        marking_source,flags,group_mode=group_mode,require_bay_identity=True,guard=source_guard,
+    )
     selected_side_frame_marking_witness = manufacturing_api.plan_selected_side_frame_marking_export(
         marking_source, flags, group_mode=group_mode,
     )
@@ -458,14 +462,14 @@ def _export_selected_resolved_parts(self, folder, flags, *, owner_guard_sink=Non
     # snapshot instead of dropping or misreading the persisted owner record.
     selected_c_owner = _selected_receiving_c_main_export(self, marking_source, flags, group_mode)
     receiving_export_source = (
-        marking_source if selected_side_frame_marking_witness is not None or selected_c_owner is not None
+        marking_source if selected_side_frame_marking_witness is not None or selected_c_owner is not None or scoped_body_witnesses
         else receiving_live
     )
     source_plan = manufacturing_api.plan_receiving_multibay_export_source(
         receiving_export_source, flags, group_mode,
     )
     if source_plan.use_multibay:
-        if selected_side_frame_marking_witness is None and selected_c_owner is None:
+        if selected_side_frame_marking_witness is None and selected_c_owner is None and not scoped_body_witnesses:
             manufacturing_api.require_existing_normal_owner_marking_route(
                 marking_source, flags, ordinary=False,
             )
@@ -501,6 +505,12 @@ def _export_selected_resolved_parts(self, folder, flags, *, owner_guard_sink=Non
             )
         else:
             c_ports = {}
+            if scoped_body_witnesses:
+                if owner_guard_sink is None or owner_session_guard is None:
+                    raise ValueError("PHYSICAL_MARKING_OWNER_GUARD_WITNESS_REQUIRED")
+                def verify_scoped_body_source():
+                    owner_session_guard()
+                    source_guard()
             if selected_c_owner is not None:
                 if owner_guard_sink is None or owner_session_guard is None:
                     raise ValueError("PHYSICAL_MARKING_OWNER_GUARD_WITNESS_REQUIRED")
@@ -512,11 +522,12 @@ def _export_selected_resolved_parts(self, folder, flags, *, owner_guard_sink=Non
                 receiving_export_source,
                 physical_bay_geometry_provider=actual_bay_geometry,
                 require_bay_identity=True, flags=flags, output_dir=folder, overwrite=True,
-                pre_commit_guard=verify_c_source if selected_c_owner is not None else source_guard,
+                pre_commit_guard=(verify_c_source if selected_c_owner is not None else
+                    verify_scoped_body_source if scoped_body_witnesses else source_guard),
                 selected_side_frame_marking_witness=selected_side_frame_marking_witness,
                 owner_guard_sink=(
                     owner_guard_sink
-                    if selected_side_frame_marking_witness is not None or selected_c_owner is not None else None
+                    if selected_side_frame_marking_witness is not None or selected_c_owner is not None or scoped_body_witnesses else None
                 ),
                 **c_ports,
             )
@@ -1455,11 +1466,12 @@ def export_selected_dxf(self, *, tail_trial=False):
     try:
         group = getattr(self, "receiving_dxf_group_mode_var", None)
         group_mode = group.get() if group is not None else None
-        if group_mode == manufacturing_api.SAVED_C_PHYSICAL_EXPORT_MODE and designer is not None:
+        if group_mode in (manufacturing_api.SAVED_C_PHYSICAL_EXPORT_MODE,
+                manufacturing_api.SCOPED_BODY_PIECE_PHYSICAL_EXPORT_MODE) and designer is not None:
             from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
-            group_mode = manufacturing_api.normalize_saved_c_selected_export_mode(
-                current_workspace_marking_source(designer, host=self), flags, group_mode,
-            )
+            ready_source = current_workspace_marking_source(designer,host=self)
+            group_mode = manufacturing_api.normalize_saved_c_selected_export_mode(ready_source,flags,group_mode)
+            group_mode = manufacturing_api.normalize_scoped_body_piece_export_mode(ready_source,flags,group_mode)
         manufacturing_api.plan_scoped_base_plate_normal_output(
             scoped_mark_source or {}, flags, group_mode,
         )

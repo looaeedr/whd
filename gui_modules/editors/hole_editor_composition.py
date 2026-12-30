@@ -448,6 +448,7 @@ def _build_sidebar_workspace_state(s):
         s.manual_group_mirror.pack(side=d.tk.LEFT, padx=2)
         copy_bar = edit_bar
         if (d.manufacturing_api.supports_scoped_marking_copy(s.manual_marking_draft)
+                or d.manufacturing_api.supports_scoped_body_piece_copy_target(s.manual_marking_draft)
                 or s.part_key in {d.manufacturing_api.UPPER_PANEL_KEY, "door", "base_plate"}
                 or (s.part_key in {"head", "tail"}
                     and getattr(s.manual_marking_draft, "output_capability", None) == "verified_normal")
@@ -462,13 +463,17 @@ def _build_sidebar_workspace_state(s):
         s.manual_mark_copy_button = d.tk.Button(
             copy_bar,
             text=("從本專案其他連複製打標"
-                  if d.manufacturing_api.supports_scoped_marking_copy(s.manual_marking_draft)
+                  if (d.manufacturing_api.supports_scoped_marking_copy(s.manual_marking_draft)
+                      or d.manufacturing_api.supports_scoped_body_piece_copy_target(s.manual_marking_draft))
                   else "從另存專案複製群組"), bg="#3a3a44", fg="white",
         )
         if ((s.part_key != d.manufacturing_api.TOP_FRAME_KEY
                  or d.manufacturing_api.supports_saved_upper_top_frame_copy_target(s.manual_marking_draft))
                 and (not d.manufacturing_api.is_upper_side_frame_marking_key(s.part_key)
-                     or d.manufacturing_api.supports_saved_upper_side_frame_copy_target(s.manual_marking_draft))):
+                     or d.manufacturing_api.supports_saved_upper_side_frame_copy_target(s.manual_marking_draft))
+                and (not d.manufacturing_api.is_box_body_physical_piece_key(s.part_key)
+                     or d.manufacturing_api.supports_saved_box_body_piece_copy_target(s.manual_marking_draft)
+                     or d.manufacturing_api.supports_scoped_body_piece_copy_target(s.manual_marking_draft))):
             s.manual_mark_copy_button.pack(side=d.tk.LEFT, padx=3)
         s.editor._manual_group_controls = (
             *s.manual_group_tools.values(), s.manual_group_apply_offset,
@@ -1627,6 +1632,7 @@ def _install_manual_marking_actions(s):
         copy_target_state = None  # Independent/scoped editors do not gain Copy authority.
 
     scoped_copy = api.supports_scoped_marking_copy(s.manual_marking_draft)
+    scoped_body_copy = api.supports_scoped_body_piece_copy_target(s.manual_marking_draft)
     copy_opening_snapshot = current_workspace_marking_source(
         copy_app, custom_part_key=s.part_key if api.is_custom_part(s.part_key) else None,
     )
@@ -1670,10 +1676,24 @@ def _install_manual_marking_actions(s):
                 or getattr(copy_host, "project_controller", None) is not copy_controller
                 or copy_controller.project_load_epoch != copy_epoch
                 or not current_path or Path(current_path).resolve(strict=True) != path
-                or (not ordinary_endcap_copy and s.part_key != "base_plate")
+                or (not ordinary_endcap_copy and not scoped_body_copy and s.part_key != "base_plate")
                 or s.part_key not in copy_workspace.available_parts
-                or (not ordinary_endcap_copy and not scoped_copy and copy_target_state is None)):
+                or (not ordinary_endcap_copy and not scoped_copy and not scoped_body_copy and copy_target_state is None)):
             raise ValueError("MANUAL_COPY_TARGET_EDITOR_SESSION_STALE")
+        if scoped_body_copy:
+            import fold_designer_bridge as bridge
+            live = current_workspace_marking_source(copy_app,host=copy_host,include_scoped_body=True)
+            main = copy_host.workspace_controller.workspace_snapshot()
+            scope = s.manual_marking_draft.receiving_body_piece_scope
+            request = bridge._phase6_composition(copy_app).receiving_bay_preview_request(
+                vars(bridge),scope[0],scope[1])
+            bound = api.resolve_receiving_bound_bay_export_geometry(request,live["receiving_layout"],
+                set_index=scope[0],bay_index=scope[1])
+            fresh = api.open_selected_receiving_body_piece_marking_draft(
+                live,s.part_key,scope,bound_geometry=bound,current_workspace=main)
+            if fresh.owner_id != s.manual_marking_draft.owner_id or fresh.source_sha256 != s.manual_marking_draft.source_sha256:
+                raise ValueError("MANUAL_COPY_TARGET_EDITOR_SESSION_STALE")
+            return bound,live
         if scoped_copy:
             return None, copy_app._phase6_input_snapshot
         live = current_workspace_marking_source(
@@ -1758,6 +1778,10 @@ def _install_manual_marking_actions(s):
         return context, live
 
     def verified_copy_args(receipt):
+        if scoped_body_copy:
+            bound,live = live_copy_target(receipt["project_path"])
+            return {**receipt,"live_snapshot":live,"opened_target":s.manual_marking_draft,
+                    "bound_geometry":bound,"current_workspace":copy_host.workspace_controller.workspace_snapshot()}
         if scoped_copy and "source" in receipt:
             _, live = live_copy_target(receipt["target"]["target_project_path"])
             return {**receipt, "target": {**receipt["target"], "target_live_snapshot": live,
@@ -1793,7 +1817,11 @@ def _install_manual_marking_actions(s):
             args = verified_copy_args(pending["receipt"])
             # Recheck both the opened and current physical target before
             # any retryable placement error can retain the source receipt.
-            if scoped_copy and "source" in pending["receipt"]:
+            if scoped_body_copy:
+                clone = api.place_saved_scoped_body_piece_copy(
+                    **args,target_features=tuple(s.live_context.feature_list),target_position=point,
+                )
+            elif scoped_copy and "source" in pending["receipt"]:
                 clone = api.place_external_box_piece_scoped_copy(
                     **args, target_features=tuple(s.live_context.feature_list), target_position=point,
                 )
@@ -1856,7 +1884,8 @@ def _install_manual_marking_actions(s):
             receipt = s.hole_session.copy_source(feature)
             if receipt is None:
                 continue
-            verify = (api.verify_external_box_piece_scoped_copy if scoped_copy and "source" in receipt
+            verify = (api.verify_saved_scoped_body_piece_copy if scoped_body_copy
+                      else api.verify_external_box_piece_scoped_copy if scoped_copy and "source" in receipt
                       else api.verify_saved_scoped_marking_copy if scoped_copy
                       else api.verify_saved_endcap_marking_copy)
             try:
@@ -1871,7 +1900,10 @@ def _install_manual_marking_actions(s):
             if receipt is not None:
                 try:
                     args = verified_copy_args(receipt)
-                    if ordinary_endcap_copy:
+                    if scoped_body_copy:
+                        _, verified = api.verify_saved_scoped_body_piece_copy(**args)
+                        api.validate_physical_sheet_marking_draft(verified,tuple(features))
+                    elif ordinary_endcap_copy:
                         _, verified = api.verify_saved_endcap_marking_copy(**args)
                         api.validate_physical_sheet_marking_draft(verified, tuple(features))
                     else:
@@ -1971,6 +2003,29 @@ def _install_manual_marking_actions(s):
             checked_redraw()
             return False
         try:
+            if scoped_body_copy:
+                path=Path(target_project).resolve(strict=True)
+                binding={"project_path":path,"project_sha256":sha256(path.read_bytes()).hexdigest(),
+                         "saved_snapshot":read_project(path)["snapshot"]}
+                rows=api.list_saved_scoped_body_piece_copy_candidates(**verified_copy_args(binding))
+                if not rows:
+                    raise ValueError("MANUAL_COPY_SOURCE_GROUP_MISSING")
+                labels={"base_plate":"底板","box_body:left_side":"箱身左側片",
+                        "box_body:back":"箱身後片","box_body:right_side":"箱身右側片"}
+                kinds={"line":"直線","circle":"圓","l":"L","cross":"十字","pair_l":"雙L","four_l":"四角L"}
+                lines=[]
+                for index,(si,bi,part,owner,token,kind,x,y,size) in enumerate(rows,1):
+                    size_text=f" {size:.2f} mm" if size is not None else ""
+                    lines.append(f"{index}. 第{si+1}套／第{bi+1}連{labels[part]}：{kinds.get(kind,kind)}{size_text}，X={x:.2f}，Y={y:.2f}")
+                choice=simpledialog.askinteger("選擇來源板件","選擇本專案已儲存的實體墨線：\n"+"\n".join(lines),
+                    parent=s.editor,minvalue=1,maxvalue=len(rows))
+                if choice is None:
+                    return False
+                row=rows[choice-1]
+                receipt={**binding,"source_group_id":row[4]}
+                api.verify_saved_scoped_body_piece_copy(**verified_copy_args(receipt))
+                anchor={"l":"轉角","cross":"交點","line":"中點","circle":"圓心"}.get(row[5],"群組中心")
+                return stage_copy(receipt,f"跨板複製：點選目標{anchor}（Esc 取消）")
             if scoped_copy:
                 picked = pick_scoped_source(target_project, sha256, Path, filedialog, simpledialog, read_project)
                 if picked is None:
@@ -2249,7 +2304,7 @@ def _install_manual_marking_actions(s):
 
     if ((s.part_key != api.TOP_FRAME_KEY or top_copy_owner is not None)
             and (not api.is_upper_side_frame_marking_key(s.part_key) or side_copy_owner is not None)):
-        if _has_group_mark_tools(s) or scoped_copy:
+        if _has_group_mark_tools(s) or scoped_copy or scoped_body_copy:
             s.manual_mark_copy_button.configure(command=copy_from_other_saved_project)
         if _has_group_mark_tools(s):
             s.editor._manual_group_copy_from_saved = copy_from_other_saved_project

@@ -120,6 +120,18 @@ def open_workspace_sheet_editor(host, key, *, verified_only=False):
         raise
     if (snapshot and not legacy_marks and not verified_only
             and manufacturing_api.supports_box_body_piece_marking_editor(snapshot, key)):
+        reader = getattr(getattr(host,"workspace_controller",None),"workspace_snapshot",None)
+        scope = manufacturing_api.selected_receiving_body_piece_marking_scope(
+            snapshot,key,current_workspace=reader() if callable(reader) else None,
+        )
+        if scope is not None:
+            from tkinter import messagebox
+            if not messagebox.askyesno(
+                "選擇實體板件", f"只對目前選取的箱身分片打標？\nSet ID：{scope[2]}\nBay ID：{scope[3]}",
+                parent=host,
+            ):
+                return None
+            return _open_selected_receiving_body_piece_marking_editor(host,key,scope)
         return _open_structural_sheet_marking_editor(host, key, payload, context, features)
     opened = (
         manufacturing_api.open_physical_sheet_marking(key, context=context, features=features)
@@ -187,7 +199,7 @@ def open_workspace_sheet_editor(host, key, *, verified_only=False):
     )
 
 
-def current_workspace_marking_source(app, *, host=None, include_saved_c=True, custom_part_key=None, include_custom_workspace=False):
+def current_workspace_marking_source(app, *, host=None, include_saved_c=True, custom_part_key=None, include_custom_workspace=False, include_scoped_body=False):
     """Transport selected workspace authority; GUI does not classify records."""
     from collections.abc import Mapping
     from ae_engine import manufacturing_api as api
@@ -226,19 +238,77 @@ def current_workspace_marking_source(app, *, host=None, include_saved_c=True, cu
     if isinstance(workspace, dict):
         snapshot["workspace"] = {k: v for k, v in workspace.items()
                                  if k not in (api.ROOT_PHYSICAL_OCCUPANCY_KEY, api.ROOT_MARKING_STORE_KEY)}
-    if include_saved_c and (api.needs_current_saved_c_marking_source(snapshot)
+    scoped_body = include_scoped_body or api.supports_scoped_body_piece_physical_export_mode(snapshot)
+    if scoped_body or (include_saved_c and (api.needs_current_saved_c_marking_source(snapshot)
                             or api.resolve_saved_upper_panel_marking_owner(snapshot, api.UPPER_PANEL_KEY) is not None
                             or api.resolve_saved_upper_top_frame_marking_owner(snapshot, api.TOP_FRAME_KEY) is not None
-                            or api.has_saved_upper_side_frame_marking_owner(snapshot)):
+                            or api.has_saved_upper_side_frame_marking_owner(snapshot))):
         # Existing complete live-sync transport, not a fabricated saved cache.
         # The Engine C source proof still compares both representations.
         from fold_designer_bridge import _phase6_corner_transaction_payload
         payload = _phase6_corner_transaction_payload(app)
         snapshot = {**snapshot, **payload["settings"], **app._phase6_box_whd, **payload}
         reader = getattr(getattr(host, "workspace_controller", None), "workspace_snapshot", None)
-        if callable(reader):
+        if callable(reader) and include_saved_c:
             api.require_current_saved_c_marking_occupant(snapshot, reader())
     return snapshot
+
+
+def _open_selected_receiving_body_piece_marking_editor(host,key,expected_scope):
+    from ae_engine import manufacturing_api as api
+    import fold_designer_bridge as bridge
+    from phase6_part_navigation import operator_part_label
+
+    app = host.fold_designer_app
+    workspace = app.designer_workspace
+    epoch = host.project_controller.project_load_epoch
+    composition = bridge._phase6_composition(app)
+    adapter = composition.receiving_adapter(vars(bridge))
+
+    def read_current():
+        _require_current_project(host,app,workspace,epoch)
+        snapshot = current_workspace_marking_source(app,host=host,include_scoped_body=True)
+        current = host.workspace_controller.workspace_snapshot()
+        scope = api.selected_receiving_body_piece_marking_scope(snapshot,key,current_workspace=current)
+        if (scope != expected_scope or adapter.layout != snapshot["receiving_layout"]
+                or (adapter.selection.set_index,adapter.selection.bay_index) != scope[:2]):
+            raise ValueError("ROOT_MARKING_OWNER_STALE")
+        request = composition.receiving_bay_preview_request(vars(bridge),scope[0],scope[1])
+        bound = api.resolve_receiving_bound_bay_export_geometry(request,snapshot["receiving_layout"],
+            set_index=scope[0],bay_index=scope[1])
+        return snapshot,current,scope,bound
+
+    snapshot,current,scope,bound = read_current()
+    opened = api.open_selected_receiving_body_piece_marking_draft(
+        snapshot,key,scope,bound_geometry=bound,current_workspace=current,
+    )
+
+    def commit_layout(expected,candidate,scope, *, box_body_structure,root_marking_store):
+        # The shared Engine transaction assigns its structure and ledger
+        # synchronously immediately after this validated layout port.
+        # Keep both existing serialized source transports in sync.
+        layout = adapter.commit_scoped_body_piece_layout(expected,candidate,scope)
+        fields={"receiving_layout":layout,"box_body_structure":box_body_structure,
+                api.ROOT_MARKING_STORE_KEY:root_marking_store}
+        nested={**(app._phase6_input_snapshot.get("workspace") or {}),**fields}
+        app._phase6_input_snapshot.update({**fields,"workspace":nested})
+
+    def confirm(pending):
+        if workspace.commit_selected_receiving_body_piece_marking(
+            opened,pending,read_current=read_current,commit_layout=commit_layout,
+        ):
+            app._phase6_publish_live_state(force=True)
+            refresh_groups = getattr(host,"_refresh_receiving_dxf_group_preview",None)
+            if callable(refresh_groups):
+                refresh_groups()
+            refresh = getattr(app,"_phase6_refresh_corner_data_unfold_view",None)
+            if callable(refresh) and getattr(app,"_phase6_3d_display_mode",None) == "corner_data":
+                app.root.after_idle(refresh)
+
+    return _present_physical_sheet_editor(
+        host,key,f"{operator_part_label(key,snapshot=snapshot)} — {scope[2]} / {scope[3]}",
+        opened.receipt.context,opened.saved_marks,opened.receipt,confirm,
+    )
 
 
 def _open_structural_sheet_marking_editor(host, key, payload, context, features):

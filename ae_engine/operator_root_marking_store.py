@@ -98,6 +98,8 @@ def project_operator_detached_root_marking_count(snapshot):
     bound |= set(saved_upper_top_frame_marking_occupants(snapshot)) & records.keys()
     from .receiving_upper_inner_side_frame_marking import saved_upper_side_frame_marking_occupants
     bound |= set(saved_upper_side_frame_marking_occupants(snapshot)) & records.keys()
+    from .receiving_box_body_piece_owner import active_scoped_body_piece_occupants
+    bound |= {owner for _,owner in active_scoped_body_piece_occupants(snapshot)} & records.keys()
     if any(key.startswith("quantity-owner:") for key in records):
         from .operator_quantity_marking_owner import resolve_quantity_physical_marking_owner
         for record_key in records.keys() - bound:
@@ -360,7 +362,7 @@ def selected_workspace_owner_marking_keys(
     return ordinary + selected_box_body_piece_root_marking_keys(snapshot, flags)
 
 
-def selected_box_body_piece_root_marking_keys(snapshot, flags):
+def selected_unscoped_box_body_piece_root_marking_keys(snapshot, flags):
     """Read active root piece marks, without borrowing scoped Bay ownership.
 
     The original single-Bay witness may remain persisted after a resize.
@@ -377,6 +379,15 @@ def selected_box_body_piece_root_marking_keys(snapshot, flags):
         return ()
     records = _root_store(snapshot)["records"]
     return tuple(key for key, owner in active if owner in records)
+
+
+def selected_box_body_piece_root_marking_keys(snapshot, flags):
+    from .manufacturing_export_selection import normalize_operator_selected_export_flags
+    if not normalize_operator_selected_export_flags(flags).get("box_body"):
+        return ()
+    from .receiving_box_body_piece_owner import selected_scoped_body_piece_marking_keys
+    root = selected_unscoped_box_body_piece_root_marking_keys(snapshot, flags)
+    return tuple(sorted(set(root) | set(selected_scoped_body_piece_marking_keys(snapshot))))
 
 
 def require_existing_normal_owner_marking_route(

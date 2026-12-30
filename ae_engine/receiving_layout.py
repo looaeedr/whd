@@ -304,6 +304,7 @@ def normalize_receiving_layout(layout: Mapping[str, object] | None) -> dict[str,
     seen_upper_panel_owners: set[str] = set()
     seen_top_frame_owners: set[str] = set()
     seen_side_frame_owners: set[str] = set()
+    seen_body_piece_owners: set[str] = set()
     sets: list[dict[str, object]] = []
     for set_index, raw_set in enumerate(raw_sets, start=1):
         if not isinstance(raw_set, Mapping):
@@ -427,6 +428,9 @@ def normalize_receiving_layout(layout: Mapping[str, object] | None) -> dict[str,
             selected["settings"] = normalize_set_settings(raw_set["settings"], bays)
             for index, bay in enumerate(bays):
                 bay["back_panel_mode"] = setting_value(selected, index, "back_panel_mode")
+        from .receiving_box_body_piece_owner import normalize_body_piece_occupancy
+        for raw_bay, bay in zip(raw_bays, bays):
+            normalize_body_piece_occupancy(raw_bay, bay, seen_body_piece_owners)
         sets.append(selected)
 
     return {

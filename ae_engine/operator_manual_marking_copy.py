@@ -701,6 +701,7 @@ def supports_saved_box_body_piece_copy_target(receipt):
     from .operator_selected_marking_receipt import SelectedPhysicalMarkingReceipt
     return (isinstance(receipt, SelectedPhysicalMarkingReceipt)
             and receipt.part_key in _BOX_BODY_COPY_PIECES
+            and not receipt.marking_only
             and receipt.output_capability == "verified_normal")
 
 
@@ -2164,3 +2165,130 @@ def place_external_box_piece_scoped_copy(*, target_features, target_position, **
     except ValueError as error:
         raise ManualCopyPlacementRejected(str(error)) from error
     return canonical
+
+
+def supports_scoped_body_piece_copy_target(receipt):
+    from .operator_selected_marking_receipt import SelectedPhysicalMarkingReceipt
+    return (isinstance(receipt,SelectedPhysicalMarkingReceipt)
+        and receipt.part_key in _BOX_BODY_COPY_PIECES and receipt.marking_only
+        and receipt.output_capability=="verified_normal"
+        and isinstance(receipt.receiving_body_piece_scope,tuple)
+        and len(receipt.receiving_body_piece_scope)==4)
+
+
+def _scoped_body_piece_copy_target(*, project_path, project_sha256, saved_snapshot,
+                                   live_snapshot, opened_target, bound_geometry, current_workspace):
+    """Same saved project; compare the selected physical target, not the Bay label."""
+    from .receiving_box_body_piece_owner import (
+        open_receiving_body_piece_marking_draft, open_selected_receiving_body_piece_marking_draft,
+    )
+    from .manufacturing_contracts import freeze_manufacturing_value
+    if not supports_scoped_body_piece_copy_target(opened_target):
+        raise ValueError("SCOPED_COPY_TARGET_EDITOR_REQUIRED")
+    path, raw = _file_identity(project_path,project_sha256,"TARGET")
+    saved = _bound_project_snapshot(raw,saved_snapshot,"TARGET")
+    scope = opened_target.receiving_body_piece_scope
+    current = open_selected_receiving_body_piece_marking_draft(live_snapshot,opened_target.part_key,
+        scope,bound_geometry=bound_geometry,current_workspace=current_workspace)
+    original = open_receiving_body_piece_marking_draft(saved,opened_target.part_key,
+        set_index=scope[0],bay_index=scope[1])
+    if ((original.set_id,original.bay_id)!=scope[2:]
+            or original.owner_id!=current.owner_id or current.owner_id!=opened_target.owner_id
+            or original.source_sha256!=current.source_sha256 or current.source_sha256!=opened_target.source_sha256
+            or freeze_manufacturing_value(original.saved_marks)!=freeze_manufacturing_value(current.saved_marks)):
+        raise ValueError("MANUAL_COPY_TARGET_EDITOR_SESSION_STALE")
+    return path,saved,current
+
+
+def _scoped_body_piece_copy_rows(*, project_path,project_sha256,saved_snapshot,
+                                live_snapshot,opened_target,bound_geometry,current_workspace):
+    from .manufacturing_contracts import freeze_manufacturing_value
+    from .operator_scoped_base_plate_marks import _current_owners, normalize_scoped_base_plate_marks
+    from .receiving_layout import normalize_receiving_layout
+    from .receiving_box_body_piece_owner import OCCUPANCY, open_receiving_body_piece_marking_draft
+    from .operator_manual_marking_groups import group_parameters,group_member_world_points,is_manual_group
+    path,saved,current = _scoped_body_piece_copy_target(project_path=project_path,project_sha256=project_sha256,
+        saved_snapshot=saved_snapshot,live_snapshot=live_snapshot,opened_target=opened_target,
+        bound_geometry=bound_geometry,current_workspace=current_workspace)
+    binding = (current.set_id,current.bay_id,current.part_key,current.owner_id,current.source_sha256)
+    rows=[]
+    def append(si,bi,part,owner,seal,marks):
+        if owner==current.owner_id:
+            return
+        for mark in marks:
+            key = _ordinary_saved_copy_key(mark)
+            if key is None:
+                continue
+            token = "scoped-body-copy:" + sha256(json.dumps(
+                (path,project_sha256,si,bi,part,owner,seal,key,binding),separators=(",",":")
+            ).encode("utf-8")).hexdigest()
+            if is_manual_group(mark):
+                kind=group_parameters(mark)["kind"]
+                if kind not in current.receipt.allowed_tools:
+                    continue
+                point=group_member_world_points(mark)[0][1] if kind in ("l","cross") else mark.offset
+                option=(token,kind,point.x,point.y,None)
+            else:
+                option=_external_literal_option(mark,token,current.receipt)
+            if option is not None:
+                rows.append(((si,bi,part,owner,*option),mark))
+    ledger=normalize_scoped_base_plate_marks(saved)
+    for (si,bi),owner in _current_owners(saved).items():
+        if owner is None or owner not in ledger:
+            continue
+        try:
+            donor,seal=_open_scoped_copy_owner(saved,owner)
+            live,live_seal=_open_scoped_copy_owner(live_snapshot,owner)
+            if seal!=live_seal or freeze_manufacturing_value(donor.saved_marks)!=freeze_manufacturing_value(live.saved_marks):
+                continue
+        except (ValueError,TypeError,KeyError):
+            continue
+        append(si,bi,"base_plate",owner,seal,donor.saved_marks)
+    for si,group in enumerate(normalize_receiving_layout(saved["receiving_layout"])["sets"]):
+        for bi,bay in enumerate(group["bays"]):
+            for part,occ in bay.get(OCCUPANCY,{}).items():
+                if occ["owner_id"]==current.owner_id or (si,bi,part)==(*opened_target.receiving_body_piece_scope[:2],current.part_key):
+                    continue
+                try:
+                    donor=open_receiving_body_piece_marking_draft(saved,part,set_index=si,bay_index=bi)
+                    live=open_receiving_body_piece_marking_draft(live_snapshot,part,set_index=si,bay_index=bi)
+                    if (donor.owner_id!=occ["owner_id"] or donor.owner_id!=live.owner_id
+                            or donor.source_sha256!=live.source_sha256
+                            or freeze_manufacturing_value(donor.saved_marks)!=freeze_manufacturing_value(live.saved_marks)):
+                        continue
+                except (ValueError,TypeError,KeyError):
+                    continue
+                append(si,bi,part,donor.owner_id,donor.source_sha256,donor.saved_marks)
+    if len({row[4] for row,_ in rows})!=len(rows):
+        raise ValueError("MANUAL_COPY_SOURCE_GROUP_AMBIGUOUS")
+    _file_identity(path,project_sha256,"TARGET")
+    return tuple(rows),current.receipt
+
+
+def list_saved_scoped_body_piece_copy_candidates(**ports):
+    rows,_=_scoped_body_piece_copy_rows(**ports)
+    return tuple(row for row,_ in rows)
+
+
+def verify_saved_scoped_body_piece_copy(*,source_group_id,**ports):
+    rows,receipt=_scoped_body_piece_copy_rows(**ports)
+    matches=[mark for row,mark in rows if row[4]==source_group_id]
+    if len(matches)!=1:
+        raise ValueError("SCOPED_COPY_LIVE_SOURCE_CHANGED")
+    return matches[0],receipt
+
+
+def place_saved_scoped_body_piece_copy(*,target_features,target_position,**ports):
+    from .operator_manual_marking_groups import is_manual_group, group_parameters
+    from .operator_physical_sheet_marking import validate_physical_sheet_marking_draft
+    mark,receipt=verify_saved_scoped_body_piece_copy(**ports)
+    if not is_manual_group(mark):
+        return _place_verified_scoped_literal(mark,receipt,target_features,target_position)
+    try:
+        existing=tuple(target_features)
+        validate_physical_sheet_marking_draft(receipt,existing)
+        clone=_clone_copy_group(mark,group_parameters(mark)["group_id"],target_position)
+        validate_physical_sheet_marking_draft(receipt,(*existing,clone))
+    except ValueError as exc:
+        raise ManualCopyPlacementRejected(str(exc)) from exc
+    return clone
