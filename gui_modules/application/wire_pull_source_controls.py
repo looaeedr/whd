@@ -15,7 +15,7 @@ from gui_modules.application.wire_pull_operator_copy import (
     head_tail_fastener_manufacturing_source_error_text,
     folded_pair_withdrawal_error_text, opposed_seal_error_text,
     strip_error_text, withdrawal_error_text, part_fold_error_text,
-    three_cover_source_error_text, side_anchor_error_text,
+    three_cover_source_error_text, side_anchor_error_text, manual_hole_error_text,
 )
 
 
@@ -552,6 +552,7 @@ class WirePullSourceControls:
         self._press = None
         self._loading = False
         self._preview = None
+        self._flat_cover_fold_edit = None
         self._head_tail_check_pending = None
         self._head_tail_fastener_band_pending = None
         self._head_tail_fastener_band_committed_check = None
@@ -800,7 +801,7 @@ class WirePullSourceControls:
         committed = getattr(self, '_committed_proposal', None)
         standard = (self.controller.committed_snapshot() or {}).get('wire_pull_standard', {})
         return bool(self.cover_enabled.get() or self.left_cover_enabled.get() or self.right_cover_enabled.get() or
-                    standard.get('version') in (16, 17) or
+                    standard.get('version') in (16, 17, 20) or
                     (committed is not None and committed.spec.rear_flat_cover_thickness_mm is not None) or
                     (committed is not None and committed.spec.left_flat_cover_thickness_mm is not None) or
                     (committed is not None and committed.spec.right_flat_cover_thickness_mm is not None) or
@@ -808,6 +809,20 @@ class WirePullSourceControls:
                         self._preview[0].spec.rear_flat_cover_thickness_mm is not None
                         or self._preview[0].spec.left_flat_cover_thickness_mm is not None
                         or self._preview[0].spec.right_flat_cover_thickness_mm is not None)))
+
+    def _saved_rear_manual_part(self):
+        snapshot = self.controller.committed_snapshot() or {}
+        return api.wire_pull_saved_rear_manual_editor_part(
+            snapshot, getattr(getattr(self, "_committed_result", None), "geometry", None),
+            self._mesh_selected_face,
+        )
+
+    def _refresh_saved_rear_manual_holes(self):
+        raw = (self.controller.committed_snapshot() or {}).get("wire_pull_standard", {})
+        if raw.get("version") == 3:
+            enabled = (not self._dirty and self._preview is None
+                       and self._saved_rear_manual_part() is not None)
+            self.manual_holes_button.state(("!disabled",) if enabled else ("disabled",))
 
     def _lock_raw_controls(self):
         state = ('disabled',) if self._cover_transaction() else ('!disabled',)
@@ -822,6 +837,7 @@ class WirePullSourceControls:
         self.cover_thickness_entry.state(('!disabled',) if self.cover_enabled.get() else ('disabled',))
         self.left_cover_thickness_entry.state(('!disabled',) if self.left_cover_enabled.get() else ('disabled',))
         self.right_cover_thickness_entry.state(('!disabled',) if self.right_cover_enabled.get() else ('disabled',))
+        self._refresh_saved_rear_manual_holes()
 
     def _front_seal_changed(self):
         self._dirty = True
@@ -1601,6 +1617,7 @@ class WirePullSourceControls:
             )
 
     def restore(self, snapshot, *, dual_fastener_view=None, flat_projection=None):
+        self._flat_cover_fold_edit = None
         self._right_full_pairs.clear_on_open()
         self._fold_width_pending = None
         self._unsaved_folded_pair_withdrawal = None
@@ -2135,6 +2152,7 @@ class WirePullSourceControls:
                 widget.state(('!disabled',))
             self.status.set('已還原確認的專案來源。')
         self._hole_defaults_controls.restore(self.proposal, snapshot)
+        self._sync_flat_cover_fold_buttons()
 
     def _seal_title(self):
         return {'left':'左','right':'右','rear':'後'}[self._seal_side]
@@ -3060,10 +3078,12 @@ class WirePullSourceControls:
             proposal, _ = api.restore_wire_pull_project_snapshot(snapshot)
             result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=snapshot))
             return proposal, snapshot, result
-        source_snapshot = (
-            self._preview[1] if self._preview is not None
-            else self.controller.committed_snapshot()
-        )
+        committed = self.controller.committed_snapshot()
+        if self._preview is not None:
+            # A stale plain preview does not become an edit source for a
+            # committed composed project merely because its record is v1.
+            api.read_wire_pull_ordinary_edit_proposal(committed)
+        source_snapshot = self._preview[1] if self._preview is not None else committed
         pending = self._pending_part_fold_edit
         if pending is not None:
             part_key, axis, rows = pending
@@ -3071,7 +3091,7 @@ class WirePullSourceControls:
                 source_snapshot, part_key, axis, rows,
                 opening_bounds=(bounds, right_bounds, left_bounds, head_bounds, tail_bounds),
             )
-        base, _ = api.restore_wire_pull_project_snapshot(source_snapshot)
+        base = api.read_wire_pull_ordinary_edit_proposal(source_snapshot)
         source_values = {
             name: float(self.fields[name].get()) for name in self._dirty_fields
         }
@@ -3702,6 +3722,172 @@ class WirePullSourceControls:
             result.append(row)
         return result
 
+    def _sync_flat_cover_fold_buttons(self):
+        source = self.controller.committed_snapshot() or {}
+        version = source.get('wire_pull_standard', {}).get('version')
+        if type(version) is not int or version not in (16, 20):
+            return
+        key = self.designer.designer_workspace.active_part
+        active = (self.designer._phase6_3d_display_mode == 'single'
+                  and self._flat_cover_fold_available(key))
+        pending = getattr(self, '_flat_cover_fold_edit', None) is not None
+        for name in ('preview_button', 'confirm_button', 'cancel_button'):
+            widget = getattr(self, name, None)
+            if widget is not None:
+                widget.state(('!disabled',) if active or (name == 'cancel_button' and pending)
+                             else ('disabled',))
+
+    def _flat_cover_fold_available(self, key):
+        source = self.controller.committed_snapshot() or {}
+        version = source.get('wire_pull_standard', {}).get('version')
+        return (type(version) is int and version in (16, 20)
+                and self._assembly_face_mode.get() == 'opening'
+                and key in ('box_body', 'head', 'tail', 'lid')
+                and not any(getattr(self, name, None) is not None for name in (
+                    '_head_tail_check_pending', '_head_tail_fastener_band_pending',
+                    '_head_fastener_manufacturing_pending',
+                )))
+
+    def _v16_opening_inputs(self):
+        # Snapshot only operator controls, not a manufacturing calculation.
+        return tuple((enabled.get(), tuple(var.get() for var in fields.values()))
+                     for enabled, fields in (
+                         (self.rear_opening_enabled, self.rear_opening_fields),
+                         (self.right_opening_enabled, self.right_opening_fields),
+                         (self.left_opening_enabled, self.left_opening_fields),
+                         (self.head_opening_enabled, self.head_opening_fields),
+                         (self.tail_opening_enabled, self.tail_opening_fields),
+                     ))
+
+    def _flat_cover_fold_current(self, pending, *, allow_dirty=False):
+        return (
+            self._flat_cover_fold_available(pending['part_key'])
+            and self.designer.designer_workspace.active_part == pending['part_key']
+            and not (self.cover_enabled.get() or self.left_cover_enabled.get()
+                     or self.right_cover_enabled.get())
+            and self.front_seal_enabled.get() == self._committed_proposal.options.seal
+            and self._draft_removed == tuple(self._committed_proposal.removed)
+            and self._v16_opening_inputs() == pending['opening_inputs']
+            and self._head_tail_check_source_is_current(
+                pending, staged=pending.get('preview'),
+                staged_display=pending.get('preview') is not None,
+                allow_fold_dirty=allow_dirty,
+            )
+        )
+
+    def _stage_flat_cover_fold_inputs(self, key, axis, controls):
+        if self._loading:
+            return
+        try:
+            pending = getattr(self, '_flat_cover_fold_edit', None)
+            if pending is None:
+                path, digest, snapshot, epoch = self._head_tail_check_source_state()
+                pending = {
+                    'path': path, 'source_sha256': digest, 'snapshot': snapshot,
+                    'epoch': epoch, 'committed_result': self._committed_result,
+                    'part_key': key, 'axis': str(axis),
+                    'opening_inputs': self._v16_opening_inputs(),
+                }
+            if (pending['part_key'] != key or pending['axis'] != str(axis)
+                    or not self._flat_cover_fold_current(pending, allow_dirty=True)):
+                raise ValueError('WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_CHANGED')
+            rows = tuple({field: ctrl[field].get() for field in ('len', 'angle') if field in ctrl}
+                         for ctrl in controls)
+            if (pending.get('rows') == rows and self._preview is not None
+                    and self._pending_part_fold_edit is None):
+                return
+            pending['rows'] = rows
+            self._flat_cover_fold_edit = pending
+            self._pending_part_fold_edit = (key, str(axis), rows)
+            self._dirty = True
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            self.status.set(part_fold_error_text(exc))
+
+    def _flat_cover_fold_candidate(self, pending):
+        candidate = api.edit_wire_pull_part_fold_source(
+            pending['snapshot'], pending['part_key'], pending['axis'], pending['rows'],
+            opening_bounds=self._source_opening_bounds,
+        )
+        proposal, check, dimensions = self._head_tail_cover_view_source(candidate)
+        result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=candidate))
+        return proposal, candidate, result, dimensions
+
+    def _preview_flat_cover_fold(self):
+        pending = self._flat_cover_fold_edit
+        try:
+            if not self._flat_cover_fold_current(pending, allow_dirty=True):
+                raise ValueError('WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_CHANGED')
+            proposal, candidate, result, dimensions = self._flat_cover_fold_candidate(pending)
+            if not self._flat_cover_fold_current(pending, allow_dirty=True):
+                raise ValueError('WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_CHANGED')
+            if candidate == pending['snapshot']:
+                self._cancel_flat_cover_fold()
+                return True
+            self._preview = (proposal, candidate, result)
+            pending['preview'] = self._preview
+            pending['dimensions'] = dimensions
+            self._pending_part_fold_edit = None
+            self._dirty = False
+            self._sync_dimension_fields(proposal.spec)
+            self.designer._phase6_3d_display_mode = 'single'
+            self._display(proposal, result, render=False, display_dimensions=dimensions,
+                          keep_selected_face=True)
+            self._bind_active_part_profiles(pending['part_key'], result)
+            self._refresh_fixed_group_list(proposal, snapshot=candidate)
+            self._sync_assembly_cover_actions()
+            self.status.set('Engine 預覽原板尺寸；外貼蓋仍僅供檢查，尚未確認。')
+            return True
+        except (OSError, ValueError, TypeError, OverflowError, KeyError) as exc:
+            self.status.set(part_fold_error_text(exc))
+            return False
+
+    def _confirm_flat_cover_fold(self):
+        pending = self._flat_cover_fold_edit
+        try:
+            if (self._preview is None or self._pending_part_fold_edit is not None
+                    or not self._flat_cover_fold_current(pending)):
+                raise ValueError('WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_CHANGED')
+            proposal, candidate, result, dimensions = self._flat_cover_fold_candidate(pending)
+            if (candidate != self._preview[1] or result.geometry != self._preview[2].geometry
+                    or dimensions != pending['dimensions'] or not self._flat_cover_fold_current(pending)):
+                raise ValueError('WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_CHANGED')
+            self.controller.confirm_designer(candidate)
+            self.designer._phase6_input_snapshot.clear()
+            self.designer._phase6_input_snapshot.update(deepcopy(candidate))
+            self._source_snapshot = deepcopy(candidate)
+            self._source_epoch = self.controller.project_load_epoch
+            self._draft_removed = tuple(proposal.removed)
+            self._committed_proposal, self._committed_result = proposal, result
+            self.designer._phase6_committed_source_result = result
+            self._flat_cover_fold_edit = self._preview = None
+            self.restore(candidate)
+            self.designer._phase6_3d_display_mode = 'single'
+            self._display(proposal, result, confirmed=True, render=False,
+                          display_dimensions=dimensions)
+            self._bind_active_part_profiles(pending['part_key'], result)
+            self.status.set('已確認原板尺寸；請存檔。外貼蓋仍僅供檢查。')
+            return True
+        except (OSError, ValueError, TypeError, OverflowError, KeyError) as exc:
+            self.status.set(part_fold_error_text(exc))
+            return False
+
+    def _cancel_flat_cover_fold(self):
+        key = self._flat_cover_fold_edit['part_key']
+        snapshot = self.controller.committed_snapshot()
+        self._flat_cover_fold_edit = self._preview = self._pending_part_fold_edit = None
+        self._dirty = False
+        self._dirty_fields.clear()
+        proposal, _, dimensions = self._head_tail_cover_view_source(snapshot)
+        result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=snapshot))
+        self.designer._phase6_committed_source_result = result
+        self.restore(snapshot)
+        self.designer._phase6_3d_display_mode = 'single'
+        self._display(proposal, result, confirmed=True, render=False,
+                      display_dimensions=dimensions)
+        self._bind_active_part_profiles(key, result)
+        self.status.set('已取消原板尺寸變更；專案來源未變。')
+        return True
+
     def stage_part_fold_inputs(self, axis, controls):
         if self._independent_detached_pending is not None:
             self._cancel_independent_detached(announce=False)
@@ -3717,10 +3903,12 @@ class WirePullSourceControls:
         if (self.controller.committed_snapshot() or {}).get('wire_pull_standard', {}).get('version') in (8, 34, 35):
             self.status.set('折邊蓋 CHECK 僅供檢視；請先使用撤蓋交易。')
             return
+        key = str(self.designer.designer_workspace.active_part or '')
+        if self._flat_cover_fold_available(key):
+            return self._stage_flat_cover_fold_inputs(key, axis, controls)
         if self._cover_transaction():
             self.status.set(part_fold_error_text(ValueError('WIRE_PULL_REAR_COVER_PROJECT_SOURCE_REQUIRED')))
             return
-        key = str(self.designer.designer_workspace.active_part or '')
         rows = []
         for control in controls:
             row = {'len': control['len'].get()}
@@ -3815,10 +4003,27 @@ class WirePullSourceControls:
         return True
 
     def activate_part(self, key):
+        pending = getattr(self, '_flat_cover_fold_edit', None)
+        if pending is not None and key != pending['part_key']:
+            self._bind_active_part_profiles(pending['part_key'])
+            self.status.set('請先確認或取消目前原板尺寸預覽，再切換板件。')
+            return True
+        if self._flat_cover_fold_available(key):
+            if self.designer._phase6_3d_display_mode == 'assembly':
+                self._cancel_face()
+            return self._bind_active_part_profiles(key)
         if self._cover_transaction():
             import fold_designer_bridge as bridge
             bridge._phase6_show_assembly(self.designer)
-            identity = next((face for face in self._identities if face[0] == key), None)
+            snapshot = self.controller.committed_snapshot() or {}
+            if snapshot.get("wire_pull_standard", {}).get("version") == 3:
+                # The rear face is now occupied by the cover. A menu choice
+                # of the original body must select its actual visible plate.
+                geometry = self._committed_result.geometry
+                identity = next((face for face in self._identities
+                                 if api.wire_pull_selectable_face_render_part(geometry, face) == key), None)
+            else:
+                identity = next((face for face in self._identities if face[0] == key), None)
             cover_faces={'rear_flat_cover':_REAR_FACE,'left_flat_cover':_LEFT_FACE,'right_flat_cover':_RIGHT_FACE}
             self._select(cover_faces.get(key,identity))
             return True
@@ -3952,6 +4157,8 @@ class WirePullSourceControls:
             return False
 
     def preview(self):
+        if getattr(self, '_flat_cover_fold_edit', None) is not None:
+            return self._preview_flat_cover_fold()
         if self._right_strip_pending is not None:
             self.status.set('請先取消右側 CHECK 預覽。')
             return False
@@ -4001,7 +4208,8 @@ class WirePullSourceControls:
             self.status.set('Engine 預覽；未確認，不寫入專案。')
             return True
         except (ValueError, TypeError, OverflowError) as exc:
-            if fold_edit_active and str(exc) != 'WIRE_PULL_FIXED_GROUP_SOURCE_STALE':
+            if (str(exc) == 'WIRE_PULL_ORDINARY_EDIT_SOURCE_REQUIRED'
+                    or (fold_edit_active and str(exc) != 'WIRE_PULL_FIXED_GROUP_SOURCE_STALE')):
                 self.status.set(part_fold_error_text(exc))
                 return False
             self.status.set(
@@ -4017,6 +4225,8 @@ class WirePullSourceControls:
         return self.preview()
 
     def confirm(self):
+        if getattr(self, '_flat_cover_fold_edit', None) is not None:
+            return self._confirm_flat_cover_fold()
         if self._right_strip_pending is not None:
             self.status.set('右側 CHECK 僅供預覽，不能確認。')
             return False
@@ -4027,7 +4237,7 @@ class WirePullSourceControls:
         if self._independent_pending is not None:
             return self.confirm_independent_covers()
         if (self._head_tail_check_pending is not None
-                or ((self.controller.committed_snapshot() or {}).get('wire_pull_standard', {}).get('version') == 16
+                or ((self.controller.committed_snapshot() or {}).get('wire_pull_standard', {}).get('version') in (16, 20)
                     and self._assembly_face_mode.get() == 'cover')
                 or (self._assembly_face_mode.get() == 'cover'
                     and self._mesh_selected_face in (_HEAD_FACE, _TAIL_FACE))):
@@ -4120,7 +4330,10 @@ class WirePullSourceControls:
         from phase6_part_navigation import operator_part_label
 
         workspace = self.designer.designer_workspace
-        key = workspace.active_part
+        snapshot = self.controller.committed_snapshot()
+        paired = snapshot.get("wire_pull_standard", {}).get("version") == 3
+        selected_face = self._mesh_selected_face if paired else None
+        key = self._saved_rear_manual_part() if paired else workspace.active_part
         epoch = self.controller.project_load_epoch
 
         def require_current():
@@ -4128,31 +4341,40 @@ class WirePullSourceControls:
                     or getattr(self.designer, "_wire_pull_source_controls", None) is not self
                     or self.designer.designer_workspace is not workspace
                     or self.controller.project_load_epoch != epoch
-                    or workspace.active_part != key or self._dirty or self._preview is not None):
+                    or self._dirty or self._preview is not None):
+                raise ValueError("WIRE_PULL_MANUAL_HOLE_EDITOR_SOURCE_CHANGED")
+            if paired:
+                self._require_current_source()
+                if key is None or self._mesh_selected_face != selected_face or self._saved_rear_manual_part() != key:
+                    raise ValueError("WIRE_PULL_MANUAL_HOLE_PART_STALE")
+            elif workspace.active_part != key:
                 raise ValueError("WIRE_PULL_MANUAL_HOLE_EDITOR_SOURCE_CHANGED")
 
         try:
             require_current()
             opened = api.open_wire_pull_manual_hole_editor(self.controller.committed_snapshot(), key)
         except (TypeError, ValueError) as exc:
-            self.status.set(str(exc))
+            self.status.set(manual_hole_error_text(exc))
             return None
 
         def confirm(pending):
-            require_current()
-            snapshot = api.apply_wire_pull_manual_hole_editor(
-                self.controller.committed_snapshot(), key, opened, pending,
-            )
-            result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=snapshot))
+            try:
+                require_current()
+                snapshot = api.apply_wire_pull_manual_hole_editor(
+                    self.controller.committed_snapshot(), key, opened, pending,
+                )
+                result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=snapshot))
+                proposal, _ = api.restore_wire_pull_project_snapshot(snapshot)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(manual_hole_error_text(exc)) from exc
             self.controller.confirm_designer(snapshot)
             self._source_snapshot = deepcopy(snapshot)
             self._source_epoch = self.controller.project_load_epoch
             self.designer._phase6_input_snapshot.clear()
             self.designer._phase6_input_snapshot.update(deepcopy(snapshot))
-            proposal, _ = api.restore_wire_pull_project_snapshot(snapshot)
             self._draft_removed = tuple(proposal.removed)
             self._committed_proposal, self._committed_result = proposal, result
-            self._display(proposal, result, confirmed=True)
+            self._display(proposal, result, confirmed=True, keep_selected_face=paired)
             self._source_opening_bounds = self._displayed_opening_bounds
             self._refresh_fixed_group_list(proposal, snapshot=snapshot)
             self.status.set('已確認人工孔。')
@@ -4163,6 +4385,8 @@ class WirePullSourceControls:
         )
 
     def cancel(self):
+        if getattr(self, '_flat_cover_fold_edit', None) is not None:
+            return self._cancel_flat_cover_fold()
         if self._right_strip_pending is not None:
             return self.cancel_right_strip()
         if (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') == 8:
@@ -4340,6 +4564,7 @@ class WirePullSourceControls:
                 artist.set_facecolor('#e8ad42' if key == selected_part else base_color)
         self._sync_assembly_cover_actions()
         self._refresh_right_strip_controls()
+        self._refresh_saved_rear_manual_holes()
         self.axis.figure.canvas.draw_idle()
 
     def _from_list(self, _event):
@@ -4392,16 +4617,25 @@ class WirePullSourceControls:
         self._select(self._confirmed_face)
 
     def _assembly_face_mode_changed(self):
+        if getattr(self, '_flat_cover_fold_edit', None) is not None:
+            self._assembly_face_mode.set('opening')
+            self.status.set('請先確認或取消目前原板尺寸預覽，再切換套蓋選面。')
+            return
         self._select(None)
         self._sync_assembly_cover_actions()
         self.status.set('請在組合體 3D 選取蓋板面。' if self._assembly_face_mode.get() == 'cover'
                         else '請在組合體 3D 選取開口面。')
 
     def _sync_assembly_cover_actions(self):
+        self._sync_flat_cover_fold_buttons()
         preview = getattr(self, 'assembly_cover_preview_button', None)
         confirm = getattr(self, 'assembly_cover_confirm_button', None)
         cancel = getattr(self, 'assembly_cover_cancel_button', None)
         if preview is None or confirm is None or cancel is None:
+            return
+        if getattr(self, '_flat_cover_fold_edit', None) is not None:
+            for widget in (preview, confirm, cancel):
+                widget.state(('disabled',))
             return
         if self._independent_detached_pending is not None:
             preview.state(('disabled',))
@@ -4817,7 +5051,8 @@ class WirePullSourceControls:
             raise ValueError('WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_CHANGED')
         return path, digest, snapshot, self.controller.project_load_epoch
 
-    def _head_tail_check_source_is_current(self, pending, *, staged=None, staged_display=False):
+    def _head_tail_check_source_is_current(self, pending, *, staged=None, staged_display=False,
+                                           allow_fold_dirty=False):
         from hashlib import sha256
         from pathlib import Path
         from phase6_project_file import read_project
@@ -4828,7 +5063,7 @@ class WirePullSourceControls:
             raw = path.read_bytes()
             return (
                 not self.controller.has_draft
-                and not self._dirty
+                and (not self._dirty or allow_fold_dirty)
                 and not self._dirty_fields
                 and self._preview is staged
                 and self.controller.project_load_epoch == pending['epoch']

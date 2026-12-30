@@ -553,6 +553,26 @@ def restore_wire_pull_project_snapshot(snapshot):
     return proposal, renders
 
 
+def read_wire_pull_ordinary_edit_proposal(snapshot):
+    """Qualify the actual ordinary saved source for the generic edit writer.
+
+    A composed source may expose an underlying proposal for read-only views.
+    It cannot be used as authority to rebuild a new plain four-part project.
+    Its own source transaction must preserve all authored receipts.
+    """
+    from ..project_feature_codec import _decode
+
+    decoded = _decode(snapshot)
+    row = decoded.get(KEY) if isinstance(decoded, Mapping) else None
+    if (not isinstance(row, Mapping) or type(row.get("version")) is not int
+            or row["version"] != 1):
+        raise ValueError("WIRE_PULL_ORDINARY_EDIT_SOURCE_REQUIRED")
+    proposal, _, physical = _restore_project(decoded)
+    if physical is not None:
+        raise ValueError("WIRE_PULL_ORDINARY_EDIT_SOURCE_REQUIRED")
+    return proposal
+
+
 def project_wire_pull_opening_controls(snapshot):
     """Read the confirmed opening UV in its original project source frame."""
     from ..project_feature_codec import _decode
@@ -856,6 +876,12 @@ def edit_part_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bo
         _restore_project(snapshot)
         raise ValueError('WIRE_PULL_LEFT_PAIR_PROJECT_EDIT_REQUIRED')
 
+    version = snapshot.get(KEY, {}).get("version")
+    if type(version) is int and version in (16, 20):
+        from .wire_pull_head_tail_flat_cover_project import edit_fold_source
+        return edit_fold_source(snapshot, part_key, axis, operator_rows,
+                                opening_bounds=opening_bounds)
+
     if opening_bounds is not None:
         if (not isinstance(opening_bounds, (tuple, list))
                 or len(opening_bounds) not in (2, 3, 4, 5)):
@@ -907,6 +933,18 @@ def edit_part_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bo
     )
     if not changed_indexes:
         return deepcopy(snapshot)
+
+    # The plain source writer below has no authority to rebuild a composed
+    # cover/pair/CHECK receipt. A read-only restore can legitimately return
+    # its underlying box proposal, but that is not an editable source: using
+    # it here silently deletes authored physical parts and can remove the
+    # original manufacturing blocker. Only ordinary records are within
+    # this writer's source schema; ordinary planar side overlays still
+    # require their existing topology checks (this is not an edit permit).
+    # v8 is handled above by its dedicated editor; other existing rejection
+    # paths and validated no-op returns are intentionally unchanged.
+    if snapshot[KEY]["version"] not in (1, 4, 5, 6):
+        raise ValueError("WIRE_PULL_PART_FOLD_COMPOSED_SOURCE_REQUIRED")
 
     converted = commit_operator_fold_editor_rows(old_rows, normalized, spec.thickness)
     requested_rows = [dict(row) for row in old_rows]

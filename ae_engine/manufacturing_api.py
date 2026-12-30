@@ -1859,6 +1859,12 @@ def restore_wire_pull_project_snapshot(snapshot):
     return restore(snapshot)
 
 
+def read_wire_pull_ordinary_edit_proposal(snapshot):
+    """Read only a validated ordinary source for generic dimensions/openings."""
+    from .cabinet_types.wire_pull_project import read_wire_pull_ordinary_edit_proposal as read
+    return read(snapshot)
+
+
 def resolve_wire_pull_left_u_min_folded_cover_check(snapshot, *, host_identity, host_edge,
         fold_axis, profile, span, thickness, joint):
     """Return a detached CHECK only; not a saved or manufacturing source."""
@@ -2062,6 +2068,12 @@ def confirm_wire_pull_holes(spec, proposal, *, manual=()):
     """Compatibility projection of confirmed topology; no manufacturing admission."""
     from .cabinet_types.wire_pull_holes import confirm
     return confirm(spec, proposal, manual=manual)
+
+
+def wire_pull_saved_rear_manual_editor_part(snapshot, geometry, identity):
+    """Project a selected original physical sheet of a saved rear-pair source."""
+    from .cabinet_types.wire_pull_manual_hole_editor import selected_rear_paired_editor_part
+    return selected_rear_paired_editor_part(snapshot, geometry, identity)
 
 
 def open_wire_pull_manual_hole_editor(snapshot, part_key):

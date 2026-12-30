@@ -22,6 +22,7 @@ from .manufacturing_api import (
     resolve_standard_cabinet_topology,
     inspect_wire_pull_saved_export, save_wire_pull_saved_project_dxf,
     edit_wire_pull_part_fold_source,
+    read_wire_pull_ordinary_edit_proposal,
     ReceivingFactoryConfirmedDoorHandoff,
     plan_receiving_factory_confirmed_door_handoff,
     commit_operator_endcap_fw_profile_save,
@@ -449,6 +450,7 @@ from .derived_part_projection import _freeze, _thaw, _unique_keys
 __all__ = [
     "inspect_wire_pull_saved_export", "save_wire_pull_saved_project_dxf",
     "edit_wire_pull_part_fold_source",
+    "read_wire_pull_ordinary_edit_proposal",
     "ReceivingFactoryConfirmedDoorHandoff",
     "plan_receiving_factory_confirmed_door_handoff",
     "ReceivingPartOnlyDoorIndicatorIntent",

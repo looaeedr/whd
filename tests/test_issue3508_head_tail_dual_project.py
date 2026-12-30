@@ -100,11 +100,11 @@ def test_dual_saved_openings_report_separate_contacts_and_keep_actual_dxf(tmp_pa
     proposal = api.set_wire_pull_head_opening(original, flat_bounds=head_bounds)
     proposal = api.set_wire_pull_tail_opening(proposal, flat_bounds=tail_bounds)
     opened = api.build_wire_pull_project_snapshot(proposal.spec, proposal)
-    head = api.edit_wire_pull_head_tail_flat_cover_source(
-        opened, expected_snapshot=opened, identity=('head', 'outer'), enabled=True,
+    tail = api.edit_wire_pull_head_tail_flat_cover_source(
+        opened, expected_snapshot=opened, identity=('tail', 'outer'), enabled=True,
     )
     dual = api.edit_wire_pull_head_tail_flat_cover_source(
-        head, expected_snapshot=head, identity=('tail', 'outer'), enabled=True,
+        tail, expected_snapshot=tail, identity=('head', 'outer'), enabled=True,
     )
     path = write_project(tmp_path / 'two-openings.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': dual})
     saved = read_project(path)['snapshot']
@@ -125,6 +125,64 @@ def test_dual_saved_openings_report_separate_contacts_and_keep_actual_dxf(tmp_pa
     with pytest.raises(ValueError, match='HEAD_TAIL_FLAT_COVER_CHECK_ONLY'):
         api.save_wire_pull_saved_project_dxf(path, out, expected_source_sha256=receipt.source_sha256, overwrite=True)
     assert witnesses() == original_witnesses
+
+    # Edit through the same public Fold input rule, not a new cover solver.
+    from tests.test_issue3508_wire_pull_part_fold_inputs import _rows, _operator_rows
+    old_source = deepcopy(saved)
+    saved_bytes = path.read_bytes()
+    topology = api.resolve_standard_cabinet_topology(replay.spec)
+    profiles = _rows(topology, "head", "X")
+    rows = list(_operator_rows(profiles, replay.spec.thickness))
+    assert api.edit_wire_pull_part_fold_source(saved, "head", "X", rows) == saved
+    core = next(i for i, row in enumerate(profiles) if row.phase6_key == "endcap_w_core")
+    rows[core]["len"] = str(int(rows[core]["len"]) + 4)
+    bounds = api.project_wire_pull_opening_controls(saved)[1]
+    edited = api.edit_wire_pull_part_fold_source(saved, "head", "X", rows, opening_bounds=bounds)
+    assert edited["wire_pull_standard"]["version"] == 20 and saved == old_source
+    original_ids = [r["identity"] for r in saved["wire_pull_standard"]["head_tail_flat_covers"]["covers"]]
+    new_ids = [r["identity"] for r in edited["wire_pull_standard"]["head_tail_flat_covers"]["covers"]]
+    assert new_ids == original_ids == [["tail","outer"],["head","outer"]]
+    damaged = deepcopy(saved)
+    damaged["wire_pull_standard"]["head_tail_flat_covers"]["record_sha256"]="0"*64
+    with pytest.raises(ValueError, match="WIRE_PULL_HEAD_TAIL_FLAT_COVER_RECORD_CHANGED"):
+        api.edit_wire_pull_part_fold_source(damaged, "head", "X", rows)
+    with pytest.raises(ValueError, match="WIRE_PULL_HEAD_TAIL_FLAT_COVER_FOLD_OPENINGS_CHANGED"):
+        api.edit_wire_pull_part_fold_source(saved, "head", "X", rows, opening_bounds=(*bounds[:3],None,bounds[4]))
+    changed_path = write_project(tmp_path/"dual-fold.p6fold", {"schema":PROJECT_SCHEMA,"snapshot":edited})
+    changed = read_project(changed_path)["snapshot"]
+    new_proposal, new_check = api.project_wire_pull_head_tail_flat_cover_source(changed)
+    assert changed == edited
+    assert new_proposal.spec.width == replay.spec.width + 4
+    assert new_proposal.manual == replay.manual
+    assert api.project_wire_pull_opening_controls(changed)[1] == bounds
+    assert tuple(p.part_key for p in new_check.geometry.parts) == tuple(p.part_key for p in check.geometry.parts)
+    assert new_check.preview_envelope_dimensions == (641, 417, 223)
+    assert len(new_check.cover_checks)==2
+    for before_side,after_side in zip(check.cover_checks,new_check.cover_checks):
+        assert before_side.identity == after_side.identity
+        assert before_side.thickness_mm == after_side.thickness_mm
+        assert before_side.uncovered_opening_area_mm2 == after_side.uncovered_opening_area_mm2
+        assert after_side.contact_area_mm2 > 0
+        assert after_side.contact_area_mm2+after_side.uncovered_opening_area_mm2 == pytest.approx(after_side.footprint_area_mm2)
+    result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=changed))
+    assert result.geometry == new_check.geometry
+    assert receipt.manufacturing_blocker in result.diagnostics.warnings
+    new_receipt = api.inspect_wire_pull_saved_export(changed_path,expected_snapshot=changed)
+    assert new_receipt.manufacturing_blocker == receipt.manufacturing_blocker
+    with pytest.raises(ValueError, match='HEAD_TAIL_FLAT_COVER_CHECK_ONLY'):
+        api.save_wire_pull_saved_project_dxf(changed_path,out,expected_source_sha256=new_receipt.source_sha256,overwrite=True)
+    assert witnesses()==original_witnesses and path.read_bytes()==saved_bytes
+
+    # Original authoring: withdrawing just one of the two still works on
+    # the edited source; no third receipt or implicit approval appears.
+    one = api.edit_wire_pull_head_tail_flat_cover_source(changed, expected_snapshot=changed,
+        identity=("head","outer"),enabled=False)
+    _, one_check = api.project_wire_pull_head_tail_flat_cover_source(one)
+    assert one_check.identity == ("tail","outer")
+    uninstalled = api.edit_wire_pull_head_tail_flat_cover_source(one,expected_snapshot=one,
+        identity=("tail","outer"),enabled=False)
+    assert api.project_wire_pull_opening_controls(uninstalled)[1]==bounds
+    assert api.restore_wire_pull_project_snapshot(uninstalled)[0]==new_proposal
 
 
 def test_saved_dual_outer_skin_selection_and_invalid_joint_fail_closed(tmp_path):
