@@ -1131,9 +1131,9 @@ def _phase6_publish_live_state(self, *, force=False):
     return _phase6_composition(self).publish_live_state(globals(), force=force)
 
 
-def _phase6_build_project_snapshot(self):
+def _phase6_build_project_snapshot(self, *, source_only=False):
     """Compatibility port: composition owns project snapshot orchestration."""
-    return _phase6_composition(self).build_project_snapshot(globals())
+    return _phase6_composition(self).build_project_snapshot(globals(), source_only=source_only)
 
 
 def _phase6_load_project_file(self):

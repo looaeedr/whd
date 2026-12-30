@@ -1264,6 +1264,14 @@ def _export_confirmed_tail_v_first_article(designer, flags, draw_stock, group_mo
     messagebox.showinfo("封尾 V 型單件試產 DXF", "\n".join(paths.values()))
 
 
+def _capture_live_tail_d4_trial_source(designer):
+    """Use the existing complete in-memory Designer source projection."""
+    capture = getattr(designer, "_phase6_build_project_snapshot", None)
+    if not callable(capture):
+        raise ValueError("V_D4_TRIAL_LIVE_SOURCE_REQUIRED")
+    return capture(source_only=True)["snapshot"]
+
+
 def _export_live_tail_d4_trial(designer, runtime, flags, live_dimensions, draw_stock, group_mode, guard):
     """Capture the current operator source; no project Save/Open prerequisite."""
     try:
@@ -1274,8 +1282,9 @@ def _export_live_tail_d4_trial(designer, runtime, flags, live_dimensions, draw_s
         def verify():
             guard()
             manufacturing_api.require_tail_v_review_source_unchanged(
-                runtime, getattr(designer, "_phase6_input_snapshot", None),
+                runtime, _capture_live_tail_d4_trial_source(designer),
             )
+            guard()
 
         verify()
         order = manufacturing_api.project_operator_tail_lower_v_first_bend_status(runtime)
@@ -1299,7 +1308,8 @@ def _export_live_tail_d4_trial(designer, runtime, flags, live_dimensions, draw_s
     except FileExistsError:
         messagebox.showerror("首件試作未輸出", "已有同名圖檔，不會覆蓋。")
         return None
-    except (OSError, ValueError, TypeError, KeyError, OverflowError):
+    except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
+        logging.getLogger(__name__).warning("Live D4 trial refused: %s", exc, exc_info=True)
         messagebox.showerror("首件試作未輸出",
             "首件來源或 DXF 回讀未通過。請核對當前尺寸、第一折與單片選取後重新匯出。")
         return None
@@ -1424,6 +1434,17 @@ def export_selected_dxf(self, *, tail_trial=False):
         return
     designer = getattr(self, "fold_designer_app", None)
     source_snapshot = getattr(designer, "_phase6_input_snapshot", None)
+    live_trial_source = None
+    if tail_trial and isinstance(source_snapshot, Mapping):
+        try:
+            # Capture current authored settings/Fold/workspace, not the
+            # previously opened runtime snapshot or its saved file.
+            live_trial_source = _capture_live_tail_d4_trial_source(designer)
+            source_snapshot = getattr(designer, "_phase6_input_snapshot", None)
+        except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
+            logging.getLogger(__name__).warning("Live D4 source refused: %s", exc, exc_info=True)
+            messagebox.showerror("首件試作未輸出", "無法取得當前板件來源，請核對尺寸與第一折。")
+            return None
     scoped_mark_source = source_snapshot
     if not isinstance(scoped_mark_source, Mapping):
         reader = getattr(getattr(self, "project_controller", None), "committed_snapshot", None)
@@ -1522,7 +1543,8 @@ def export_selected_dxf(self, *, tail_trial=False):
             trial_group_mode = None
         try:
             first_article = manufacturing_api.requires_tail_v_first_article_confirmation(
-                source_snapshot, flags, draw_stock=draw_stock, group_mode=trial_group_mode,
+                live_trial_source if tail_trial else source_snapshot,
+                flags, draw_stock=draw_stock, group_mode=trial_group_mode,
             )
         except ValueError as exc:
             messagebox.showerror("V 首件無法輸出", str(exc))
@@ -1530,7 +1552,7 @@ def export_selected_dxf(self, *, tail_trial=False):
         if first_article:
             if tail_trial:
                 return _export_live_tail_d4_trial(
-                    designer, source_snapshot, flags, val, draw_stock,
+                    designer, live_trial_source, flags, val, draw_stock,
                     trial_group_mode, final_publish_guard,
                 )
             try:

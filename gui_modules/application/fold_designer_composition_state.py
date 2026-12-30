@@ -538,7 +538,7 @@ def serialize_assembly_relief_state(self, namespace):
         clearance=clearance,
     )
 
-def build_project_snapshot(self, namespace):
+def build_project_snapshot(self, namespace, *, source_only=False):
     """Capture one complete reloadable Fold Designer project payload."""
     app = self.app
     required = lambda name: self._required(namespace, name)
@@ -557,7 +557,10 @@ def build_project_snapshot(self, namespace):
         getattr(app, "_phase6_input_snapshot", {}) or {}
     )
     callback = getattr(app, "_scene_query_callback", None)
-    final_geometry = required("collect_final_geometry_diagnostics")(
+    # A live trial uses the current authored in-memory source only. It
+    # independently resolves D4 in Engine; old display diagnostics are not
+    # a source requirement and no project I/O is performed.
+    final_geometry = {} if source_only else required("collect_final_geometry_diagnostics")(
         list(owner_workspace.get("existing_parts") or ()),
         lambda key: required("_phase6_scene_query_payload_for_part")(app, key),
         callback if callable(callback) else None,
