@@ -510,3 +510,166 @@ def test_saved_d4_trial_same_rule_without_square_marking_receipt(tmp_path):
     assert any(Polygon(e.get_points("xy")).bounds==(3.,18.,7.,22.)
                for e in doc.modelspace().query('LWPOLYLINE[layer=="CUTTING"]'))
     assert source.read_bytes()==original
+
+
+def _live_trial_dimensions(snapshot, w, h, d):
+    """Replay the authored current GUI linked Fold controls through Engine."""
+    source=deepcopy(snapshot)
+    changes=dict(w=float(w),h=float(h),d=float(d))
+    source.update(changes)
+    source["settings"].update(changes)
+    body=api.merge_box_body_fold_profile(source["box_body_profile"],source)
+    linked=api.build_linked_endcap_xy_fold_profiles(source,body)
+    source["box_body_profile"]=deepcopy(body)
+    source["workspace"]["box_body_profile"]=deepcopy(body)
+    source["part_profiles"].update(deepcopy(linked))
+    source["workspace"]["part_profiles"].update(deepcopy(linked))
+    return source
+
+
+def test_live_d4_trial_rebuilds_current_dimensions_without_saved_receipt(tmp_path):
+    from shapely.geometry import LineString
+    from shapely.ops import unary_union
+    from ae_engine.operator_tail_v_saved_2d_source import (
+        _resolve_saved_marked_tail_inputs, _typed_snapshot,
+    )
+    from ae_engine.operator_tail_v_first_article import _saved_d4_trial_render
+    from ae_engine.dxf_acceptance import _actual_material
+
+    oldfile, original, _ = _selected_d4_trial_source(tmp_path,("x","x"))
+    oldbytes, oldstamp=oldfile.read_bytes(),oldfile.stat().st_mtime_ns
+    old_mark=deepcopy(original["tail_lower_v_factory_square_marking"])
+    old_bends=deepcopy(original[api.TAIL_LOWER_V_FIRST_BENDS_KEY])
+    for w,h,d in ((620.,600.,185.),(400.,500.,200.),(800.,1000.,300.)):
+        snapshot=_live_trial_dimensions(original,w,h,d)
+        # Old marking digest and finite BEND receipt deliberately remain in
+        # current editor state. No project is written/reopened for these edits.
+        assert snapshot["tail_lower_v_factory_square_marking"]==old_mark
+        assert snapshot[api.TAIL_LOWER_V_FIRST_BENDS_KEY]==old_bends
+        data=_typed_snapshot(snapshot)
+        dimensions=dict(w=w,h=h,d=d,t=2.)
+        target=tmp_path/f"W{w:g}_TRIAL_UNCERTIFIED_1PC.dxf"
+        api.save_live_tail_d4_trial_dxf(snapshot,{"tail":True},target,
+            live_dimensions=dimensions,draw_stock=False,group_mode=None,
+            confirmed=True,pre_commit_guard=lambda:None)
+        doc=ezdxf.readfile(target)
+        assert doc.units==4 and not doc.audit().errors
+        assert {e.dxf.layer for e in doc.modelspace()}=={"CUTTING","BEND","MARKING","CHECK"}
+        label,=doc.modelspace().query('MTEXT[layer=="CHECK"]')
+        assert f"W{w:g} H{h:g} D{d:g} FW25 T2" in label.text
+        assert "first X/X" in label.text and "NOT MEASURED" in label.text
+        assert "TRIAL - UNCERTIFIED - ONE PIECE ONLY - NOT PRODUCTION" in label.text
+        assert "live snapshot SHA256 "+sha256(data.encode("utf-8")).hexdigest() in label.text
+        ink,=doc.modelspace().query('LWPOLYLINE[layer=="MARKING"]')
+        stock=_actual_material(doc.modelspace(),1e-6)
+        assert stock.covers(Polygon(ink.get_points("xy")))
+        spec,raw,_,_=_resolve_saved_marked_tail_inputs(snapshot,require_marking=False)
+        assert (spec.width,spec.height,spec.depth)==(w,h,d)
+        originals=unary_union([LineString(((p.p1.x,p.p1.y),(p.p2.x,p.p2.y)))
+                              for p in raw.scene.primitives if p.layer=="BEND"])
+        bends=unary_union([LineString((tuple(e.dxf.start)[:2],tuple(e.dxf.end)[:2]))
+                           for e in doc.modelspace().query('LINE[layer=="BEND"]')])
+        assert bends.difference(originals.buffer(1e-7)).length<1e-7
+        # Ordinary writer must not consume a live-trial RenderData.
+        _,_,part=_saved_d4_trial_render(snapshot,live_trial=True,live_dimensions=dimensions)
+        with pytest.raises(ValueError):
+            api.save_part_render_data_dxf(part,tmp_path/"ordinary.dxf")
+        assert _typed_snapshot(snapshot)==data
+        assert (oldfile.read_bytes(),oldfile.stat().st_mtime_ns)==(oldbytes,oldstamp)
+        assert not (tmp_path/"ordinary.dxf").exists()
+
+
+def test_live_d4_trial_rejects_invalid_intent_and_late_source_change(tmp_path):
+    from ae_engine.operator_tail_v_saved_2d_source import _typed_snapshot
+    _,source,_=_selected_d4_trial_source(tmp_path)
+    source=_live_trial_dimensions(source,400.,500.,200.)
+    dimensions={"w":400.,"h":500.,"d":200.,"t":2.}
+    dest=tmp_path/"test_TRIAL_UNCERTIFIED_1PC.dxf"
+    kwargs=dict(live_dimensions=dimensions,draw_stock=False,group_mode=None,
+                confirmed=True,pre_commit_guard=lambda:None)
+    with pytest.raises(ValueError,match="CONFIRMATION"):
+        api.save_live_tail_d4_trial_dxf(source,{"tail":True},dest,**{**kwargs,"confirmed":False})
+    with pytest.raises(ValueError,match="FILENAME"):
+        api.save_live_tail_d4_trial_dxf(source,{"tail":True},tmp_path/"plain.dxf",**kwargs)
+    with pytest.raises(ValueError):
+        api.save_live_tail_d4_trial_dxf(source,{"tail":True,"head":True},dest,**kwargs)
+    with pytest.raises(ValueError):
+        api.save_live_tail_d4_trial_dxf(source,{"tail":True},dest,**{**kwargs,"draw_stock":True})
+    with pytest.raises(ValueError,match="DIMENSIONS_CHANGED"):
+        api.save_live_tail_d4_trial_dxf(source,{"tail":True},dest,
+                                        **{**kwargs,"live_dimensions":{**dimensions,"w":401.}})
+    unselected=deepcopy(source);unselected.pop(api.TAIL_LOWER_V_FIRST_BENDS_KEY)
+    with pytest.raises(ValueError,match="EXPLICIT_SAME_AXIS"):
+        api.save_live_tail_d4_trial_dxf(unselected,{"tail":True},dest,**kwargs)
+    mixed=deepcopy(source)
+    mixed[api.TAIL_LOWER_V_FIRST_BENDS_KEY]["bottom_right"]["first"]="y"
+    with pytest.raises(ValueError,match="EXPLICIT_SAME_AXIS"):
+        api.save_live_tail_d4_trial_dxf(mixed,{"tail":True},dest,**kwargs)
+    # No prior flag or receipt grants permission; a changed source after
+    # serialization rolls the entire trial back without another file.
+    before=_typed_snapshot(source)
+    seen=[]
+    def drift():
+        if tuple(tmp_path.glob(".whd-tail-trial-*/"+dest.name)) and not seen:
+            seen.append(True); source["w"]=401.
+    with pytest.raises(ValueError,match="SOURCE_CHANGED"):
+        api.save_live_tail_d4_trial_dxf(source,{"tail":True},dest,**{**kwargs,"pre_commit_guard":drift})
+    assert seen and not dest.exists()
+    assert not tuple(tmp_path.glob(".whd-tail-trial-*"))
+    source["w"]=400.
+    assert _typed_snapshot(source)==before
+    dest.write_bytes(b"old")
+    stamp=dest.stat().st_mtime_ns
+    with pytest.raises(FileExistsError):
+        api.save_live_tail_d4_trial_dxf(source,{"tail":True},dest,**kwargs)
+    assert dest.read_bytes()==b"old" and dest.stat().st_mtime_ns==stamp
+
+
+@pytest.mark.requires_tk_display
+def test_native_live_d4_direct_button_after_dimension_edit_no_save(tmp_path, monkeypatch):
+    import os
+    if os.name!="nt" and not os.environ.get("DISPLAY"):
+        pytest.skip("native Tk display unavailable")
+    import tkinter as tk
+    from tkinter import filedialog,messagebox
+    import gui
+    from tests.test_issue3508_primary_part_dimensions_and_angles import _settle
+
+    source,_,_= _selected_d4_trial_source(tmp_path,("x","x"))
+    original=source.read_bytes(),source.stat().st_mtime_ns
+    root=tk.Tk()
+    errors=[];callbacks=[]
+    root.report_callback_exception=lambda *args:callbacks.append(args[-1])
+    monkeypatch.setattr(messagebox,"showerror",lambda title,text,**kw:errors.append((title,text)))
+    monkeypatch.setattr(messagebox,"showinfo",lambda *args,**kw:None)
+    monkeypatch.setattr(messagebox,"askyesno",lambda *args,**kw:True)
+    try:
+        host=gui.Phase6PrimaryApplication(root);root.update()
+        host.load_phase6_project(source,open_designer=True);root.update()
+        designer=host.fold_designer_app
+        designer.activate_part("tail");root.update()
+        for name in ("export_z_var","export_head_var","export_tail_var","export_door_var",
+                     "export_base_plate_var","export_ib_var","export_ib_door_var"):
+            getattr(host,name).set(name=="export_tail_var")
+        host.draw_stock_var.set(False);root.update()
+        monkeypatch.setattr(host.project_controller,"save",
+                            lambda *args,**kw:pytest.fail("live trial required project save"))
+        monkeypatch.setattr(filedialog,"askopenfilename",
+                            lambda **kw:pytest.fail("live trial required project reopen"))
+        for w,h,d in ((400,500,200),(800,1000,300)):
+            host.w_var.set(str(w));host.h_var.set(str(h));host.d_var.set(str(d))
+            _settle(root)
+            host._flush_phase6_authoritative_state();root.update()
+            folder=tmp_path/f"W{w}";folder.mkdir()
+            monkeypatch.setattr(filedialog,"askdirectory",lambda **kw:str(folder))
+            page=designer.settings_panel.render_context("tail")
+            trial=page["extension_state"]["tail_d4_trial_widget"]
+            trial.invoke();root.update()
+            assert not errors and not callbacks,(errors,callbacks)
+            output,=folder.glob("*.dxf")
+            doc=ezdxf.readfile(output);assert doc.units==4 and not doc.audit().errors
+            label,=doc.modelspace().query('MTEXT[layer=="CHECK"]')
+            assert f"W{w} H{h} D{d}" in label.text and "live snapshot SHA256" in label.text
+            assert (source.read_bytes(),source.stat().st_mtime_ns)==original
+    finally:
+        root.destroy()

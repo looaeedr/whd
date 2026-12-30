@@ -213,7 +213,7 @@ _TRIAL_LABEL = "TRIAL - UNCERTIFIED - ONE PIECE ONLY - NOT PRODUCTION"
 _TRIAL_SUFFIX = "_TRIAL_UNCERTIFIED_1PC"
 
 
-def _saved_d4_trial_render(saved):
+def _saved_d4_trial_render(saved, *, live_trial=False, live_dimensions=None):
     """Rebuild the actual marked Tail and retain its authenticated ink.
 
     D4 is the existing no-R/BA sharp CHECK candidate, not the older sharp
@@ -231,7 +231,36 @@ def _saved_d4_trial_render(saved):
     from .sheetmetal_geometry_core import Vec2
     from shapely.geometry import LineString, Polygon
 
-    spec, raw, resolved, _record = _resolve_saved_marked_tail_inputs(saved, require_marking=False)
+    if live_trial:
+        from copy import deepcopy
+        from .operator_tail_v_saved_2d_source import MARKING_RECORD_KEY
+        from .operator_tail_lower_v_first_bends import (
+            project_operator_tail_lower_v_first_bend_status,
+            commit_operator_tail_lower_v_first_bends,
+        )
+        from .operator_settings_transactions import normalize_operator_live_box_dimensions
+        from . import manufacturing_api as api
+
+        # The live trial owns its own detached reconstruction. The existing
+        # saved marking receipt is not a trial prerequisite or a new receipt.
+        saved = deepcopy(saved)
+        status = project_operator_tail_lower_v_first_bend_status(saved)
+        if not status["selected"] or status["bottom_left"] != status["bottom_right"]:
+            raise ValueError("V_D4_TRIAL_EXPLICIT_SAME_AXIS_FIRST_BENDS_REQUIRED")
+        saved.pop(MARKING_RECORD_KEY, None)
+        spec, raw, resolved, _record = _resolve_saved_marked_tail_inputs(saved, require_marking=False)
+        current = normalize_operator_live_box_dimensions(live_dimensions)
+        if ((spec.width, spec.height, spec.depth) != (current["w"], current["h"], current["d"])
+                or spec.thickness != api.normalize_operator_source_dimension(live_dimensions.get("t"), field="t")):
+            raise ValueError("V_D4_TRIAL_LIVE_DIMENSIONS_CHANGED")
+        # Only carry the explicit axis selections; the canonical owner
+        # captures new ACTUAL finite BEND identities for the current sheet.
+        saved = commit_operator_tail_lower_v_first_bends(
+            saved, {key: status[key] for key in ("bottom_left", "bottom_right")},
+            spec=spec, render_data=raw,
+        )
+    else:
+        spec, raw, resolved, _record = _resolve_saved_marked_tail_inputs(saved, require_marking=False)
     if (spec.model_name != "金庫型" or not spec.is_tail or
         (spec.thickness, spec.frame_width, spec.fold_left,
          spec.fold_right, spec.fold_top) != (2., 25., 15., 15., 16.)):
@@ -245,10 +274,15 @@ def _saved_d4_trial_render(saved):
         spec, original_render_data=raw, resolved_render_data=resolved,
         factory_square_marking=_record,
     )
+    if live_trial:
+        from .operator_tail_v_saved_2d_source import _project_current_factory_square_ink
+        # Scope this to the trial scene. The actual tagged Factory square is
+        # ink, or is absent; never silently cut the old marking as a hole.
+        flat = _project_current_factory_square_ink(flat, required=False)
     marks = tuple(p for p in flat.result_scene.primitives
                   if getattr(p, "semantic_id", None) == VAULT_TAIL_FACTORY_SQUARE_ID)
     stock = material_polygon_from_final_scene(flat.result_scene)
-    if _record is not None:
+    if _record is not None or (live_trial and marks):
         if len(marks) != 1 or marks[0].layer != "MARKING":
             raise ValueError("V_D4_TRIAL_SQUARE_MARKING_SOURCE_REQUIRED")
         ink = marks[0]
@@ -315,21 +349,12 @@ def save_saved_tail_d4_trial_dxf(project_path, expected_committed_snapshot,
     saved source and verifies the D4 variant; its confirmed ink is retained. Existing normal DXF,
     review, W400 first-article and CHECK guards are not relaxed.
     """
-    from tempfile import TemporaryDirectory
-    import ezdxf
     from .operator_tail_v_saved_2d_source import (
-        _saved_snapshot, _typed_snapshot, _strict_stroke_inventory,
+        _saved_snapshot, _typed_snapshot,
     )
-    from .dxf_acceptance import verify_saved_part_render_data_dxf
-    from .manufacturing_contracts import manufacturing_fingerprint
-    from .sheetmetal_geometry_core import Vec2
     if confirmed is not True or not callable(pre_commit_guard):
         raise ValueError("V_D4_TRIAL_CONFIRMATION_AND_SOURCE_GUARD_REQUIRED")
-    target = Path(output_path)
-    if target.suffix.lower() != ".dxf" or not target.stem.endswith(_TRIAL_SUFFIX):
-        raise ValueError("V_D4_TRIAL_FILENAME_REQUIRED")
-    if target.exists():
-        raise FileExistsError(str(target))
+    target = _validate_d4_trial_target(output_path)
     source = Path(project_path)
     raw = source.read_bytes()
     saved = _saved_snapshot(raw, expected_source_sha256, expected_committed_snapshot)
@@ -342,15 +367,74 @@ def save_saved_tail_d4_trial_dxf(project_path, expected_committed_snapshot,
 
     verify_source()
     spec, first, part = _saved_d4_trial_render(saved)
+    return _publish_d4_trial(spec, first, part, target, verify_source=verify_source,
+                             source_label="project", source_sha256=expected_source_sha256)
+
+
+def _validate_d4_trial_target(output_path):
+    target = Path(output_path)
+    if target.suffix.lower() != ".dxf" or not target.stem.endswith(_TRIAL_SUFFIX):
+        raise ValueError("V_D4_TRIAL_FILENAME_REQUIRED")
+    if target.exists():
+        raise FileExistsError(str(target))
+    return target
+
+
+def save_live_tail_d4_trial_dxf(snapshot, flags, output_path, *,
+                                live_dimensions, draw_stock, group_mode,
+                                confirmed, pre_commit_guard):
+    """Export one explicitly selected live trial, with no project-file requirement.
+
+    Reconstruct only canonical Factory/D4 source and current physical marks.
+    Neither the detached first-fold witnesses nor the snapshot hash is a
+    manufacturing certificate, a new marking receipt, or a saved project.
+    """
+    from copy import deepcopy
+    from .operator_tail_v_saved_2d_source import _typed_snapshot
+
+    if confirmed is not True or not callable(pre_commit_guard):
+        raise ValueError("V_D4_TRIAL_CONFIRMATION_AND_SOURCE_GUARD_REQUIRED")
+    target = _validate_d4_trial_target(output_path)
+    original = deepcopy(snapshot)
+    receipt = _typed_snapshot(original)
+    dimensions = deepcopy(live_dimensions)
+    flag_witness = deepcopy(flags)
+    if not requires_tail_v_first_article_confirmation(
+            original, flag_witness, draw_stock=draw_stock, group_mode=group_mode):
+        raise ValueError("V_D4_TRIAL_SCOPE_REQUIRED")
+    source_sha256 = sha256(receipt.encode("utf-8")).hexdigest()
+
+    def verify_source():
+        pre_commit_guard()
+        if (_typed_snapshot(snapshot) != receipt
+                or _typed_snapshot(live_dimensions) != _typed_snapshot(dimensions)
+                or _typed_snapshot(flags) != _typed_snapshot(flag_witness)):
+            raise ValueError("V_D4_TRIAL_SOURCE_CHANGED")
+
+    verify_source()
+    spec, first, part = _saved_d4_trial_render(
+        original, live_trial=True, live_dimensions=dimensions,
+    )
+    return _publish_d4_trial(spec, first, part, target, verify_source=verify_source,
+                             source_label="live snapshot", source_sha256=source_sha256)
+
+
+def _publish_d4_trial(spec, first, part, target, *, verify_source, source_label, source_sha256):
+    from tempfile import TemporaryDirectory
+    import ezdxf
+    from .operator_tail_v_saved_2d_source import _strict_stroke_inventory
+    from .dxf_acceptance import verify_saved_part_render_data_dxf
+    from .manufacturing_contracts import manufacturing_fingerprint
+    from .sheetmetal_geometry_core import Vec2
     physical = part.scene
     scene_hash = manufacturing_fingerprint(tuple(physical.primitives))
     minx, _, _, maxy = part.material.bounds
     caution = TextPrimitive(
         text=(_TRIAL_LABEL + "\\P"
-              f"W{spec.width:g} H{spec.height:g} D{spec.depth:g} T{spec.thickness:g} mm; "
+              f"W{spec.width:g} H{spec.height:g} D{spec.depth:g} FW{spec.frame_width:g} T{spec.thickness:g} mm; "
               f"first {first.upper()}/{first.upper()}; D4 relief diameter 4 mm"
               "\\Psharp no R/BA model; T/R1/R2/BA1/BA2/relief and gap NOT MEASURED"
-              f"\\Pproject SHA256 {expected_source_sha256}"
+              f"\\P{source_label} SHA256 {source_sha256}"
               f"\\Pscene SHA256 {scene_hash}"),
         insert=Vec2(float(minx), float(maxy)+12.), layer="CHECK",
         char_height=5., attachment_point=1, color=1,

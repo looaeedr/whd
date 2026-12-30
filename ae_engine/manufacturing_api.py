@@ -4863,6 +4863,7 @@ from .operator_tail_v_first_article import (
     requires_tail_v_first_article_confirmation,
     save_tail_v_first_article_dxf,
     save_saved_tail_d4_trial_dxf,
+    save_live_tail_d4_trial_dxf,
 )
 
 # Independent source proof only; it is not an editor or export grant.

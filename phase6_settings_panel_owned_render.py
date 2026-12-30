@@ -274,6 +274,11 @@ class Phase6SettingsPanelOwnedRenderMixin:
             )
             action.pack(side=tk.LEFT,padx=(9,0))
             state["tail_d4_check_widget"]=action
+        if self._tail_d4_trial_requested is not None and lower.get("choice") == "v90":
+            trial=ttk.Button(row,text="首件試作匯出（未認證）",
+                             command=self._tail_d4_trial_requested)
+            trial.pack(side=tk.LEFT,padx=(9,0))
+            state["tail_d4_trial_widget"]=trial
         choices=lower.get("first_bend_options")
         if not isinstance(choices,dict):
             note=lower.get("first_bend_source_error") or "未取得原始實體折線"
