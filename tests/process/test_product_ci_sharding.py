@@ -231,6 +231,10 @@ def test_measured_rebalance_keeps_all_exact_selectors_unchanged_and_whole():
     for selector, owner in (
         ("tests/test_issue3509_left_mixed_strip_main.py", 2),
         ("tests/test_issue3509_left_mixed_strip_project.py", 3),
+        # Run 52764249321: three original lanes timed out; move complete files.
+        ("tests/test_issue3509_right_full_pairs_withdrawal_main.py", 1),
+        ("tests/test_issue3509_left_shared_opening_strip_project.py", 10),
+        ("tests/test_issue3508_primary_part_dimensions_and_angles.py", 13),
     ):
         assert one.count(selector) == 1
         assert [i for i in range(18) if selector in shard_paths(i, 18)] == [owner]
