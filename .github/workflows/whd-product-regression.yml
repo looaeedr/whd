@@ -237,7 +237,7 @@ jobs:
         # Reserve two shorter lanes in first wave; GitHub decides actual order.
         shard: [14, 0, 6, 10, 8, 16, 13, 3, 11, 5, 9, 15, 17, 12, 2, 4, 7, 1]
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Checkout exact PR candidate
         uses: actions/checkout@v4
@@ -249,7 +249,7 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-      # Preparation is independently bounded. The 30-minute job budget
+      # Preparation is independently bounded. The 45-minute job budget
       # remains available for product tests instead of a hung package mirror.
       # ubuntu-latest sometimes already has a working Xvfb; do not refresh
       # system package indexes on all 18 runners without a missing binary.

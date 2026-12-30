@@ -1468,6 +1468,7 @@ def open_original_fold_designer(self, *, target_window=None):
             except tk.TclError:
                 pass
         raise
+    designer._phase6_tail_trial_export_callback = lambda: self.export_selected_dxf(tail_trial=True)
     designer._corner_data_view_render_callback = self._render_fold_designer_corner_data_view
     designer._phase6_marking_view_workspace_reader = self.workspace_controller.workspace_snapshot
     self.fold_designer_window = window
