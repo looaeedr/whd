@@ -734,14 +734,18 @@ def test_primary_two_bay_body_piece_marking_save_reopen_original_dxf(tmp_path, m
         prior=export(tmp_path/"before")
         for index,length in enumerate((5,7)):
             select_bay(index)
-            bridge._phase6_show_corner_data(app);bridge._phase6_select_corner_data_part(app,key);root.update()
+            bridge._phase6_show_corner_data(app)
+            assert bridge._phase6_select_corner_data_part(app,key)==key, app.designer_workspace.available_parts
+            root.update()
             canvas=app.corner_data_canvas
+            assert canvas.winfo_ismapped() and canvas.bind("<Double-Button-1>"), app.corner_data_info_text
             for tick in (1000+index*500,1050+index*500):
                 canvas.event_generate("<ButtonPress-1>",x=80,y=100,time=tick)
                 canvas.event_generate("<ButtonRelease-1>",x=80,y=100,time=tick)
             root.update()
-            editor=host.last_unified_hole_editor
-            assert editor.winfo_exists() and not errors,errors
+            assert not errors,errors
+            editor=getattr(host,"last_unified_hole_editor",None)
+            assert editor is not None and editor.winfo_exists(), "Selected Bay did not open its physical editor"
             state=_state(editor)
             assert state.manual_marking_draft.part_key==key and not state.live_context.feature_list
             pt=state.manual_marking_draft.context.render_data.material.representative_point()
@@ -763,12 +767,16 @@ def test_primary_two_bay_body_piece_marking_save_reopen_original_dxf(tmp_path, m
         # and must keep the other-Bay source untouched after Confirm.
         from tkinter import simpledialog
         select_bay(1)
-        bridge._phase6_show_corner_data(app);bridge._phase6_select_corner_data_part(app,key);root.update()
+        bridge._phase6_show_corner_data(app)
+        assert bridge._phase6_select_corner_data_part(app,key)==key, app.designer_workspace.available_parts
+        root.update()
         canvas=app.corner_data_canvas
+        assert canvas.winfo_ismapped() and canvas.bind("<Double-Button-1>"), app.corner_data_info_text
         for tick in (3000,3050):
             canvas.event_generate("<ButtonPress-1>",x=80,y=100,time=tick)
             canvas.event_generate("<ButtonRelease-1>",x=80,y=100,time=tick)
         root.update()
+        assert not errors,errors
         editor=host.last_unified_hole_editor;state=_state(editor)
         assert state.manual_mark_copy_button.winfo_ismapped()
         def choose_literal(title,prompt,**kw):

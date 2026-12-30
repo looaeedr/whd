@@ -465,8 +465,11 @@ def _export_selected_resolved_parts(self, folder, flags, *, owner_guard_sink=Non
         marking_source if selected_side_frame_marking_witness is not None or selected_c_owner is not None or scoped_body_witnesses
         else receiving_live
     )
+    # The eligibility planner now inspects the scoped physical marking ledger.
+    # Give it the existing decoded Workspace authority, even while the legacy
+    # writer still receives its original source when no scoped witness is active.
     source_plan = manufacturing_api.plan_receiving_multibay_export_source(
-        receiving_export_source, flags, group_mode,
+        marking_source, flags, group_mode,
     )
     if source_plan.use_multibay:
         if selected_side_frame_marking_witness is None and selected_c_owner is None and not scoped_body_witnesses:

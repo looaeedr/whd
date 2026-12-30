@@ -101,6 +101,23 @@ def open_workspace_sheet_editor(host, key, *, verified_only=False):
     legacy_marks = any(manufacturing_api.is_manual_mark(row) for row in features)
     if claim and legacy_marks:
         raise ValueError("ROOT_MARKING_SOURCE_STALE")
+    body_piece_marking = (snapshot and not legacy_marks and not verified_only
+                          and manufacturing_api.supports_box_body_piece_marking_editor(snapshot, key))
+    if body_piece_marking:
+        # Resolve the explicitly selected Bay before asking the legacy role-only
+        # render path for a stock surface. The latter cannot witness two Bays.
+        reader = getattr(getattr(host,"workspace_controller",None),"workspace_snapshot",None)
+        scope = manufacturing_api.selected_receiving_body_piece_marking_scope(
+            snapshot,key,current_workspace=reader() if callable(reader) else None,
+        )
+        if scope is not None:
+            from tkinter import messagebox
+            if not messagebox.askyesno(
+                "選擇實體板件", f"只對目前選取的箱身分片打標？\nSet ID：{scope[2]}\nBay ID：{scope[3]}",
+                parent=host,
+            ):
+                return None
+            return _open_selected_receiving_body_piece_marking_editor(host,key,scope)
     selected_payload = None
     if verified_only and key == "door":
         selected_payload = build_scene_payload_for_app(app, key)
@@ -118,20 +135,7 @@ def open_workspace_sheet_editor(host, key, *, verified_only=False):
         if key == "base_plate" and verified_only and not claim and not legacy_marks:
             return None
         raise
-    if (snapshot and not legacy_marks and not verified_only
-            and manufacturing_api.supports_box_body_piece_marking_editor(snapshot, key)):
-        reader = getattr(getattr(host,"workspace_controller",None),"workspace_snapshot",None)
-        scope = manufacturing_api.selected_receiving_body_piece_marking_scope(
-            snapshot,key,current_workspace=reader() if callable(reader) else None,
-        )
-        if scope is not None:
-            from tkinter import messagebox
-            if not messagebox.askyesno(
-                "選擇實體板件", f"只對目前選取的箱身分片打標？\nSet ID：{scope[2]}\nBay ID：{scope[3]}",
-                parent=host,
-            ):
-                return None
-            return _open_selected_receiving_body_piece_marking_editor(host,key,scope)
+    if body_piece_marking:
         return _open_structural_sheet_marking_editor(host, key, payload, context, features)
     opened = (
         manufacturing_api.open_physical_sheet_marking(key, context=context, features=features)

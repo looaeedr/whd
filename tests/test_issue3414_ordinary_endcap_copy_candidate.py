@@ -1294,6 +1294,30 @@ def test_expanded_receiving_root_piece_marks_cannot_disappear_in_multibay_writer
     confirmed, _ = api.open_box_body_piece_marking_modal_source(marked,
         api.resolve_saved_ordinary_copy_geometry(marked, key), key)
     assert confirmed.owner_id and len(confirmed.saved_marks) == 2
+    # Real Main may retain serialized feature dictionaries in its input cache.
+    # Its selected export planner must receive the decoded Workspace ledger.
+    from types import SimpleNamespace
+    import json
+    from gui_modules.project.export_actions import _export_selected_resolved_parts
+    encoded = json.loads((tmp_path / "one-marked.p6fold").read_text(encoding="utf-8"))["snapshot"]
+    raw = deepcopy(marked)
+    raw[api.ROOT_MARKING_STORE_KEY]=encoded[api.ROOT_MARKING_STORE_KEY]
+    actual_geometry=_provider(marked)[0](0,0)
+    designer = SimpleNamespace(_phase6_input_snapshot=raw,
+        designer_workspace=Phase6DesignerWorkspace.from_snapshot(marked),
+        state=SimpleNamespace(profiles={},profiles_vault={"箱身":marked["workspace"].get("box_body_profile",[])}),
+        baseline_model_var=SimpleNamespace(get=lambda:marked["model"]),
+        _phase6_box_whd={k:marked[k] for k in ("w","h","d")},
+        _phase6_resolve_manufacturing_geometry=lambda: actual_geometry)
+    from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
+    current_workspace_marking_source(designer)
+    flags = {"box_body": True}
+    names, errors = _export_selected_resolved_parts(SimpleNamespace(fold_designer_app=designer),
+        tmp_path/"original-main-dxf",flags)
+    assert not errors and len(names)==6
+    for name in names:
+        doc=ezdxf.readfile(tmp_path/"original-main-dxf"/name)
+        assert doc.units==4 and not doc.audit().errors
 
     expanded = _resize(deepcopy(marked), 2)
     real = _real_source()
@@ -1494,7 +1518,7 @@ def test_prototype_receiving_body_piece_per_bay_identity_lifecycle(tmp_path):
     assert marked==before
 
 
-def test_receiving_two_bay_direct_mark_commit_and_bound_writer(tmp_path):
+def test_receiving_two_bay_direct_mark_commit_and_bound_writer(tmp_path, monkeypatch):
     from copy import deepcopy
     from hashlib import sha256
     from phase6_project_file import write_project, PROJECT_SCHEMA
@@ -1634,6 +1658,26 @@ def test_receiving_two_bay_direct_mark_commit_and_bound_writer(tmp_path):
         scope=api.selected_receiving_body_piece_marking_scope(snap,key,current_workspace=current)
         return snap,current,scope,_bound_body_mark_test_provider(snap)(scope[0],scope[1])
     snapshot,main_snapshot,scope,bound=read_current()
+    # Real selected route must reach the explicit Bay port without touching
+    # the legacy role-only render. This verifies GUI routing, not native Tk.
+    from types import SimpleNamespace
+    from tkinter import messagebox
+    from gui_modules.application import physical_part_hole_editor as editor_route
+    route_workspace=Phase6DesignerWorkspace.from_snapshot(snapshot)
+    # This is the navigation projection already present in a live Main.
+    route_workspace.replace_available_parts((*route_workspace.available_parts,key))
+    app=SimpleNamespace(designer_workspace=route_workspace,_phase6_input_snapshot=source)
+    def legacy_role_render(*args,**kwargs):
+        raise AssertionError("Selected physical Bay must not resolve the legacy role surface")
+    host=SimpleNamespace(fold_designer_app=app,workspace_controller=main,
+        _query_fold_designer_render_data=legacy_role_render)
+    presented=[]
+    with monkeypatch.context() as patch:
+        patch.setattr(messagebox,"askyesno",lambda *a,**kw:True)
+        patch.setattr(editor_route,"_open_selected_receiving_body_piece_marking_editor",
+            lambda h,k,s:presented.append((h,k,s)))
+        editor_route.open_workspace_sheet_editor(host,key)
+    assert presented==[(host,key,scope)]
     opened=api.open_selected_receiving_body_piece_marking_draft(
         snapshot,key,scope,bound_geometry=bound,current_workspace=main_snapshot)
     mark=line(opened,8.)
