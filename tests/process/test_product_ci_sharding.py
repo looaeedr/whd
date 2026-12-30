@@ -2,6 +2,8 @@
 from collections import Counter
 import ast
 import json
+import os
+import textwrap
 from pathlib import Path
 import subprocess
 import sys
@@ -282,6 +284,52 @@ def test_eighteen_shard_workflow_keeps_complete_exact_selectors_and_artifact_gat
     seen = Counter(selector for shard in shards for selector in shard)
     assert set(seen) == expected
     assert all(times == 1 for times in seen.values())
+
+
+def _workflow_phase_script(workflow, name):
+    step = workflow.split(f"      - name: {name}\n", 1)[1]
+    return textwrap.dedent(step.split("python - <<'PY'\n", 1)[1].split("\n          PY", 1)[0])
+
+
+def test_draft_localx_defers_only_full_canonical_and_ready_retriggers(tmp_path):
+    workflow = (Path(__file__).resolve().parents[2]
+                / ".github/workflows/whd-product-regression.yml").read_text(encoding="utf-8")
+    assert "types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]" in workflow
+    assert "defer_full: ${{ steps.phase.outputs.defer_full }}" in workflow
+    assert "if: steps.phase.outputs.defer_full == 'false'" in workflow
+    assert workflow.count("if: needs.prepare.outputs.defer_full == 'false' && needs.prepare.outputs.reuse != 'true'") == 2
+    assert "steps.green-reuse.outputs.reuse != 'true' && github.event.pull_request.base.ref == 'localX'" in workflow
+    script = _workflow_phase_script(workflow, "Select development or full exact-head phase")
+    for base, draft, expected in (("localX", "true", "true"), ("localX", "false", "false"),
+                                  ("cleanup/2d-3d-sync", "true", "false"),
+                                  ("cleanup/2d-3d-sync", "false", "false"), ("", "", "false")):
+        output = tmp_path / "phase-output"
+        output.unlink(missing_ok=True)
+        result = subprocess.run([sys.executable, "-c", script], cwd=tmp_path, check=True,
+                                env={**os.environ, "PR_BASE": base, "PR_DRAFT": draft,
+                                     "GITHUB_OUTPUT": str(output)}, capture_output=True, text=True)
+        assert output.read_text(encoding="utf-8") == f"defer_full={expected}\n", result.stdout
+
+
+def test_draft_or_unknown_phase_never_reports_canonical_green(tmp_path):
+    workflow = (Path(__file__).resolve().parents[2]
+                / ".github/workflows/whd-product-regression.yml").read_text(encoding="utf-8")
+    final = workflow.split("\n  product-regression:\n", 1)[1]
+    assert "    if: always()" in final
+    assert final.index("Refuse development-only or unknown acceptance phase") < final.index("Fail closed on missing preflight or shard GREEN")
+    script = _workflow_phase_script(workflow, "Refuse development-only or unknown acceptance phase")
+    for base, draft, defer, allowed in (("localX", "true", "true", False),
+                                        ("localX", "true", "false", False),
+                                        ("localX", "false", "", False),
+                                        ("localX", "false", "true", False),
+                                        ("localX", "false", "false", True),
+                                        ("cleanup/2d-3d-sync", "true", "false", True)):
+        result = subprocess.run([sys.executable, "-c", script], cwd=tmp_path,
+                                env={**os.environ, "PR_BASE": base, "PR_DRAFT": draft, "DEFER_FULL": defer},
+                                capture_output=True, text=True)
+        assert (result.returncode == 0) == allowed, (base, draft, defer, result.stderr)
+        if not allowed:
+            assert "FULL_CANONICAL_REQUIRED" in result.stderr
 
 
 def test_final_canonical_verifier_uses_stdlib_and_bounded_named_artifacts():

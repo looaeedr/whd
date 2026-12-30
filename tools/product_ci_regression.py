@@ -766,11 +766,13 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_l_primary.py": 9,
     # #3509 L formal: run 49057565144 timed out on lane 15; lane 1 took 609s.
     "tests/test_issue3509_l_formal_main.py": 0,
-    "tests/test_issue3509_l_formal_candidate.py": 4,
+    # Ready run 52688702089: lane 4 1924.73s, this module 361.85s; lane 12 736.63s.
+    "tests/test_issue3509_l_formal_candidate.py": 12,
     # #3508 folded-cover pair CHECK: keep saved-source and live Main on separate lanes.
     "tests/test_issue3508_folded_pair_check_project.py": 12,
-    # Successful run 52653612600 measured complete suite 428.21s; lane 10 1463.01s, lane 9 824.09s.
-    "tests/test_issue3508_folded_pair_check_main.py": 9,
+    # Ready run 52688702089: lane 9 timed out at 99% (2100s);
+    # both Main tests passed in ~445.55s, lane 0 took 882s. Keep Engine replay in 12.
+    "tests/test_issue3508_folded_pair_check_main.py": 0,
     # #3509 flat primary: keep the real Main flow separate from Engine replay.
     # PR #3666 run 50638483263: lane 4 timed out twice; lane 15 had spare capacity.
     "tests/test_issue3509_flat_formal_main.py": 15,

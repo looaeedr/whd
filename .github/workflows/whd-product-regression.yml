@@ -2,6 +2,7 @@ name: WHD Product Regression
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     branches:
       - cleanup/2d-3d-sync
       - localX
@@ -63,7 +64,23 @@ jobs:
     timeout-minutes: 30
     outputs:
       reuse: ${{ steps.green-reuse.outputs.reuse }}
+      defer_full: ${{ steps.phase.outputs.defer_full }}
     steps:
+      - name: Select development or full exact-head phase
+        id: phase
+        shell: bash
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.ref }}
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
+        run: |
+          python - <<'PY'
+          import os
+          defer = (os.environ.get("PR_BASE") == "localX"
+                   and os.environ.get("PR_DRAFT") == "true")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"defer_full={str(defer).lower()}\n")
+          print("DRAFT_FOCUSED_ONLY" if defer else "FULL_EXACT_HEAD_REQUIRED")
+          PY
       - name: Checkout exact PR candidate
         uses: actions/checkout@v4
         with:
@@ -110,6 +127,7 @@ jobs:
 
       - name: Revalidate prior GREEN after target drift
         id: green-reuse
+        if: steps.phase.outputs.defer_full == 'false'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
@@ -161,7 +179,7 @@ jobs:
   canonical-collection:
     name: Canonical Collection
     needs: prepare
-    if: needs.prepare.outputs.reuse != 'true'
+    if: needs.prepare.outputs.defer_full == 'false' && needs.prepare.outputs.reuse != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -169,7 +187,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 0
+          fetch-depth: 1
       - name: Set up Python for canonical collection
         uses: actions/setup-python@v5
         with:
@@ -211,7 +229,7 @@ jobs:
   test-shard:
     name: Product Shard (${{ matrix.shard }})
     needs: prepare
-    if: needs.prepare.outputs.reuse != 'true'
+    if: needs.prepare.outputs.defer_full == 'false' && needs.prepare.outputs.reuse != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -309,6 +327,24 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      # A skipped required job can be treated as success by GitHub. Keep
+      # Canonical Product Regression running and explicitly non-green for a
+      # development-only draft. ready_for_review starts full CI on the exact SHA.
+      - name: Refuse development-only or unknown acceptance phase
+        shell: bash
+        env:
+          DEFER_FULL: ${{ needs.prepare.outputs.defer_full }}
+          PR_BASE: ${{ github.event.pull_request.base.ref }}
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
+        run: |
+          python - <<'PY'
+          import os
+          if (os.environ.get("DEFER_FULL") != "false"
+                  or (os.environ.get("PR_BASE") == "localX"
+                      and os.environ.get("PR_DRAFT") == "true")):
+              raise SystemExit("FULL_CANONICAL_REQUIRED: mark ready for review; "
+                               "focused-only is not canonical acceptance")
+          PY
       - name: Fail closed on missing preflight or shard GREEN
         shell: bash
         env:
@@ -333,7 +369,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 0
+          fetch-depth: 1
       - name: Set up Python for CPR/AC verifier
         if: needs.prepare.outputs.reuse != 'true'
         uses: actions/setup-python@v5
