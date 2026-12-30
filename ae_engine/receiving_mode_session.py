@@ -73,6 +73,61 @@ def fresh_receiving_mode(mode, dimensions, *, thickness=2.0, auto_nfb=False):
     return result
 
 
+def _project_receiving_global_libraries(target, source, *, replace_missing):
+    """Project only the three project-global ledgers, not physical Bay data."""
+    from .receiving_hole_candidates import normalize_candidates
+    from .receiving_inner_door_candidates import normalize_inner_candidates
+    from .operator_scoped_base_plate_marks import (
+        SCOPED_BASE_PLATE_MARKS, normalize_scoped_base_plate_mark_ledger,
+    )
+    libraries = (
+        ("receiving_hole_candidates", normalize_candidates),
+        ("receiving_inner_door_candidates", normalize_inner_candidates),
+        (SCOPED_BASE_PLATE_MARKS, normalize_scoped_base_plate_mark_ledger),
+    )
+    # Normalize the entire transaction before publishing any one ledger.
+    updates = {
+        key: deepcopy(normalize(source[key]))
+        for key, normalize in libraries if key in source
+    }
+    result = dict(target)
+    if replace_missing:
+        for key, _ in libraries:
+            if key not in source:
+                result.pop(key, None)
+    result.update(updates)
+    return result
+
+
+def project_operator_receiving_candidate_libraries(snapshot, *, live_source=None,
+                                                   committed_source=None,
+                                                   read_committed_source=None):
+    """Project the Main Save source; live deletion and closed fallback differ.
+
+    The already-active live project is authoritative for missing keys too.
+    The committed fallback supplements an existing Main reconstruction but
+    does not erase its absent fields. This is a project source operation:
+    no Bay assignment, geometry, or manufacturing authorization is created.
+    """
+    result = dict(snapshot)
+    model = result.get("model")
+    if model not in ("受電箱", "RECEIVING"):
+        return result
+    if isinstance(live_source, dict) and live_source.get("model") == model:
+        return _project_receiving_global_libraries(
+            result, live_source, replace_missing=True,
+        )
+    if read_committed_source is not None:
+        if committed_source is not None:
+            raise ValueError("RECEIVING_CANDIDATE_COMMITTED_SOURCE_AMBIGUOUS")
+        committed_source = read_committed_source()
+    if isinstance(committed_source, dict) and committed_source.get("model") == model:
+        return _project_receiving_global_libraries(
+            result, committed_source, replace_missing=False,
+        )
+    return result
+
+
 class ReceivingModeSession:
     """Only successful transitions mutate active state or session buffers."""
 
@@ -135,34 +190,10 @@ class ReceivingModeSession:
         for global_key in ("_runtime_family_presets", "factory_defaults"):
             if global_key in current:
                 candidate[global_key] = deepcopy(current[global_key])
-        # The operator's head/tail candidate library is project-global,
-        # NOT a QuantityModel or Set/Bay buffer. Transfer its one authority
-        # on every successful mode switch, including first-time initialization.
-        if "receiving_hole_candidates" in current:
-            from .receiving_hole_candidates import normalize_candidates
-            candidate["receiving_hole_candidates"] = normalize_candidates(
-                current["receiving_hole_candidates"]
-            )
-        else:
-            candidate.pop("receiving_hole_candidates", None)
-        if "receiving_inner_door_candidates" in current:
-            from .receiving_inner_door_candidates import (
-                normalize_inner_candidates,
-            )
-            candidate["receiving_inner_door_candidates"] = (
-                normalize_inner_candidates(
-                    current["receiving_inner_door_candidates"]
-                )
-            )
-        else:
-            # Project-global deletion has an authoritative meaning too.
-            # An inactive mode buffer must not resurrect removed versions.
-            candidate.pop("receiving_inner_door_candidates", None)
-        from .operator_scoped_base_plate_marks import SCOPED_BASE_PLATE_MARKS, normalize_scoped_base_plate_marks
-        if SCOPED_BASE_PLATE_MARKS in current:
-            candidate[SCOPED_BASE_PLATE_MARKS] = normalize_scoped_base_plate_marks(current)
-        else:
-            candidate.pop(SCOPED_BASE_PLATE_MARKS, None)
+        # Project-global deletion must also cross the inactive mode buffer.
+        candidate = _project_receiving_global_libraries(
+            candidate, current, replace_missing=True,
+        )
         self._buffers[self._mode] = current
         self._active = candidate
         self._mode = target

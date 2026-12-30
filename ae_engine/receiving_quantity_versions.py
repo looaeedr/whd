@@ -190,6 +190,24 @@ class QuantityModel:
             raise ValueError("孔型版本只覆寫封頭／封尾 Features")
         return deepcopy(self._selected_row()[f"{part}_features"])
 
+    def replace_selected_features(self, updates: Mapping):
+        """Replay an already committed role map without a half-updated version."""
+        if not isinstance(updates, Mapping) or set(updates) - {"head", "tail"}:
+            raise ValueError("孔型版本只覆寫封頭／封尾 Features")
+        staged = {f"{part}_features": _features(features)
+                  for part, features in updates.items()}
+        row = self._selected_row()
+        before = {key: row[key] for key in staged}
+        if before == staged:
+            return False
+        row.update(staged)
+        try:
+            self._changed()
+        except Exception:
+            row.update(before)
+            raise
+        return True
+
     def set_features(self, part, features):
         if part not in {"head", "tail"}:
             raise ValueError("孔型版本只覆寫封頭／封尾 Features")
@@ -304,6 +322,31 @@ def project_operator_quantity_version_controls(payload: Mapping) -> dict[str, ob
         "selected_piece_count": model.selected_piece_count,
         "can_delete_selected": model.version_count > 1,
     }
+
+
+def project_operator_quantity_live_selected_version(source):
+    """Detached selected-version source used by live-sync render invalidation.
+
+    Missing quantity is not a selected physical version. A present live
+    envelope uses the one QuantityModel owner; its explicit top/workspace
+    mirrors may not select different versions. This does not change saved
+    legacy migration or grant manufacturing/export capability.
+    """
+    if not isinstance(source, Mapping):
+        return None
+    workspace = source.get("workspace")
+    if workspace is not None and not isinstance(workspace, Mapping):
+        raise ValueError("QUANTITY_LIVE_SOURCE_INVALID")
+    top = source.get("quantity")
+    nested = (workspace or {}).get("quantity")
+    if top is None and nested is None:
+        return None
+    model = QuantityModel.from_payload(top if top is not None else nested)
+    if top is not None and nested is not None:
+        nested_model = QuantityModel.from_payload(nested)
+        if model.snapshot() != nested_model.snapshot():
+            raise ValueError("QUANTITY_LIVE_SOURCE_CONFLICT")
+    return model.selected_version_id, deepcopy(model._selected_row())
 
 
 def quantity_inherited_nfb_brand_conflicts(snapshot):

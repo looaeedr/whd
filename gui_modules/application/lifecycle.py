@@ -666,64 +666,24 @@ def _apply_phase6_project_snapshot(self, snapshot):
     return snapshot
 
 def _merge_live_receiving_candidate_libraries(self, snapshot):
-    """Carry the current project's global version libraries across the GUI save seam.
-
-    Candidates are owned by the live Fold Designer, not by the selected Bay,
-    QuantityModel, or a cached main-GUI projection.  A missing library on
-    the active owner represents deletion, so do not resurrect old versions.
-    This copies only candidate libraries, never geometry or MFG approval.
-    """
-    if snapshot.get("model") not in ("受電箱", "RECEIVING"):
-        return snapshot
+    """Gather available operator sources; the Engine decides project ownership."""
     designer = getattr(self, "fold_designer_app", None)
     window = getattr(self, "fold_designer_window", None)
     live = None
     if designer is not None and window is not None:
         try:
             if window.winfo_exists():
-                candidate = getattr(designer, "_phase6_input_snapshot", None)
-                if (isinstance(candidate, dict)
-                        and candidate.get("model") == snapshot.get("model")):
-                    live = candidate
+                live = getattr(designer, "_phase6_input_snapshot", None)
         except tk.TclError:
             pass
-    # Saved candidate identities are normalized by the same public Engine
-    # contract used by Fold Designer, not private candidate modules in GUI.
-    libraries = (
-        ("receiving_hole_candidates",
-         manufacturing_api.normalize_receiving_hole_candidates),
-        ("receiving_inner_door_candidates",
-         manufacturing_api.normalize_receiving_inner_door_candidates),
-        (manufacturing_api.SCOPED_BASE_PLATE_MARKS,
-         manufacturing_api.normalize_scoped_base_plate_mark_ledger),
+    controller = getattr(self, "project_controller", None)
+    read_committed = getattr(controller, "committed_snapshot", None)
+    projected = manufacturing_api.project_operator_receiving_candidate_libraries(
+        snapshot, live_source=live,
+        read_committed_source=read_committed if callable(read_committed) else None,
     )
-    if live is None:
-        # Close publishes the current editor into ProjectController before the
-        # window disappears. Main GUI Save/Save As after close must use that
-        # committed project owner, not a stale 2D-only reconstruction.
-        controller = getattr(self, "project_controller", None)
-        read_committed = getattr(controller, "committed_snapshot", None)
-        committed = read_committed() if callable(read_committed) else None
-        if (not isinstance(committed, dict)
-                or committed.get("model") != snapshot.get("model")):
-            return snapshot
-        # Stage all candidate libraries before changing any project source:
-        # a corrupt second library must not commit the valid first one.
-        updates = {
-            key: deepcopy(normalize(committed[key]))
-            for key, normalize in libraries if key in committed
-        }
-        snapshot.update(updates)
-        return snapshot
-    updates = {
-        key: deepcopy(normalize(live[key]))
-        for key, normalize in libraries if key in live
-    }
-    for key, _normalize in libraries:
-        if key in live:
-            snapshot[key] = updates[key]
-        else:
-            snapshot.pop(key, None)
+    snapshot.clear()
+    snapshot.update(projected)
     return snapshot
 
 
@@ -1050,6 +1010,9 @@ def _apply_fold_designer_live_snapshot(self, payload):
             self._phase6_last_fold_designer_live_payload = deepcopy(payload)
             return True
         quantity_changed = quantity_only_change(previous_payload, payload)
+        quantity_visible_changed = (quantity_changed and
+            manufacturing_api.project_operator_quantity_live_selected_version(previous_payload)
+            != manufacturing_api.project_operator_quantity_live_selected_version(payload))
         if custom_part_only_change(previous_payload, payload) or quantity_changed:
             self.workspace_controller.commit_workspace(payload["workspace"])
             features = self.workspace_controller.part_features_snapshot()
@@ -1079,31 +1042,13 @@ def _apply_fold_designer_live_snapshot(self, payload):
             self.project_controller.capture_committed(self._compose_phase6_project_snapshot_from_main_gui())
             from .fold_designer_snapshot_projection import corner_source_scope
             self._phase6_committed_corner_scope = corner_source_scope(self)
-            if quantity_changed:
-                # R2-11: selected Quantity changes must recalculate the host
-                # Head/Tail, but editing an *inactive* version's modeless Hole
-                # Editor must not rebuild the currently displayed board.
-                # That version gets its render when it is selected later.
-                def visible_quantity_version(live):
-                    if not isinstance(live, Mapping):
-                        return None
-                    quantity = live.get("quantity")
-                    if quantity is None:
-                        workspace = live.get("workspace") or {}
-                        quantity = workspace.get("quantity") if isinstance(workspace, Mapping) else None
-                    if not isinstance(quantity, Mapping):
-                        return None
-                    selected = quantity.get("selected_version_id")
-                    row = next((
-                        item for item in quantity.get("versions", ())
-                        if isinstance(item, Mapping) and item.get("version_id") == selected
-                    ), None)
-                    return selected, row
-
-                if visible_quantity_version(previous_payload) != visible_quantity_version(payload):
-                    scheduler = getattr(self, "_phase6_update_scheduler", None)
-                    if scheduler is not None:
-                        scheduler.mark_dirty("designer_live_snapshot")
+            # R2-11: only the Engine's visible selected version source can
+            # request a current Head/Tail calculation. Inactive edits remain
+            # saved under their physical version and never rebuild this view.
+            if quantity_visible_changed:
+                scheduler = getattr(self, "_phase6_update_scheduler", None)
+                if scheduler is not None:
+                    scheduler.mark_dirty("designer_live_snapshot")
             self._phase6_last_fold_designer_revision=revision
             self._phase6_last_fold_designer_fingerprint=str(payload.get("fingerprint") or "")
             self._phase6_last_fold_designer_live_payload=deepcopy(payload)

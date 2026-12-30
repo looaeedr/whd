@@ -130,24 +130,19 @@ def test_main_gui_live_candidate_save_uses_public_normalizers_and_detached_resul
         "receiving_inner_door_candidates": inner,
     }
     observed = []
-    real_hole = api.normalize_receiving_hole_candidates
-    real_inner = api.normalize_receiving_inner_door_candidates
+    real_projection = api.project_operator_receiving_candidate_libraries
 
-    def track_hole(raw):
-        observed.append("hole")
-        return real_hole(raw)
+    def track_projection(snapshot, **kwargs):
+        observed.append(kwargs["live_source"])
+        return real_projection(snapshot, **kwargs)
 
-    def track_inner(raw):
-        observed.append("inner")
-        return real_inner(raw)
+    monkeypatch.setattr(api, "project_operator_receiving_candidate_libraries", track_projection)
 
-    monkeypatch.setattr(api, "normalize_receiving_hole_candidates", track_hole)
-    monkeypatch.setattr(api, "normalize_receiving_inner_door_candidates", track_inner)
     saved = {"model": "受電箱"}
     assert gui._merge_live_receiving_candidate_libraries(
         _live_host(live=live), saved,
     ) is saved
-    assert observed == ["hole", "inner"]
+    assert observed == [live]
     assert saved["receiving_hole_candidates"] == hole
     assert saved["receiving_inner_door_candidates"] == inner
     saved["receiving_hole_candidates"]["head"]["next_number"] = 99
@@ -217,6 +212,7 @@ def test_main_gui_door_and_candidates_have_no_private_engine_mutation_imports():
     assert "update_receiving_bay(" not in save_source
     assert "RECEIVING_DOOR_STATE_KEYS" not in save_source
     candidate_source = inspect.getsource(gui._merge_live_receiving_candidate_libraries)
-    assert "manufacturing_api.normalize_receiving_hole_candidates" in candidate_source
-    assert "manufacturing_api.normalize_receiving_inner_door_candidates" in candidate_source
+    assert "manufacturing_api.project_operator_receiving_candidate_libraries(" in candidate_source
+    assert "normalize_receiving_hole_candidates" not in candidate_source
+    assert "normalize_receiving_inner_door_candidates" not in candidate_source
     assert "from ae_engine.receiving_" not in candidate_source

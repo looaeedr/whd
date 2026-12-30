@@ -168,6 +168,7 @@ from .workspace_state import (
 )
 from .receiving_mode_session import (
     DEFAULT_OPERATOR_EXISTING_PARTS, fresh_receiving_mode, ReceivingModeSession,
+    project_operator_receiving_candidate_libraries,
 )
 from .receiving_operator_projection import (
     receiving_default_box_dimensions,
@@ -302,7 +303,7 @@ from .box_body_fold_profile import (
 from .receiving_quantity_versions import (
     SCHEMA, SCHEMA_V2, SCHEMA_V3, QUANTITY_MODE, SET_BAY_MODE,
     QuantityModel, positive_piece_count, quantity_inherited_nfb_brand_conflicts,
-    project_operator_quantity_version_controls,
+    project_operator_quantity_version_controls, project_operator_quantity_live_selected_version,
     normalize_quantity_snapshot, quantity_only_change,
 )
 from .assembly_geometry import (
