@@ -25,7 +25,6 @@ whd_schema: WHD_DOC_META_V1
 - Windows 使用者可在自己的 `Z:\localX` 執行 `WHD_quick_test.bat --test tests/test_example.py::test_case`，或在已修改測試檔時 `WHD_quick_test.bat --auto`；`--auto --test <真實 node-id>` 會合併自動找到的全部修改測試和明確指定的測試，不得以後者覆蓋前者；雲端/GitHub 施工者在**合法已授權的雲端執行器**用 `python tools/quick_test.py --test ...`。沒有真正執行就標 `TARGETED_NOT_RUN`，不得把命令產生、`--dry-run` 或 CI 之外的結果冒充實測；這**不**授權 AI 讀取／操作 Windows、DC、RC 或任意本機 shell。未指定可判斷 BUG 的測試時 fail-closed `NEEDS_EXPLICIT_TEST`，先補真重現。
 - `tools/quick_test.py` **只選擇和執行本地 pytest**，保留 `tools/change_test_profile.py::build_fast_feedback` 的原有安全選路，不做 git add、commit、push 或製造資料修改；禁止本地測試綠燈取代 GitHub `WHD Product Regression`、治理獨立安全閘門、exact SHA／PR 與必要 Windows 人工驗收。
 - 一般產品 PR 的唯一**完整產品回歸主入口**仍是 `.github/workflows/whd-product-regression.yml`，現行 18 分片及所有 canonical selectors 必跑，不使用過期「42+1」歷史清單削減現有測試。歷史舊四套專項不再列為現行開發流程的盤點、遷移或合併前置。現行產品 PR 只以 `WHD Product Regression` 作為完整產品回歸主入口，必須覆蓋 root Python、`integration_cli/**`、幾何／GUI、製造來源基準與依賴變更；治理、安全與正式發布的必要獨立閘門仍保留，完整 canonical 製造驗收不可縮減。
-- **Draft 開發階段與最終驗收分級（#3721）**：僅 `localX` Draft 產品 PR 跑既有 exact HEAD 定向／治理檢查，Canonical Product Regression 明確維持未通過；完成開發後由執行者標記 Ready for review，該事件啟動同一 exact HEAD 的原 18 分片、完整 JUnit、52 項 CPR/AC 與所有必要 CI。再有新 SHA 仍需該 SHA 完整驗收。禁止把 Draft 跳過分片當作 GREEN／合併依據；正式 X 不採 Draft 快速路徑，仍依原發布硬閘門。既有合法 GREEN 重用之嚴格條件不變。
 - 現有 `cancel-in-progress: true` 只取消**同一 PR 的舊 head**，不取消其他 PR；既有 `setup-python cache: pip` 與 Xvfb 安裝探測沿用，不另建快取系統。提交前盡量成批完成 RED→GREEN 減少被取消的完整回歸與重複環境建立。
 - CI RED 立即定位 failed node，留在同一 Issue／PR 做定向回修；CI GREEN 經 scope、exact SHA、base drift、mergeable 核對後直接安全合併遠端 `localX`、回讀與原 Issue 收尾，不把「等下一步指令」當停止理由。正式 `X` 只由當次 `/推推` 發布；本機 `Z:\localX` 是否同步、GUI/UAT 是否已做均按真實證據回報。
 
@@ -35,6 +34,8 @@ whd_schema: WHD_DOC_META_V1
 - `X=cleanup/2d-3d-sync` **只在正式發布、發版前比較及其受信任 gate 查核時讀取**；X 的舊 `AGENTS.md` 不得覆蓋 `localX` 的施工／技能／環境選路。X-only 提交不得默默 merge、rebase 或複製到 `localX`。沒有當次 `/推推` 不可發布 X。
 - GitHub repository default `main` 是歷史分支；GitHub fetch/search 未指定 ref 或無法證明所讀分支／HEAD 時不能當成施工證據，必須重讀 `localX`。使用 CoreELEC/RC/DC 不是因為 `localX` 需要本機 checkout，而只在當次使用者明確選擇對應裝置與操作並通過外部核准時採用；一般 `/派工`、BUG 修復、QA、治理改動不探測 CoreELEC。
 - 舊 `NON_PRODUCT_GOVERNANCE_DIRECT_X` 僅供歷史事件分類；現在治理變更也先走 `localX`，不因治理白名單繞過正式 X 的當次 `/推推`（使用者驗收與發布授權）或受信任發布閘門。
+
+- **Draft 開發階段與最終驗收分級（#3721）**：僅 `localX` Draft 產品 PR 跑既有 exact HEAD 定向／治理檢查，Canonical Product Regression 明確維持未通過；完成開發後由執行者標記 Ready for review，該事件啟動同一 exact HEAD 的原 18 分片、完整 JUnit、52 項 CPR/AC 與所有必要 CI。再有新 SHA 仍需該 SHA 完整驗收。禁止把 Draft 跳過分片當作 GREEN／合併依據；正式 X 不採 Draft 快速路徑，仍依原發布硬閘門。既有合法 GREEN 重用之嚴格條件不變。
 
 ## 【不得違反】GUI／CADSplit 製造資料／製造／輸出責任鏈
 
