@@ -144,6 +144,11 @@ whd_schema: WHD_DOC_META_V1
 - 同一套 Engine 正式 `manufacturing_api.export_receiving_ear_side_manufacturing_marking_dxf(..., pre_commit_guard=...)` 及 `export_receiving_ear_side_check_only_dxf(..., pre_commit_guard=...)` 接受可選來源 witness；Engine 在 staging 前、真 DXF 重開後、搬移舊檔／新檔前後重驗並原子回滾。未提供 guard 的既有 headless 調用維持原契約，非法 guard 來源明確拒絕；不另建 GUI 製造計算／第二份 DXF executor。
 - `tests/test_issue2517_ear_side_live_source_dxf_guard.py` 使用真實 EAR 3D 物理貼合與獨立 DXF reopen、檔案確認期間 Workspace 變更、雙側 DXF 覆寫期間來源漂移與既有檔還原；原 CHECK-only 絕非製造圖，正式 MARKING 亦僅左右側板，**不核准** EAR/PAD 焊接、NFB MFG-2、整櫃製造、NC、Windows UAT；#2517 持續 OPEN。
 
+## [CURRENT] #3414 受電箱單 Bay 箱身原出圖與同檔實體打標（2026-12-30）
+
+- 已存同一實體專案內不同 owner 的 scoped 底板打標可複製至箱身左／後／右分片，僅限唯一已確認 Receiving Bay；來源與當前目標須保留原 saved/live receipt、owner、SHA、實體身分及原文字圖元，來源漂移與同 owner 拒絕。GUI 只轉交現有選擇與 receipt。
+- 單 Bay、原已確認 NFB CSV／實體 BasePlate、只選箱身、原正式 EAR route 可用且目標為已驗證的箱身實體 owner 時，Engine 以原 owner literal witness 與原 EAR 物理接觸 witness 同時驗證，仍走既有 formed-fixing-plate 正式批次；原材料、折線及其他圖元不變，僅目標加已核對 MARKING。實際 DXF 重開、byte seal、最後發布前後 current source guard 與原子回滾不可省略。此窄幅 owner 接線不擴及其他選片、分組或多 Bay；原已合格的既有出圖不變，非驗證 owner、CHECK 及原無資格 NFB／EAR／PAD 仍按原守門拒絕，非新製造出口或整櫃 MFG-2 資格授予。
+
 ## [CURRENT] #2517 Quantity 封頭尾 Hole Editor 實體 T 與正式 Request 同源（2026-11-11）
 
 - 原 GUI `gui_modules.application.quantity_version_ports.quantity_ports.source` 將 live Settings 覆蓋在已確認 Project Snapshot 上，導致 Quantity Head/Tail Hole Editor 與 Confirm 孔位時的 T 被舊 Settings 取代，與正式 `project_operator_manufacturing_request_snapshot` 的已存 Snapshot T 優先規則矛盾。原 Engine 唯讀 Quantity EndCap projector 又對缺 T 內隱填入 2 mm，畫出無可信來源的實體孔面。

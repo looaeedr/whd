@@ -1973,6 +1973,45 @@ def _open_scoped_donor_ordinary_target(target, *, vault_only=False):
     return path, current, binding
 
 
+def _require_same_project_scoped_split_donor(saved, target, current, source_file_sha):
+    """Bind the sole Receiving Bay donor to this different live split plate."""
+    from .cabinet_types.policy import canonical_family_name
+    from .manufacturing_contracts import freeze_manufacturing_value
+    from .receiving_layout import normalize_receiving_layout
+
+    live = target["target_live_snapshot"]
+    if (target["target_project_sha256"] != source_file_sha
+            or target.get("target_version_id") is not None
+            or not supports_saved_box_body_piece_copy_target(current)
+            or current.part_key != target["target_part_key"]):
+        raise ValueError("MANUAL_COPY_SAME_PHYSICAL_PROJECT")
+
+    def sole_board(snapshot):
+        if (canonical_family_name(snapshot) != "受電箱"
+                or snapshot.get("active_mode") != "set_bay"):
+            raise ValueError("MANUAL_COPY_SAME_PHYSICAL_PROJECT")
+        layout = normalize_receiving_layout(snapshot.get("receiving_layout"))
+        bays = [(selected["stable_id"], row["stable_id"], row.get("base_plate_owner_id"))
+                for selected in layout["sets"] for row in selected["bays"]]
+        if len(bays) != 1 or not bays[0][2]:
+            raise ValueError("MANUAL_COPY_SAME_PHYSICAL_PROJECT")
+        return bays[0]
+
+    before, now = sole_board(saved), sole_board(live)
+    if before != now:
+        raise ValueError("SCOPED_COPY_LIVE_SOURCE_CHANGED")
+    owner = before[2]
+    if owner == current.owner_id:
+        raise ValueError("MANUAL_COPY_SAME_PHYSICAL_OWNER")
+    donor, seal = _open_scoped_copy_owner(saved, owner)
+    live_donor, live_seal = _open_scoped_copy_owner(live, owner)
+    if (seal != live_seal or donor._selection.location != live_donor._selection.location
+            or freeze_manufacturing_value(donor.saved_marks) !=
+               freeze_manufacturing_value(live_donor.saved_marks)):
+        raise ValueError("SCOPED_COPY_LIVE_SOURCE_CHANGED")
+    return owner
+
+
 def _list_saved_scoped_donor_to_ordinary_copy_candidates(*, source, target, vault_only=False):
     from .cabinet_types.policy import canonical_family_name
     from .operator_scoped_base_plate_marks import normalize_scoped_base_plate_marks
@@ -1988,7 +2027,12 @@ def _list_saved_scoped_donor_to_ordinary_copy_candidates(*, source, target, vaul
         return ()
     target_path, current, binding = _open_scoped_donor_ordinary_target(target, vault_only=vault_only)
     if Path(path).samefile(target_path):
-        raise ValueError("MANUAL_COPY_SAME_PHYSICAL_PROJECT")
+        try:
+            _require_same_project_scoped_split_donor(saved, target, current, source["source_project_sha256"])
+        except ValueError:
+            # Ineligible same-project scoped donors cannot be offered. Other
+            # existing ordinary source choices remain available to the editor.
+            return ()
     rows = _verified_scoped_donor_rows(path, saved, source["source_project_sha256"], current, binding)
     _file_identity(path, source["source_project_sha256"], "SOURCE")
     _file_identity(target_path, target["target_project_sha256"], "TARGET")
@@ -2013,7 +2057,12 @@ def _verify_scoped_donor_to_ordinary_copy(*, source_group_id, source, target):
             or source.get("source_owner_receipt") is not None or source.get("source_version_id") is not None):
         raise ValueError("MANUAL_COPY_EXPLICIT_PHYSICAL_SOURCE_REQUIRED")
     target_path, current, binding = _open_scoped_donor_ordinary_target(target)
-    path, saved = _read_external_scoped_owner_source(source, target_path)
+    path, raw = _file_identity(source["source_project_path"], source["source_project_sha256"], "SOURCE")
+    saved = _bound_project_snapshot(raw, source["source_snapshot"], "SOURCE")
+    if Path(path).samefile(target_path):
+        if owner != _require_same_project_scoped_split_donor(
+                saved, target, current, source["source_project_sha256"]):
+            raise ValueError("MANUAL_COPY_EXPLICIT_PHYSICAL_SOURCE_REQUIRED")
     if canonical_family_name(saved) != "受電箱":
         raise ValueError("MANUAL_COPY_SCOPED_RECEIVING_PHYSICAL_SOURCE_REQUIRED")
     if owner == current.owner_id:

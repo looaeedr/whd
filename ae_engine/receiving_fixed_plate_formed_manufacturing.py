@@ -313,7 +313,7 @@ def save_verified_receiving_formed_fixing_plate_bundle(
     snapshot, original_geometry, selected_marked_geometry,
     output_dir, *, dimensions, sheet_thickness, overwrite=False,
     require_complete_cabinet_inventory=False,
-    certify_software_mfg2=False,
+    certify_software_mfg2=False, _selected_owner_witness=None, _owner_guard_sink=None,
 ) -> FormedFixingPlateManufacturingReceipt:
     """Atomically write original selected DXF rows plus signed formed fixed plates.
 
@@ -322,6 +322,16 @@ def save_verified_receiving_formed_fixing_plate_bundle(
     independently reopen every production DXF and compare actual SIDE marks.
     No global EAR manufacturing flag or new operator button is introduced.
     """
+    if _selected_owner_witness is not None:
+        from .manufacturing_selected_export import _SelectedEarOwnerMarkingWitness
+        if (type(_selected_owner_witness) is not _SelectedEarOwnerMarkingWitness
+                or require_complete_cabinet_inventory or certify_software_mfg2):
+            raise ValueError("EAR_OWNER_MARKING_BATCH_SCOPE_UNSUPPORTED")
+        if _owner_guard_sink is not None and not callable(_owner_guard_sink):
+            raise ValueError("PHYSICAL_MARKING_OWNER_GUARD_SINK_INVALID")
+        _selected_owner_witness.assert_current()
+    elif _owner_guard_sink is not None:
+        raise ValueError("PHYSICAL_MARKING_OWNER_GUARD_WITNESS_REQUIRED")
     if type(overwrite) is not bool:
         raise TypeError("EAR_FORM_MFG_OVERWRITE_MUST_BE_BOOLEAN")
     if type(require_complete_cabinet_inventory) is not bool:
@@ -355,6 +365,8 @@ def save_verified_receiving_formed_fixing_plate_bundle(
         (key, _resolved_physical_dxf_filename(key), render)
         for key, render in rows
     )
+    if _selected_owner_witness is not None:
+        _selected_owner_witness.assert_verified_rows(standard_rows)
     approved_csv = set()
     if any(
         key == "base_plate" or key.startswith("base_plate:nfb_layer:")
@@ -464,6 +476,11 @@ def save_verified_receiving_formed_fixing_plate_bundle(
                     raise ValueError("RECEIVING_FULL_NFB_VERIFIED_PAD_SOURCE_DRIFT")
                 from .dxf_serialization import save_scene_dxf
                 save_scene_dxf(dest, render.scene)
+            elif _selected_owner_witness is not None and _selected_owner_witness.owns(key):
+                from .manufacturing_api import _require_single_part_dxf_source
+                from .dxf_serialization import save_scene_dxf
+                _require_single_part_dxf_source(render, selected_owner_witness=_selected_owner_witness)
+                save_scene_dxf(dest, render.scene)
             else:
                 save_part_render_data_dxf(render, dest, overwrite=False)
             receipt = verify_saved_part_render_data_dxf(render, dest)
@@ -503,9 +520,20 @@ def save_verified_receiving_formed_fixing_plate_bundle(
                 staged_dxfs=written,
             )
             transaction[RECEIPT_KEY] = manifest_stage
-        result = _atomic_commit_staged_dxfs(
-            transaction, root, overwrite=overwrite,
-        )
+        if _selected_owner_witness is not None:
+            from .manufacturing_export import verified_dxf_content_digest
+            seals = {key: verified_dxf_content_digest(path) for key, path in transaction.items()}
+            result = _atomic_commit_staged_dxfs(
+                transaction, root, overwrite=overwrite,
+                pre_commit_guard=_selected_owner_witness.assert_current, verified_byte_seals=seals,
+            )
+            if _owner_guard_sink is not None:
+                _owner_guard_sink(_selected_owner_witness.assert_current,
+                                  tuple((transaction[key].name, value) for key, value in seals.items()))
+        else:
+            result = _atomic_commit_staged_dxfs(
+                transaction, root, overwrite=overwrite,
+            )
     return FormedFixingPlateManufacturingReceipt(
         output_paths=tuple((key, result[key]) for key in written),
         formed_part_ids=tuple(verified),

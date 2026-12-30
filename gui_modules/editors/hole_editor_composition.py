@@ -2019,8 +2019,7 @@ def _install_manual_marking_actions(s):
                                      target_version_id=copy_version,
                                      resolve_saved_geometry=api.resolve_saved_ordinary_copy_geometry,
                                      target_opened_receipt=s.manual_marking_draft)
-                if (not source_path.samefile(target_path)
-                        and api.supports_saved_scoped_donor_to_ordinary_target(
+                if (api.supports_saved_scoped_donor_to_ordinary_target(
                             copy_opening_snapshot, s.manual_marking_draft, s.part_key, version_id=copy_version)
                         and api.scoped_base_plate_mark_status(source_data)):
                     scoped_geometry, scoped_live = live_copy_target(target_path)

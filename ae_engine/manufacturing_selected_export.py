@@ -213,6 +213,100 @@ def resolve_saved_vault_marked_head_export(
     )
 
 
+def _single_bay_ear_body_owner_scope(snapshot, resolved, flags, auto_side, committed_csv, keys):
+    """Narrow composition of two existing physical proofs, not ordinary admission."""
+    from .receiving_layout import normalize_receiving_layout
+    from .box_body_structure_state import _SIDE_BACK_PIECES
+    from .cabinet_types.policy import canonical_family_name
+
+    if (not auto_side or not committed_csv or not keys
+            or set(keys) - set(_SIDE_BACK_PIECES)
+            or {key for key, on in flags.items() if on} != {"box_body"}
+            or snapshot.get("active_mode") != "set_bay"
+            or canonical_family_name(snapshot) != "受電箱"):
+        return False
+    layout = normalize_receiving_layout(snapshot.get("receiving_layout"))
+    if sum(len(group["bays"]) for group in layout["sets"]) != 1:
+        return False
+    return any(part.part_key == "base_plate" or str(part.part_key).startswith("base_plate:nfb_layer:")
+               for part in tuple(getattr(resolved, "parts", ()) or ()))
+
+
+class _SelectedEarOwnerMarkingWitness:
+    """Bind original split-piece literal ink to the existing verified EAR bundle."""
+
+    def __init__(self, snapshot, geometry, flags, owner_keys, read_current, *, dimensions, sheet_thickness):
+        from copy import deepcopy
+        from collections import Counter
+        from .operator_persisted_marking_candidate import (
+            _prepare_selected_ordinary_marking_batch, _selected_render_signature,
+        )
+        from .manufacturing_scene_access import replace_owner_render_data
+        from .manufacturing_export import resolved_physical_render_parts
+        from .manufacturing_export_selection import select_resolved_export_geometry
+        from .receiving_ear_side_manufacturing_marking import with_verified_receiving_ear_side_markings
+
+        self._snapshot, self._original, self._read = deepcopy(snapshot), deepcopy(geometry), read_current
+        rows, self._ordinary = _prepare_selected_ordinary_marking_batch(
+            snapshot, geometry, flags, owner_keys, read_current,
+        )
+        with_ink = geometry
+        for key, _render in rows:
+            owner = self._ordinary.owner_row(key)
+            if owner is not None:
+                owner.assert_render(owner.render)
+                with_ink = replace_owner_render_data(with_ink, owner._evidence.part_key, owner.render)
+        options = dict(dimensions=dimensions, sheet_thickness=sheet_thickness)
+        baseline = select_resolved_export_geometry(
+            with_verified_receiving_ear_side_markings(snapshot, geometry, **options), flags,
+        )
+        self.geometry = with_verified_receiving_ear_side_markings(snapshot, with_ink, **options)
+        selected = select_resolved_export_geometry(self.geometry, flags)
+        original = dict(resolved_physical_render_parts(baseline))
+        final = dict(resolved_physical_render_parts(selected))
+        if tuple(original) != tuple(final):
+            raise ValueError("EAR_OWNER_MARKING_PHYSICAL_INVENTORY_CHANGED")
+        self._marked = {}
+        for key, render in final.items():
+            before = original[key]
+            old, new = Counter(before.scene.primitives), Counter(render.scene.primitives)
+            owner = self._ordinary.owner_row(key)
+            expected = Counter(owner._evidence.ink) if owner is not None else Counter()
+            if (before.material.wkb != render.material.wkb
+                    or tuple(before.fold_guides) != tuple(render.fold_guides)
+                    or before.unfolded_topology != render.unfolded_topology
+                    or old - new or new - old != expected):
+                raise ValueError("EAR_OWNER_MARKING_ORIGINAL_PHYSICAL_SOURCE_CHANGED")
+            if owner is not None:
+                self._marked[key] = render
+        self._rows = tuple((key, _selected_render_signature(render)) for key, render in final.items())
+        self.assert_current()
+
+    def owns(self, key):
+        return key in self._marked
+
+    def assert_render(self, render):
+        from .operator_persisted_marking_candidate import _selected_render_signature
+        keys = [key for key, item in self._marked.items() if item is render]
+        if len(keys) != 1 or dict(self._rows)[keys[0]] != _selected_render_signature(render):
+            raise ValueError("EAR_OWNER_MARKING_SELECTED_INK_CHANGED")
+
+    def assert_verified_rows(self, rows):
+        from .operator_persisted_marking_candidate import _selected_render_signature
+        if tuple((key, _selected_render_signature(render)) for key, _, render in rows) != self._rows:
+            raise ValueError("EAR_OWNER_MARKING_BATCH_SOURCE_CHANGED")
+        for key, _, render in rows:
+            if self.owns(key):
+                self.assert_render(render)
+
+    def assert_current(self):
+        snapshot, geometry = self._read()
+        require_current_selected_export_operator_source(self._snapshot, snapshot)
+        if geometry != self._original:
+            raise ValueError("EAR_OWNER_MARKING_CURRENT_GEOMETRY_CHANGED")
+        self._ordinary.assert_current((snapshot, geometry))
+
+
 def save_selected_resolved_manufacturing_dxf(
     receiving_snapshot, resolved, flags, folder, *, read_current_owner_source=None,
     owner_guard_sink=None,
@@ -225,9 +319,13 @@ def save_selected_resolved_manufacturing_dxf(
     )
 
     from .operator_root_marking_store import (
-        require_existing_normal_owner_marking_route,
+        require_existing_normal_owner_marking_route, selected_workspace_owner_marking_keys,
     )
-    owner_marking_keys = require_existing_normal_owner_marking_route(
+    selected_owner_keys = selected_workspace_owner_marking_keys(receiving_snapshot, flags)
+    ear_owner_scope = _single_bay_ear_body_owner_scope(
+        receiving_snapshot, resolved, flags, auto_side, committed_csv, selected_owner_keys,
+    )
+    owner_marking_keys = () if ear_owner_scope else require_existing_normal_owner_marking_route(
         receiving_snapshot, flags,
         ordinary=not auto_side and not (committed_csv and bool(flags.get("door") or flags.get("base_plate"))),
     )
@@ -271,6 +369,7 @@ def save_selected_resolved_manufacturing_dxf(
             owner_guard_sink(witness.assert_current, tuple(byte_seals))
         return outputs
 
+    ear_owner_witness = None
     if auto_side:
         from ae_engine.receiving_ear_side_manufacturing_marking import (
             with_verified_receiving_ear_side_markings,
@@ -280,10 +379,19 @@ def save_selected_resolved_manufacturing_dxf(
         )
         sheet_thickness = float(receiving_snapshot["t"])
         unmarked = resolved
-        resolved = with_verified_receiving_ear_side_markings(
-            receiving_snapshot, unmarked,
-            dimensions=dimensions, sheet_thickness=sheet_thickness,
-        )
+        if ear_owner_scope:
+            if owner_guard_sink is not None and not callable(owner_guard_sink):
+                raise ValueError("PHYSICAL_MARKING_OWNER_GUARD_SINK_INVALID")
+            ear_owner_witness = _SelectedEarOwnerMarkingWitness(
+                receiving_snapshot, unmarked, flags, selected_owner_keys, read_current_owner_source,
+                dimensions=dimensions, sheet_thickness=sheet_thickness,
+            )
+            resolved = ear_owner_witness.geometry
+        else:
+            resolved = with_verified_receiving_ear_side_markings(
+                receiving_snapshot, unmarked,
+                dimensions=dimensions, sheet_thickness=sheet_thickness,
+            )
     selected = select_resolved_export_geometry(resolved, flags)
     if not tuple(getattr(selected, "parts", ()) or ()):
         return {}
@@ -338,6 +446,8 @@ def save_selected_resolved_manufacturing_dxf(
                 and bool(flags.get("base_plate")) and bool(committed_csv)
             ),
             certify_software_mfg2=certify_whole_software,
+            **({"_selected_owner_witness": ear_owner_witness, "_owner_guard_sink": owner_guard_sink}
+               if ear_owner_witness is not None else {}),
         )
         outputs = dict(bundle.output_paths)
         if bundle.software_mfg2_receipt_path:

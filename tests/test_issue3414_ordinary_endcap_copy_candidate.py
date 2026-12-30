@@ -1130,3 +1130,135 @@ def test_scoped_receiving_base_plate_literal_to_verified_split_body_piece(tmp_pa
         prior,current=_raw(old,{"MARKING"}),_raw(new,{"MARKING"})
         assert current[:len(prior)]==prior and len(current)==len(prior)+(part==draft.physical_key)
     assert all(fp(p)==value for p,value in protected.items())
+
+
+def test_same_project_scoped_receiving_donor_to_split_piece_keeps_nfb_export_gate(tmp_path):
+    from copy import deepcopy
+    from pathlib import Path
+    from hashlib import sha256
+    from dataclasses import replace
+    from phase6_project_file import PROJECT_SCHEMA, write_project
+    from phase6_designer_workspace import Phase6DesignerWorkspace
+    from ae_engine.sheetmetal_drawing import LinePrimitive
+    from tests.test_issue3414_scoped_marking_proto import _real_source, _resize, _ids
+
+    def fp(path):
+        path = Path(path)
+        return sha256(path.read_bytes()).hexdigest(), path.stat().st_mtime_ns
+
+    fixture = Path(__file__).parent / "fixtures/issue3414_saved_box_body_piece_marking_donor.p6fold"
+    original = read_project(fixture)["snapshot"]
+    key = "box_body:right_side"
+    original_live = {**original, "box_body_structure": original["workspace"]["box_body_structure"]}
+    original_geometry = api.resolve_saved_ordinary_copy_geometry(original, key)
+    old_dxf = api.save_selected_resolved_manufacturing_dxf(
+        original_live, original_geometry, {"box_body": True}, tmp_path / "old-dxf",
+        read_current_owner_source=lambda: (original_live, original_geometry),
+    )
+    assert len(old_dxf) == 3
+    protected = {path: fp(path) for path in old_dxf.values()}
+
+    s = deepcopy(original)
+    real = _resize(_real_source(), 1)
+    for field in ("receiving_layout", "active_mode", "multi_door_enabled", "door_layout_scope",
+                  "door_layout_columns", "inner_doors", "door_fold_l", "door_fold_r", "door_fold_t",
+                  "door_fold_b", "door_handle_edges", "door_nameplate_center_datum_top",
+                  "nfb_config_submitted", "nfb_config", "_receiving_runtime_selection"):
+        s[field] = deepcopy(real[field])
+    s["existing_parts"].append("base_plate")
+    s["workspace"]["existing_parts"].append("base_plate")
+    owner, = _ids(s)
+    donor = api.open_physical_sheet_marking("base_plate", snapshot=s, selection=(0, 0), expected_owner=owner)
+    guide = next(p for p in donor.context.render_data.scene.primitives
+                 if isinstance(p, LinePrimitive) and p.layer == "BEND")
+    centre = Vec2((guide.p1.x + guide.p2.x) / 2 + 15, (guide.p1.y + guide.p2.y) / 2)
+    mark = api.create_physical_sheet_mark(donor, (), tool="line", midpoint=centre, length=8., angle_deg=90)
+    s[api.SCOPED_BASE_PLATE_MARKS] = api.commit_physical_sheet_marking(donor, donor, (mark,)).scoped_store
+    path = write_project(tmp_path / "same.p6fold", {"schema": PROJECT_SCHEMA, "snapshot": s})
+    saved = read_project(path)["snapshot"]
+    live = {**saved, "box_body_structure": saved["workspace"]["box_body_structure"]}
+    geometry = api.resolve_saved_ordinary_copy_geometry(saved, key)
+    draft, opened = api.open_box_body_piece_marking_modal_source(live, geometry, key)
+    assert api.supports_saved_box_body_piece_copy_target(opened)
+    source = dict(source_snapshot=saved, source_project_path=path, source_project_sha256=fp(path)[0],
+                  source_part_key="base_plate", resolve_saved_geometry=api.resolve_saved_ordinary_copy_geometry)
+    target = dict(target_snapshot=saved, target_project_path=path, target_project_sha256=fp(path)[0],
+                  target_part_key=key, target_live_snapshot=live, target_live_geometry=geometry,
+                  target_opened_receipt=opened, resolve_saved_geometry=api.resolve_saved_ordinary_copy_geometry)
+    # NFB auto-side export is still not eligible. Copying ink must not alter
+    # that manufacturing decision or old existing DXFs.
+    with pytest.raises(ValueError, match="ROOT_MARKING_EXISTING_NORMAL_ROUTE_REQUIRED"):
+        api.save_selected_resolved_manufacturing_dxf(live, geometry, {"box_body": True}, tmp_path / "old-dxf",
+            read_current_owner_source=lambda: (live, geometry))
+    row, = api.list_saved_scoped_donor_to_ordinary_copy_candidates(source=source, target=target)
+    assert row[0] == owner and row[4] == "line"
+    source = {**source, "source_scoped_owner_id": owner}
+    token = row[3]
+    copied, current = api.verify_saved_endcap_marking_copy(source_group_id=token, source=source, target=target)
+    assert copied == mark and current.part_key == key
+    source_fp = fp(path)
+    changed = deepcopy(live); changed[api.SCOPED_BASE_PLATE_MARKS] = {}
+    with pytest.raises(ValueError, match="SCOPED_COPY_LIVE_SOURCE_CHANGED"):
+        api.verify_saved_endcap_marking_copy(source_group_id=token, source=source,
+            target={**target, "target_live_snapshot": changed})
+    assert not api.list_saved_scoped_donor_to_ordinary_copy_candidates(source=source,
+            target={**target, "target_live_snapshot": changed})
+    for bad in ({**source, "source_project_sha256": "0" * 64},
+                {**source, "source_scoped_owner_id": "bogus"}):
+        with pytest.raises(ValueError):
+            api.verify_saved_endcap_marking_copy(source_group_id=token, source=bad, target=target)
+    with pytest.raises(ValueError):
+        api.verify_saved_endcap_marking_copy(source_group_id=token, source=source,
+            target={**target, "target_opened_receipt": replace(opened, source_sha256="0" * 64)})
+    wrong = _resize(deepcopy(live), 2)
+    with pytest.raises(ValueError):
+        api.verify_saved_endcap_marking_copy(source_group_id=token, source=source,
+            target={**target, "target_live_snapshot": wrong})
+    pt = opened.context.render_data.material.representative_point()
+    clone = api.place_saved_endcap_marking_copy(source_group_id=token, source=source, target=target,
+        target_features=draft.saved_marks, target_position=Vec2(pt.x, pt.y + 30))
+    workspace = Phase6DesignerWorkspace.from_snapshot(saved)
+    assert workspace.commit_box_body_piece_marking(draft, (*draft.saved_marks, clone), read_current=lambda: (live, geometry))
+    ws = workspace.snapshot()
+    final = read_project(write_project(tmp_path / "copied.p6fold", {"schema": PROJECT_SCHEMA,
+        "snapshot": {**saved, "existing_parts": ws["existing_parts"], "workspace": ws, api.ROOT_MARKING_STORE_KEY: ws[api.ROOT_MARKING_STORE_KEY]}}))["snapshot"]
+    final = {**final, "box_body_structure": final["workspace"]["box_body_structure"]}
+    final_g = api.resolve_saved_ordinary_copy_geometry(final, key)
+    final_draft, final_receipt = api.open_box_body_piece_marking_modal_source(final, final_g, key)
+    assert final_draft.saved_marks == (*draft.saved_marks, clone)
+    assert final_receipt.owner_id != owner
+    assert final[api.SCOPED_BASE_PLATE_MARKS] == saved[api.SCOPED_BASE_PLATE_MARKS]
+    assert set(saved[api.ROOT_MARKING_STORE_KEY]["records"]) <= set(final[api.ROOT_MARKING_STORE_KEY]["records"])
+    for previous, record in saved[api.ROOT_MARKING_STORE_KEY]["records"].items():
+        assert final[api.ROOT_MARKING_STORE_KEY]["records"][previous] == record
+    with pytest.raises(ValueError, match="ROOT_MARKING_EXISTING_NORMAL_ROUTE_REQUIRED"):
+        api.save_selected_resolved_manufacturing_dxf(final, final_g, {"box_body": True}, tmp_path / "old-dxf",
+            read_current_owner_source=lambda: (final, final_g))
+    assert fp(path) == source_fp and all(fp(p) == v for p, v in protected.items())
+
+
+def make_same_project_scoped_split_donor(path):
+    """Real accepted single-Bay snapshot, original NFB and original scoped owner."""
+    from copy import deepcopy
+    from pathlib import Path
+    from phase6_project_file import PROJECT_SCHEMA, write_project
+    from ae_engine.sheetmetal_drawing import LinePrimitive
+    from tests.test_issue3414_scoped_marking_proto import _real_source, _resize, _ids
+
+    fixture=Path(__file__).parent/"fixtures/issue3414_r5_single_bay_top_frame.p6fold"
+    source=read_project(fixture)["snapshot"]
+    real=_resize(_real_source(),1)
+    config=real["receiving_layout"]["sets"][0]["bays"][0]["nfb_config"]
+    source["receiving_layout"]=api.update_receiving_bay(
+        source["receiving_layout"],set_index=0,bay_index=0,
+        nfb_config_submitted=True,nfb_config=deepcopy(config),
+    )
+    source=api.project_receiving_bay_legacy_aliases(source,set_index=0,bay_index=0)
+    owner,=_ids(source)
+    donor=api.open_physical_sheet_marking("base_plate",snapshot=source,selection=(0,0),expected_owner=owner)
+    guide=next(p for p in donor.context.render_data.scene.primitives
+               if isinstance(p,LinePrimitive) and p.layer=="BEND")
+    centre=Vec2((guide.p1.x+guide.p2.x)/2+15,(guide.p1.y+guide.p2.y)/2)
+    mark=api.create_physical_sheet_mark(donor,(),tool="line",midpoint=centre,length=8.,angle_deg=90)
+    source[api.SCOPED_BASE_PLATE_MARKS]=api.commit_physical_sheet_marking(donor,donor,(mark,)).scoped_store
+    return write_project(path,{"schema":PROJECT_SCHEMA,"snapshot":source})

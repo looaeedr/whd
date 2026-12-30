@@ -458,6 +458,11 @@ def test_primary_scoped_receiving_donor_copy_to_unowned_split_body_piece(tmp_pat
 
 
 @pytest.mark.requires_tk_display
+def test_primary_same_project_scoped_base_mark_to_split_body_with_original_ear_export(tmp_path,monkeypatch):
+    _native_copy_to_unowned_split_body_piece(tmp_path,monkeypatch,same_project=True,donor_kind="scoped-base")
+
+
+@pytest.mark.requires_tk_display
 @pytest.mark.parametrize("donor_kind",("custom","top"))
 def test_primary_saved_receipted_donor_copy_to_unowned_split_body_piece(tmp_path,monkeypatch,donor_kind):
     _native_copy_to_unowned_split_body_piece(tmp_path,monkeypatch,same_project=False,donor_kind=donor_kind)
@@ -472,7 +477,12 @@ def _native_copy_to_unowned_split_body_piece(tmp_path, monkeypatch, *, same_proj
     from tests.test_issue3414_box_body_piece_marking_export import _raw
 
     target=tmp_path/"body.p6fold"
-    target.write_bytes((Path(__file__).parent/"fixtures/issue3414_saved_box_body_piece_marking_donor.p6fold").read_bytes())
+    scoped_same=bool(same_project and donor_kind=="scoped-base")
+    if scoped_same:
+        from tests.test_issue3414_ordinary_endcap_copy_candidate import make_same_project_scoped_split_donor
+        make_same_project_scoped_split_donor(target)
+    else:
+        target.write_bytes((Path(__file__).parent/"fixtures/issue3414_saved_box_body_piece_marking_donor.p6fold").read_bytes())
     if same_project:
         source=target
     elif donor_kind=="scoped-base":
@@ -505,6 +515,7 @@ def _native_copy_to_unowned_split_body_piece(tmp_path, monkeypatch, *, same_proj
                      tmp_path/folder,read_current_owner_source=current)
         load(target)
         before=export("before")
+        before_fingerprints={k:(Path(f).read_bytes(),Path(f).stat().st_mtime_ns) for k,f in before.items()}
         bridge._phase6_show_corner_data(app);bridge._phase6_select_corner_data_part(app,key);root.update()
         canvas=app.corner_data_canvas
         for tick in (1000,1050):
@@ -558,7 +569,75 @@ def _native_copy_to_unowned_split_body_piece(tmp_path, monkeypatch, *, same_proj
         draft,_=api.open_box_body_piece_marking_modal_source(*current(),key)
         assert draft.saved_marks==(clone,) and draft.owner_id
         after=export("after")
-        assert len(before)==len(after)==3
+        assert len(before)==len(after)==(6 if scoped_same else 3)
+        if scoped_same:
+            from collections import Counter
+            from ezdxf.lldxf.tagwriter import TagCollector
+            from ae_engine import manufacturing_export
+            def tags(doc, *, marking):
+                return Counter(tuple((tag.code,tag.value) for tag in TagCollector.dxftags(entity)
+                                     if tag.code not in (5,330))
+                               for entity in doc.modelspace() if (entity.dxf.layer=="MARKING")==marking)
+            assert set(before)==set(after)
+            for part in before:
+                p,q=(ezdxf.readfile(f) for f in (before[part],after[part]))
+                assert p.units==q.units==4 and not p.audit().errors and not q.audit().errors
+                assert tags(p,marking=False)==tags(q,marking=False)
+                orig,new=tags(p,marking=True),tags(q,marking=True)
+                assert not (orig-new)
+                assert sum((new-orig).values())==(part==draft.physical_key)
+            old_saved=read_project(source)["snapshot"]
+            new_saved=read_project(dest)["snapshot"]
+            assert old_saved[api.SCOPED_BASE_PLATE_MARKS]==new_saved[api.SCOPED_BASE_PLATE_MARKS]
+            assert set(new_saved[api.ROOT_MARKING_STORE_KEY]["records"]) - set(old_saved.get(api.ROOT_MARKING_STORE_KEY,{}).get("records",{})) == {draft.owner_id}
+            # User-facing selected export must also use this existing witness
+            # through Main's outer stage/publish transaction, not only the API.
+            from gui_modules.project.export_actions import export_selected_dxf
+            assert getattr(host,"receiving_dxf_group_mode_var",None) is None
+            main_out=tmp_path/"main-output";main_out.mkdir()
+            for attr in ("z","head","tail","door","base_plate","ib","ib_door"):
+                getattr(host,f"export_{attr}_var").set(attr=="z")
+            monkeypatch.setattr(filedialog,"askdirectory",lambda **kw:str(main_out))
+            monkeypatch.setattr(messagebox,"showwarning",lambda *a,**kw:errors.append(a))
+            monkeypatch.setattr(messagebox,"askyesno",lambda *a,**kw:True)
+            export_selected_dxf(host)
+            assert not errors,errors
+            main_files={p.name:p for p in main_out.glob("*.dxf")}
+            assert set(main_files)=={Path(p).name for p in after.values()}
+            for path in after.values():
+                x,y=ezdxf.readfile(path),ezdxf.readfile(main_files[Path(path).name])
+                assert y.units==4 and not y.audit().errors
+                assert tags(x,marking=True)==tags(y,marking=True)
+                assert tags(x,marking=False)==tags(y,marking=False)
+            snap,geometry=current()
+            with pytest.raises(ValueError,match="ROOT_MARKING_EXISTING_NORMAL_ROUTE_REQUIRED"):
+                api.save_selected_resolved_manufacturing_dxf(snap,geometry,{"box_body":True,"head":True},
+                    tmp_path/"before",read_current_owner_source=current)
+            # Real publish starts then current source drifts; the existing atomic
+            # backup transaction must restore all six prior DXFs.
+            from copy import deepcopy
+            drift=[False]
+            replace_actual=manufacturing_export.os.replace
+            target_dir=tmp_path/"before"
+            def replace_with_drift(src,dst):
+                result=replace_actual(src,dst)
+                if Path(dst).parent==target_dir and Path(dst).suffix==".dxf":
+                    drift[0]=True
+                return result
+            def read_drifting():
+                state,geom=current()
+                if drift[0]:
+                    state=deepcopy(state)
+                    state[api.SCOPED_BASE_PLATE_MARKS]={}
+                return state,geom
+            with monkeypatch.context() as patch:
+                patch.setattr(manufacturing_export.os,"replace",replace_with_drift)
+                with pytest.raises(ValueError):
+                    api.save_selected_resolved_manufacturing_dxf(snap,geometry,{"box_body":True},
+                        target_dir,read_current_owner_source=read_drifting)
+            assert drift[0]
+            for part,f in before.items():
+                assert before_fingerprints[part]==(Path(f).read_bytes(),Path(f).stat().st_mtime_ns)
         for part in before:
             p,q=before[part],after[part]
             for f in p,q:
