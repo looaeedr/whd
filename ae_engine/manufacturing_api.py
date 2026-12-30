@@ -1518,6 +1518,12 @@ def project_wire_pull_right_shared_corners_check_source(snapshot):
     return validate(snapshot)[1]
 
 
+def project_wire_pull_right_shared_corners_workspace(snapshot):
+    """Read the complete saved v38 CHECK workspace, without granting output."""
+    from .cabinet_types.wire_pull_right_shared_corners_project import project_workspace
+    return project_workspace(snapshot)
+
+
 def withdraw_wire_pull_right_shared_corners_check_source(snapshot, *, expected_snapshot):
     from .cabinet_types.wire_pull_right_shared_corners_project import withdraw
     return withdraw(snapshot, expected_snapshot=expected_snapshot)

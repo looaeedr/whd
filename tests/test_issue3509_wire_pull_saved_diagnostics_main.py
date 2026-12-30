@@ -124,3 +124,63 @@ def test_primary_main_independent_saved_export_diagnostics(tmp_path, monkeypatch
         assert not errors, errors
     finally:
         root.destroy()
+
+
+
+def test_main_saved_right_corner_check_fresh_open_save_as_reopen(tmp_path, monkeypatch):
+    """A real persisted v38 projects nine parts but never admits formal DXF."""
+    import shutil
+    import pytest
+    from gui import Phase6PrimaryApplication
+    fixture = Path(__file__).parent / 'fixtures' / 'issue3509_right_shared_corners_v38.p6fold'
+    source = tmp_path / 'right-corners-check.p6fold'
+    shutil.copyfile(fixture, source)
+    original = (source.read_bytes(), source.stat().st_mtime_ns)
+    # Fixture identity is newline-stable across Git checkouts; writer guards use raw bytes.
+    assert sha256(original[0].replace(b'\r\n', b'\n')).hexdigest() == 'b6450928fa3ad63d99063288bcdd997ad067cf3268c97bfb0cf514bff75b9fea'
+    saved = tmp_path / 'right-corners-reopened.p6fold'
+    active, errors, choices, callbacks = [source], [], [], []
+    monkeypatch.setattr(filedialog, 'askopenfilename', lambda **kw: str(active[0]))
+    monkeypatch.setattr(messagebox, 'showerror', lambda _, message, **kw: errors.append(message))
+    monkeypatch.setattr(messagebox, 'showwarning', lambda *a, **kw: None)
+    monkeypatch.setattr(messagebox, 'showinfo', lambda *a, **kw: None)
+    monkeypatch.setattr(messagebox, 'askyesnocancel', lambda *a, **kw: False)
+    monkeypatch.setattr(filedialog, 'askdirectory', lambda **kw: pytest.fail('CHECK opened DXF folder chooser'))
+    def picker(**kwargs):
+        if 'DXF' in kwargs.get('title', ''):
+            pytest.fail('CHECK opened DXF chooser')
+        choices.append(saved)
+        return str(saved)
+    monkeypatch.setattr(filedialog, 'asksaveasfilename', picker)
+    root = tk.Tk(); root.geometry('1600x1050+0+0')
+    root.report_callback_exception = lambda *a: callbacks.append(str(a[-1]))
+    try:
+        host = Phase6PrimaryApplication(root); root.update()
+        app = host.fold_designer_app; controller = host.project_controller
+        app.project_file_menu.invoke(0); root.update()
+        assert controller.project_path == str(source) and not errors and not callbacks
+        snapshot = controller.committed_snapshot()
+        assert snapshot['wire_pull_standard']['version'] == 38
+        geometry = app._phase6_committed_source_result.geometry
+        assert len(geometry.parts) == 9
+        assert app._phase6_committed_source_result.diagnostics.warnings == ('WIRE_PULL_RIGHT_SHARED_CORNERS_CHECK_ONLY',)
+        controls = app._wire_pull_source_controls
+        assert controls.preview_button.instate(('disabled',))
+        assert controls.right_strip_preview_button.instate(('disabled',))
+        assert controls.right_strip_withdraw_button.instate(('disabled',))
+        app.output_export_button.invoke(); root.update()
+        assert errors and '四角配對僅供檢查' in errors[-1] and not choices
+        errors.clear()
+        app.project_file_menu.invoke(2); root.update()
+        assert choices == [saved] and saved.is_file() and not errors
+        active[:] = [saved]
+        app.project_file_menu.invoke(0); root.update()
+        assert controller.project_path == str(saved) and controller.committed_snapshot() == snapshot
+        assert app._phase6_committed_source_result.geometry == geometry
+        assert not errors and not callbacks
+        app.output_export_button.invoke(); root.update()
+        assert errors and '四角配對僅供檢查' in errors[-1] and choices == [saved]
+        assert (source.read_bytes(), source.stat().st_mtime_ns) == original
+        assert fixture.read_bytes() == original[0]
+    finally:
+        root.destroy()

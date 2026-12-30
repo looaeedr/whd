@@ -802,7 +802,7 @@ class WirePullSourceControls:
         committed = getattr(self, '_committed_proposal', None)
         standard = (self.controller.committed_snapshot() or {}).get('wire_pull_standard', {})
         return bool(self.cover_enabled.get() or self.left_cover_enabled.get() or self.right_cover_enabled.get() or
-                    standard.get('version') in (16, 17, 20) or
+                    standard.get('version') in (16, 17, 20, 38) or
                     (committed is not None and committed.spec.rear_flat_cover_thickness_mm is not None) or
                     (committed is not None and committed.spec.left_flat_cover_thickness_mm is not None) or
                     (committed is not None and committed.spec.right_flat_cover_thickness_mm is not None) or
@@ -1084,13 +1084,13 @@ class WirePullSourceControls:
         source = self._source_snapshot or {}
         version = source.get('wire_pull_standard', {}).get('version')
         ready = not self._dirty and not self.controller.has_draft
-        show = ready and (version in (37, 39) or (
+        show = ready and (version in (37, 38, 39) or (
             version in (1, 24) and self._source_opening_bounds[1] is not None
             and self._mesh_selected_face == _RIGHT_FACE and self._confirmed_face == _RIGHT_FACE))
         self._right_strip_status_label.configure(text=('正式配對孔已確認；撤回預覽不可正式出圖。'
                                                        if version == 39 else '僅供檢查，不可正式出圖。'))
         for widget in (*self._right_strip_input_widgets, self.right_strip_preview_button):
-            widget.state(('disabled',) if version in (37, 39) else ('!disabled',))
+            widget.state(('disabled',) if version in (37, 38, 39) else ('!disabled',))
         self.right_strip_confirm_button.state(
             ('!disabled',) if show and version == 24 and self._right_strip_pending is not None else ('disabled',))
         self.right_strip_withdraw_button.state(('!disabled',) if show and version == 37 else ('disabled',))
@@ -1647,7 +1647,8 @@ class WirePullSourceControls:
         is_left_pair = snapshot.get('wire_pull_standard', {}).get('version') == 9
         is_corner_check = snapshot.get('wire_pull_standard', {}).get('version') == 10
         is_tail_corner_check = snapshot.get('wire_pull_standard', {}).get('version') == 36
-        is_right_strip_check = snapshot.get('wire_pull_standard', {}).get('version') == 37
+        is_right_strip_check = snapshot.get('wire_pull_standard', {}).get('version') in (37, 38)
+        is_right_corners_check = snapshot.get('wire_pull_standard', {}).get('version') == 38
         is_right_strip_formal = snapshot.get('wire_pull_standard', {}).get('version') == 39
         is_mixed_strip_check = snapshot.get('wire_pull_standard', {}).get('version') in (25, 26, 30)
         is_strip_check = snapshot.get('wire_pull_standard', {}).get('version') in (11, 25, 26, 30, 40)
@@ -1727,7 +1728,9 @@ class WirePullSourceControls:
             self._restore_right_strip_fields(standard['right_shared_strip_check'])
             self._right_full_pairs.restore_formal_fields(standard['right_full_pairs_formal'])
         elif is_right_strip_check:
-            self.proposal, _, self._source_opening_bounds = api.project_wire_pull_right_shared_strip_check_source(snapshot)
+            project = (api.project_wire_pull_right_shared_corners_workspace if is_right_corners_check
+                       else api.project_wire_pull_right_shared_strip_check_source)
+            self.proposal, _, self._source_opening_bounds = project(snapshot)
             self._restore_right_strip_fields(standard['right_shared_strip_check'])
         elif is_mixed_strip_check:
             view = (api.project_wire_pull_left_mixed_u_strip_manufacturing_workspace
@@ -1931,7 +1934,8 @@ class WirePullSourceControls:
             for widget in (self.preview_button, self.confirm_button, self.cancel_button,
                            self.cover_button, self.left_cover_button, self.right_cover_button):
                 widget.state(('disabled',))
-            warning = '右側雙蓋與固定條已確認檢查，不可正式出圖。'
+            warning = ('右側雙蓋四角配對僅供檢查，不可正式出圖。' if is_right_corners_check
+                       else '右側雙蓋與固定條已確認檢查，不可正式出圖。')
             self._check_banner.configure(text=warning)
             self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
             self.status.set(warning)
