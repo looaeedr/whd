@@ -41,6 +41,10 @@ permissions:
 env:
   TZ: Asia/Taipei
 
+concurrency:
+  group: whd-issue1959-cadcraft-command-draw-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   actual-cadcraft-commands:
     name: Official CADCraft CLI new metric drawing and independent WHD geometry parity
@@ -56,6 +60,8 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
       - name: Install WHD geometric dependencies and regression runner
         run: python -m pip install -r requirements.txt ezdxf pytest matplotlib
       - name: Test WHD command conversion and independent fail-closed DXF geometry audit
@@ -232,6 +238,8 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
       - name: Install real Windows WHD geometry dependencies
         shell: pwsh
         run: python -m pip install -r requirements.txt ezdxf pytest matplotlib

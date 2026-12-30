@@ -10,6 +10,10 @@ on:
       - '.github/workflows/whd-issue1503-saved-project-repro.yml'
 permissions:
   contents: read
+
+concurrency:
+  group: whd-issue1503-saved-project-repro-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 jobs:
   real_project_gui:
     runs-on: ubuntu-latest
@@ -23,6 +27,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements.txt
       - name: Install requirements
         run: python -m pip install -r requirements.txt matplotlib numpy pillow pytest
       - name: Real saved project and native Tk GUI RED-to-GREEN test
