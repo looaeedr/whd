@@ -3736,6 +3736,11 @@ class WirePullSourceControls:
         active = (self.designer._phase6_3d_display_mode == 'single'
                   and self._flat_cover_fold_available(key))
         pending = getattr(self, '_flat_cover_fold_edit', None) is not None
+        # A rear overlay already has normal assembly cover operations on
+        # these same buttons. Only take over while in the selected Fold view
+        # or a Fold transaction is pending; preserve the original controls.
+        if version == 2 and not active and not pending:
+            return
         for name in ('preview_button', 'confirm_button', 'cancel_button'):
             widget = getattr(self, name, None)
             if widget is not None:

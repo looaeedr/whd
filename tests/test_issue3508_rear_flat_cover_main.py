@@ -94,6 +94,10 @@ def exercise_main(source, original, opened, old_dxfs, tmp_path, monkeypatch):
         assert controls.frame.winfo_viewable() and controls.cover_button.winfo_viewable()
         assert controls.cover_enabled.get() and float(controls.cover_thickness.get()) == 2
         assert controls.rear_button.instate(('disabled',))
+        # Existing assembly actions share these controls with the new
+        # original-panel Fold transaction; restore must not disable them.
+        assert all(widget.instate(('!disabled',)) for widget in
+                   (controls.preview_button, controls.confirm_button, controls.cancel_button))
         view(2, two)
         # Click the actual cover, mapped by the existing physical rear Joint to the rear source.
         face = resolved[2].geometry.part('rear_flat_cover').mounting_faces[0]

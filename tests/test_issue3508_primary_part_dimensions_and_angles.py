@@ -356,7 +356,9 @@ def _check_saved_flat_cover_fold_callbacks(tmp_path, dual, rear=False):
     assert all(states[key]==("!disabled",) for key in states) and len(states)==3
     ctl.designer._phase6_3d_display_mode="assembly"
     ctl._sync_flat_cover_fold_buttons()
-    assert all(value==("disabled",) for value in states.values())
+    # Rear cover already had ordinary assembly cover/withdraw transactions.
+    # Returning from the Fold view must preserve their enabled buttons.
+    assert all(value==(("!disabled",) if rear else ("disabled",)) for value in states.values())
     ctl.designer._phase6_3d_display_mode="single"
     ctl._sync_flat_cover_fold_buttons()
     assert all(value==("!disabled",) for value in states.values())
