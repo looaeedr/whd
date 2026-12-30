@@ -133,6 +133,32 @@ def validate(snapshot):
     return base, view
 
 
+
+def _fold_owner_source(snapshot):
+    base, view = validate(snapshot)
+    return base, snapshot[KEY][RECORD], view
+
+
+def _reconfirm_fold_owner(base, row):
+    profile = tuple(FoldProfileSegment(**segment) for segment in row['profile'])
+    screws = tuple(StripScrewPlacement(**_strict_record(screw, _SCREW_FIELDS))
+                   for screw in row['screws'])
+    return confirm(base, expected_snapshot=base, identity=_HOST,
+                   seam_u=row['seam_u'], seam_v=row['seam_v'],
+                   strip_thickness_mm=row['strip_thickness_mm'],
+                   cover_thickness_mm=row['cover_thickness_mm'],
+                   profile=profile, screws=screws)
+
+
+def edit_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bounds=None):
+    from .wire_pull_shared_opening_strip_project import _edit_shared_parent_fold
+    # The explicit profile owner remains CHECK-only; no saved writer is added.
+    return _edit_shared_parent_fold(
+        snapshot, part_key, axis, operator_rows, opening_bounds=opening_bounds,
+        validate_owner=_fold_owner_source, reconfirm_owner=_reconfirm_fold_owner,
+        error_prefix='WIRE_PULL_SHARED_OPENING_STRIP_PROFILE_')
+
+
 def project_view(snapshot):
     return validate(snapshot)[1]
 

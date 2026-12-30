@@ -391,3 +391,70 @@ def _exercise_strip_main(tmp_path, monkeypatch, *, vertical):
         assert src.read_bytes()==before_bytes and not errors
     finally:
         root.destroy()
+
+
+@pytest.mark.requires_tk_display
+@pytest.mark.skipif(sys.platform.startswith('linux') and not os.environ.get('DISPLAY'),
+                    reason='requires native Tk display')
+@pytest.mark.parametrize('version',(11,40))
+def test_main_saved_single_seam_parent_fold_preview_cancel_save_open(tmp_path,monkeypatch,version):
+    import gui
+    from tests.test_issue3509_left_shared_opening_strip_project import _shared_fold_source
+    from tests.test_issue3508_primary_part_dimensions_and_angles import _menu_choice,_settle
+    source,check=_shared_fold_source('u_check' if version==11 else 'l_check')
+    path=write_project(tmp_path/'shared-parent-fold.p6fold',
+                       {'schema':PROJECT_SCHEMA,'snapshot':source})
+    old=path.read_bytes()
+    errors=[];callbacks=[]
+    root=tk.Tk()
+    root.report_callback_exception=lambda *args:callbacks.append(args[-1])
+    monkeypatch.setattr(messagebox,'showerror',lambda _title,msg,**kw:errors.append(msg))
+    try:
+        host=gui.Phase6PrimaryApplication(root);root.update()
+        designer,controller=host.fold_designer_app,host.project_controller
+        monkeypatch.setattr(filedialog,'askopenfilename',lambda **kw:str(path))
+        designer.project_file_menu.invoke(0);root.update()
+        ctl=designer._wire_pull_source_controls
+        ctl.assembly_opening_mode_button.invoke()
+        _menu_choice(designer.part_choice_menu,'封頭');root.update()
+        assert designer._phase6_3d_display_mode=='single'
+        assert all(b.instate(('!disabled',)) for b in (ctl.preview_button,ctl.confirm_button,ctl.cancel_button))
+        i=next(i for i,row in enumerate(designer.bend_ui.get_active_dict()['X'])
+               if row.get('phase6_key')=='yl1')
+        def stage():
+            v=designer.bend_ui.controls[i]['len'];v.set(str(int(v.get())+3));_settle(root)
+            assert ctl._preview is not None,ctl.status.get()
+            assert controller.committed_snapshot()==source
+            assert ctl._preview[1]['wire_pull_standard']['version']==version
+            assert len(ctl._preview[2].geometry.parts)==7
+        stage();candidate=ctl._preview[1]
+        assert api.project_wire_pull_left_shared_opening_strip_check_view(candidate).screw_pairs==check.screw_pairs
+        assert ctl.cancel_button.invoke();root.update()
+        assert controller.committed_snapshot()==source and path.read_bytes()==old
+        stage();path.write_bytes(old+b'\n')
+        try:
+            assert not ctl.confirm_button.invoke() and controller.committed_snapshot()==source
+        finally:
+            path.write_bytes(old)
+        assert ctl.cancel_button.invoke();root.update()
+        stage();assert ctl.confirm_button.invoke(),ctl.status.get()
+        root.update();assert controller.committed_snapshot()==candidate
+        target=tmp_path/'after.p6fold'
+        monkeypatch.setattr(filedialog,'asksaveasfilename',lambda **kw:str(target))
+        designer.project_file_menu.invoke(2);root.update()
+        assert read_project(target)['snapshot']==candidate
+        monkeypatch.setattr(filedialog,'askopenfilename',lambda **kw:str(target))
+        designer.project_file_menu.invoke(0);root.update()
+        assert controller.committed_snapshot()==candidate
+        assert path.read_bytes()==old
+        ctl=designer._wire_pull_source_controls
+        assert ctl.activate_part(check.strip.part_key);root.update()
+        assert ctl.preview_button.instate(('disabled',))
+        monkeypatch.setattr(filedialog,'asksaveasfilename',lambda **kw:pytest.fail('CHECK reached chooser'))
+        monkeypatch.setattr(filedialog,'askdirectory',lambda **kw:pytest.fail('CHECK reached chooser'))
+        designer.output_export_button.invoke();root.update()
+        blocker=('WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY' if version==11 else
+                 'WIRE_PULL_SHARED_OPENING_STRIP_PROFILE_CHECK_ONLY')
+        assert blocker in errors.pop() and not errors and not callbacks
+    finally:
+        root.destroy()

@@ -48,6 +48,15 @@ def validate(snapshot):
     return source, view
 
 
+def edit_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bounds=None):
+    def rebuild(source, original_snapshot):
+        row = original_snapshot[KEY][RECORD]
+        return confirm(source, expected_snapshot=source, identity=_HOST, seat_mm=row['seat_mm'])
+    return parent._edit_derived_fold_source(
+        snapshot, part_key, axis, operator_rows, opening_bounds=opening_bounds,
+        validate_owner=validate, rebuild_owner=rebuild)
+
+
 def withdraw(snapshot, *, expected_snapshot):
     parent._same_source(snapshot, expected_snapshot)
     return validate(snapshot)[0]

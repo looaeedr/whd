@@ -610,9 +610,11 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_saved_v39_withdraw_preview.py": 4,
     "tests/test_issue3509_right_individual_thickness_main.py": 8,
     "tests/test_issue3509_left_mixed_strip_junction.py": 9,
-    "tests/test_issue3509_left_mixed_strip_project.py": 9,
+    # Run 52739255573: lane 9 1979.23s; this whole suite ~571s; lane 3 1011.05s.
+    "tests/test_issue3509_left_mixed_strip_project.py": 3,
     "tests/test_issue3509_change_direction_main.py": 13,
-    "tests/test_issue3509_left_mixed_strip_main.py": 8,
+    # Same run: lane 8 timed out at 2100s, 99%; this whole Main suite ~808s; lane 2 836.48s.
+    "tests/test_issue3509_left_mixed_strip_main.py": 2,
     "tests/test_issue3509_left_shared_opening_strip_project.py": 6,
     # Run 52641956877: lane 6 timeout, module 318.77s; balance lane 5 after its 252.31s module moves to 17.
     "tests/test_issue3509_left_shared_opening_strip_main.py": 5,
