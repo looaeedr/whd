@@ -1686,7 +1686,7 @@ def _install_manual_marking_actions(s):
             main = copy_host.workspace_controller.workspace_snapshot()
             scope = s.manual_marking_draft.receiving_body_piece_scope
             request = bridge._phase6_composition(copy_app).receiving_bay_preview_request(
-                vars(bridge),scope[0],scope[1])
+                vars(bridge),scope[0],scope[1],selected_export_flags={"box_body":True})
             bound = api.resolve_receiving_bound_bay_export_geometry(request,live["receiving_layout"],
                 set_index=scope[0],bay_index=scope[1])
             fresh = api.open_selected_receiving_body_piece_marking_draft(

@@ -277,7 +277,9 @@ def _open_selected_receiving_body_piece_marking_editor(host,key,expected_scope):
         if (scope != expected_scope or adapter.layout != snapshot["receiving_layout"]
                 or (adapter.selection.set_index,adapter.selection.bay_index) != scope[:2]):
             raise ValueError("ROOT_MARKING_OWNER_STALE")
-        request = composition.receiving_bay_preview_request(vars(bridge),scope[0],scope[1])
+        request = composition.receiving_bay_preview_request(
+            vars(bridge),scope[0],scope[1],selected_export_flags={"box_body":True},
+        )
         bound = api.resolve_receiving_bound_bay_export_geometry(request,snapshot["receiving_layout"],
             set_index=scope[0],bay_index=scope[1])
         return snapshot,current,scope,bound

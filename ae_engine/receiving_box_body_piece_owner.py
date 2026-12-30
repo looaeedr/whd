@@ -321,11 +321,31 @@ def _require_actual_scope_stock(snapshot, draft, actual_geometry, *, set_index, 
     selected = api.open_selected_physical_marking_preview(actual_geometry, physical)
     canonical = draft.receipt.context.render_data
     projected = project_receiving_bay_legacy_aliases(snapshot, set_index=set_index, bay_index=bay_index)
-    if (physical != draft.receipt.source.selected_key or selected._render is not actual
-            or actual.scene != canonical.scene or not actual.material.equals(canonical.material)
-            or actual.fold_guides != canonical.fold_guides
-            or actual.unfolded_topology != canonical.unfolded_topology
-            or _source_sha256(projected, selected) != draft.source_sha256):
+    # Diagnose the exact failed authority check without changing any one of
+    # the conditions or substituting a saved stock render for the real Bay.
+    comparisons = {
+        "physical_key": physical == draft.receipt.source.selected_key,
+        "render_identity": selected._render is actual,
+        "scene": actual.scene == canonical.scene,
+        "material": actual.material.equals(canonical.material),
+        "fold_guides": actual.fold_guides == canonical.fold_guides,
+        "topology": actual.unfolded_topology == canonical.unfolded_topology,
+        "source_sha": _source_sha256(projected, selected) == draft.source_sha256,
+    }
+    failed = tuple(key for key, equal in comparisons.items() if not equal)
+    if failed:
+        from collections import Counter
+        import logging
+        a = Counter(map(repr, actual.scene.primitives))
+        b = Counter(map(repr, canonical.scene.primitives))
+        logging.getLogger(__name__).warning(
+            "RECEIVING_BODY_PIECE_SAVED_SOURCE_MISMATCH: scope=%s/%s %s mismatches=%s "
+            "actual_bounds=%s saved_bounds=%s actual_area=%s saved_area=%s "
+            "actual_only=%s saved_only=%s",
+            set_index, bay_index, draft.part_key, failed, actual.material.bounds, canonical.material.bounds,
+            actual.material.area, canonical.material.area,
+            tuple((a-b).items())[:8], tuple((b-a).items())[:8],
+        )
         raise ValueError("RECEIVING_BODY_PIECE_SAVED_SOURCE_MISMATCH")
     return actual, selected
 
