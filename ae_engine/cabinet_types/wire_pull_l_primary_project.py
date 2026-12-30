@@ -71,6 +71,16 @@ def validate(snapshot):
     return source, view
 
 
+def edit_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bounds=None):
+    def rebuild(source, original_snapshot):
+        row = original_snapshot[KEY][RECORD]
+        profile = tuple(FoldProfileSegment(**seg) for seg in row['profile'])
+        return confirm(source, expected_snapshot=source, identity=_HOST, profile=profile)
+    return parent._edit_derived_fold_source(
+        snapshot, part_key, axis, operator_rows, opening_bounds=opening_bounds,
+        validate_owner=validate, rebuild_owner=rebuild)
+
+
 def withdraw(snapshot, *, expected_snapshot):
     parent._same_source(snapshot, expected_snapshot)
     return validate(snapshot)[0]

@@ -172,3 +172,121 @@ def test_mixed_strip_operator_errors_show_chinese_and_keep_codes_in_diagnostics(
     message = strip_error_text(ValueError(unknown))
     assert message == '固定條操作未完成，請檢查來源及輸入後重試。'
     assert unknown in caplog.text and unknown not in message
+
+
+@pytest.mark.requires_tk_display
+@pytest.mark.skipif(sys.platform.startswith('linux') and not os.environ.get('DISPLAY'),
+                    reason='requires native Tk display')
+def test_main_saved_mixed_check_parent_fold_preview_cancel_save_and_reopen(tmp_path, monkeypatch):
+    _assert_main_mixed_check_parent_fold(tmp_path, monkeypatch, 25)
+
+
+@pytest.mark.requires_tk_display
+@pytest.mark.skipif(sys.platform.startswith('linux') and not os.environ.get('DISPLAY'),
+                    reason='requires native Tk display')
+@pytest.mark.parametrize('version', (30, 32))
+def test_main_saved_replacement_check_parent_fold(tmp_path, monkeypatch, version):
+    _assert_main_mixed_check_parent_fold(tmp_path, monkeypatch, version)
+
+
+def _assert_main_mixed_check_parent_fold(tmp_path, monkeypatch, version):
+    import gui
+    from tests.test_issue3509_left_mixed_strip_project import _confirmed
+    from tests.test_issue3508_primary_part_dimensions_and_angles import _menu_choice, _settle
+
+    if version == 25:
+        saved, original_check = _confirmed(_source())
+        workspace = api.project_wire_pull_left_mixed_u_strip_workspace
+        view_api = api.project_wire_pull_left_mixed_u_strip_project_check_view
+        blocker_text = '混合固定條目前只供檢查，不能輸出正式 DXF。'
+    else:
+        from tests.test_issue3509_l_primary_main import _base
+        from tests.test_issue3509_l_primary import _profile
+        parent = _base()
+        if version == 30:
+            saved, original_check = api.confirm_wire_pull_left_mixed_l_primary_check(
+                parent, expected_snapshot=parent, identity=('box_body','left'), profile=_profile('left'))
+            workspace = api.project_wire_pull_left_mixed_l_primary_workspace
+            view_api = api.project_wire_pull_left_mixed_l_primary_check_view
+            blocker_text = 'L 型主固定條只供檢查，不能輸出正式 DXF。'
+        else:
+            saved, original_check = api.confirm_wire_pull_left_mixed_flat_primary_check(
+                parent, expected_snapshot=parent, identity=('box_body','left'), seat_mm=50.)
+            workspace = api.project_wire_pull_left_mixed_flat_primary_workspace
+            view_api = api.project_wire_pull_left_mixed_flat_primary_check_view
+            blocker_text = '平板主固定條只供檢查，請確認配對孔並另存後再輸出正式 DXF。'
+    path=write_project(tmp_path/'mixed-parent-fold.p6fold',dict(schema=PROJECT_SCHEMA,snapshot=saved))
+    saved=read_project(path)['snapshot']
+    old_bytes=path.read_bytes()
+    original_proposal,*_=workspace(saved)
+    root=tk.Tk()
+    failures,callbacks=[],[]
+    root.report_callback_exception=lambda *args:callbacks.append(args[-1])
+    monkeypatch.setattr(messagebox,'showerror',lambda _title,msg,**kw:failures.append(msg))
+    try:
+        host=gui.Phase6PrimaryApplication(root)
+        root.update()
+        designer,controller=host.fold_designer_app,host.project_controller
+        monkeypatch.setattr(filedialog,'askopenfilename',lambda **kw:str(path))
+        designer.project_file_menu.invoke(0)
+        root.update()
+        ctl=designer._wire_pull_source_controls
+        ctl.assembly_opening_mode_button.invoke()
+        _menu_choice(designer.part_choice_menu,'封頭')
+        root.update()
+        assert designer._phase6_3d_display_mode=='single'
+        assert designer.designer_workspace.active_part=='head'
+        assert all(button.instate(('!disabled',)) for button in
+                   (ctl.preview_button,ctl.confirm_button,ctl.cancel_button))
+        index=next(i for i,r in enumerate(designer.bend_ui.get_active_dict()['X']) if r.get('phase6_key')=='yl1')
+        def stage():
+            var=designer.bend_ui.controls[index]['len']
+            var.set(str(int(var.get())+3))
+            _settle(root)
+            assert ctl._preview is not None,ctl.status.get()
+            assert controller.committed_snapshot()==saved
+            assert ctl._preview[1]['wire_pull_standard']['version']==version
+            assert len(ctl._preview[2].geometry.parts)==11
+        stage()
+        candidate=ctl._preview[1]
+        proposal, result, _, dims, *_=workspace(candidate)
+        assert proposal.spec.head_left_material_mm==original_proposal.spec.head_left_material_mm+3
+        assert designer._phase6_committed_source_dimensions==dims
+        check=view_api(candidate)
+        assert original_check.screw_pairs==check.screw_pairs
+        assert ctl.cancel_button.invoke()
+        root.update()
+        assert controller.committed_snapshot()==saved and path.read_bytes()==old_bytes
+        stage()
+        path.write_bytes(old_bytes+b'\n')
+        try:
+            assert not ctl.confirm_button.invoke() and controller.committed_snapshot()==saved
+        finally:
+            path.write_bytes(old_bytes)
+        assert ctl.cancel_button.invoke()
+        root.update()
+        stage()
+        assert ctl.confirm_button.invoke(),ctl.status.get()
+        root.update()
+        assert controller.committed_snapshot()==candidate
+        target=tmp_path/'mixed-parent-fold-after.p6fold'
+        monkeypatch.setattr(filedialog,'asksaveasfilename',lambda **kw:str(target))
+        designer.project_file_menu.invoke(2)
+        root.update()
+        assert read_project(target)['snapshot']==candidate
+        monkeypatch.setattr(filedialog,'askopenfilename',lambda **kw:str(target))
+        designer.project_file_menu.invoke(0)
+        root.update()
+        assert controller.committed_snapshot()==candidate and path.read_bytes()==old_bytes
+        ctl=designer._wire_pull_source_controls
+        assert ctl.activate_part(check.strips[0].part_key)
+        root.update()
+        assert ctl.preview_button.instate(('disabled',))
+        monkeypatch.setattr(filedialog,'asksaveasfilename',lambda **_:pytest.fail('CHECK opened DXF chooser'))
+        monkeypatch.setattr(filedialog,'askdirectory',lambda **_:pytest.fail('CHECK opened DXF chooser'))
+        designer.output_export_button.invoke()
+        root.update()
+        assert failures.pop()==blocker_text
+        assert not failures and not callbacks
+    finally:
+        root.destroy()

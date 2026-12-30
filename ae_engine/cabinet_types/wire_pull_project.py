@@ -850,6 +850,31 @@ def edit_right_flat_cover_source(snapshot, *, enabled, cover_thickness_mm=None):
     return _edit_side_cover_source(snapshot,side='right',enabled=enabled,cover_thickness_mm=cover_thickness_mm)
 
 
+def _edit_verified_parent_fold_source(base, part_key, axis, operator_rows, *, opening_bounds, error_prefix):
+    """Shared original-panel Fold transaction for an already-validated saved owner.
+
+    The owning caller alone validates the persisted receipt, reconstructs its
+    additions, checks physical witness and retains the original admission.
+    """
+    original, original_bounds = project_wire_pull_opening_controls(base)
+    if opening_bounds is not None and (
+            not isinstance(opening_bounds, (tuple, list))
+            or tuple(opening_bounds) != original_bounds):
+        raise ValueError(error_prefix + 'FOLD_OPENINGS_CHANGED')
+    updated = edit_part_fold_source(base, part_key, axis, operator_rows,
+                                   opening_bounds=original_bounds)
+    if updated == base:
+        return updated
+    proposal, bounds = project_wire_pull_opening_controls(updated)
+    if bounds != original_bounds:
+        raise ValueError(error_prefix + 'FOLD_OPENINGS_CHANGED')
+    if (proposal.spec.thickness != original.spec.thickness
+            or any(getattr(proposal, field) != getattr(original, field)
+                   for field in ('manual', 'options', 'overrides', 'additions', 'removed', 'sizes'))):
+        raise ValueError(error_prefix + 'SOURCE_CHANGED')
+    return updated
+
+
 def edit_part_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bounds=None):
     """Build a P1 source candidate from the existing single-part Fold editor.
 
@@ -879,6 +904,22 @@ def edit_part_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bo
     version = snapshot.get(KEY, {}).get("version")
     if type(version) is int and version in (16, 20):
         from .wire_pull_head_tail_flat_cover_project import edit_fold_source
+        return edit_fold_source(snapshot, part_key, axis, operator_rows,
+                                opening_bounds=opening_bounds)
+    if type(version) is int and version in (11, 40):
+        if version == 11:
+            from .wire_pull_shared_opening_strip_project import edit_fold_source
+        else:
+            from .wire_pull_shared_opening_strip_profile_project import edit_fold_source
+        return edit_fold_source(snapshot, part_key, axis, operator_rows,
+                                opening_bounds=opening_bounds)
+    if type(version) is int and version in (25, 30, 32):
+        if version == 25:
+            from .wire_pull_mixed_strip_project import edit_fold_source
+        elif version == 30:
+            from .wire_pull_l_primary_project import edit_fold_source
+        else:
+            from .wire_pull_flat_primary_project import edit_fold_source
         return edit_fold_source(snapshot, part_key, axis, operator_rows,
                                 opening_bounds=opening_bounds)
 

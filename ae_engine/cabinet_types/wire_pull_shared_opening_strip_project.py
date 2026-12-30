@@ -72,6 +72,70 @@ def _replay(base, row):
         screws=_require_two_covers(screws))
 
 
+
+def _fold_owner_source(snapshot):
+    base, row = _base(snapshot)
+    return base, row, _replay(base, row)
+
+
+def _reconfirm_fold_owner(base, row):
+    screws = tuple(StripScrewPlacement(**_strict_record(screw, _SCREW_FIELDS))
+                   for screw in row['screws'])
+    return confirm(base, expected_snapshot=base, identity=_HOST,
+                   seam_u=row.get('seam_u'), seam_v=row.get('seam_v'),
+                   strip_thickness_mm=row['strip_thickness_mm'],
+                   cover_thickness_mm=row['cover_thickness_mm'], screws=screws)
+
+
+def _original_fold_admission(snapshot):
+    # Reuse the saved writer's actual qualification; never infer from version.
+    try:
+        _saved_export_rows(snapshot)
+    except ValueError as exc:
+        if str(exc) != 'WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY':
+            raise
+        return False
+    return True
+
+
+def _edit_shared_parent_fold(snapshot, part_key, axis, operator_rows, *,
+                             opening_bounds, validate_owner, reconfirm_owner,
+                             error_prefix, admission=None):
+    from .wire_pull_project import _edit_verified_parent_fold_source
+
+    original = deepcopy(snapshot)
+    base, row, before = validate_owner(original)
+    updated = _edit_verified_parent_fold_source(base, part_key, axis, operator_rows,
+                                               opening_bounds=opening_bounds, error_prefix=error_prefix)
+    if updated == base:
+        if snapshot != original or _digest(snapshot) != _digest(original):
+            raise ValueError(error_prefix + 'SOURCE_CHANGED')
+        return deepcopy(original)
+    candidate, after = reconfirm_owner(updated, row)
+    if (before.identity != after.identity or before.opening_uv != after.opening_uv
+            or before.seam_u != after.seam_u or before.seam_v != after.seam_v
+            or before.screw_pairs != after.screw_pairs
+            or before.end_contacts != after.end_contacts
+            or before.seat_contact_areas != after.seat_contact_areas
+            or any(a.part_key != b.part_key or a.world_triangles != b.world_triangles
+                   or not a.render_data.material.equals_exact(b.render_data.material, 0.)
+                   for a, b in zip((before.strip, *before.covers),
+                                   (after.strip, *after.covers), strict=True))):
+        raise ValueError(error_prefix + 'FOLD_PHYSICAL_SOURCE_CHANGED')
+    if admission is not None and admission(original) != admission(candidate):
+        raise ValueError(error_prefix + 'FOLD_ADMISSION_CHANGED')
+    if snapshot != original or _digest(snapshot) != _digest(original):
+        raise ValueError(error_prefix + 'SOURCE_CHANGED')
+    return candidate
+
+
+def edit_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bounds=None):
+    return _edit_shared_parent_fold(
+        snapshot, part_key, axis, operator_rows, opening_bounds=opening_bounds,
+        validate_owner=_fold_owner_source, reconfirm_owner=_reconfirm_fold_owner,
+        error_prefix='WIRE_PULL_SHARED_STRIP_PROJECT_', admission=_original_fold_admission)
+
+
 def project_view(snapshot):
     base, row = _base(snapshot)
     return _replay(base, row)

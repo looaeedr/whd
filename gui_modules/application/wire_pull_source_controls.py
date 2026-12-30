@@ -24,6 +24,7 @@ _RIGHT_FACE = ('box_body', 'right')
 _LEFT_FACE = ('box_body', 'left')
 _HEAD_FACE = ('head', 'outer')
 _TAIL_FACE = ('tail', 'outer')
+_SAVED_STRIP_PARENT_FOLD_VERSIONS = (11, 25, 30, 32, 40)
 _FACE_LABELS = {
     ('lid', 'outer'): '前面',
     ('head', 'outer'): '封頭上面',
@@ -3725,7 +3726,7 @@ class WirePullSourceControls:
     def _sync_flat_cover_fold_buttons(self):
         source = self.controller.committed_snapshot() or {}
         version = source.get('wire_pull_standard', {}).get('version')
-        if type(version) is not int or version not in (16, 20):
+        if type(version) is not int or version not in (16, 20, *_SAVED_STRIP_PARENT_FOLD_VERSIONS):
             return
         key = self.designer.designer_workspace.active_part
         active = (self.designer._phase6_3d_display_mode == 'single'
@@ -3740,7 +3741,9 @@ class WirePullSourceControls:
     def _flat_cover_fold_available(self, key):
         source = self.controller.committed_snapshot() or {}
         version = source.get('wire_pull_standard', {}).get('version')
-        return (type(version) is int and version in (16, 20)
+        return (type(version) is int and version in (16, 20, *_SAVED_STRIP_PARENT_FOLD_VERSIONS)
+                and (version not in _SAVED_STRIP_PARENT_FOLD_VERSIONS or not any(getattr(self, name, None) is not None
+                                             for name in ('_strip_pending', '_right_strip_pending')))
                 and self._assembly_face_mode.get() == 'opening'
                 and key in ('box_body', 'head', 'tail', 'lid')
                 and not any(getattr(self, name, None) is not None for name in (
@@ -3759,6 +3762,16 @@ class WirePullSourceControls:
                          (self.tail_opening_enabled, self.tail_opening_fields),
                      ))
 
+    def _mixed_fold_operator_inputs(self):
+        # Raw GUI controls only; the saved physical owner is revalidated by Engine.
+        return tuple(var.get() for var in (
+            self.strip_axis, *self.strip_fields.values(), self.mixed_strip_seam_v,
+            self.mixed_strip_rows, self.mixed_strip_priority, self.seam_edit_axis,
+            self.seam_edit_value, self.l_side, self.l_seat, self.l_leg,
+            self.strip_profile, *self.strip_profile_fields.values(),
+            *(var for fields in self.strip_screw_fields for var in fields.values()),
+        ))
+
     def _flat_cover_fold_current(self, pending, *, allow_dirty=False):
         return (
             self._flat_cover_fold_available(pending['part_key'])
@@ -3768,12 +3781,24 @@ class WirePullSourceControls:
             and self.front_seal_enabled.get() == self._committed_proposal.options.seal
             and self._draft_removed == tuple(self._committed_proposal.removed)
             and self._v16_opening_inputs() == pending['opening_inputs']
+            and ('mixed_inputs' not in pending or
+                 self._mixed_fold_operator_inputs() == pending['mixed_inputs'])
             and self._head_tail_check_source_is_current(
                 pending, staged=pending.get('preview'),
                 staged_display=pending.get('preview') is not None,
                 allow_fold_dirty=allow_dirty,
             )
         )
+
+    @staticmethod
+    def _checked_fold_source_changed(pending):
+        version = pending['snapshot']['wire_pull_standard']['version']
+        if version == 11:
+            return ValueError('WIRE_PULL_SHARED_STRIP_PROJECT_SOURCE_CHANGED')
+        if version == 40:
+            return ValueError('WIRE_PULL_SHARED_OPENING_STRIP_PROFILE_SOURCE_CHANGED')
+        return ValueError('WIRE_PULL_MIXED_U_STRIP_PROJECT_SOURCE_CHANGED'
+                          if 'mixed_inputs' in pending else 'WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_CHANGED')
 
     def _stage_flat_cover_fold_inputs(self, key, axis, controls):
         if self._loading:
@@ -3788,9 +3813,11 @@ class WirePullSourceControls:
                     'part_key': key, 'axis': str(axis),
                     'opening_inputs': self._v16_opening_inputs(),
                 }
+                if snapshot['wire_pull_standard']['version'] in _SAVED_STRIP_PARENT_FOLD_VERSIONS:
+                    pending['mixed_inputs'] = self._mixed_fold_operator_inputs()
             if (pending['part_key'] != key or pending['axis'] != str(axis)
                     or not self._flat_cover_fold_current(pending, allow_dirty=True)):
-                raise ValueError('WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_CHANGED')
+                raise self._checked_fold_source_changed(pending)
             rows = tuple({field: ctrl[field].get() for field in ('len', 'angle') if field in ctrl}
                          for ctrl in controls)
             if (pending.get('rows') == rows and self._preview is not None
@@ -3808,18 +3835,33 @@ class WirePullSourceControls:
             pending['snapshot'], pending['part_key'], pending['axis'], pending['rows'],
             opening_bounds=self._source_opening_bounds,
         )
-        proposal, check, dimensions = self._head_tail_cover_view_source(candidate)
-        result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=candidate))
+        proposal, result, dimensions = self._checked_parent_fold_projection(candidate)
         return proposal, candidate, result, dimensions
+
+    def _checked_parent_fold_projection(self, snapshot):
+        version = snapshot['wire_pull_standard']['version']
+        if version in (11, 40):
+            proposal, result, _ = api.project_wire_pull_left_shared_opening_strip_workspace(snapshot)
+            dimensions = None
+        elif version == 25:
+            proposal, result, _, dimensions = api.project_wire_pull_left_mixed_u_strip_workspace(snapshot)
+        elif version == 30:
+            proposal, result, _, dimensions, _ = api.project_wire_pull_left_mixed_l_primary_workspace(snapshot)
+        elif version == 32:
+            proposal, result, _, dimensions, _ = api.project_wire_pull_left_mixed_flat_primary_workspace(snapshot)
+        else:
+            proposal, _, dimensions = self._head_tail_cover_view_source(snapshot)
+            result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=snapshot))
+        return proposal, result, dimensions
 
     def _preview_flat_cover_fold(self):
         pending = self._flat_cover_fold_edit
         try:
             if not self._flat_cover_fold_current(pending, allow_dirty=True):
-                raise ValueError('WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_CHANGED')
+                raise self._checked_fold_source_changed(pending)
             proposal, candidate, result, dimensions = self._flat_cover_fold_candidate(pending)
             if not self._flat_cover_fold_current(pending, allow_dirty=True):
-                raise ValueError('WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_CHANGED')
+                raise self._checked_fold_source_changed(pending)
             if candidate == pending['snapshot']:
                 self._cancel_flat_cover_fold()
                 return True
@@ -3835,7 +3877,9 @@ class WirePullSourceControls:
             self._bind_active_part_profiles(pending['part_key'], result)
             self._refresh_fixed_group_list(proposal, snapshot=candidate)
             self._sync_assembly_cover_actions()
-            self.status.set('Engine 預覽原板尺寸；外貼蓋仍僅供檢查，尚未確認。')
+            self.status.set('Engine 預覽原板尺寸；尚未確認，正式出圖仍須保存來源驗證。'
+                            if candidate['wire_pull_standard']['version'] == 11 else
+                            'Engine 預覽原板尺寸；組合件仍僅供檢查，尚未確認。')
             return True
         except (OSError, ValueError, TypeError, OverflowError, KeyError) as exc:
             self.status.set(part_fold_error_text(exc))
@@ -3846,11 +3890,11 @@ class WirePullSourceControls:
         try:
             if (self._preview is None or self._pending_part_fold_edit is not None
                     or not self._flat_cover_fold_current(pending)):
-                raise ValueError('WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_CHANGED')
+                raise self._checked_fold_source_changed(pending)
             proposal, candidate, result, dimensions = self._flat_cover_fold_candidate(pending)
             if (candidate != self._preview[1] or result.geometry != self._preview[2].geometry
                     or dimensions != pending['dimensions'] or not self._flat_cover_fold_current(pending)):
-                raise ValueError('WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_CHANGED')
+                raise self._checked_fold_source_changed(pending)
             self.controller.confirm_designer(candidate)
             self.designer._phase6_input_snapshot.clear()
             self.designer._phase6_input_snapshot.update(deepcopy(candidate))
@@ -3865,7 +3909,9 @@ class WirePullSourceControls:
             self._display(proposal, result, confirmed=True, render=False,
                           display_dimensions=dimensions)
             self._bind_active_part_profiles(pending['part_key'], result)
-            self.status.set('已確認原板尺寸；請存檔。外貼蓋仍僅供檢查。')
+            self.status.set('已確認原板尺寸；請存檔。正式出圖仍須通過 Engine 來源驗證。'
+                            if candidate['wire_pull_standard']['version'] == 11 else
+                            '已確認原板尺寸；請存檔。組合件仍僅供檢查。')
             return True
         except (OSError, ValueError, TypeError, OverflowError, KeyError) as exc:
             self.status.set(part_fold_error_text(exc))
@@ -3877,8 +3923,7 @@ class WirePullSourceControls:
         self._flat_cover_fold_edit = self._preview = self._pending_part_fold_edit = None
         self._dirty = False
         self._dirty_fields.clear()
-        proposal, _, dimensions = self._head_tail_cover_view_source(snapshot)
-        result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=snapshot))
+        proposal, result, dimensions = self._checked_parent_fold_projection(snapshot)
         self.designer._phase6_committed_source_result = result
         self.restore(snapshot)
         self.designer._phase6_3d_display_mode = 'single'
@@ -3894,7 +3939,11 @@ class WirePullSourceControls:
         if self._independent_pending is not None or (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') == 14:
             self.status.set('需先撤除獨立蓋板，再編輯原板件。')
             return
-        if self._right_strip_pending is not None or self._strip_pending is not None or (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') in (11, 25, 30, 31, 32, 33, 40):
+        version = (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version')
+        if (self._right_strip_pending is not None or self._strip_pending is not None
+                or (version in (11, 25, 30, 31, 32, 33, 40)
+                    and (version not in _SAVED_STRIP_PARENT_FOLD_VERSIONS or not self._flat_cover_fold_available(
+                        str(self.designer.designer_workspace.active_part or ''))))):
             self.status.set('需先撤除已儲存的固定條，再編輯原板件。')
             return
         if self._corner_preview_active or (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') in (10, 36):
@@ -4011,7 +4060,9 @@ class WirePullSourceControls:
         if self._flat_cover_fold_available(key):
             if self.designer._phase6_3d_display_mode == 'assembly':
                 self._cancel_face()
-            return self._bind_active_part_profiles(key)
+            bound = self._bind_active_part_profiles(key)
+            self._sync_flat_cover_fold_buttons()
+            return bound
         if self._cover_transaction():
             import fold_designer_bridge as bridge
             bridge._phase6_show_assembly(self.designer)
@@ -4030,7 +4081,9 @@ class WirePullSourceControls:
         if self.designer._phase6_3d_display_mode == 'assembly':
             self._cancel_face()
         self._pending_part_fold_edit = None
-        return self._bind_active_part_profiles(key)
+        bound = self._bind_active_part_profiles(key)
+        self._sync_flat_cover_fold_buttons()
+        return bound
 
     def _display(self, proposal, result, *, confirmed=False, render=True,
                  keep_selected_opening=False, keep_selected_face=False, display_dimensions=None):

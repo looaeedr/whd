@@ -125,6 +125,57 @@ def change_seam(snapshot, *, expected_snapshot, axis, position):
                    strip_thickness_mm=row['strip_thickness_mm'], priority=row['priority'])
 
 
+def edit_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bounds=None):
+    """Edit the original panel through P1; rederive only this saved CHECK.
+
+    Original split identity, authored seam and pair/contact evidence are
+    mandatory. Neither the prior CHECK geometry nor its digest authorizes a
+    replacement; the existing confirm owner replays the edited base.
+    """
+    from .wire_pull_project import _edit_verified_parent_fold_source
+
+    original_snapshot = deepcopy(_decode(snapshot))
+    base, previous = validate(original_snapshot)
+    updated = _edit_verified_parent_fold_source(base, part_key, axis, operator_rows,
+                                               opening_bounds=opening_bounds, error_prefix=_PREFIX)
+    if updated == base:
+        _same_source(snapshot, original_snapshot)
+        return deepcopy(snapshot)
+    row = original_snapshot[KEY][RECORD]
+    candidate, view = confirm(updated, expected_snapshot=updated, identity=_IDENTITY,
+                              **{key: row[key] for key in _OPERANDS})
+    _require_same_fold_physical_source(previous, view)
+    _same_source(snapshot, original_snapshot)
+    return candidate
+
+
+def _require_same_fold_physical_source(previous, view):
+    # The parent and the authored replacement use the same physical checks.
+    if (_identity_witness(view) != _identity_witness(previous)
+            or view.opening_uv != previous.opening_uv
+            or view.screw_pairs != previous.screw_pairs
+            or view.cover_seats != previous.cover_seats
+            or view.host_contacts != previous.host_contacts
+            or view.junction_contacts != previous.junction_contacts):
+        raise ValueError(_PREFIX + 'FOLD_PHYSICAL_SOURCE_CHANGED')
+
+
+def _edit_derived_fold_source(snapshot, part_key, axis, operator_rows, *,
+                              opening_bounds, validate_owner, rebuild_owner):
+    """Edit the validated U parent, then replay the existing CHECK owner."""
+    original_snapshot = deepcopy(_decode(snapshot))
+    source, previous = validate_owner(original_snapshot)
+    updated = edit_fold_source(source, part_key, axis, operator_rows,
+                               opening_bounds=opening_bounds)
+    if updated == source:
+        _same_source(snapshot, original_snapshot)
+        return deepcopy(snapshot)
+    candidate, view = rebuild_owner(updated, original_snapshot)
+    _require_same_fold_physical_source(previous, view)
+    _same_source(snapshot, original_snapshot)
+    return candidate
+
+
 def project_view(snapshot):
     return validate(snapshot)[1]
 
