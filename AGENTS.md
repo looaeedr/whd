@@ -35,6 +35,8 @@ whd_schema: WHD_DOC_META_V1
 - GitHub repository default `main` 是歷史分支；GitHub fetch/search 未指定 ref 或無法證明所讀分支／HEAD 時不能當成施工證據，必須重讀 `localX`。使用 CoreELEC/RC/DC 不是因為 `localX` 需要本機 checkout，而只在當次使用者明確選擇對應裝置與操作並通過外部核准時採用；一般 `/派工`、BUG 修復、QA、治理改動不探測 CoreELEC。
 - 舊 `NON_PRODUCT_GOVERNANCE_DIRECT_X` 僅供歷史事件分類；現在治理變更也先走 `localX`，不因治理白名單繞過正式 X 的當次 `/推推`（使用者驗收與發布授權）或受信任發布閘門。
 
+- **Draft 開發階段與最終驗收分級（#3721）**：僅 `localX` Draft 產品 PR 跑既有 exact HEAD 定向／治理檢查，Canonical Product Regression 明確維持未通過；完成開發後由執行者標記 Ready for review，該事件啟動同一 exact HEAD 的原 18 分片、完整 JUnit、52 項 CPR/AC 與所有必要 CI。再有新 SHA 仍需該 SHA 完整驗收。禁止把 Draft 跳過分片當作 GREEN／合併依據；正式 X 不採 Draft 快速路徑，仍依原發布硬閘門。既有合法 GREEN 重用之嚴格條件不變。
+
 ## 【不得違反】GUI／CADSplit 製造資料／製造／輸出責任鏈
 
 `GUI／CADSplit 操作來源（來源可不同、Engine 契約相同） → WHD 公開 Engine API〔Family／Policy／Topology／Set-Bay（需要時）〕 → PartSpec／FinalScene → 同源 2D／3D／DXF → 正式驗證`

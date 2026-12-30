@@ -97,7 +97,7 @@ def _fit_equal_3d(ax, triangles):
 def show_tail_d4_check_window(
     parent, *, flat, check, body_world, placed_world, first_axis,
     save_dxf, assembly_check, world_source_faces=None,
-    world_source_uv=None, world_candidate=None,
+    world_source_uv=None, world_candidate=None, trial_callback=None,
 ):
     """Open a native Tk CHECK-only view: 2D, assembled 3D, upper, both roots."""
     # The candidate world shell has one UV-source triplet PER displayed
@@ -166,6 +166,10 @@ def show_tail_d4_check_window(
     ttk.Button(toolbar,text="另存看圖 DXF（非加工）",command=save).pack(
         side=tk.RIGHT,padx=4,
     )
+    if callable(trial_callback):
+        ttk.Button(toolbar, text="首件試作匯出（未認證）", command=trial_callback).pack(
+            side=tk.RIGHT, padx=4,
+        )
     figure=Figure(figsize=(14.5,8.6),dpi=100)
     grid=figure.add_gridspec(2,3,height_ratios=(1,1),hspace=.22,wspace=.25)
     flat_ax=figure.add_subplot(grid[0,0])
@@ -187,6 +191,17 @@ def show_tail_d4_check_window(
             flat_ax.plot((primitive.p1.x,primitive.p2.x),
                          (primitive.p1.y,primitive.p2.y),
                          color="#b7791f",linewidth=.9,linestyle="--")
+        elif isinstance(primitive,manufacturing_api.TailD4PreviewPolylinePrimitive) and primitive.layer=="MARKING":
+            xy=[(p.x,p.y) for p in primitive.points]
+            if primitive.closed:xy.append(xy[0])
+            flat_ax.plot([v[0] for v in xy],[v[1] for v in xy],
+                         color="#9b278f",linewidth=.9)
+        elif isinstance(primitive,manufacturing_api.TailD4PreviewCirclePrimitive) and primitive.layer=="MARKING":
+            flat_ax.add_patch(Circle((primitive.center.x,primitive.center.y),
+                             primitive.radius,fill=False,edgecolor="#9b278f",linewidth=.9))
+        elif isinstance(primitive,manufacturing_api.TailD4PreviewLinePrimitive) and primitive.layer=="MARKING":
+            flat_ax.plot((primitive.p1.x,primitive.p2.x),(primitive.p1.y,primitive.p2.y),
+                         color="#9b278f",linewidth=.9)
     flat_ax.set_title("2D 真 CUTTING／原孔／有限 BEND 參考",fontsize=10)
     flat_ax.set_aspect("equal",adjustable="box")
     flat_ax.set_xlabel("X mm");flat_ax.set_ylabel("Y mm")

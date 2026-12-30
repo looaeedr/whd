@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: whd-gui-engine-api-boundary-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   gui-engine-api-boundary:
     name: GUI Engine API Ownership Gate
@@ -26,6 +30,7 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+          cache: pip
       - name: Enforce exact base to head ownership boundary
         shell: bash
         env:
