@@ -600,7 +600,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_right_strip_dual_endcaps_main.py": 0,
     "tests/test_issue3509_right_strip_saved_source.py": 9,
     "tests/test_issue3509_right_individual_thickness.py": 17,
-    "tests/test_issue3509_right_full_pairs_formal.py": 11,
+    # Run 52639668834: whole module 286.84s, lane 2 805.04s; leave headroom for last native test.
+    "tests/test_issue3509_right_full_pairs_formal.py": 2,
     # v39 withdrawal: native Main and persisted Engine replay remain separate.
     # New base 6f5bad72: lane 5 = 831.07s, lane 13 = 967.35s; v39 actual passes observed ~408s / ~211s.
     "tests/test_issue3509_right_full_pairs_withdrawal_main.py": 2,
@@ -611,11 +612,13 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_change_direction_main.py": 13,
     "tests/test_issue3509_left_mixed_strip_main.py": 8,
     "tests/test_issue3509_left_shared_opening_strip_project.py": 6,
-    "tests/test_issue3509_left_shared_opening_strip_main.py": 6,
+    # Run 52639668834: lane 6 1437.76s, whole module 268.51s, lane 5 908.25s.
+    "tests/test_issue3509_left_shared_opening_strip_main.py": 5,
     "tests/test_issue3508_left_fixed_pair_check.py": 14,
     "tests/test_issue3508_left_cover_seal_pairs_check.py": 1,
     "tests/test_issue3508_left_cover_seal_main.py": 3,
-    "tests/test_issue3508_left_cover_auto_seal_main.py": 11,
+    # Run 52639668834: lane 11 timeout at 99%; whole module 180.04s, lane 17 864.03s.
+    "tests/test_issue3508_left_cover_auto_seal_main.py": 17,
     "tests/test_issue3508_right_cover_seal_pairs.py": 17,
     "tests/test_issue3508_opposed_right_seal_check.py": 9,
     "tests/test_issue3508_opposed_right_seal_saved_check.py": 11,
