@@ -187,3 +187,19 @@ def test_product_pr_trigger_covers_worker_gui_manufacturing_and_test_authority()
     assert sorted(shard_ids) == list(range(18))
     assert "name: Canonical Product Regression" in source
     assert "--merge-junit junit/shard-17.xml" in source
+
+
+def test_cadcraft_pr_cache_and_cancellation_keep_manual_evidence_independent():
+    """Cancel only superseded PR runs, never a manual independent evidence run."""
+    for filename, setup_jobs in (
+        ("whd-issue1959-cadcraft-command-draw.yml", 2),
+        ("whd-cadcraft-hole-preview-crosscheck.yml", 1),
+        ("whd-nfb-v5-cadcraft-crosscheck.yml", 1),
+    ):
+        source = (ROOT / ".github/workflows" / filename).read_text(encoding="utf-8")
+        assert "workflow_dispatch:" in source
+        assert "group: " + filename.removesuffix(".yml") + "-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}" in source
+        assert "cancel-in-progress: ${{ github.event_name == 'pull_request' }}" in source
+        assert source.count("uses: actions/setup-python@") == setup_jobs
+        assert source.count("cache: pip") == setup_jobs
+        assert source.count("cache-dependency-path: requirements.txt") == setup_jobs
