@@ -194,6 +194,16 @@ class Phase6DesignerWorkspace:
             self.mark_dirty()
         return changed
 
+    def commit_selected_receiving_body_piece_marking(
+        self, opened, marks, *, read_current, commit_layout,
+    ):
+        changed = self._shared_state.commit_selected_receiving_body_piece_marking(
+            opened, marks, read_current=read_current, commit_layout=commit_layout,
+        )
+        if changed:
+            self.mark_dirty()
+        return changed
+
     def commit_quantity_owner_marking(self, snapshot, receipt, marks, *, version_id, geometry):
         changed = self._shared_state.commit_quantity_owner_marking(
             {**snapshot, **self.snapshot()}, receipt, marks, version_id=version_id, geometry=geometry,

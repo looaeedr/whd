@@ -147,7 +147,13 @@ whd_schema: WHD_DOC_META_V1
 ## [CURRENT] #3414 受電箱單 Bay 箱身原出圖與同檔實體打標（2026-12-30）
 
 - 已存同一實體專案內不同 owner 的 scoped 底板打標可複製至箱身左／後／右分片，僅限唯一已確認 Receiving Bay；來源與當前目標須保留原 saved/live receipt、owner、SHA、實體身分及原文字圖元，來源漂移與同 owner 拒絕。GUI 只轉交現有選擇與 receipt。
-- 單 Bay、原已確認 NFB CSV／實體 BasePlate、只選箱身、原正式 EAR route 可用且目標為已驗證的箱身實體 owner 時，Engine 以原 owner literal witness 與原 EAR 物理接觸 witness 同時驗證，仍走既有 formed-fixing-plate 正式批次；原材料、折線及其他圖元不變，僅目標加已核對 MARKING。實際 DXF 重開、byte seal、最後發布前後 current source guard 與原子回滾不可省略。此窄幅 owner 接線不擴及其他選片、分組或多 Bay；原已合格的既有出圖不變，非驗證 owner、CHECK 及原無資格 NFB／EAR／PAD 仍按原守門拒絕，非新製造出口或整櫃 MFG-2 資格授予。
+- 單 Bay、原已確認 NFB CSV／實體 BasePlate、只選箱身、原正式 EAR route 可用且目標為已驗證的箱身實體 owner 時，Engine 以原 owner literal witness 與原 EAR 物理接觸 witness 同時驗證，仍走既有 formed-fixing-plate 正式批次；原材料、折線及其他圖元不變，僅目標加已核對 MARKING。實際 DXF 重開、byte seal、最後發布前後 current source guard 與原子回滾不可省略。本條單 Bay root owner 接線不擴及其他選片、分組或多 Bay；原已合格的既有出圖不變，非驗證 owner、CHECK 及原無資格 NFB／EAR／PAD 仍按原守門拒絕，非新製造出口或整櫃 MFG-2 資格授予。
+
+## [CURRENT] #3414 受電箱明確 Set/Bay 箱身分片打標與原逐片出圖
+
+- 多 Bay 箱身左／後／右各自依實際 Set/Bay 的持久化分片 occupant 身分保存手動 MARKING；stable_id、板名、相同 Stock SHA、底板／中隔 owner 及原全域箱身結構 owner 都不是其實體 owner。原結構 owner 只作世代邊界。Bay 移除重增、實體結構退役、已保存後板模式變更應退役受影響 occupant；僅 runtime 選連／模式投影不得誤退原 owner。原未解 scope 的單 Bay root 墨線不得重新掛入其他 Bay，選中此墨線時原守門拒絕。
+- GUI 僅轉交原選取 Set/Bay、原 same-operation bound geometry 與現有打標工具。Confirm 經 Engine 驗證實體來源、saved/live owner、source SHA，將原 receiving_layout、結構世代與原 root marking ledger 共同提交，不得以單獨 role feature 或重簽 seal 取代。保存重開保持已確認 occupant；同專案已存底板／其他實體分片墨線複製續用原檔案 SHA、原驗證 literal/group placement、來源與目標 owner/stock、群組新 ID 及最後 Confirm 檢查；不能複製製造資格或同一實體。錯欄位、來源漂移與舊 receipt 拒絕。
+- 只選箱身、明確「逐連逐片(箱身打標)」、同原 export_current_receiving_multibay_dxf 的 bound Bay 與正常出圖資格；先核每個選中實體的原 saved/live pre-EAR stock 及原 EAR 物理來源，再由原 MARKING projector 附加已驗墨線。原 CUTTING、BEND、孔位、EAR 及未選／其他板件不變，原 writer 逐片重開、byte seals、前後 source guard 與原子回滾仍須通過。不默改 ALL／分組選項，不新增製造權威、不放行原 CHECK/NFB/PAD 或整櫃 MFG-2。縮回單 Bay 僅原有效 scoped occupant 與未變 stock 可走同一逐片路徑；實際尺寸／接縫孔變更必拒舊 seal，已退役墨線保存但不轉掛。
 
 ## [CURRENT] #2517 Quantity 封頭尾 Hole Editor 實體 T 與正式 Request 同源（2026-11-11）
 

@@ -157,7 +157,15 @@ def build_left_panel(host, ctrl_pad_frame):
             choices = ("PER_SET", "ALL", "END_VS_MIDDLE")
             if manufacturing_api.supports_saved_c_physical_export_mode(source):
                 choices += (manufacturing_api.SAVED_C_PHYSICAL_EXPORT_MODE,)
+            if manufacturing_api.supports_scoped_body_piece_physical_export_mode(source):
+                choices += (manufacturing_api.SCOPED_BODY_PIECE_PHYSICAL_EXPORT_MODE,)
             host.receiving_dxf_group_combo.configure(values=choices)
+            if host.receiving_dxf_group_mode_var.get() == manufacturing_api.SCOPED_BODY_PIECE_PHYSICAL_EXPORT_MODE:
+                host.receiving_dxf_group_preview_var.set(
+                    "輸出：已選箱身逐連實體逐片 DXF" if manufacturing_api.SCOPED_BODY_PIECE_PHYSICAL_EXPORT_MODE in choices
+                    else "目前沒有多Bay箱身打標逐片輸出來源，請重新選擇"
+                )
+                return
             if host.receiving_dxf_group_mode_var.get() == manufacturing_api.SAVED_C_PHYSICAL_EXPORT_MODE:
                 host.receiving_dxf_group_preview_var.set(
                     "輸出：已選合法板件逐片 DXF" if manufacturing_api.SAVED_C_PHYSICAL_EXPORT_MODE in choices

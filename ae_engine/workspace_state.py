@@ -532,6 +532,51 @@ class SharedWorkspaceState:
         self._box_body_structure, self._root_marking_store = structure, ledger
         return changed
 
+    def commit_selected_receiving_body_piece_marking(
+        self, opened, marks, *, read_current, commit_layout,
+    ):
+        """One synchronous CAS across the actual scoped layout and shared ledger."""
+        from .receiving_box_body_piece_owner import (
+            prepare_receiving_body_piece_marking_commit, open_selected_receiving_body_piece_marking_draft,
+        )
+        from .operator_root_marking_store import _root_store
+        if not callable(read_current) or not callable(commit_layout):
+            raise ValueError("ROOT_MARKING_CURRENT_SOURCE_REQUIRED")
+        workspace = self.snapshot()
+        current, current_workspace, scope, bound = read_current()
+        if (normalize_box_body_structure_state(current.get("box_body_structure")) != self._box_body_structure
+                or _root_store(current) != self._root_marking_store):
+            raise ValueError("ROOT_MARKING_WORKSPACE_STALE")
+        fresh = open_selected_receiving_body_piece_marking_draft(
+            current, opened.part_key, scope, bound_geometry=bound, current_workspace=current_workspace,
+        )
+        if fresh != opened:
+            raise ValueError("ROOT_MARKING_DRAFT_STALE")
+        candidate = prepare_receiving_body_piece_marking_commit(
+            current, opened, marks, set_index=scope[0], bay_index=scope[1],
+        )
+        latest, latest_workspace, latest_scope, latest_bound = read_current()
+        if (latest != current or latest_workspace != current_workspace
+                or latest_scope != scope or self.snapshot() != workspace
+                or open_selected_receiving_body_piece_marking_draft(
+                    latest,opened.part_key,scope,bound_geometry=latest_bound,
+                    current_workspace=latest_workspace,
+                ) != opened):
+            raise ValueError("ROOT_MARKING_WORKSPACE_STALE")
+        structure = normalize_box_body_structure_state(candidate["box_body_structure"])
+        ledger = _root_store(candidate)
+        layout = candidate["receiving_layout"]
+        if (layout == current["receiving_layout"] and structure == self._box_body_structure
+                and ledger == self._root_marking_store):
+            return False
+        # The application layout port must validate fully before its one
+        # synchronous assignment, with no UI callbacks or nested events.
+        # Only plain validated in-memory assignments follow that port.
+        commit_layout(current["receiving_layout"], layout, scope,
+            box_body_structure=deepcopy(structure),root_marking_store=deepcopy(ledger))
+        self._box_body_structure, self._root_marking_store = structure, ledger
+        return True
+
     def commit_quantity_owner_marking(self, snapshot, receipt, marks, *, version_id, geometry):
         from dataclasses import replace
         from .operator_quantity_marking_owner import (

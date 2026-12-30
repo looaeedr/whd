@@ -70,6 +70,9 @@ def plan_receiving_multibay_export_source(
         scoped_singleton = bool(plan_scoped_base_plate_normal_output(
             saved_snapshot, flags, group_mode,
         ))
+        from .receiving_box_body_piece_owner import selected_scoped_body_piece_marking_keys
+        scoped_singleton = scoped_singleton or bool(
+            flags.get("box_body") and selected_scoped_body_piece_marking_keys(saved_snapshot))
     eligible = receiving_set_bay and (
         count > 1 or (count == 1 and group_mode is not None) or scoped_singleton
     )

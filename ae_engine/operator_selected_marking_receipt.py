@@ -40,6 +40,7 @@ class SelectedPhysicalMarkingReceipt:
     _normal_draft: object = field(default=None, repr=False)
     _editor_context: object = field(default=None, repr=False)
     marking_only: bool = False
+    receiving_body_piece_scope: tuple | None = None
 
     @property
     def allowed_tools(self):
