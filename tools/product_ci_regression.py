@@ -588,7 +588,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_wire_pull_split_main.py": 11,
     "tests/test_issue3509_wire_pull_fixed_pairs_main.py": 0,
     "tests/test_issue3509_three_cover_check_main.py": 13,
-    "tests/test_issue3509_wire_pull_saved_diagnostics_main.py": 12,
+    # Run 52641956877: lane 12 timeout, whole module 261.72s, lane 7 871.59s.
+    "tests/test_issue3509_wire_pull_saved_diagnostics_main.py": 7,
     "tests/test_issue3509_independent_cover_saved_export.py": 17,
     "tests/test_issue3509_wire_pull_split_view.py": 14,
     "tests/test_issue3509_left_shared_opening_folded_strip_check.py": 17,
@@ -611,7 +612,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_change_direction_main.py": 13,
     "tests/test_issue3509_left_mixed_strip_main.py": 8,
     "tests/test_issue3509_left_shared_opening_strip_project.py": 6,
-    "tests/test_issue3509_left_shared_opening_strip_main.py": 6,
+    # Run 52641956877: lane 6 timeout, module 318.77s; balance lane 5 after its 252.31s module moves to 17.
+    "tests/test_issue3509_left_shared_opening_strip_main.py": 5,
     "tests/test_issue3508_left_fixed_pair_check.py": 14,
     "tests/test_issue3508_left_cover_seal_pairs_check.py": 1,
     "tests/test_issue3508_left_cover_seal_main.py": 3,
@@ -626,7 +628,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_rear_cover_seal_project.py": 5,
     "tests/test_issue3508_rear_cover_seal_main.py": 16,
     "tests/test_issue3508_left_fixed_pair_main.py": 3,
-    "tests/test_issue3508_left_fixed_pair_formal_main.py": 5,
+    # Run 52641956877: module 252.31s, lane 5 1157.59s, lane 17 857.33s.
+    "tests/test_issue3508_left_fixed_pair_formal_main.py": 17,
     "tests/test_issue3508_fw_opening_defaults.py": 11,
     "tests/test_issue3508_fixed_screw_thresholds.py": 6,
     "tests/test_issue3508_left_fixed_pair_drift_main.py": 1,
