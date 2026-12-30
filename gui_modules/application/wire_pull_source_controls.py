@@ -3730,7 +3730,7 @@ class WirePullSourceControls:
     def _sync_flat_cover_fold_buttons(self):
         source = self.controller.committed_snapshot() or {}
         version = source.get('wire_pull_standard', {}).get('version')
-        if type(version) is not int or version not in (16, 20, *_SAVED_STRIP_PARENT_FOLD_VERSIONS):
+        if type(version) is not int or version not in (2, 16, 20, *_SAVED_STRIP_PARENT_FOLD_VERSIONS):
             return
         key = self.designer.designer_workspace.active_part
         active = (self.designer._phase6_3d_display_mode == 'single'
@@ -3745,7 +3745,7 @@ class WirePullSourceControls:
     def _flat_cover_fold_available(self, key):
         source = self.controller.committed_snapshot() or {}
         version = source.get('wire_pull_standard', {}).get('version')
-        return (type(version) is int and version in (16, 20, *_SAVED_STRIP_PARENT_FOLD_VERSIONS)
+        return (type(version) is int and version in (2, 16, 20, *_SAVED_STRIP_PARENT_FOLD_VERSIONS)
                 and (version not in _SAVED_STRIP_PARENT_FOLD_VERSIONS or not any(getattr(self, name, None) is not None
                                              for name in ('_strip_pending', '_right_strip_pending')))
                 and self._assembly_face_mode.get() == 'opening'
@@ -3777,11 +3777,17 @@ class WirePullSourceControls:
         ))
 
     def _flat_cover_fold_current(self, pending, *, allow_dirty=False):
+        rear_input = pending.get('rear_cover_inputs')
+        cover_unchanged = (
+            (rear_input[0] is True
+             and (self.cover_enabled.get(), self.cover_thickness.get()) == rear_input)
+            if rear_input is not None else not self.cover_enabled.get()
+        )
         return (
             self._flat_cover_fold_available(pending['part_key'])
             and self.designer.designer_workspace.active_part == pending['part_key']
-            and not (self.cover_enabled.get() or self.left_cover_enabled.get()
-                     or self.right_cover_enabled.get())
+            and cover_unchanged
+            and not (self.left_cover_enabled.get() or self.right_cover_enabled.get())
             and self.front_seal_enabled.get() == self._committed_proposal.options.seal
             and self._draft_removed == tuple(self._committed_proposal.removed)
             and self._v16_opening_inputs() == pending['opening_inputs']
@@ -3797,6 +3803,8 @@ class WirePullSourceControls:
     @staticmethod
     def _checked_fold_source_changed(pending):
         version = pending['snapshot']['wire_pull_standard']['version']
+        if version == 2:
+            return ValueError('WIRE_PULL_REAR_COVER_PROJECT_SOURCE_REQUIRED')
         if version == 11:
             return ValueError('WIRE_PULL_SHARED_STRIP_PROJECT_SOURCE_CHANGED')
         if version == 40:
@@ -3817,6 +3825,8 @@ class WirePullSourceControls:
                     'part_key': key, 'axis': str(axis),
                     'opening_inputs': self._v16_opening_inputs(),
                 }
+                if snapshot['wire_pull_standard']['version'] == 2:
+                    pending['rear_cover_inputs'] = (self.cover_enabled.get(), self.cover_thickness.get())
                 if snapshot['wire_pull_standard']['version'] in _SAVED_STRIP_PARENT_FOLD_VERSIONS:
                     pending['mixed_inputs'] = self._mixed_fold_operator_inputs()
             if (pending['part_key'] != key or pending['axis'] != str(axis)
