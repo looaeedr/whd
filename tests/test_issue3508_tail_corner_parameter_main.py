@@ -23,7 +23,7 @@ def test_tail_corner_known_operator_messages_remain_actionable():
 
 
 @pytest.mark.requires_tk_display
-@pytest.mark.skipif(not os.environ.get('DISPLAY'), reason='requires a real Tk display')
+@pytest.mark.skipif(os.name != 'nt' and not os.environ.get('DISPLAY'), reason='requires a real Tk display')
 def test_tail_corner_parameter_unlock_previews_engine_2d_3d_without_committing(tmp_path, monkeypatch):
     import gui
     import fold_designer_bridge as bridge
@@ -115,8 +115,11 @@ def test_tail_corner_parameter_unlock_previews_engine_2d_3d_without_committing(t
         assert read_project(target)['snapshot'] == confirmed
         assert saved.read_bytes() == original
         monkeypatch.setattr(filedialog, 'askopenfilename', lambda **kw: str(target))
+        prior_error_count=len(errors)
         designer.project_file_menu.invoke(0)
         root.update()
+        assert len(errors)==prior_error_count,errors
+        assert app.project_controller.project_path==str(target)
         _menu_choice(designer.part_choice_menu, '封尾')
         root.update()
         controls = designer._wire_pull_source_controls
@@ -148,5 +151,41 @@ def test_tail_corner_parameter_unlock_previews_engine_2d_3d_without_committing(t
         assert saved.read_bytes() == original
         assert read_project(target)['snapshot'] == confirmed
         print('真 Main：封尾解鎖、0.25T 拒絕、0.75T 同源 2D/3D、取消、拒漂移、確認、SaveAs/Open、出圖保護、還原')
+    finally:
+        root.destroy()
+
+
+@pytest.mark.requires_tk_display
+@pytest.mark.skipif(os.name!="nt" and not os.environ.get("DISPLAY"),reason="requires native Tk display")
+def test_fresh_main_open_saved_tail_corner_check(tmp_path,monkeypatch):
+    from gui import Phase6PrimaryApplication
+    from tests.test_issue3508_tail_corner_check_engine_api import _source
+    source,_,_=api.confirm_wire_pull_tail_rear_corner_check(_source(),amount_t=.75)
+    saved=tmp_path/"fresh-tail-check.p6fold"
+    write_project(saved,{"schema":PROJECT_SCHEMA,"snapshot":source})
+    original=saved.read_bytes(),saved.stat().st_mtime_ns
+    expected=api.project_wire_pull_tail_rear_corner_check_view(source)[1].geometry
+    root=tk.Tk()
+    errors=[]
+    try:
+        host=Phase6PrimaryApplication(root)
+        designer=host.fold_designer_app
+        monkeypatch.setattr(messagebox,"showerror",lambda *args,**kw:errors.append(args))
+        monkeypatch.setattr(filedialog,"askopenfilename",lambda **kw:str(saved))
+        designer.project_file_menu.invoke(0);root.update()
+        assert host.project_controller.project_path==str(saved) and not errors,errors
+        assert host.project_controller.committed_snapshot()==source
+        actual=designer._phase6_committed_source_result.geometry
+        assert tuple(p.part_key for p in actual.parts)==tuple(p.part_key for p in expected.parts)
+        for p,q in zip(actual.parts,expected.parts,strict=True):
+            assert p.formed_world_triangles==q.formed_world_triangles
+            assert p.render_data.material.equals_exact(q.render_data.material,0.)
+            assert p.render_data.scene.primitives==q.render_data.scene.primitives
+        assert designer._wire_pull_source_controls.tail_corner_amount.get()=="0.75"
+        monkeypatch.setattr(filedialog,"askdirectory",lambda **kw:pytest.fail("CHECK opened DXF chooser"))
+        monkeypatch.setattr(filedialog,"asksaveasfilename",lambda **kw:pytest.fail("CHECK opened DXF chooser"))
+        designer.output_export_button.invoke();root.update()
+        assert errors and "WIRE_PULL_" not in str(errors[-1])
+        assert (saved.read_bytes(),saved.stat().st_mtime_ns)==original
     finally:
         root.destroy()

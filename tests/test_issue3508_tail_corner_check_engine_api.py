@@ -177,3 +177,33 @@ def test_v36_reconfirm_refuses_invalid_existing_source(tmp_path):
         api.inspect_wire_pull_saved_export(changed)
     assert api.withdraw_wire_pull_tail_rear_corner_check(result) == source
     assert (path.read_bytes(), path.stat().st_mtime_ns) == before
+
+
+def test_fresh_controller_opens_only_verified_head_tail_corner_checks(tmp_path):
+    from phase6_project_controller import Phase6ProjectController
+    methods=(
+        ("head",api.confirm_wire_pull_head_rear_corner_check,
+         api.project_wire_pull_head_rear_corner_check_view,"WIRE_PULL_HEAD_REAR_CORNER_CHECK_ONLY","head_rear_corner_check"),
+        ("tail",api.confirm_wire_pull_tail_rear_corner_check,
+         api.project_wire_pull_tail_rear_corner_check_view,"WIRE_PULL_TAIL_REAR_CORNER_CHECK_ONLY","tail_rear_corner_check"),
+    )
+    for name,confirm,view,blocker,record in methods:
+        source,_,_=confirm(_source(),amount_t=.75)
+        path=Path(write_project(tmp_path/(name+".p6fold"),{"schema":PROJECT_SCHEMA,"snapshot":source}))
+        old=path.read_bytes(),path.stat().st_mtime_ns
+        expected=view(source)[1].geometry
+        controller=Phase6ProjectController(read_project=read_project,write_project=write_project,
+                                          schema=PROJECT_SCHEMA,route_wire_pull=True)
+        saved,_,renders=controller.load_wire_pull_preview(path)
+        assert saved==source and controller.project_path==str(path)
+        assert tuple(renders)==tuple((part.part_key,part.render_data) for part in expected.parts)
+        invalid=deepcopy(source)
+        invalid["wire_pull_standard"][record]["base_sha256"]="0"*64
+        with pytest.raises(ValueError,match="SOURCE_CHANGED"):
+            controller.load_wire_pull_preview(path,snapshot=invalid)
+        assert controller.committed_snapshot()==source
+        with pytest.raises(ValueError,match=blocker):
+            api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=source))
+        with pytest.raises(ValueError,match=blocker):
+            api.inspect_wire_pull_saved_export(path)
+        assert (path.read_bytes(),path.stat().st_mtime_ns)==old

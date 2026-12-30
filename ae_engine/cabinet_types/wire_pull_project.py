@@ -1496,6 +1496,18 @@ def resolve_committed_manufacturing(request, snapshot):
             warnings = tuple(warning for warning in warnings if warning not in qualified)
         elif blocker not in warnings:
             warnings += (blocker,)
+    if source[KEY]['version'] == 9:
+        # The saved writer alone qualifies the exact restored host/cover pair.
+        # A supported slot is not a round-hole CHECK; unsupported rows keep
+        # their original warning and the writer's precise blocker.
+        from .wire_pull_saved_export import _saved_rows_blocker
+        blocker = _saved_rows_blocker(proposal, renders, physical, None, snapshot=source)
+        if blocker is None:
+            qualified = {'WIRE_PULL_LEFT_PAIR_CHECK_ONLY',
+                         'WIRE_PULL_LEFT_SIDE_OPENING_UNVERIFIED'}
+            warnings = tuple(warning for warning in warnings if warning not in qualified)
+        elif blocker not in warnings:
+            warnings += (blocker,)
     if source[KEY]['version'] in (12,13):
         side='left' if source[KEY]['version']==12 else 'right'
         seal_warning='WIRE_PULL_'+side.upper()+'_SEAL_CHECK_ONLY'

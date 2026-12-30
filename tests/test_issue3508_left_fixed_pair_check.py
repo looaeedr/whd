@@ -209,7 +209,8 @@ def test_saved_v9_standard_slot_uses_replayed_physical_rows_and_preserves_old_dx
     assert receipt.manufacturing_blocker is None
     assert receipt.part_keys==tuple(key for key,_ in api.restore_wire_pull_project_snapshot(opened)[1])
     check=api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=opened))
-    assert 'WIRE_PULL_LEFT_PAIR_CHECK_ONLY' in check.diagnostics.warnings
+    assert 'WIRE_PULL_LEFT_PAIR_CHECK_ONLY' not in check.diagnostics.warnings
+    assert 'WIRE_PULL_LEFT_SIDE_OPENING_UNVERIFIED' not in check.diagnostics.warnings
     with pytest.raises(ValueError,match='WIRE_PULL_SAVED_SOURCE_CHANGED'):
         api.inspect_wire_pull_saved_export(v9_path,expected_snapshot=v4)
 
@@ -275,6 +276,9 @@ def test_saved_v9_standard_slot_uses_replayed_physical_rows_and_preserves_old_dx
         blocker=('WIRE_PULL_LEFT_PAIR_CHECK_ONLY' if label=='cover-circle'
                  else 'WIRE_PULL_LEFT_PAIR_FORMAL_SLOT_REQUIRED')
         assert bad_receipt.manufacturing_blocker==blocker
+        bad_result=api.resolve_manufacturing_request(
+            api.ManufacturingResolveRequest(input_snapshot=read_project(bad_path)['snapshot']))
+        assert blocker in bad_result.diagnostics.warnings
         assert_old_output_unchanged(bad_path,bad_receipt.source_sha256,blocker)
 
     wrong_joint=deepcopy(v9)
