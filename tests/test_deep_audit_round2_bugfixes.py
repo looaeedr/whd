@@ -428,7 +428,109 @@ def test_r2_10_render_snapshots_passes_model_name_and_frame_width_to_derive_box_
 
 
 
-@pytest.mark.parametrize("quantity_edit", ("switch_version", "piece_count"))
+def test_operator_quantity_live_selected_version_projects_real_model_owner():
+    from copy import deepcopy
+    import ae_engine
+    from ae_engine import manufacturing_api as api
+
+    model = api.QuantityModel()
+    first = model.selected_version_id
+    second = model.add_version()
+    model.select(first)
+    def payload():
+        quantity = model.snapshot()
+        return {"active_mode": "quantity", "quantity": deepcopy(quantity),
+                "workspace": {"active_mode": "quantity", "quantity": deepcopy(quantity)}}
+
+    source = payload()
+    before = deepcopy(source)
+    projected = api.project_operator_quantity_live_selected_version(source)
+    assert api.project_operator_quantity_live_selected_version is ae_engine.project_operator_quantity_live_selected_version
+    assert projected == (first, source["quantity"]["versions"][0])
+    assert source == before
+    projected[1]["piece_count"] = 999
+    assert source == before and model.selected_piece_count == 1
+    assert api.project_operator_quantity_live_selected_version({"workspace": source["workspace"]}) == (first, source["quantity"]["versions"][0])
+    assert api.project_operator_quantity_live_selected_version({"quantity": source["quantity"]}) == (first, source["quantity"]["versions"][0])
+
+    # A real edit on the non-visible physical version must not change the
+    # selected render's source, while its data remains saved to that owner.
+    model.set_version_features(second, "head", [_circle(40., 40., 7.)])
+    inactive = payload()
+    assert api.quantity_only_change(source, inactive)
+    assert api.project_operator_quantity_live_selected_version(inactive) == api.project_operator_quantity_live_selected_version(source)
+    model.select(second)
+    active = payload()
+    visible = api.project_operator_quantity_live_selected_version(active)
+    assert visible == (second, active["quantity"]["versions"][1])
+    assert visible[1]["head_features"] == [_circle(40., 40., 7.)]
+    assert api.project_operator_quantity_live_selected_version(active) != api.project_operator_quantity_live_selected_version(inactive)
+    assert api.project_operator_quantity_live_selected_version({"workspace": {}}) is None
+
+    # Real live emitter mirrors share the same source; unlike persisted
+    # legacy migration, inconsistent explicit live sources cannot select a
+    # different physical version under the same fast-path event.
+    conflicting = deepcopy(inactive)
+    conflicting["quantity"] = deepcopy(active["quantity"])
+    frozen = deepcopy(conflicting)
+    with pytest.raises(ValueError, match="QUANTITY_LIVE_SOURCE_CONFLICT"):
+        api.project_operator_quantity_live_selected_version(conflicting)
+    assert conflicting == frozen
+
+
+def test_operator_quantity_live_selected_version_preserves_actual_saved_stock(tmp_path):
+    """The same selected source reopens real stock; inactive edits do not move its holes."""
+    from pathlib import Path
+    from copy import deepcopy
+    from collections import Counter
+    import ezdxf
+    from ezdxf.lldxf.tagwriter import TagCollector
+    from ae_engine import manufacturing_api as api
+    from phase6_project_file import read_project, write_project, PROJECT_SCHEMA
+
+    fixture = Path(__file__).parent / "fixtures/vault_overlay_w400_t2_fw25.p6fold"
+    original = fixture.read_bytes()
+    base = read_project(fixture)["snapshot"]
+    model = api.QuantityModel.from_payload(base["quantity"])
+    first = model.selected_version_id
+    second = model.add_version()
+    model.select(first)
+
+    def save(name):
+        source = deepcopy(base)
+        source["quantity"] = model.snapshot()
+        api.validate_operator_manufacturing_quantity_context(source, {"quantity": source["quantity"]})
+        path = write_project(tmp_path / (name + ".p6fold"), {"schema": PROJECT_SCHEMA, "snapshot": source})
+        saved = read_project(path)["snapshot"]
+        assert saved["quantity"] == model.snapshot()
+        selected = api.project_operator_quantity_live_selected_version(saved)
+        assert selected[0] == model.selected_version_id
+        geometry = api.resolve_saved_ordinary_copy_geometry(saved, "head")
+        raw = path.read_bytes()
+        output, = api.save_selected_resolved_manufacturing_dxf(
+            saved, geometry, {"head": True}, tmp_path / name,
+            read_current_owner_source=lambda: (saved, geometry),
+        ).values()
+        doc = ezdxf.readfile(output)
+        assert doc.units == 4 and not doc.audit().errors and path.read_bytes() == raw
+        tags = Counter((e.dxftype(), e.dxf.layer, tuple((t.code, t.value) for t in TagCollector.dxftags(e)
+                        if t.code not in (5, 330))) for e in doc.modelspace())
+        return selected, geometry.part("head").render_data, tags
+
+    prior = save("prior")
+    model.set_version_features(second, "head", [CircleFeature(8, FeatureAnchor.PANEL_CENTER, Vec2(10, 0))])
+    inactive = save("inactive")
+    model.select(second)
+    active = save("active")
+    assert prior == inactive
+    assert active[0] != inactive[0] and active[1] != inactive[1]
+    assert not prior[2] - active[2]
+    added, = tuple((active[2] - prior[2]).elements())
+    assert added[:2] == ("CIRCLE", "CUTTING") and (40, 4.0) in added[2]
+    assert fixture.read_bytes() == original
+
+
+@pytest.mark.parametrize("quantity_edit", ("switch_version", "piece_count", "inactive_feature"))
 def test_r2_11_quantity_live_change_schedules_main_gui_geometry_and_head_tail_refresh(quantity_edit):
     """R2-11: Quantity fast path may not leave the host's rendered scene stale.
 
@@ -452,8 +554,13 @@ def test_r2_11_quantity_live_change_schedules_main_gui_geometry_and_head_tail_re
     updated = deepcopy(quantity)
     if quantity_edit == "switch_version":
         updated["selected_version_id"] = "quantity-v2"
-    else:
+    elif quantity_edit == "piece_count":
         updated["versions"][0]["piece_count"] = 3
+    else:
+        from ae_engine import manufacturing_api as api
+        model = api.QuantityModel.from_payload(quantity)
+        model.set_version_features("quantity-v2", "head", [_circle(40., 40., 7.)])
+        updated = model.snapshot()
 
     def payload(revision, value):
         return {
@@ -526,19 +633,32 @@ def test_r2_11_quantity_live_change_schedules_main_gui_geometry_and_head_tail_re
     assert "head" not in render_cache and "tail" not in render_cache
     assert "door" in render_cache
     assert events.count(("capture", "committed")) == 1
-    assert events.count(("scheduled", "geometry")) == 1
+    refresh = quantity_edit != "inactive_feature"
+    assert events.count(("scheduled", "geometry")) == int(refresh)
     assert not any(event[0] == "calculate" for event in events)
-    assert timer.callback is not None
+    assert (timer.callback is not None) == refresh
 
-    # Real single scheduler flush must recompute once after the commit,
-    # rather than leaving newly invalidated Head/Tail renders untouched.
-    assert scheduler.flush_now() is True
-    assert events.count(("calculate", ("designer_live_snapshot",))) == 1
-    assert events.index(("capture", "committed")) < events.index(
-        ("calculate", ("designer_live_snapshot",))
-    )
+    # Real single scheduler flush only recomputes for a changed selected source.
+    assert scheduler.flush_now() is refresh
+    assert events.count(("calculate", ("designer_live_snapshot",))) == int(refresh)
+    if refresh:
+        assert events.index(("capture", "committed")) < events.index(
+            ("calculate", ("designer_live_snapshot",))
+        )
     assert _apply_fold_designer_live_snapshot(owner, current) is False
-    assert events.count(("calculate", ("designer_live_snapshot",))) == 1
+    assert events.count(("calculate", ("designer_live_snapshot",))) == int(refresh)
+
+    # The actual live emitter mirrors one owner. A malformed changed mirror
+    # cannot be consumed as a different selected source or advance revision.
+    conflict = payload(3, updated)
+    selected = conflict["quantity"]["selected_version_id"]
+    conflict["quantity"]["selected_version_id"] = "quantity-v2" if selected == "quantity-v1" else "quantity-v1"
+    assert quantity_only_change(current, conflict)
+    recorded = list(events)
+    with pytest.raises(ValueError, match="QUANTITY_LIVE_SOURCE_CONFLICT"):
+        _apply_fold_designer_live_snapshot(owner, conflict)
+    assert events == recorded
+    assert owner._phase6_last_fold_designer_revision == 2
 
 
 def test_r2_12_receiving_inner_door_frames_top_only_and_half_back_panel_requires_multi_door():

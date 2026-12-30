@@ -148,67 +148,83 @@ class Phase6WorkspaceController:
         return self._receiving_mode_session
 
     def commit_workspace(self, workspace: Mapping[str, object]) -> dict:
+        # Prepare every candidate through the existing Engine owners before
+        # replacing the committed UI state. An invalid physical owner must not
+        # clear the live quantity model or leave a half-changed mode.
         raw = dict(workspace or {})
         quantity = None
         if raw.get("quantity") is not None:
             quantity = QuantityModel.from_payload(raw["quantity"])
+        active_mode = self._active_mode
+        next_quantity = self._quantity_model
         if "active_mode" in raw:
             requested_mode = raw["active_mode"]
-            # Reject incomplete true mode transitions before changing the
-            # current authoritative controller state.
             if (requested_mode == "quantity" and quantity is None
-                    and self._active_mode != "quantity"):
+                    and active_mode != "quantity"):
                 raise ValueError("切換數量模式必須提供 quantity 權威資料")
-            self._active_mode = requested_mode
+            active_mode = requested_mode
             if requested_mode != "quantity":
-                self._quantity_model = None
+                next_quantity = None
             elif quantity is not None:
-                self._quantity_model = quantity
-            # Existing quantity mode + partial part_features keeps its
-            # authoritative model; the selected version is updated below.
+                next_quantity = quantity
         elif quantity is not None:
-            self._active_mode = "quantity"
-            self._quantity_model = quantity
+            active_mode = "quantity"
+            next_quantity = quantity
+        receiving_layout = self._receiving_layout
         if "receiving_layout" in raw:
-            self._receiving_layout = self._clone(raw.get("receiving_layout"))
-        elif "active_mode" in raw and self._active_mode == "quantity":
-            self._receiving_layout = None
+            receiving_layout = self._clone(raw.get("receiving_layout"))
+        elif "active_mode" in raw and active_mode == "quantity":
+            receiving_layout = None
+        receiving_quantity_box = self._receiving_quantity_box
         if "receiving_quantity_box" in raw:
-            self._receiving_quantity_box = self._clone(raw.get("receiving_quantity_box"))
-        elif "active_mode" in raw and self._active_mode != "quantity":
-            self._receiving_quantity_box = None
+            receiving_quantity_box = self._clone(raw.get("receiving_quantity_box"))
+        elif "active_mode" in raw and active_mode != "quantity":
+            receiving_quantity_box = None
         existing = raw.get("existing_parts") if "existing_parts" in raw else (
             self._shared_state.existing_parts if self._authoritative else self._fallback_existing_parts
         )
         profiles = raw.get("part_profiles") if "part_profiles" in raw else self._shared_state.part_profiles_snapshot()
         structure = raw.get("box_body_structure") if "box_body_structure" in raw else self._shared_state.box_body_structure_state()
-        requested_active = raw.get("active_part")
-        self._shared_state.replace(
-            existing_parts=existing,
-            active_part=requested_active,
-            part_profiles=profiles,
-            box_body_structure=structure,
-            custom_parts=raw.get("custom_parts", self._shared_state.snapshot().get("custom_parts")),
+        prior_shared = self._shared_state.snapshot()
+        shared = SharedWorkspaceState(
+            existing_parts=existing, active_part=raw.get("active_part"),
+            part_profiles=profiles, box_body_structure=structure,
+            custom_parts=raw.get("custom_parts", prior_shared.get("custom_parts")),
             root_marking_store=raw.get(manufacturing_api.ROOT_MARKING_STORE_KEY,
-                                       self._shared_state.snapshot().get(manufacturing_api.ROOT_MARKING_STORE_KEY)),
+                                       prior_shared.get(manufacturing_api.ROOT_MARKING_STORE_KEY)),
             root_occupancy=raw.get(manufacturing_api.ROOT_PHYSICAL_OCCUPANCY_KEY,
-                                   self._shared_state.snapshot().get(manufacturing_api.ROOT_PHYSICAL_OCCUPANCY_KEY)),
+                                   prior_shared.get(manufacturing_api.ROOT_PHYSICAL_OCCUPANCY_KEY)),
             active_repair="first",
         )
-        self._authoritative = True
+        box_profile = self._box_body_profile
         if "box_body_profile" in raw:
             profile = raw.get("box_body_profile")
-            self._box_body_profile = None if profile is None else self._clone(list(profile))
+            box_profile = None if profile is None else self._clone(list(profile))
+        placements = self._assembly_placements
         if "assembly_placements" in raw:
-            self._assembly_placements = self._clone(dict(raw.get("assembly_placements") or {}))
+            placements = self._clone(dict(raw.get("assembly_placements") or {}))
+        features = self._part_features
         if "part_features" in raw:
-            self._part_features = self._clone(dict(raw.get("part_features") or {}))
-            if self._quantity_model is not None and "quantity" not in raw:
-                for part in ("head", "tail"):
-                    if part in self._part_features:
-                        self._quantity_model.set_features(part, self._part_features[part])
+            features = self._clone(dict(raw.get("part_features") or {}))
+        face_features = self._part_face_features
         if "part_face_features" in raw:
-            self._part_face_features = self._clone(dict(raw.get("part_face_features") or {}))
+            face_features = self._clone(dict(raw.get("part_face_features") or {}))
+        if "part_features" in raw and next_quantity is not None and "quantity" not in raw:
+            # Preserve the actual live version owner for a partial publication.
+            # Both role lists are validated by QuantityModel before it writes.
+            next_quantity.replace_selected_features({
+                part: features[part] for part in ("head", "tail") if part in features
+            })
+        self._active_mode = active_mode
+        self._quantity_model = next_quantity
+        self._receiving_layout = receiving_layout
+        self._receiving_quantity_box = receiving_quantity_box
+        self._shared_state = shared
+        self._authoritative = True
+        self._box_body_profile = box_profile
+        self._assembly_placements = placements
+        self._part_features = features
+        self._part_face_features = face_features
         return self.workspace_snapshot()
 
     def clear_authoritative_workspace(self) -> None:
@@ -250,11 +266,12 @@ class Phase6WorkspaceController:
         return result
 
     def replace_part_features(self, value: Mapping[str, object] | None) -> dict[str, list]:
-        self._part_features = self._clone(dict(value or {}))
+        features = self._clone(dict(value or {}))
         if self._quantity_model is not None:
-            for part in ("head", "tail"):
-                if part in self._part_features:
-                    self._quantity_model.set_features(part, self._part_features[part])
+            self._quantity_model.replace_selected_features({
+                part: features[part] for part in ("head", "tail") if part in features
+            })
+        self._part_features = features
         return self.part_features_snapshot()
 
     def part_face_features_snapshot(self) -> dict[str, dict]:
