@@ -406,3 +406,58 @@ def test_issue3317_tail_same_v_reselection_true_main_save_reopen(tmp_path, monke
         assert not errors,errors
     finally:
         reopened.destroy()
+
+
+@pytest.mark.requires_tk_display
+def test_primary_rejected_workspace_publication_preserves_quantity_owner(tmp_path, monkeypatch):
+    """Real Main's workspace consumer must not clear the old quantity source."""
+    from copy import deepcopy
+    errors = []
+    monkeypatch.setattr(gui.messagebox, "showerror", lambda *a, **kw: errors.append(a))
+    monkeypatch.setattr(gui.messagebox, "showwarning", lambda *a, **kw: errors.append(a))
+    monkeypatch.setattr(gui.messagebox, "showinfo", lambda *a, **kw: None)
+    root = tk.Tk()
+    host = Phase6PrimaryApplication(root)
+    app = host.fold_designer_app
+    try:
+        fixture = FIXTURES / "vault_overlay_w400_t2_fw25.p6fold"
+        original = fixture.read_bytes()
+        monkeypatch.setattr(gui.filedialog, "askopenfilename", lambda **kw: str(fixture))
+        app.project_file_menu.invoke(0)
+        root.update()
+        assert not errors, errors
+        if app.designer_workspace.active_mode != "quantity":
+            assert receiving._switch_mode(bridge._phase6_composition(app), vars(bridge), "quantity")
+            root.update()
+        controls = app.receiving_mode_controls.quantity_editor
+        controls.add()
+        controls.count_var.set("3")
+        assert controls.commit_count()
+        root.update()
+        host._flush_phase6_authoritative_state()
+        controller = host.workspace_controller
+        before = controller.workspace_snapshot()
+        owner = controller.quantity_model
+        assert owner is not None and owner.version_count >= 2
+        assert before["quantity"] == app.designer_workspace.quantity_model.snapshot()
+        bad = deepcopy(before)
+        bad["active_mode"] = "set_bay"
+        bad.pop("quantity")
+        bad[api.ROOT_PHYSICAL_OCCUPANCY_KEY] = {"head": {"owner_id": "bad", "family": "金庫型"}}
+        with pytest.raises(ValueError, match="PHYSICAL_ROOT_OCCUPANCY_INVALID"):
+            host._store_fold_designer_workspace(bad)
+        assert controller.workspace_snapshot() == before and controller.quantity_model is owner
+        saved = tmp_path / "quantity-after-rejection.p6fold"
+        monkeypatch.setattr(gui.filedialog, "asksaveasfilename", lambda **kw: str(saved))
+        app.project_file_menu.invoke(2)
+        root.update()
+        assert saved.is_file() and not errors, errors
+        assert read_project(saved)["snapshot"]["quantity"] == before["quantity"]
+        monkeypatch.setattr(gui.filedialog, "askopenfilename", lambda **kw: str(saved))
+        app.project_file_menu.invoke(0)
+        root.update()
+        assert not errors, errors
+        assert host.workspace_controller.quantity_model.snapshot() == before["quantity"]
+        assert fixture.read_bytes() == original
+    finally:
+        root.destroy()

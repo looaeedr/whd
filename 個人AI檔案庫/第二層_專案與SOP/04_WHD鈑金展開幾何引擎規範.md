@@ -963,6 +963,8 @@ whd_schema: WHD_DOC_META_V1
 
 
 
+- `manufacturing_api.project_operator_quantity_live_selected_version(live_source)`（根包 `ae_engine` 同 callable）由既有 QuantityModel 驗證且回傳 detached `(selected_version_id, selected_row)`；未有版本資料回 None。即時同步的 root／Workspace 明確鏡像不一致拒絕，不改舊專案保存遷移規則。Main 在 quantity-only 提交前比較兩次 Engine 投影，只有可見版本來源變更才安排目前 Head/Tail 幾何刷新；inactive 版本仍按原 owner 保存。此為即時來源／快取刷新決策，不新增製造資格、尺寸／孔位規則或 DXF 出口。
+
 ## [CURRENT] #2517 Receiving Head/Tail 候選數量草稿增減只由公開 Engine 管理（2026-11-07）
 
 - 原 `ReceivingQuantityAllocationUI._count` 在 GUI 自行取草稿數量並以 `max(0, current + delta)` 決定 Head/Tail 候選版本的下限，繞過統一的 Engine 編輯來源判準。此規則不應留在操作畫面。
@@ -2272,6 +2274,9 @@ manufacturing_api.folded_material_mid_mesh、project_box_body_structure_world_po
 - 在標準四片、無後蓋／後蓋配對孔來源的已存專案中，允許同案保存及正式出圖既有 Engine 面來源：`box_body:left/right` side opening、`head:outer` 與 `tail:outer` opening。孔口尺寸只能是操作者經現有面選取和 Engine API 確認的值；不得新增預設尺寸或由其他面鏡射。多個上述面來源可同案，仍逐件通過下列同一實體驗證。箱身後面可單獨開口而不裝蓋；已存來源沒有安裝後蓋記錄時，沿用同樣的四片實體驗證，不以開口名當作後蓋 Joint。
 - 唯一出圖入口仍是 `inspect_wire_pull_saved_export`／`save_wire_pull_saved_project_dxf`。後者須由已存 `.p6fold` 重開、重播來源，再通過 `_validate_physical`：固定四片與原 Joint graph、Fold guide、MountFace、包外尺寸及封頭尾接觸不變；各片來源 Scene、閉合厚板網格、CUTTING 閉合輪廓／個數、材積差與原 MARKING 均逐件核對，然後由共用 atomic writer 寫四檔並重開 audit。CHECK、preview、單獨 `resolve` 警告或 caller 傳入的幾何都不授予出圖資格。
 - 已安裝但未確認配對的後蓋仍以後蓋 Joint 缺失拒絕；已確認配對孔的專屬驗證與其左開口拒絕保持原規則。這項延伸不增加零件、不改加工演算法、不擴到其他 Family 或 CADSplit 製造資格。只採用當次 #3508 驗收明列的五種既有面來源。
+- 原板 Fold 公開編輯 `edit_wire_pull_part_fold_source` 的普通四片重建不具組合來源資格；普通左右外貼平蓋維持既有拓樸及來源拒絕，原折邊蓋仍沿專屬編輯。可讀回含組合蓋、CHECK 或配對收據的底層 proposal 不代表可由普通 writer 重建；實際尺寸變更必須經相應保存來源 owner，否則拒絕，不得靜默丟失實體或解除原製造阻擋。已驗證無變更的回傳保留完整原記錄；原出圖及配對資格不因此改變。 單一或雙封頭／封尾外貼平蓋 CHECK 的 Fold 尺寸變更沿原封頭尾 CHECK owner 先驗原記錄、委派普通四片 Fold、重解同一實體蓋板 Joint／接觸；原開口、人工資料、孔參數與厚度不得同次變更。回傳仍是 CHECK；原配對及已確認製造來源不由此入口重授權。 一般尺寸／開口預覽以公開 Engine `read_wire_pull_ordinary_edit_proposal` 驗證確實為普通四片來源；組合唯讀還原的底層 proposal 不可借作重建權威，即使操作未變更亦不得丟失已儲存的組合收據。
+
+- 已保存後蓋配對孔的 v3 原實體板件人工 CUTTING：`open_wire_pull_manual_hole_editor`／`apply_wire_pull_manual_hole_editor` 以完整已驗來源指紋與物理板件身份綁定；編輯器使用安裝後實際板料，不使用縮短前的毛坯尺寸。既有來源、配對孔及打標鎖定；每次變更從原資料重播同一後蓋裝配及配對 solver，核對配對成員、實體面、Joint、非選取板件及所選板件 CUTTING 結果，失效即拒絕。GUI 只轉交 Engine 所選原板，不將後蓋本身或其他未接線的 CHECK／組合版本退回普通四片。原已核准 v3 正常出圖仍經既有 saved writer，不新增製造放行。
 
 **#2517 EndCap 實體裝配世界面／T 厚皮公開 API（2026-11-01）**：`manufacturing_api.resolve_assembled_endcap_world_skins` 經已存在的 Engine `place_endcap_against_box_body`＋`thicken_triangle_surface` 統一回傳 immutable `AssembledEndcapWorldSkins`（折後表面、實體板厚世界三角網格）。Receiving 設定 2D、FinalScene 3D 主視圖及 fixed-relief 碰撞 probe 同源委派，沿用原 Head/Tail、T/2 實體內面接合、`preserve_core_origin` 與正常／診斷顯示來源；GUI 不再直接補償 EndCap 配置／厚度。未更動原版材、已認證 Relief、CUTTING／BEND／DXF／Save→Reload 或新增製造核准；#2517 OPEN。
 
@@ -3249,3 +3254,6 @@ Fold Designer `save_current_part` 不應根據 GUI 內的 `model` 字面值或�
 - 自動新建 Bay 的 candidate_receiving_nfb_csv_for_fresh_bay 會依 WHD 數值 CSV 建立 NFB_CSV_SOURCE，保留 source_params.placement=native_editor_initial，並額外標記 source_params.fresh_bay_auto_unconfirmed=True。CSV SHA、矩形尺寸、Bay 及 slot 身份成立，只證明來源正確與編輯器初始顯示位置；預設 X 即使是 0 也未經操作者確認。
 - WHD 的 _source_world_x_from_committed_editor_feature 只對 fresh_bay_auto_unconfirmed=True 的自動候選拒絕回推出 world X；manual_x_mm=None／UNVERIFIED_BASIS 保持未確認，export_current_csv_nfb_pair_from_request 對這種唯一來源必須拒絕且不輸出 DXF。**不能**一律阻擋 native_editor_initial：既有 WHD GUI 原 Hole Editor「確定全部」是獨立、由操作者實際確認的來源路徑，原 Feature 即使保留 native_editor_initial 也不得因此被誤封鎖；仍須通過原 CSV 型號、輪廓、Y、實體身份等 Engine 驗證。已明確確認且受持續 datum 保護的 CONFIRMED X 也保留原生 FinalScene、PAD／底板及 2D／3D／DXF 功能。
 - 不建立新 X 規格、不填補 CSV 缺數據、不覆蓋 R5 現場 NFB數值規格.csv，不放寬多 Bay PAD／EAR 或整箱 DXF 認證。
+
+
+**#2517 受電箱專案級候選庫來源投影**：公開 `manufacturing_api.project_operator_receiving_candidate_libraries` 與原 `ReceivingModeSession.switch` 共用三庫既有 normalizer 的原子投影。Main Save 只交當前 live／已提交來源；同 Family live 缺鍵表示撤回，已提交 fallback 只補現存鍵，異 Family 不匯入，三庫任一非法不半套寫入。既有候選版本、底板物理 owner/SHA、Set/Bay／Quantity 路線、Save→Reload 及正式出圖資格不變；不新增製造規則。

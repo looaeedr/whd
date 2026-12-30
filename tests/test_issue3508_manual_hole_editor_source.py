@@ -866,3 +866,217 @@ def test_selected_faces_save_reload_and_use_the_existing_formal_dxf_writer(tmp_p
         document = ezdxf.readfile(file_path)
         assert document.units == 4
         assert not document.audit().errors
+
+
+def test_saved_rear_paired_project_keeps_physical_source_during_manual_cutter_edit(tmp_path):
+    """Original physical stock remains editable without erasing confirmed rear pairs."""
+    from pathlib import Path
+    from collections import Counter
+    import ezdxf
+    fixture = Path(__file__).parent / "fixtures" / "issue3508_wire_pull_rear_fixed_pairs_v3.p6fold"
+    original_bytes = fixture.read_bytes()
+    source = read_project(fixture)["snapshot"]
+    before = deepcopy(source)
+    original = api.propose_wire_pull_rear_flat_cover_fixed_holes_check(source, ("box_body", "rear"))
+    assert source["wire_pull_standard"]["version"] == 3
+    draft = api.open_wire_pull_manual_hole_editor(source, "head")
+    # Actual installed head is shortened relative to its original naked stock.
+    material = original.geometry.part("head").render_data.material
+    assert draft.context.render_data.material.equals(material)
+    point = material.representative_point()
+    hole = CircleFeature(4., FeatureAnchor.ABSOLUTE_FINISHED_FACE, Vec2(point.x, point.y))
+    assert not draft.holes  # The fixture's original explicitly identified holes are locked.
+    assert api.apply_wire_pull_manual_hole_editor(source, "head", draft, draft.holes) == source
+    edited = api.apply_wire_pull_manual_hole_editor(source, "head", draft, (hole,))
+    assert source == before
+    assert edited["wire_pull_standard"]["version"] == 3
+    assert edited["wire_pull_standard"]["rear_fixed_holes"] == before["wire_pull_standard"]["rear_fixed_holes"]
+    assert edited["wire_pull_standard"]["identity"] == before["wire_pull_standard"]["identity"]
+    for k in ("spec", "options", "overrides", "additions", "removed", "sizes", "rear_flat_cover"):
+        assert edited["wire_pull_standard"][k] == before["wire_pull_standard"][k]
+    check = api.propose_wire_pull_rear_flat_cover_fixed_holes_check(edited, ("box_body", "rear"))
+    assert original.members == check.members
+    assert original.geometry.joints == check.geometry.joints
+    assert all(a.render_data == b.render_data and a.formed_world_triangles == b.formed_world_triangles
+               for a, b in zip(original.geometry.parts, check.geometry.parts) if a.part_key != "head")
+    assert all(a.mounting_faces == b.mounting_faces for a,b in zip(original.geometry.parts,check.geometry.parts))
+
+    path = write_project(tmp_path / "paired-with-manual.p6fold", {"schema": PROJECT_SCHEMA, "snapshot": edited})
+    reopened = read_project(path)["snapshot"]
+    assert reopened == edited
+    assert api.open_wire_pull_manual_hole_editor(reopened, "head").holes == (hole,)
+    assert api.inspect_wire_pull_saved_export(path).manufacturing_blocker is None
+    with pytest.raises(ValueError, match="SOURCE_STALE"):
+        api.apply_wire_pull_manual_hole_editor(reopened, "head", draft, ())
+    with pytest.raises(ValueError, match="PART_STALE"):
+        api.apply_wire_pull_manual_hole_editor(source, "tail", draft, ())
+    with pytest.raises(ValueError):
+        api.open_wire_pull_manual_hole_editor(source, "rear_flat_cover")
+
+    assert api.wire_pull_saved_rear_manual_editor_part(source, original.geometry, ("head", "outer")) == "head"
+    assert api.wire_pull_saved_rear_manual_editor_part(source, original.geometry, ("box_body", "rear")) is None
+    assert api.wire_pull_saved_rear_manual_editor_part(source, original.geometry, ("box_body", "left")) == "box_body"
+    body = api.open_wire_pull_manual_hole_editor(source, "box_body")
+    pair = next(m.feature for m in original.members if m.part_key == "box_body")
+    # The pair hole is a protected physical cutter, never an editable source.
+    with pytest.raises(ValueError):
+        api.apply_wire_pull_manual_hole_editor(source, "box_body", body, (replace(pair, source_type=None),))
+
+    # A distinct contact-sensitive physical owner: add one actual left-wall
+    # hole, outside the rear retained rim. Its UV comes from installed stock.
+    from shapely.geometry import box
+    left, = (f for f in original.geometry.part("box_body").mounting_faces if f.face_id=="left")
+    point = body.context.render_data.material.intersection(box(*left.flat_bounds)).representative_point()
+    body_hole = CircleFeature(6.,FeatureAnchor.ABSOLUTE_FINISHED_FACE,Vec2(point.x,point.y))
+    body_edit = api.apply_wire_pull_manual_hole_editor(source,"box_body",body,(body_hole,))
+    body_path = write_project(tmp_path/"paired-with-body-manual.p6fold",{"schema":PROJECT_SCHEMA,"snapshot":body_edit})
+    body_reopened=read_project(body_path)["snapshot"]
+    assert api.open_wire_pull_manual_hole_editor(body_reopened,"box_body").holes==(body_hole,)
+    body_check=api.propose_wire_pull_rear_flat_cover_fixed_holes_check(body_reopened,("box_body","rear"))
+    assert body_check.members==original.members
+    assert body_check.geometry.joints==original.geometry.joints
+
+    def export(path, folder):
+        proof = api.inspect_wire_pull_saved_export(path)
+        assert proof.manufacturing_blocker is None
+        folder.mkdir()
+        outputs = api.save_wire_pull_saved_project_dxf(path, folder, expected_source_sha256=proof.source_sha256)
+        assert len(outputs) == 5
+        def sig(entity):
+            points = tuple(map(tuple, entity.get_points("xyseb"))) if entity.dxftype() == "LWPOLYLINE" else ()
+            return repr((entity.dxftype(), sorted((k, repr(v))
+                        for k,v in entity.dxf.all_existing_dxf_attribs().items()
+                        if k not in ("handle","owner")), points))
+        result = {}
+        for p in folder.glob("*.dxf"):
+            doc = ezdxf.readfile(p)
+            assert doc.units == 4 and not doc.audit().errors
+            result[p.name] = Counter(map(sig,doc.modelspace()))
+        assert len(result) == 5
+        return result
+    old = export(fixture, tmp_path / "original-dxf")
+    new = export(path, tmp_path / "edited-dxf")
+    assert set(old) == set(new)
+    unchanged = [k for k in old if old[k] == new[k]]
+    assert len(unchanged) == 4
+    changed, = set(old)-set(unchanged)
+    assert "head" in changed.lower()
+    assert not old[changed]-new[changed]
+    added = list((new[changed]-old[changed]).elements())
+    assert len(added) == 1 and "CIRCLE" in added[0] and "CUTTING" in added[0]
+    new_body = export(body_path,tmp_path/"body-edited-dxf")
+    assert set(old)==set(new_body)
+    changed_body, = [k for k in old if old[k]!=new_body[k]]
+    assert "box_body" in changed_body.lower()
+    assert not old[changed_body]-new_body[changed_body]
+    body_added=list((new_body[changed_body]-old[changed_body]).elements())
+    assert len(body_added)==1 and "CIRCLE" in body_added[0] and "CUTTING" in body_added[0]
+    assert fixture.read_bytes() == original_bytes
+
+
+def test_manual_editor_does_not_downgrade_saved_head_cover_check_source(tmp_path):
+    spec = WirePullBoxSpec(637,411,223,3)
+    proposal = api.propose_wire_pull_holes(spec)
+    source = api.build_wire_pull_project_snapshot(spec,proposal)
+    candidate = api.edit_wire_pull_head_tail_flat_cover_source(
+        source, expected_snapshot=source, identity=("head","outer"), enabled=True)
+    assert candidate["wire_pull_standard"]["version"] == 16
+    path = write_project(tmp_path / "check.p6fold", {"schema": PROJECT_SCHEMA, "snapshot": candidate})
+    reopened = read_project(path)["snapshot"]
+    original = path.read_bytes()
+    # A generic four-panel editor must not silently replace a saved cover CHECK.
+    with pytest.raises(ValueError,match="WIRE_PULL_MANUAL_HOLE_PROJECT_EDIT_REQUIRED"):
+        api.open_wire_pull_manual_hole_editor(reopened,"lid")
+    old_draft=api.open_wire_pull_manual_hole_editor(source,"lid")
+    with pytest.raises(ValueError,match="WIRE_PULL_MANUAL_HOLE_PROJECT_EDIT_REQUIRED"):
+        api.apply_wire_pull_manual_hole_editor(reopened,"lid",old_draft,old_draft.holes)
+    assert api.inspect_wire_pull_saved_export(path).manufacturing_blocker == "WIRE_PULL_HEAD_TAIL_FLAT_COVER_CHECK_ONLY"
+    assert path.read_bytes() == original
+
+
+@pytest.mark.requires_tk_display
+def test_native_main_saved_rear_paired_manual_hole_cancel_delete_save_open(tmp_path, monkeypatch):
+    """Actual Main assembly selection operates the installed original plate."""
+    import os
+    if os.name != "nt" and not os.environ.get("DISPLAY"):
+        pytest.skip("requires native Tk display")
+    import tkinter as tk
+    from tkinter import filedialog, messagebox
+    from pathlib import Path
+    from gui import Phase6PrimaryApplication
+    from tests.test_issue3508_rear_fixed_pairs_main_gui import _select_face
+    import ezdxf
+
+    fixture = Path(__file__).parent / "fixtures" / "issue3508_wire_pull_rear_fixed_pairs_v3.p6fold"
+    source = read_project(fixture)["snapshot"]
+    draft = api.open_wire_pull_manual_hole_editor(source,"head")
+    p = draft.context.render_data.material.representative_point()
+    hole = CircleFeature(4.,FeatureAnchor.ABSOLUTE_FINISHED_FACE,Vec2(p.x,p.y))
+    edited = api.apply_wire_pull_manual_hole_editor(source,"head",draft,(hole,))
+    path = write_project(tmp_path/"paired-open.p6fold",{"schema":PROJECT_SCHEMA,"snapshot":edited})
+    errors=[]
+    monkeypatch.setattr(messagebox,"showerror",lambda *a,**kw:errors.append(a))
+    monkeypatch.setattr(messagebox,"showwarning",lambda *a,**kw:errors.append(a))
+    monkeypatch.setattr(messagebox,"showinfo",lambda *a,**kw:None)
+    monkeypatch.setattr(messagebox,"askyesno",lambda *a,**kw:True)
+    root=tk.Tk(); root.geometry("1400x900+0+0")
+    root.report_callback_exception=lambda *a:errors.append(a)
+    def descend(w):
+        for child in w.winfo_children():
+            yield child
+            yield from descend(child)
+    def action(window, label):
+        return next(w for w in descend(window) if w.winfo_class() in ("Button","TButton")
+                    and w.cget("text")==label)
+    try:
+        host=Phase6PrimaryApplication(root)
+        root.update()
+        app=host.fold_designer_app
+        monkeypatch.setattr(filedialog,"askopenfilename",lambda **kw:str(path))
+        app.project_file_menu.invoke(0);root.update()
+        controls=app._wire_pull_source_controls
+        _select_face(controls,root,"後面")
+        assert controls.manual_holes_button.instate(("disabled",))
+        menu=app.part_choice_menu
+        index=next(i for i in range(menu.index("end")+1)
+                   if menu.type(i)!="separator" and menu.entrycget(i,"label")=="箱身")
+        menu.invoke(index);root.update()
+        assert controls._saved_rear_manual_part()=="box_body"
+        assert controls.manual_holes_button.instate(("!disabled",))
+        _select_face(controls,root,"封頭上面")
+        assert controls.manual_holes_button.instate(("!disabled",))
+        def delete():
+            controls.manual_holes_button.invoke();root.update()
+            window=host.last_unified_hole_editor
+            assert window.winfo_exists(),errors
+            created=next(w for w in descend(window) if isinstance(w,tk.Listbox)
+                         and w.size()==1 and str(w.get(0)).startswith("01"))
+            created.selection_set(0);created.event_generate("<<ListboxSelect>>");root.update()
+            action(window,"刪除選中").invoke();root.update()
+            assert created.size()==0
+            return window
+        window=delete()
+        action(window,"取消全部").invoke();root.update()
+        assert host.project_controller.committed_snapshot()==edited
+        window=delete()
+        action(window,"確定全部").invoke();root.update()
+        assert not errors,errors
+        committed=host.project_controller.committed_snapshot()
+        assert committed["wire_pull_standard"]["version"]==3
+        assert committed["wire_pull_standard"]["rear_fixed_holes"]==source["wire_pull_standard"]["rear_fixed_holes"]
+        assert not api.open_wire_pull_manual_hole_editor(committed,"head").holes
+        saved=tmp_path/"paired-after-delete.p6fold"
+        monkeypatch.setattr(filedialog,"asksaveasfilename",lambda **kw:str(saved))
+        app.project_file_menu.invoke(2);root.update()
+        assert saved.is_file() and not errors,errors
+        monkeypatch.setattr(filedialog,"askopenfilename",lambda **kw:str(saved))
+        app.project_file_menu.invoke(0);root.update()
+        assert host.project_controller.committed_snapshot()==committed
+        proof=api.inspect_wire_pull_saved_export(saved)
+        assert proof.manufacturing_blocker is None
+        folder=tmp_path/"formal";folder.mkdir()
+        assert len(api.save_wire_pull_saved_project_dxf(saved,folder,expected_source_sha256=proof.source_sha256))==5
+        for p in folder.glob("*.dxf"):
+            d=ezdxf.readfile(p);assert d.units==4 and not d.audit().errors
+    finally:
+        root.destroy()

@@ -203,3 +203,22 @@ def test_cadcraft_pr_cache_and_cancellation_keep_manual_evidence_independent():
         assert source.count("uses: actions/setup-python@") == setup_jobs
         assert source.count("cache: pip") == setup_jobs
         assert source.count("cache-dependency-path: requirements.txt") == setup_jobs
+
+
+def test_pr_only_evidence_workflow_cache_and_cancellation_preserve_scope():
+    """Avoid superseded PR-only evidence runs without dropping measurements."""
+    for filename, installs_product_dependencies in (
+        ("whd-extended-memory-observation.yml", True),
+        ("whd-threebay-cold-project.yml", True),
+        ("whd-issue1503-marking-screenshots.yml", True),
+        ("whd-issue1503-saved-project-repro.yml", True),
+        ("whd-issue1819-windows-uat-safety.yml", False),
+    ):
+        source = (ROOT / ".github/workflows" / filename).read_text(encoding="utf-8")
+        assert "  pull_request:" in source
+        assert "workflow_dispatch:" not in source and "  push:" not in source
+        assert "group: " + filename.removesuffix(".yml") + "-pr-${{ github.event.pull_request.number }}" in source
+        assert "cancel-in-progress: true" in source
+        assert source.count("uses: actions/setup-python@") == 1
+        assert source.count("cache: pip") == int(installs_product_dependencies)
+        assert source.count("cache-dependency-path: requirements.txt") == int(installs_product_dependencies)

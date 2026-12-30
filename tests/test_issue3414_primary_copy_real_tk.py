@@ -437,6 +437,12 @@ def test_primary_scoped_receiving_other_box_piece_external_copy(tmp_path, monkey
     test_external_box_piece_source_picker_scoped_receiving_save_reopen(tmp_path, monkeypatch, source_piece)
 
 @pytest.mark.requires_tk_display
+def test_primary_scoped_receiving_ordinary_vault_external_copy(tmp_path, monkeypatch):
+    from tests.test_issue3414_scoped_marking_proto import test_external_box_piece_source_picker_scoped_receiving_save_reopen
+    test_external_box_piece_source_picker_scoped_receiving_save_reopen(tmp_path, monkeypatch, "head")
+
+
+@pytest.mark.requires_tk_display
 def test_primary_saved_vault_head_copy_to_unowned_split_body_piece(tmp_path, monkeypatch):
     _native_copy_to_unowned_split_body_piece(tmp_path,monkeypatch,same_project=False)
 
@@ -444,6 +450,11 @@ def test_primary_saved_vault_head_copy_to_unowned_split_body_piece(tmp_path, mon
 @pytest.mark.requires_tk_display
 def test_primary_same_project_left_copy_to_right_split_body_piece(tmp_path, monkeypatch):
     _native_copy_to_unowned_split_body_piece(tmp_path,monkeypatch,same_project=True)
+
+
+@pytest.mark.requires_tk_display
+def test_primary_scoped_receiving_donor_copy_to_unowned_split_body_piece(tmp_path,monkeypatch):
+    _native_copy_to_unowned_split_body_piece(tmp_path,monkeypatch,same_project=False,donor_kind="scoped-base")
 
 
 @pytest.mark.requires_tk_display
@@ -464,6 +475,9 @@ def _native_copy_to_unowned_split_body_piece(tmp_path, monkeypatch, *, same_proj
     target.write_bytes((Path(__file__).parent/"fixtures/issue3414_saved_box_body_piece_marking_donor.p6fold").read_bytes())
     if same_project:
         source=target
+    elif donor_kind=="scoped-base":
+        from tests.test_issue3414_scoped_marking_proto import _marked_external_scoped_donor
+        source=Path(_marked_external_scoped_donor(tmp_path,"line"))
     elif donor_kind is not None:
         from tests.test_issue3414_custom_source_owner import make_saved_receipted_copy_donor
         donor,mark=make_saved_receipted_copy_donor(tmp_path,donor_kind)
@@ -504,6 +518,8 @@ def _native_copy_to_unowned_split_body_piece(tmp_path, monkeypatch, *, same_proj
         assert state.manual_mark_copy_button.winfo_ismapped()
         monkeypatch.setattr(filedialog,"askopenfilename",lambda **kw:str(source))
         def choose_label(title,prompt,**kw):
+            if donor_kind=="scoped-base":
+                raise AssertionError("scoped receiving donor must use the explicit owner chooser")
             if donor_kind=="top":
                 assert "上層內門上框" in prompt
                 return "上層內門上框"
@@ -511,6 +527,10 @@ def _native_copy_to_unowned_split_body_piece(tmp_path, monkeypatch, *, same_proj
         monkeypatch.setattr(simpledialog,"askstring",choose_label)
         def pick_integer(title,prompt,**kw):
             if "選擇來源板件" in title:
+                if donor_kind=="scoped-base":
+                    rows=[line for line in prompt.splitlines() if "受電箱第1套／第1連底板" in line]
+                    assert len(rows)==1
+                    return int(rows[0].split(".")[0].strip())
                 if donor_kind=="custom":
                     rows=[line for line in prompt.splitlines() if "自訂板件：加強板" in line]
                     assert len(rows)==1
@@ -548,3 +568,13 @@ def _native_copy_to_unowned_split_body_piece(tmp_path, monkeypatch, *, same_proj
         assert source.read_bytes()==original
     finally:
         root.destroy()
+
+@pytest.mark.requires_tk_display
+def test_primary_scoped_receiving_external_scoped_base_plate_copy(tmp_path, monkeypatch):
+    from tests.test_issue3414_scoped_marking_proto import test_external_box_piece_source_picker_scoped_receiving_save_reopen
+    test_external_box_piece_source_picker_scoped_receiving_save_reopen(tmp_path, monkeypatch, "scoped-base-plate")
+
+@pytest.mark.requires_tk_display
+def test_primary_scoped_receiving_donor_to_vault_head(tmp_path,monkeypatch):
+    from tests.test_issue3414_scoped_marking_proto import test_true_main_scoped_donor_to_vault_head
+    test_true_main_scoped_donor_to_vault_head(tmp_path,monkeypatch)

@@ -224,6 +224,46 @@ def confirm(snapshot, *, expected_snapshot, identity):
     return result
 
 
+def edit_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bounds=None):
+    """Resize validated single/dual flat-cover CHECKs through their existing owner.
+
+    The original opening/feature sources are not part of this Fold operation.
+    The new base must pass the existing P1 and cover contact solvers; no old
+    Joint witness is transplanted, and no manufacturing consent is issued.
+    """
+    from .wire_pull_project import edit_part_fold_source, project_wire_pull_opening_controls
+
+    if snapshot.get(KEY, {}).get("version") == DUAL_VERSION:
+        base, original, dual = _dual_validate(snapshot)
+        checks = dual.cover_checks
+        # The geometry has canonical head/tail order; preserve the saved
+        # authoring order separately (tail-first is a valid source).
+        identities = tuple(tuple(row["identity"]) for row in
+                           _decode(snapshot)[KEY][DUAL_RECORD]["covers"])
+    else:
+        base, original, check = validate(snapshot)
+        checks = (check,)
+        identities = (check.identity,)
+    updated = edit_part_fold_source(base, part_key, axis, operator_rows,
+                                   opening_bounds=opening_bounds)
+    if updated == base:
+        return deepcopy(snapshot)
+    _, original_bounds = project_wire_pull_opening_controls(base)
+    proposal, updated_bounds = project_wire_pull_opening_controls(updated)
+    if updated_bounds != original_bounds:
+        raise ValueError("WIRE_PULL_HEAD_TAIL_FLAT_COVER_FOLD_OPENINGS_CHANGED")
+    if (any(proposal.spec.thickness != check.thickness_mm for check in checks)
+            or any(getattr(proposal, field) != getattr(original, field)
+                   for field in ("manual", "options", "overrides", "additions", "removed", "sizes"))):
+        raise ValueError("WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_CHANGED")
+    result = updated
+    for identity in identities:
+        # The existing second confirmation resolves both independent covers
+        # against the same new base and checks their separation.
+        result = confirm(result, expected_snapshot=result, identity=identity)
+    return result
+
+
 def _single_source_from_validated_dual(base, rows, identity):
     """Extract one already revalidated v16 record from a canonical v20 replay."""
     remaining = [row for row in rows if tuple(row["identity"]) == identity]

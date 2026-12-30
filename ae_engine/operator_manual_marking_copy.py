@@ -1224,6 +1224,8 @@ def _require_distinct_current_copy_owner(
 
 
 def _verify_ordinary_saved_copy_sources(*, source_group_id, source, target):
+    if "source_scoped_owner_id" in source:
+        return _verify_scoped_donor_to_ordinary_copy(source_group_id=source_group_id, source=source, target=target)
 
     from .receiving_saved_c_divider_source import is_c_divider_source_guard_key
     from .receiving_upper_inner_panel_owner import UPPER_PANEL_KEY
@@ -1814,41 +1816,229 @@ def _open_external_box_piece_scoped_target(*, target_project_path, target_projec
     return path, current, current_seal
 
 
+_EXTERNAL_SCOPED_ORDINARY_VAULT_KEYS = ("head", "tail", "door", "base_plate")
+
+
 def _open_external_scoped_box_piece(*, source_snapshot, source_project_path, source_project_sha256, source_part_key):
+    """Keep the original split-body route and admit only verified ordinary Vault stock."""
     from .operator_saved_endcap_copy_inputs import resolve_saved_ordinary_copy_geometry
-    if source_part_key not in _BOX_BODY_COPY_PIECES:
+    from .cabinet_types.policy import canonical_family_name
+
+    ordinary = source_part_key in _EXTERNAL_SCOPED_ORDINARY_VAULT_KEYS
+    if not ordinary and source_part_key not in _BOX_BODY_COPY_PIECES:
         raise ValueError("MANUAL_COPY_EXPLICIT_BOX_BODY_PHYSICAL_SOURCE_REQUIRED")
-    return _open_ordinary_saved_copy_source(
+    if ordinary and canonical_family_name(source_snapshot) != "金庫型":
+        raise ValueError("MANUAL_COPY_SCOPED_VAULT_PHYSICAL_SOURCE_REQUIRED")
+    result = _open_ordinary_saved_copy_source(
         source_snapshot=source_snapshot, source_project_path=source_project_path,
         source_project_sha256=source_project_sha256, source_part_key=source_part_key,
         resolve_saved_geometry=resolve_saved_ordinary_copy_geometry,
     )
+    if ordinary and not _supports_saved_receipted_copy_to_vault_endcap(
+            source_snapshot, result[1], source_part_key):
+        raise ValueError("MANUAL_COPY_SCOPED_VAULT_PHYSICAL_SOURCE_REQUIRED")
+    return result
 
 
-def _external_scoped_literal_key(mark, path, receipt, file_sha, target_binding):
+def _external_bound_literal_key(mark, path, file_sha, part_key, owner_id,
+                                source_seal, target_binding, *, source_location=None):
     from .operator_physical_sheet_marking import is_manual_straight_mark
     if not (is_manual_straight_mark(mark) or is_manual_round_mark(mark)):
         return None
     key = _ordinary_saved_copy_key(mark)
     if key is None:
         return None
-    payload = json.dumps((path, file_sha, receipt.part_key, receipt.owner_id,
-                          receipt.source_sha256, key, target_binding), separators=(",", ":"))
-    return "box-scoped-copy:" + sha256(payload.encode("utf-8")).hexdigest()
+    parts = (path, file_sha, part_key, owner_id, source_seal, key, target_binding)
+    prefix = "box-scoped-copy:"
+    if source_location is not None:
+        parts += (tuple(source_location),)
+        prefix = "receiving-scoped-copy:"
+    payload = json.dumps(parts, separators=(",", ":"))
+    return prefix + sha256(payload.encode("utf-8")).hexdigest()
 
 
-def list_external_box_piece_scoped_copy_candidates(*, source, target):
-    """Read-only external saved BoxBody literal strokes for a valid selected scoped BasePlate."""
+def _external_scoped_literal_key(mark, path, receipt, file_sha, target_binding):
+    return _external_bound_literal_key(mark, path, file_sha, receipt.part_key,
+                                       receipt.owner_id, receipt.source_sha256, target_binding)
+
+
+def _external_scoped_owner_literal_key(mark, path, donor, seal, file_sha, target_binding):
+    return _external_bound_literal_key(
+        mark, path, file_sha, donor.context.part_key, donor.owner_id, seal,
+        target_binding, source_location=donor._selection.location,
+    )
+
+
+def _external_literal_option(mark, key, current):
+    """Describe only an allowed already-verified literal; no geometry construction."""
     from math import hypot
+    if key is None:
+        return None
+    if is_manual_round_mark(mark):
+        if "circle" not in current.allowed_tools:
+            return None
+        return key, "circle", mark.offset.x, mark.offset.y, mark.diameter
+    if "line" not in current.allowed_tools:
+        return None
+    a, b = mark.points
+    return key, "line", (a.x + b.x) / 2, (a.y + b.y) / 2, hypot(b.x - a.x, b.y - a.y)
+
+
+def _read_external_scoped_owner_source(source, target_path):
+    path, raw = _file_identity(source["source_project_path"], source["source_project_sha256"], "SOURCE")
+    saved = _bound_project_snapshot(raw, source["source_snapshot"], "SOURCE")
+    if Path(path).samefile(target_path):
+        raise ValueError("MANUAL_COPY_SAME_PHYSICAL_PROJECT")
+    return path, saved
+
+
+def _open_verified_external_scoped_donor(saved, owner):
+    from .operator_physical_sheet_marking import validate_physical_sheet_marking_draft
+    donor, seal = _open_scoped_copy_owner(saved, owner)
+    validate_physical_sheet_marking_draft(donor, donor.saved_marks)
+    return donor, seal
+
+
+def _verified_scoped_donor_rows(path, saved, file_sha, current, target_binding):
+    """One owner/seal and literal projection for all independently verified targets."""
+    from .cabinet_types.policy import canonical_family_name
+    from .operator_scoped_base_plate_marks import _current_owners, normalize_scoped_base_plate_marks
+    rows = []
+    if canonical_family_name(saved) == "受電箱":
+        ledger = normalize_scoped_base_plate_marks(saved)
+        for (si, bi), owner in _current_owners(saved).items():
+            if not owner or owner == current.owner_id or owner not in ledger:
+                continue
+            try:
+                donor, seal = _open_verified_external_scoped_donor(saved, owner)
+            except ValueError:
+                # A stale or invalid physical donor is never an available source.
+                continue
+            for mark in donor.saved_marks:
+                key = _external_scoped_owner_literal_key(
+                    mark, path, donor, seal, file_sha, target_binding,
+                )
+                option = _external_literal_option(mark, key, current)
+                if option is not None:
+                    rows.append((owner, si, bi, *option))
+    if len({(row[0], row[3]) for row in rows}) != len(rows):
+        raise ValueError("MANUAL_COPY_SOURCE_GROUP_AMBIGUOUS")
+    return tuple(rows)
+
+
+def list_external_scoped_marking_copy_candidates(*, source, target):
+    """List saved Receiving Bay literal donors with explicit physical owner IDs."""
     target_path, current, target_seal = _open_external_box_piece_scoped_target(**target)
     target_binding = (target_path, target["target_project_sha256"], current.owner_id, target_seal,
                       tuple(current._selection.location))
+    path, saved = _read_external_scoped_owner_source(source, target_path)
+    rows = _verified_scoped_donor_rows(path, saved, source["source_project_sha256"], current, target_binding)
+    _file_identity(path, source["source_project_sha256"], "SOURCE")
+    _file_identity(target_path, target["target_project_sha256"], "TARGET")
+    return rows
+
+
+def supports_saved_scoped_donor_to_vault_target(snapshot, receipt, part_key, *, version_id=None):
+    return (part_key in ("head", "tail", "door", "base_plate")
+            and _supports_saved_receipted_copy_to_vault_endcap(snapshot, receipt, part_key, version_id=version_id))
+
+
+def supports_saved_scoped_donor_to_ordinary_target(snapshot, receipt, part_key, *, version_id=None):
+    """Normal Vault stock or an explicitly selected Receiving split-body piece."""
+    from .cabinet_types.policy import canonical_family_name
+    return (supports_saved_scoped_donor_to_vault_target(snapshot, receipt, part_key,
+                                                      version_id=version_id)
+            or (version_id is None and canonical_family_name(snapshot) == "受電箱"
+                and supports_saved_box_body_piece_copy_target(receipt)
+                and receipt.part_key == part_key))
+
+
+def _open_scoped_donor_ordinary_target(target, *, vault_only=False):
+    from .operator_saved_endcap_copy_inputs import resolve_saved_ordinary_copy_geometry
+    supports = (supports_saved_scoped_donor_to_vault_target if vault_only
+                else supports_saved_scoped_donor_to_ordinary_target)
+    key, opened = target["target_part_key"], target.get("target_opened_receipt")
+    if not all(supports(snapshot, opened, key, version_id=target.get("target_version_id"))
+               for snapshot in (target["target_snapshot"], target["target_live_snapshot"])):
+        raise ValueError("MANUAL_COPY_SCOPED_VAULT_TARGET_REQUIRED"
+                         if vault_only or key in ("head", "tail", "door", "base_plate")
+                         else "MANUAL_COPY_SCOPED_ORDINARY_TARGET_REQUIRED")
+    path, current = _open_ordinary_saved_copy_target(
+        **{**target, "resolve_saved_geometry": resolve_saved_ordinary_copy_geometry})
+    if (not supports(target["target_live_snapshot"], current, key)
+            or opened.owner_id != current.owner_id or opened.source_sha256 != current.source_sha256
+            or opened.allowed_tools != current.allowed_tools):
+        raise ValueError("MANUAL_COPY_TARGET_EDITOR_SESSION_STALE")
+    binding = (path, target["target_project_sha256"], current.part_key, current.owner_id, current.source_sha256)
+    return path, current, binding
+
+
+def _list_saved_scoped_donor_to_ordinary_copy_candidates(*, source, target, vault_only=False):
+    from .cabinet_types.policy import canonical_family_name
+    from .operator_scoped_base_plate_marks import normalize_scoped_base_plate_marks
     path, raw = _file_identity(source["source_project_path"], source["source_project_sha256"], "SOURCE")
-    _bound_project_snapshot(raw, source["source_snapshot"], "SOURCE")
+    saved = _bound_project_snapshot(raw, source["source_snapshot"], "SOURCE")
+    if canonical_family_name(saved) != "受電箱" or not normalize_scoped_base_plate_marks(saved):
+        return ()
+    supports = (supports_saved_scoped_donor_to_vault_target if vault_only
+                else supports_saved_scoped_donor_to_ordinary_target)
+    if not all(supports(snapshot, target.get("target_opened_receipt"), target["target_part_key"],
+                        version_id=target.get("target_version_id"))
+               for snapshot in (target["target_snapshot"], target["target_live_snapshot"])):
+        return ()
+    target_path, current, binding = _open_scoped_donor_ordinary_target(target, vault_only=vault_only)
     if Path(path).samefile(target_path):
         raise ValueError("MANUAL_COPY_SAME_PHYSICAL_PROJECT")
+    rows = _verified_scoped_donor_rows(path, saved, source["source_project_sha256"], current, binding)
+    _file_identity(path, source["source_project_sha256"], "SOURCE")
+    _file_identity(target_path, target["target_project_sha256"], "TARGET")
+    return rows
+
+
+def list_saved_scoped_donor_to_vault_copy_candidates(*, source, target):
+    """Retain the existing explicitly Vault-only public selector."""
+    return _list_saved_scoped_donor_to_ordinary_copy_candidates(source=source, target=target,
+                                                               vault_only=True)
+
+
+def list_saved_scoped_donor_to_ordinary_copy_candidates(*, source, target):
+    """Saved Receiving Bay marks to an independently verified ordinary target."""
+    return _list_saved_scoped_donor_to_ordinary_copy_candidates(source=source, target=target)
+
+
+def _verify_scoped_donor_to_ordinary_copy(*, source_group_id, source, target):
+    from .cabinet_types.policy import canonical_family_name
+    owner = source["source_scoped_owner_id"]
+    if (not owner or source.get("source_part_key") != "base_plate"
+            or source.get("source_owner_receipt") is not None or source.get("source_version_id") is not None):
+        raise ValueError("MANUAL_COPY_EXPLICIT_PHYSICAL_SOURCE_REQUIRED")
+    target_path, current, binding = _open_scoped_donor_ordinary_target(target)
+    path, saved = _read_external_scoped_owner_source(source, target_path)
+    if canonical_family_name(saved) != "受電箱":
+        raise ValueError("MANUAL_COPY_SCOPED_RECEIVING_PHYSICAL_SOURCE_REQUIRED")
+    if owner == current.owner_id:
+        raise ValueError("MANUAL_COPY_SAME_PHYSICAL_OWNER")
+    donor, seal = _open_verified_external_scoped_donor(saved, owner)
+    matches = [mark for mark in donor.saved_marks if source_group_id and _external_scoped_owner_literal_key(
+        mark, path, donor, seal, source["source_project_sha256"], binding,
+    ) == source_group_id]
+    if len(matches) != 1:
+        raise ValueError("MANUAL_COPY_SOURCE_GROUP_AMBIGUOUS")
+    if ("circle" if is_manual_round_mark(matches[0]) else "line") not in current.allowed_tools:
+        raise ValueError("PHYSICAL_SHEET_MARKING_TOOL_UNSUPPORTED")
+    _file_identity(path, source["source_project_sha256"], "SOURCE")
+    _file_identity(target_path, target["target_project_sha256"], "TARGET")
+    return matches[0], current
+
+
+def list_external_box_piece_scoped_copy_candidates(*, source, target):
+    """Read verified external split-body or ordinary Vault literal strokes for the selected Bay."""
+    target_path, current, target_seal = _open_external_box_piece_scoped_target(**target)
+    target_binding = (target_path, target["target_project_sha256"], current.owner_id, target_seal,
+                      tuple(current._selection.location))
+    path, _ = _read_external_scoped_owner_source(source, target_path)
     rows = []
-    for piece in _BOX_BODY_COPY_PIECES:
+    for piece in (*_BOX_BODY_COPY_PIECES, *_EXTERNAL_SCOPED_ORDINARY_VAULT_KEYS):
         try:
             _, receipt, marks = _open_external_scoped_box_piece(**source, source_part_key=piece)
         except ValueError:
@@ -1857,18 +2047,9 @@ def list_external_box_piece_scoped_copy_candidates(*, source, target):
             continue
         for mark in marks:
             key = _external_scoped_literal_key(mark, path, receipt, source["source_project_sha256"], target_binding)
-            if key is None:
-                continue
-            if is_manual_round_mark(mark):
-                if "circle" not in current.allowed_tools:
-                    continue
-                row = (piece, key, "circle", mark.offset.x, mark.offset.y, mark.diameter)
-            else:
-                if "line" not in current.allowed_tools:
-                    continue
-                a, b = mark.points
-                row = (piece, key, "line", (a.x + b.x) / 2, (a.y + b.y) / 2, hypot(b.x - a.x, b.y - a.y))
-            rows.append(row)
+            option = _external_literal_option(mark, key, current)
+            if option is not None:
+                rows.append((piece, *option))
     if len({(row[0], row[1]) for row in rows}) != len(rows):
         raise ValueError("MANUAL_COPY_SOURCE_GROUP_AMBIGUOUS")
     _file_identity(path, source["source_project_sha256"], "SOURCE")
@@ -1876,19 +2057,34 @@ def list_external_box_piece_scoped_copy_candidates(*, source, target):
     return tuple(rows)
 
 
-def verify_external_box_piece_scoped_copy(*, source, target, source_part_key, source_group_id):
+def verify_external_box_piece_scoped_copy(*, source, target, source_group_id,
+                                          source_part_key=None, source_owner_id=None):
     """Recheck exact external donor, explicit selected Bay, and literal selection without writes."""
     target_path, current, target_seal = _open_external_box_piece_scoped_target(**target)
     target_binding = (target_path, target["target_project_sha256"], current.owner_id, target_seal,
                       tuple(current._selection.location))
-    path, receipt, marks = _open_external_scoped_box_piece(**source, source_part_key=source_part_key)
-    if Path(path).samefile(target_path):
-        raise ValueError("MANUAL_COPY_SAME_PHYSICAL_PROJECT")
-    if receipt.owner_id == current.owner_id:
-        raise ValueError("MANUAL_COPY_SAME_PHYSICAL_OWNER")
-    matches = [mark for mark in marks if source_group_id and _external_scoped_literal_key(
-        mark, path, receipt, source["source_project_sha256"], target_binding,
-    ) == source_group_id]
+    if (source_part_key is None) == (source_owner_id is None):
+        raise ValueError("MANUAL_COPY_EXPLICIT_PHYSICAL_SOURCE_REQUIRED")
+    if source_owner_id is not None:
+        from .cabinet_types.policy import canonical_family_name
+        path, saved = _read_external_scoped_owner_source(source, target_path)
+        if canonical_family_name(saved) != "受電箱":
+            raise ValueError("MANUAL_COPY_SCOPED_RECEIVING_PHYSICAL_SOURCE_REQUIRED")
+        if source_owner_id == current.owner_id:
+            raise ValueError("MANUAL_COPY_SAME_PHYSICAL_OWNER")
+        donor, seal = _open_verified_external_scoped_donor(saved, source_owner_id)
+        matches = [mark for mark in donor.saved_marks if source_group_id and _external_scoped_owner_literal_key(
+            mark, path, donor, seal, source["source_project_sha256"], target_binding,
+        ) == source_group_id]
+    else:
+        path, receipt, marks = _open_external_scoped_box_piece(**source, source_part_key=source_part_key)
+        if Path(path).samefile(target_path):
+            raise ValueError("MANUAL_COPY_SAME_PHYSICAL_PROJECT")
+        if receipt.owner_id == current.owner_id:
+            raise ValueError("MANUAL_COPY_SAME_PHYSICAL_OWNER")
+        matches = [mark for mark in marks if source_group_id and _external_scoped_literal_key(
+            mark, path, receipt, source["source_project_sha256"], target_binding,
+        ) == source_group_id]
     if len(matches) != 1:
         raise ValueError("MANUAL_COPY_SOURCE_GROUP_AMBIGUOUS")
     if ("circle" if is_manual_round_mark(matches[0]) else "line") not in current.allowed_tools:

@@ -214,7 +214,9 @@ def test_real_quantity_version_switch_preserves_both_old_caches_on_invalid_tail(
         "revision": 2,
         "fingerprint": "new",
         "workspace": {},
-        "quantity": {"selected_version_id": "v2", "versions": []},
+        # Keep the test focused on invalid legacy *tail* projection, not a
+        # malformed Quantity envelope which production must reject earlier.
+        "quantity": api.QuantityModel().snapshot(),
     }
     assert gui._apply_fold_designer_live_snapshot(host, payload) is True
     assert len(calls) == 1

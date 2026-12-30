@@ -168,6 +168,7 @@ from .workspace_state import (
 )
 from .receiving_mode_session import (
     DEFAULT_OPERATOR_EXISTING_PARTS, fresh_receiving_mode, ReceivingModeSession,
+    project_operator_receiving_candidate_libraries,
 )
 from .receiving_operator_projection import (
     receiving_default_box_dimensions,
@@ -302,7 +303,7 @@ from .box_body_fold_profile import (
 from .receiving_quantity_versions import (
     SCHEMA, SCHEMA_V2, SCHEMA_V3, QUANTITY_MODE, SET_BAY_MODE,
     QuantityModel, positive_piece_count, quantity_inherited_nfb_brand_conflicts,
-    project_operator_quantity_version_controls,
+    project_operator_quantity_version_controls, project_operator_quantity_live_selected_version,
     normalize_quantity_snapshot, quantity_only_change,
 )
 from .assembly_geometry import (
@@ -1858,6 +1859,12 @@ def restore_wire_pull_project_snapshot(snapshot):
     return restore(snapshot)
 
 
+def read_wire_pull_ordinary_edit_proposal(snapshot):
+    """Read only a validated ordinary source for generic dimensions/openings."""
+    from .cabinet_types.wire_pull_project import read_wire_pull_ordinary_edit_proposal as read
+    return read(snapshot)
+
+
 def resolve_wire_pull_left_u_min_folded_cover_check(snapshot, *, host_identity, host_edge,
         fold_axis, profile, span, thickness, joint):
     """Return a detached CHECK only; not a saved or manufacturing source."""
@@ -2061,6 +2068,12 @@ def confirm_wire_pull_holes(spec, proposal, *, manual=()):
     """Compatibility projection of confirmed topology; no manufacturing admission."""
     from .cabinet_types.wire_pull_holes import confirm
     return confirm(spec, proposal, manual=manual)
+
+
+def wire_pull_saved_rear_manual_editor_part(snapshot, geometry, identity):
+    """Project a selected original physical sheet of a saved rear-pair source."""
+    from .cabinet_types.wire_pull_manual_hole_editor import selected_rear_paired_editor_part
+    return selected_rear_paired_editor_part(snapshot, geometry, identity)
 
 
 def open_wire_pull_manual_hole_editor(snapshot, part_key):
@@ -4743,7 +4756,10 @@ from .operator_manual_marking_copy import (
     list_ordinary_marking_copy_versions, list_saved_endcap_marking_copy_groups,
     list_saved_scoped_marking_copy_candidates, verify_saved_scoped_marking_copy,
     place_saved_scoped_marking_copy, supports_scoped_marking_copy,
-    list_external_box_piece_scoped_copy_candidates, verify_external_box_piece_scoped_copy,
+    list_external_box_piece_scoped_copy_candidates, list_external_scoped_marking_copy_candidates,
+    supports_saved_scoped_donor_to_vault_target, list_saved_scoped_donor_to_vault_copy_candidates,
+    supports_saved_scoped_donor_to_ordinary_target, list_saved_scoped_donor_to_ordinary_copy_candidates,
+    verify_external_box_piece_scoped_copy,
     place_external_box_piece_scoped_copy,
     list_saved_endcap_marking_copy_candidates, list_saved_custom_marking_copy_parts,
     list_saved_box_body_piece_marking_copy_parts,

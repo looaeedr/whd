@@ -10,6 +10,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: whd-issue1819-windows-uat-safety-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   rejected-outside-localx:
     name: Windows batch refuses detached/non-localX HEAD without running GUI

@@ -245,3 +245,104 @@ def test_corrupt_staged_dxf_never_replaces_existing_output(tmp_path, monkeypatch
         api.save_quantity_manufacturing_groups_dxf(result, tmp_path, overwrite=True)
     assert path.read_bytes() == before
     assert not list(tmp_path.glob(".whd-*"))
+
+
+def test_rejected_committed_workspace_keeps_actual_saved_quantity_versions(tmp_path):
+    """A rejected live publication cannot discard the previous physical source."""
+    from phase6_workspace_controller import Phase6WorkspaceController
+    from phase6_project_file import PROJECT_SCHEMA, read_project, write_project
+    from ae_engine.sheetmetal_features import CircleFeature, FeatureAnchor
+    from phase6_designer_workspace import Phase6DesignerWorkspace
+
+    fixture = Path(__file__).parent / "fixtures" / "vault_overlay_w400_t2_fw25.p6fold"
+    source = read_project(fixture)["snapshot"]
+    quantity = api.QuantityModel()
+    first = quantity.selected_version_id
+    second = quantity.add_version()
+    quantity.set_piece_count(3)
+    source = {**source, "active_mode": "quantity", "quantity": quantity.snapshot()}
+    # Build from the real saved cabinet, with the public version-hole operation.
+    # Distinct version features and quantities must survive a rejected publication.
+    h1 = CircleFeature(8, FeatureAnchor.PANEL_CENTER, Vec2(10, 0))
+    h2 = CircleFeature(12, FeatureAnchor.PANEL_CENTER, Vec2(-10, 0))
+    assert api.commit_operator_quantity_version_holes(source, quantity, version_id=first, role="head", features=[h1])
+    source["quantity"] = quantity.snapshot()
+    assert api.commit_operator_quantity_version_holes(source, quantity, version_id=second, role="head", features=[h2])
+    source["quantity"] = quantity.snapshot()
+    ws = Phase6DesignerWorkspace.from_snapshot(source).snapshot()
+    # Persist through normal project IO, then use the actual Main owner.
+    source["workspace"] = ws
+    saved_path = write_project(tmp_path / "before.p6fold", {"schema": PROJECT_SCHEMA, "snapshot": source})
+    loaded = read_project(saved_path)["snapshot"]
+    controller = Phase6WorkspaceController()
+    controller.commit_workspace({**loaded["workspace"], "quantity": loaded["quantity"], "active_mode": loaded["active_mode"]})
+    before = controller.workspace_snapshot()
+    old_model = controller.quantity_model
+    assert old_model.selected_version_id == second
+    assert old_model.features_for_version(first, "head") == [h1]
+    assert old_model.features_for_version(second, "head") == [h2]
+    saved_bytes = saved_path.read_bytes()
+
+    def export_roles(owner, prefix):
+        import ezdxf
+        result = {}
+        for version in owner.snapshot()["versions"]:
+            ident = version["version_id"]
+            # Replay the actual saved ordinary EndCap source with that
+            # verified version's selected features; no synthetic outline.
+            projected = deepcopy(loaded)
+            role_features = owner.features_for_version(ident, "head")
+            for block in (projected, projected["workspace"]):
+                block.setdefault("part_features", {})["head"] = role_features
+            geom = api.resolve_saved_endcap_copy_geometry(projected, "head")
+            output = tmp_path / f"{prefix}-{ident}.dxf"
+            api.save_part_render_data_dxf(geom.parts[0].render_data, output, verify_reopen=True)
+            doc = ezdxf.readfile(output)
+            assert doc.units == 4 and not doc.audit().errors
+            circles = [e.dxf.radius for e in doc.modelspace().query("CIRCLE[layer=='CUTTING']")]
+            assert (4.0 if ident == first else 6.0) in circles
+            def signature(entity):
+                points = tuple(map(tuple, entity.get_points("xyseb"))) if entity.dxftype() == "LWPOLYLINE" else ()
+                return repr((entity.dxftype(), sorted(
+                    (k, repr(v)) for k, v in entity.dxf.all_existing_dxf_attribs().items()
+                    if k not in ("handle", "owner")), points))
+            result[ident] = sorted(map(signature, doc.modelspace()))
+        return result
+
+    original_geometry = export_roles(old_model, "before")
+    rejected = deepcopy(before)
+    rejected.update(active_mode="set_bay")
+    rejected.pop("quantity")
+    rejected[api.ROOT_PHYSICAL_OCCUPANCY_KEY] = {"head": {"owner_id": "bad", "family": "金庫型"}}
+    with pytest.raises(ValueError, match="PHYSICAL_ROOT_OCCUPANCY_INVALID"):
+        controller.commit_workspace(rejected)
+    assert controller.workspace_snapshot() == before
+    assert controller.quantity_model is old_model
+    assert saved_path.read_bytes() == saved_bytes
+
+    # A partial live feature update has an invalid second role. It must not
+    # commit the first role or replace the existing quantity/version owner.
+    before = controller.workspace_snapshot()
+    with pytest.raises(ValueError, match="Features"):
+        controller.commit_workspace({"part_features": {"head": [h1], "tail": "invalid"}})
+    assert controller.workspace_snapshot() == before
+    assert controller.quantity_model is old_model
+
+    with pytest.raises(ValueError, match="Features"):
+        controller.replace_part_features({"head": [h1], "tail": "invalid"})
+    assert controller.workspace_snapshot() == before
+    assert controller.quantity_model is old_model
+
+    assert export_roles(controller.quantity_model, "after-rejection") == original_geometry
+    persisted = deepcopy(loaded)
+    persisted["quantity"] = controller.quantity_model.snapshot()
+    persisted["workspace"] = controller.workspace_snapshot()
+    after_path = write_project(tmp_path / "after.p6fold", {"schema": PROJECT_SCHEMA, "snapshot": persisted})
+    restored = api.QuantityModel.from_payload(read_project(after_path)["snapshot"]["quantity"])
+    assert restored.snapshot() == old_model.snapshot()
+    assert export_roles(restored, "after-reopen") == original_geometry
+
+    controller.commit_workspace({"part_features": {"head": [h1], "tail": []}})
+    assert controller.quantity_model is old_model
+    assert old_model.features_for_version(first, "head") == [h1]
+    assert old_model.features_for_version(second, "head") == [h1]
