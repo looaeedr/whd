@@ -1264,7 +1264,7 @@ def _export_confirmed_tail_v_first_article(designer, flags, draw_stock, group_mo
     messagebox.showinfo("封尾 V 型單件試產 DXF", "\n".join(paths.values()))
 
 
-def _export_saved_tail_v_2d_review(host, designer, runtime, guard):
+def _export_saved_tail_v_2d_review(host, designer, runtime, guard, *, trial=False):
     """Explicit 2D review, using the original saved Main project and guard."""
     import hashlib
     controller = getattr(host, "project_controller", None)
@@ -1292,8 +1292,29 @@ def _export_saved_tail_v_2d_review(host, designer, runtime, guard):
         with open(path, "rb") as file:
             digest = hashlib.sha256(file.read()).hexdigest()
         saved = manufacturing_api.resolve_saved_tail_v_review_snapshot(
-            path, committed, runtime, expected_source_sha256=digest,
+            path, committed, runtime, expected_source_sha256=digest, for_trial=trial,
         )
+        if trial:
+            order = manufacturing_api.project_operator_tail_lower_v_first_bend_status(saved)
+            if not order["selected"] or order["bottom_left"] != order["bottom_right"]:
+                raise ValueError("請明確選擇左右相同第一折並儲存；混合折序尚不支援 Ø4 試作。")
+            if not messagebox.askyesno(
+                "封尾 Ø4 首件試作匯出",
+                "僅輸出一片未認證試作料，使用現行 Ø4 無 R／BA 模型。"
+                "\n必須已選擇兩側第一折並儲存；實測板厚、折彎及間隙未確認。"
+                "\n不得用於量產。是否繼續？", default="no",
+            ):
+                return None
+            folder = filedialog.askdirectory(title="首件試作 DXF（未認證）")
+            if not folder:
+                return None
+            result = manufacturing_api.save_saved_tail_d4_trial_dxf(
+                path, saved, os.path.join(folder, "tail_D4_TRIAL_UNCERTIFIED_1PC.dxf"),
+                expected_source_sha256=digest, pre_commit_guard=verify, confirmed=True,
+            )
+            messagebox.showinfo("封尾 Ø4 首件試作已匯出",
+                                f"{result}\n只供一片首件驗證，不具量產資格。")
+            return result
         folder = filedialog.askdirectory(title="選擇 V 尖角 2D 審閱圖資料夾（非加工）")
         if not folder:
             return None
@@ -1302,21 +1323,27 @@ def _export_saved_tail_v_2d_review(host, designer, runtime, guard):
             expected_source_sha256=digest, pre_commit_guard=verify,
         )
     except FileExistsError:
-        messagebox.showerror("V 尖角 2D 審閱圖未輸出", "已有同名審閱圖，不會覆蓋。")
+        messagebox.showerror("首件試作未輸出" if trial else "V 尖角 2D 審閱圖未輸出", "已有同名圖檔，不會覆蓋。")
         return None
-    except (OSError, ValueError, TypeError, KeyError, OverflowError):
-        messagebox.showerror("V 尖角 2D 審閱圖未輸出", "專案、板件或審閱圖驗證失敗，請核對原專案及選取。")
+    except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
+        if trial:
+            messagebox.showerror("首件試作未輸出", "首件來源或 DXF 回讀未通過。請確認第一折、原專案及選片，再重新儲存。")
+        else:
+            messagebox.showerror("V 尖角 2D 審閱圖未輸出", "專案、板件或審閱圖驗證失敗，請核對原專案及選取。")
         return None
     messagebox.showinfo("V 尖角 2D 審閱圖已保存",
                         f"{result}\n此圖僅供審閱，不具首件、量產或 CNC 資格。")
     return result
 
 
-def export_selected_dxf(self):
+def export_selected_dxf(self, *, tail_trial=False):
     """Batch export selected existing parts through authoritative manufacturing APIs."""
     designer = getattr(self, "fold_designer_app", None)
     source = getattr(designer, "_phase6_committed_source_result", None)
     if source is not None:
+        if tail_trial:
+            messagebox.showerror("首件試作未輸出", "僅支援金庫型封尾 V 型。")
+            return None
         return _export_primary_wire_pull_saved_dxf(self, designer, source)
     # Run before file dialogs or staging; neither a CHECK preview nor an
     # old four-CornerType FinalScene may silently publish as V manufacture.
@@ -1488,13 +1515,17 @@ def export_selected_dxf(self):
             except ValueError:
                 messagebox.showerror("V 尖角 2D 審閱圖未輸出", "請核對封尾保存打標來源。")
                 return
-            if review:
+            if review or tail_trial:
                 return _export_saved_tail_v_2d_review(
-                    self, designer, source_snapshot, final_publish_guard,
+                    self, designer, source_snapshot, final_publish_guard, trial=tail_trial,
                 )
             return _export_confirmed_tail_v_first_article(
                 designer, flags, draw_stock, trial_group_mode, final_publish_guard,
             )
+
+    if tail_trial:
+        messagebox.showerror("首件試作未輸出", "請單獨選取已保存的金庫型 V 型封尾。")
+        return None
 
     owner_transport = []
     component_transport = []

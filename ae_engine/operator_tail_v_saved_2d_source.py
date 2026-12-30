@@ -82,7 +82,7 @@ def requires_saved_tail_v_2d_review(snapshot, flags, *, draw_stock, group_mode):
     return True
 
 
-def resolve_saved_tail_v_review_snapshot(project_path, committed, runtime, *, expected_source_sha256):
+def resolve_saved_tail_v_review_snapshot(project_path, committed, runtime, *, expected_source_sha256, for_trial=False):
     """Allow only concrete legacy defaults added by Main, never edits."""
     from .operator_factory_settings_defaults import project_operator_factory_default_settings
     raw = Path(project_path).read_bytes()
@@ -115,7 +115,12 @@ def resolve_saved_tail_v_review_snapshot(project_path, committed, runtime, *, ex
                 continue
             raise ValueError("TAIL_V_SAVED_COMMITTED_SNAPSHOT_CHANGED")
     # Prove the snapshot before any GUI chooser, not after the user picks a destination.
-    _resolve_2d(saved)
+    if type(for_trial) is not bool:
+        raise ValueError("TAIL_V_SAVED_TRIAL_MODE_INVALID")
+    if for_trial:
+        _resolve_saved_marked_tail_inputs(saved, require_marking=False)
+    else:
+        _resolve_2d(saved)
     return saved
 
 
@@ -149,7 +154,7 @@ def apply_confirmed_factory_square_to_flat(flat, record, *, raw_spec, raw, resol
     return replace(flat, original_scene=original, result_scene=scene)
 
 
-def _resolve_2d(snapshot):
+def _resolve_saved_marked_tail_inputs(snapshot, *, require_marking=True):
     from .cabinet_types.policy import canonical_family_name
     from .operator_saved_endcap_copy_inputs import _build_saved_endcap_copy_part_spec
     from .contracts import ManufacturingContext
@@ -157,10 +162,11 @@ def _resolve_2d(snapshot):
 
     if (canonical_family_name(snapshot) != "金庫型"
             or snapshot.get("tail_lower_v_choice") != "v90"
-            or MARKING_RECORD_KEY not in snapshot
+            or (require_marking and MARKING_RECORD_KEY not in snapshot)
             or tuple(snapshot.get("existing_parts", ())).count("tail") != 1):
         raise ValueError("TAIL_V_SAVED_MARKED_TAIL_SOURCE_REQUIRED")
-    record = validate_tail_v_review_marking_record(snapshot[MARKING_RECORD_KEY])
+    record = (validate_tail_v_review_marking_record(snapshot[MARKING_RECORD_KEY])
+              if MARKING_RECORD_KEY in snapshot else None)
     owner = snapshot
     if snapshot.get("active_mode") == "quantity":
         from .receiving_quantity_versions import QuantityModel
@@ -178,6 +184,12 @@ def _resolve_2d(snapshot):
     context = ManufacturingContext(draw_stock=False)
     raw = api.build_operator_part_render_data(raw_spec, context)
     resolved = api.build_operator_part_render_data(resolved_spec, context)
+    return raw_spec, raw, resolved, record
+
+
+def _resolve_2d(snapshot):
+    from . import manufacturing_api as api
+    raw_spec, raw, resolved, record = _resolve_saved_marked_tail_inputs(snapshot)
     return api.project_operator_tail_lower_v_2d_render(
         raw_spec, raw, choice="v90", resolved_render_data=resolved,
         factory_square_marking=record,
