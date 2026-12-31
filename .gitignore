@@ -5,6 +5,7 @@ __pycache__/
 dist/
 *.exe
 scratch/
+/.scratch/
 restore_temp/
 *.rar
 *.bak
@@ -14,3 +15,15 @@ run_output.txt
 GIT儲存庫.MD
 .unpushed/
 version.txt
+
+
+# Local runtime outputs, historical backups, and evidence; retain original files outside Git.
+/logs/
+/BACKUP/
+/evidence/
+
+# Local credentials/environment overrides (never commit)
+.env*
+*.key
+*.pem
+credentials*
