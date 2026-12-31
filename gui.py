@@ -517,6 +517,7 @@ class Phase6ApplicationHost:
     _apply_fold_designer_corner_transaction = _phase6_lifecycle._apply_fold_designer_corner_transaction
     _reload_current_baseline_features = _phase6_lifecycle._reload_current_baseline_features
     open_original_fold_designer = _phase6_lifecycle.open_original_fold_designer
+    open_original_fold_designer_for_operator = _phase6_lifecycle.open_original_fold_designer_for_operator
     _request_phase6_update = _phase6_command_router._request_phase6_update
     _flush_phase6_authoritative_state = _phase6_command_router._flush_phase6_authoritative_state
     bind_live_updates = _phase6_command_router.bind_live_updates

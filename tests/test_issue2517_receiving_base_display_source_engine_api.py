@@ -31,7 +31,7 @@ def test_unconfigured_receiving_keeps_warning_and_mfg_fail_closed():
     assert "尚未配置" in receiving_base_source_display_warnings(snapshot, "受電箱")[0]
 
 
-def test_invalid_receiving_source_keeps_original_reason_and_no_material_guess():
+def test_invalid_receiving_source_keeps_original_reason_and_no_material_guess(caplog):
     snapshot = {"model": "受電箱", "receiving_base_plate": {"pattern": "CENTER_DOUBLE_SIDE_FOLD"}}
     status = manufacturing_api.inspect_receiving_base_plate_display_source(
         snapshot, "受電箱",
@@ -40,7 +40,9 @@ def test_invalid_receiving_source_keeps_original_reason_and_no_material_guess():
     assert status.reason.startswith("RECEIVING_BASE_PLATE_CONFIG_INCOMPLETE:")
     assert not status.source_available
     warning = receiving_base_source_display_warnings(snapshot, "受電箱")
-    assert len(warning) == 1 and status.reason in warning[0]
+    assert len(warning) == 1 and "底板配置不完整" in warning[0]
+    assert status.reason not in warning[0]
+    assert status.reason in caplog.text
 
 
 def test_existing_committed_nfb_source_is_display_resolvable_without_mutation():
@@ -59,7 +61,7 @@ def test_existing_committed_nfb_source_is_display_resolvable_without_mutation():
     ("RESOLVED_DISPLAY_ONLY", None),
     ("NOT_APPLICABLE", None),
 ])
-def test_gui_warning_only_formats_engine_status(monkeypatch, state, expected):
+def test_gui_warning_only_formats_engine_status(monkeypatch, caplog, state, expected):
     source = {"model": "受電箱"}
     calls = []
     def engine(snapshot, family):
@@ -73,4 +75,5 @@ def test_gui_warning_only_formats_engine_status(monkeypatch, state, expected):
     else:
         assert expected in warnings[0]
         if state == "INVALID":
-            assert "SOURCE_ERROR" in warnings[0]
+            assert "SOURCE_ERROR" not in warnings[0]
+            assert "SOURCE_ERROR" in caplog.text

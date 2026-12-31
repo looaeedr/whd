@@ -25,7 +25,7 @@ def build_workspace(host, main_paned):
     ).pack(pady=(0, 18))
     tk.Button(
         notice, text="開啟折彎 / 3D 設計",
-        command=host.open_original_fold_designer,
+        command=host.open_original_fold_designer_for_operator,
         font=('Microsoft JhengHei', 10, 'bold'),
         bg=host.COLOR_ACCENT, fg="#ffffff",
         activebackground=host.COLOR_ACCENT,
