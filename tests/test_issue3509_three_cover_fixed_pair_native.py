@@ -12,7 +12,7 @@ from tests.test_issue3509_three_cover_fixed_pair_project import PAIRS, source
 
 
 @pytest.mark.requires_tk_display
-def test_three_cover_native_pick_pairs_and_reopen(tmp_path, source, monkeypatch):
+def test_three_cover_native_pick_pairs_and_reopen(tmp_path, source, monkeypatch, caplog):
     import gui
     before, path = source
     raw = path.read_bytes()
@@ -71,9 +71,15 @@ def test_three_cover_native_pick_pairs_and_reopen(tmp_path, source, monkeypatch)
         after = host.project_controller.committed_snapshot()
         assert after == read_project(saved)['snapshot']
         assert len(api.project_wire_pull_three_independent_cover_fixed_pairs_check(after).fixed_pairs) == 12
+        saved_before = saved.read_bytes(), saved.stat().st_mtime_ns
+        caplog.clear()
         designer.output_export_button.invoke()
         root.update()
-        assert len(errors) == 1 and 'CHECK_ONLY' in errors[0]
-        assert choices == [saved] and path.read_bytes() == raw
+        assert len(errors) == 1 and '配對孔' in errors[0] and '不可正式出圖' in errors[0]
+        assert 'WIRE_PULL_' not in errors[0]
+        assert 'WIRE_PULL_LEFT_THREE_INDEPENDENT_COVER_FIXED_PAIRS_CHECK_ONLY' in caplog.text
+        assert not callback_errors and choices == [saved] and path.read_bytes() == raw
+        assert (saved.read_bytes(), saved.stat().st_mtime_ns) == saved_before
+        assert host.project_controller.committed_snapshot() == after
     finally:
         root.destroy()

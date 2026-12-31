@@ -408,7 +408,7 @@ def _exercise_strip_main(tmp_path, monkeypatch, caplog, *, vertical):
 @pytest.mark.skipif(sys.platform.startswith('linux') and not os.environ.get('DISPLAY'),
                     reason='requires native Tk display')
 @pytest.mark.parametrize('version',(11,40))
-def test_main_saved_single_seam_parent_fold_preview_cancel_save_open(tmp_path,monkeypatch,version):
+def test_main_saved_single_seam_parent_fold_preview_cancel_save_open(tmp_path,monkeypatch,version,caplog):
     import gui
     from tests.test_issue3509_left_shared_opening_strip_project import _shared_fold_source
     from tests.test_issue3508_primary_part_dimensions_and_angles import _menu_choice,_settle
@@ -463,9 +463,18 @@ def test_main_saved_single_seam_parent_fold_preview_cancel_save_open(tmp_path,mo
         assert ctl.preview_button.instate(('disabled',))
         monkeypatch.setattr(filedialog,'asksaveasfilename',lambda **kw:pytest.fail('CHECK reached chooser'))
         monkeypatch.setattr(filedialog,'askdirectory',lambda **kw:pytest.fail('CHECK reached chooser'))
+        saved_before = target.read_bytes(), target.stat().st_mtime_ns
+        caplog.clear()
         designer.output_export_button.invoke();root.update()
         blocker=('WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY' if version==11 else
                  'WIRE_PULL_SHARED_OPENING_STRIP_PROFILE_CHECK_ONLY')
-        assert blocker in errors.pop() and not errors and not callbacks
+        expected = '共開口固定條' if version==11 else '固定條形狀'
+        assert len(errors)==1
+        message=errors.pop()
+        assert expected in message and '不可正式出圖' in message
+        assert 'WIRE_PULL_' not in message and blocker in caplog.text
+        assert not errors and not callbacks
+        assert (target.read_bytes(), target.stat().st_mtime_ns)==saved_before
+        assert controller.committed_snapshot()==candidate and path.read_bytes()==old
     finally:
         root.destroy()
