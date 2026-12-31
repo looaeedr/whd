@@ -94,7 +94,7 @@ def test_main_rear_fixed_pairs_confirmation_status_and_saved_export(tmp_path, mo
 
 @pytest.mark.requires_tk_display
 @pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="requires a live Tk display")
-def test_main_saved_v3_fixed_pairs_export_and_rejects_stale_source(tmp_path, monkeypatch):
+def test_main_saved_v3_fixed_pairs_export_and_rejects_stale_source(tmp_path, monkeypatch, caplog):
     """Main exports confirmed plates, then rejects a substituted project file."""
     from gui import Phase6PrimaryApplication
 
@@ -151,7 +151,9 @@ def test_main_saved_v3_fixed_pairs_export_and_rejects_stale_source(tmp_path, mon
         designer.output_export_button.invoke()
         root.update()
         assert not callback_errors, callback_errors
-        assert errors and "WIRE_PULL_SAVED_SOURCE_CHANGED" in errors[-1][1]
+        assert errors and "來源已變更" in errors[-1][1] and "重新開啟專案" in errors[-1][1]
+        assert "WIRE_PULL_SAVED_SOURCE_CHANGED" not in errors[-1][1]
+        assert "WIRE_PULL_SAVED_SOURCE_CHANGED" in caplog.text
         assert len(picker_calls) == 1
         assert _read_verified_v3_dxfs(output_dir) == produced
 
@@ -322,3 +324,106 @@ def test_main_saved_v3_defaults_preview_cancel_confirm_save_open_and_five_dxf(tm
         assert fingerprints(old_dir) == old_fps
     finally:
         root.destroy()
+
+
+@pytest.fixture(scope="module")
+def _original_rear_export_warning_dxfs(tmp_path_factory):
+    root = tmp_path_factory.mktemp("rear-warning-original")
+    path = root / "confirmed.p6fold"
+    path.write_bytes(V3_FIXTURE.read_bytes())
+    receipt = api.inspect_wire_pull_saved_export(path)
+    out = root / "previous"
+    api.save_wire_pull_saved_project_dxf(path, out, expected_source_sha256=receipt.source_sha256)
+    assert _read_verified_v3_dxfs(out)
+    return out
+
+
+@pytest.mark.parametrize("timing", ["before_picker", "after_picker", "unverified", "unsaved", "switch_picker"])
+def test_saved_rear_export_refusal_operator_chinese_and_original_dxfs(
+    tmp_path, monkeypatch, caplog, timing, _original_rear_export_warning_dxfs,
+):
+    """Exercise the real Primary callback, file controller, source guard and writer."""
+    from copy import deepcopy
+    from types import SimpleNamespace
+    from gui_modules.application.wire_pull_source_controls import WirePullSourceControls
+    from gui_modules.project import export_actions
+    from phase6_project_controller import Phase6ProjectController
+    from phase6_project_file import PROJECT_SCHEMA, write_project
+    path = tmp_path / "confirmed.p6fold"
+    path.write_bytes(V3_FIXTURE.read_bytes())
+    import shutil
+    out = tmp_path / "previous"
+    shutil.copytree(_original_rear_export_warning_dxfs, out)
+    previous = _read_verified_v3_dxfs(out)
+    if timing == "unverified":
+        path.write_bytes(FIXTURE.read_bytes())
+    controller = Phase6ProjectController(read_project=read_project, write_project=write_project,
+                                         schema=PROJECT_SCHEMA, route_wire_pull=True)
+    snapshot, _, _ = controller.load_wire_pull_preview(path)
+    result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=snapshot))
+    designer = SimpleNamespace(_phase6_committed_source_result=result,
+                               _phase6_input_snapshot=deepcopy(snapshot))
+    host = SimpleNamespace(project_controller=controller, fold_designer_app=designer, root=None)
+    controls = WirePullSourceControls.__new__(WirePullSourceControls)
+    controls.host, controls.designer, controls.controller = host, designer, controller
+    controls._source_snapshot = deepcopy(snapshot)
+    controls._source_epoch = controller.project_load_epoch
+    designer._wire_pull_source_controls = controls
+    chooser, errors = [], []
+    switched = {}
+    if timing == "unsaved":
+        # Real Tcl dimension edit invokes the original controller trace callback.
+        # Only the unrelated visual selection sink is supplied by this harness.
+        interp = tk.Tcl()
+        controls.fields = {"width": tk.StringVar(interp, value="637")}
+        controls.status = tk.StringVar(interp)
+        controls._loading = False
+        controls._dirty_fields = set()
+        controls._dirty = False
+        controls._writing_face_selection_draft = False
+        controls._confirmed_face = ("box_body", "rear")
+        selected = []
+        controls._select = selected.append
+        controls.fields["width"].trace_add("write", lambda *_: controls._changed("width"))
+        controls.fields["width"].set("700")
+        assert controls._dirty and controls._dirty_fields == {"width"}
+        assert controls._confirmed_face is None and selected == [None]
+    def pick(**kw):
+        chooser.append(kw)
+        if timing == "after_picker":
+            path.write_bytes(path.read_bytes() + b"\n")
+        elif timing == "switch_picker":
+            other = tmp_path / "other.p6fold"
+            other.write_bytes(FIXTURE.read_bytes())
+            next_snapshot, _, _ = controller.load_wire_pull_preview(other)
+            designer._phase6_input_snapshot = deepcopy(next_snapshot)
+            designer._phase6_committed_source_result = controller.resolve_committed_source_geometry()
+            switched.update(snapshot=next_snapshot, path=other)
+        return str(out)
+    monkeypatch.setattr(filedialog, "askdirectory", pick)
+    monkeypatch.setattr(messagebox, "showerror", lambda title, body, **kw: errors.append((title, body)))
+    monkeypatch.setattr(messagebox, "askyesno", lambda **kw: pytest.fail("stale source must not ask overwrite"))
+    if timing == "before_picker":
+        path.write_bytes(FIXTURE.read_bytes())
+    assert export_actions.export_selected_dxf(host) is None
+    assert len(errors) == 1 and "WIRE_PULL_" not in errors[0][1]
+    if timing == "unverified":
+        assert "後蓋" in errors[0][1] and "配對" in errors[0][1] and "確認" in errors[0][1]
+        assert "WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED" in caplog.text
+    elif timing == "unsaved":
+        assert "確認或取消" in errors[0][1] and "儲存" in errors[0][1]
+        assert "WIRE_PULL_PRIMARY_UNSAVED_EDIT" in caplog.text
+        assert controls._dirty and controls.fields["width"].get() == "700"
+    elif timing == "switch_picker":
+        assert "專案已切換" in errors[0][1] and "重新" in errors[0][1]
+        assert "WIRE_PULL_PRIMARY_PROJECT_SWITCHED" in caplog.text
+    else:
+        assert "來源已變更" in errors[0][1] and "重新開啟專案" in errors[0][1]
+        assert "WIRE_PULL_SAVED_SOURCE_CHANGED" in caplog.text
+    assert len(chooser) == (1 if timing in ("after_picker", "switch_picker") else 0)
+    if timing == "switch_picker":
+        assert Path(controller.project_path) == switched["path"]
+        assert controller.committed_snapshot() == designer._phase6_input_snapshot == switched["snapshot"]
+    else:
+        assert controller.committed_snapshot() == designer._phase6_input_snapshot == snapshot
+    assert _read_verified_v3_dxfs(out) == previous

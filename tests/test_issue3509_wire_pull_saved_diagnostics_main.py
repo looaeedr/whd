@@ -10,7 +10,7 @@ from phase6_project_file import PROJECT_SCHEMA, read_project, write_project
 from test_issue3509_wire_pull_split_main import _dxf_files, _source, pytestmark
 
 
-def test_primary_main_independent_saved_export_diagnostics(tmp_path, monkeypatch):
+def test_primary_main_independent_saved_export_diagnostics(tmp_path, monkeypatch, caplog):
     """Saved-source qualification and workspace messages must agree."""
     import json
     from copy import deepcopy
@@ -95,7 +95,9 @@ def test_primary_main_independent_saved_export_diagnostics(tmp_path, monkeypatch
         assert controls.preview_independent_covers(remove=True)
         assert '不可正式出圖' in controls._check_banner.cget('text')
         designer.output_export_button.invoke()
-        assert 'WIRE_PULL_PRIMARY_UNSAVED_EDIT' in str(messages[-1])
+        assert '確認或取消' in str(messages[-1]) and '儲存' in str(messages[-1])
+        assert 'WIRE_PULL_PRIMARY_UNSAVED_EDIT' not in str(messages[-1])
+        assert 'WIRE_PULL_PRIMARY_UNSAVED_EDIT' in caplog.text
         assert len(choosers) == 1
         assert controls.cancel_independent_covers()
         assert controls._check_banner.cget('text') == banner

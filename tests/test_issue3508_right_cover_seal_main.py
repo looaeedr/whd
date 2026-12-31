@@ -13,7 +13,7 @@ from phase6_project_file import PROJECT_SCHEMA, read_project, write_project
 @pytest.mark.requires_tk_display
 @pytest.mark.skipif(sys.platform.startswith('linux') and not os.environ.get('DISPLAY'),
                     reason='requires Tk display')
-def test_main_right_cover_seal_confirm_cancel_reopen_formal_writer(tmp_path, monkeypatch):
+def test_main_right_cover_seal_confirm_cancel_reopen_formal_writer(tmp_path, monkeypatch, caplog):
     from gui import Phase6PrimaryApplication
     from hashlib import sha256
 
@@ -122,9 +122,12 @@ def test_main_right_cover_seal_confirm_cancel_reopen_formal_writer(tmp_path, mon
             destination.write_bytes(active_bytes+b'\n')
             return str(out)
         monkeypatch.setattr(filedialog,'askdirectory',drift_chooser)
+        caplog.clear()
         app.output_export_button.invoke()
         root.update()
-        assert errors and 'WIRE_PULL_SAVED_SOURCE_CHANGED' in str(errors),errors
+        assert errors and "專案來源已變更" in str(errors[-1]) and "重新開啟專案" in str(errors[-1]), errors
+        assert "WIRE_PULL_SAVED_SOURCE_CHANGED" not in str(errors[-1])
+        assert "WIRE_PULL_SAVED_SOURCE_CHANGED" in caplog.text
         assert original_dxf=={f.name:(sha256(f.read_bytes()).hexdigest(),f.stat().st_mtime_ns)
                               for f in out.glob('*.dxf')}
         destination.write_bytes(active_bytes)

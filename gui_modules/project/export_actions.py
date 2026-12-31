@@ -21,6 +21,7 @@ from tkinter import filedialog, messagebox
 from ae_engine import manufacturing_api
 from gui_modules.application.wire_pull_operator_copy import (
     dual_fastener_check_export_text, opposed_seal_error_text, strip_error_text, withdrawal_error_text,
+    saved_export_error_text,
 )
 from gui_modules.application.render_snapshots import (
     _collect_live_indicator_groups, _collect_single_door_indicator_inputs,
@@ -1161,6 +1162,8 @@ def _export_primary_wire_pull_saved_dxf(self, designer, source):
             )
         elif selective_source:
             messagebox.showerror("正式 DXF 出圖來源不可用", withdrawal_error_text(exc), parent=parent)
+        elif (saved_guidance := saved_export_error_text(exc)) is not None:
+            messagebox.showerror("正式 DXF 出圖來源不可用", saved_guidance, parent=parent)
         else:
             messagebox.showerror("正式 DXF 出圖來源不可用", str(exc), parent=parent)
         return None
@@ -1231,6 +1234,10 @@ def _export_primary_wire_pull_saved_dxf(self, designer, source):
         detail = (opposed_seal_error_text(exc) if opposed_seal_source else
                   strip_error_text(exc) if version == 26 else
                   withdrawal_error_text(exc) if selective_source else str(exc))
+        if not (opposed_seal_source or version == 26 or selective_source):
+            saved_guidance = saved_export_error_text(exc)
+            if saved_guidance is not None:
+                detail = saved_guidance
         messagebox.showerror("正式 DXF 出圖失敗", detail, parent=parent)
         return None
 
@@ -1241,6 +1248,37 @@ def _export_primary_wire_pull_saved_dxf(self, designer, source):
         parent=parent,
     )
     return outputs
+
+
+def _tail_first_article_error_text(exc):
+    """Operator guidance only; preserve the actual rejection in diagnostics."""
+    logging.getLogger(__name__).warning("Tail first article rejected: %s", exc, exc_info=True)
+    detail = str(exc)
+    if detail.startswith(("V 首件試產只接受單獨選取一片封尾",
+                          "V_FIRST_ARTICLE_SCOPE_REQUIRED")):
+        return "V 首件試產只接受單獨選取一片封尾，請取消組合圖、其他板件及 STOCK 後重新匯出。"
+    if detail.startswith("NFB quantity v2 requires at least one submitted scope"):
+        return "孔型版本的已提交資料不完整，請重新開啟原專案並核對孔型版本後，再單獨選取一片封尾。"
+    if detail.startswith(("DXF 即時操作來源已變更", "DXF 出圖專案已切換",
+                          "DXF 出圖來源已變更", "DXF 工作區來源已變更",
+                          "V_FIRST_ARTICLE_REQUEST_CHANGED")):
+        return "DXF 即時操作來源已變更，請重新核對原專案、尺寸、孔位及出圖選片後再匯出。"
+    if detail == "V_FIRST_ARTICLE_ONLY_APPROVED_TAIL_T2_V15":
+        return "此封尾的尺寸、板厚或折彎不符合已確認的單片首件條件，請核對原首件尺寸及折彎設定。"
+    if detail == "V_FIRST_ARTICLE_BOTH_X_FIRST_SOURCE_REQUIRED":
+        return "此首件只支援左右皆為 X 方向第一折，請重新確認兩側折序。"
+    if detail in ("V_FIRST_ARTICLE_APPROVED_FOLD_CHANGED",
+                  "V_FIRST_ARTICLE_APPROVED_BEND_CHANGED"):
+        return "首件折彎或折線與原確認資料不符，請核對原折彎及折序後重新匯出。"
+    if detail == "V_FIRST_ARTICLE_APPROVED_CUTTING_CHANGED":
+        return "首件切割輪廓與原確認圖面不符，請重新核對原料外形及截角。"
+    if detail == "V_FIRST_ARTICLE_MARKING_ENDPOINTS_CHANGED":
+        return "首件打標位置與原確認資料不符，請重新核對打標後再匯出。"
+    if detail.startswith("V_FIRST_ARTICLE_UNAPPROVED_FEATURE"):
+        return "首件含未確認的加工特徵，請核對原孔位與打標，不要使用此圖加工。"
+    if isinstance(exc, FileExistsError):
+        return "已有同名首件圖檔，不會覆蓋。請選擇其他資料夾。"
+    return "首件來源或 DXF 驗證未通過，請核對原專案、尺寸、孔型版本、第一折及單片選取後重新匯出。"
 
 
 def _export_confirmed_tail_v_first_article(designer, flags, draw_stock, group_mode, guard):
@@ -1275,7 +1313,7 @@ def _export_confirmed_tail_v_first_article(designer, flags, draw_stock, group_mo
             confirmed=True, pre_commit_guard=guard,
         )
     except Exception as exc:
-        messagebox.showerror("V 首件無法輸出", str(exc))
+        messagebox.showerror("V 首件無法輸出", _tail_first_article_error_text(exc))
         return
     messagebox.showinfo("封尾 V 型單件試產 DXF", "\n".join(paths.values()))
 
@@ -1580,7 +1618,7 @@ def export_selected_dxf(self, *, tail_trial=False):
                 flags, draw_stock=draw_stock, group_mode=trial_group_mode,
             )
         except ValueError as exc:
-            messagebox.showerror("V 首件無法輸出", str(exc))
+            messagebox.showerror("V 首件無法輸出", _tail_first_article_error_text(exc))
             return
         if first_article:
             if tail_trial:

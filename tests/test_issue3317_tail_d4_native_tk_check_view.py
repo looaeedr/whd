@@ -239,7 +239,7 @@ def test_actual_whd_gui_d4_check_window_four_factory_holes_and_native_world(
         root.update()
         matches=[
             w for w in designer.root.winfo_children()
-            if isinstance(w,tk.Toplevel) and "CHECK_NOT_CNC" in w.title()
+            if isinstance(w,tk.Toplevel) and hasattr(w, "_tail_d4_check_figure")
         ]
         assert len(matches)==1, (
             "D4_NATIVE_GUI_CHECK_VIEW_NOT_SHOWN",
@@ -679,12 +679,12 @@ def test_actual_whd_gui_d4_check_window_four_factory_holes_and_native_world(
         assert left_ax._vertical_axis==right_ax._vertical_axis==1
         assert (left_ax.elev,left_ax.azim)==(20,54)
         assert (right_ax.elev,right_ax.azim)==(20,-54)
-        assert any("Tail UV" in text.get_text() for text in figure.texts)
+        assert any("封尾 UV" in text.get_text() for text in figure.texts)
         section=figure.axes[2]
         assert section.lines, "native upper two folds source section missing"
         assert figure.axes[3].collections and figure.axes[4].collections
         assert any(
-            "CHECK_NOT_CNC" in str(t.get_text())
+            "檢查圖（不得加工）" in str(t.get_text())
             for t in figure.texts
         )
         root.update_idletasks()
@@ -782,7 +782,7 @@ def test_actual_whd_gui_d4_check_window_four_factory_holes_and_native_world(
 ))
 def test_real_tk_w620_d4_check_button_uses_exact_preplaced_lower_v_solid(
     first_axis,record_selection,width,height,depth,bottom,
-    record_property,monkeypatch,tmp_path,
+    record_property,monkeypatch,tmp_path,caplog,
 ):
     """Real GUI click; world mesh & source triplets are Engine-owned.
 
@@ -862,7 +862,7 @@ def test_real_tk_w620_d4_check_button_uses_exact_preplaced_lower_v_solid(
         root.update_idletasks();root.update()
         windows=[
             w for w in designer.root.winfo_children()
-            if isinstance(w,tk.Toplevel) and "CHECK_NOT_CNC" in w.title()
+            if isinstance(w,tk.Toplevel) and hasattr(w, "_tail_d4_check_figure")
         ]
         assert len(windows)==1,designer.settings_status_var.get()
         win=windows[0]
@@ -925,20 +925,32 @@ def test_real_tk_w620_d4_check_button_uses_exact_preplaced_lower_v_solid(
             from shapely.ops import unary_union
             classified = assembly.classified_surface_pairs
             original = assembly.original_classified_surface_pairs
-            assert len(classified) == assembly.crossing_pair_count == 318
-            assert len(original) == 131
-            rear = tuple(
-                row for row in classified
-                if all(abs(p[2] + 90.5) <= 1e-6
-                       for p in body[row.body_triangle_index])
-            )
-            assert len(rear) == 267
-            assert {row.kind for row in rear} == {"TAIL_TRIANGLE_EDGE"}
+            # 2ed895c04 corrected four integral return-skin faces from
+            # outward-radial X=+/-285 to material-continuous X=+/-281.
+            # Native replay of the *old* same inner mesh recovered 318/131
+            # exactly; current counts 327/148 reflect that physical side
+            # correction, not a change in the V tail (PR #3738 evidence).
+            assert len(classified) == assembly.crossing_pair_count == 327
+            assert len(original) == 148
 
-            def strict_support(rows):
+            def rear_pairs(rows):
+                return tuple(
+                    row for row in rows
+                    if all(abs(p[2] + 90.5) <= 1e-6
+                           for p in body[row.body_triangle_index])
+                )
+
+            for rows, count in ((classified, 267), (original, 83)):
+                rear = rear_pairs(rows)
+                assert len(rear) == count
+                assert {row.kind for row in rear} == {"TAIL_TRIANGLE_EDGE"}
+
+            def plane_support(rows, *, strict=False, faces=None):
                 groups = defaultdict(list)
                 for row in rows:
-                    if row.kind != "STRICT_TRIANGLE_INTERIOR":
+                    if strict and row.kind != "STRICT_TRIANGLE_INTERIOR":
+                        continue
+                    if faces is not None and row.body_triangle_index not in faces:
                         continue
                     x = body[row.body_triangle_index][0][0]
                     assert all(abs(p[0] - x) <= 1e-6
@@ -946,15 +958,60 @@ def test_real_tk_w620_d4_check_button_uses_exact_preplaced_lower_v_solid(
                     groups[round(x, 6)].append(LineString([p[1:] for p in row.segment]))
                 return {x: unary_union(segments) for x, segments in groups.items()}
 
-            old, new = strict_support(original), strict_support(classified)
-            assert set(old) == set(new) == {-285., -283., 283., 285.}
-            for x in old:
+            def same_support(old, new):
+                assert old.hausdorff_distance(new) <= 1e-6
+                assert new.difference(old.buffer(1e-6)).is_empty
+                assert old.difference(new.buffer(1e-6)).is_empty
+
+            old, new = plane_support(original, strict=True), plane_support(classified, strict=True)
+            inner_planes = {-283., 283.}
+            outer_planes = {-281., 281.}
+            assert set(old) == inner_planes
+            assert set(new) == inner_planes | outer_planes
+            # The original inner skin has exactly the same two axes and full
+            # 3 mm physical intersection support as before.
+            for x in inner_planes:
                 assert old[x].length == pytest.approx(3., abs=1e-6)
                 assert new[x].length == pytest.approx(3., abs=1e-6)
+                assert old[x].bounds == pytest.approx((-298., 88.5, -297., 90.5))
                 assert new[x].bounds == pytest.approx((-298., 88.5, -297., 90.5))
-                assert old[x].hausdorff_distance(new[x]) <= 1e-6
-                assert new[x].difference(old[x].buffer(1e-6)).is_empty
-                assert old[x].difference(new[x].buffer(1e-6)).is_empty
+                same_support(old[x], new[x])
+
+            # The corrected return-fold outer skin is two mm toward the W
+            # core (not the old radial two mm away). Confirm actual paired
+            # triangle planes and preserve all geometric intersection
+            # support independently of the Strict/Edge classification.
+            assert len(body) == 308
+            return_faces = set()
+            for i in range(0, len(body), 2):
+                inner, outer = body[i:i+2]
+                x = inner[0][0]
+                if round(x, 6) not in inner_planes or not all(
+                    abs(p[0] - x) <= 1e-6 for p in inner
+                ):
+                    continue
+                shift = 2. if x < 0 else -2.
+                for p, q in zip(inner, outer):
+                    assert tuple(q[k]-p[k] for k in range(3)) == pytest.approx(
+                        (shift, 0., 0.), abs=1e-6,
+                    )
+                return_faces.add(i+1)
+            assert len(return_faces) == 4
+            original_outer = plane_support(original, faces=return_faces)
+            candidate_outer = plane_support(classified, faces=return_faces)
+            assert set(original_outer) == set(candidate_outer) == outer_planes
+            for x in outer_planes:
+                assert original_outer[x].length == pytest.approx(105.828427124746, abs=1e-6)
+                assert candidate_outer[x].length == pytest.approx(105.828427124746, abs=1e-6)
+                assert original_outer[x].bounds == pytest.approx((-298., 70.5, -273., 90.5))
+                assert candidate_outer[x].bounds == pytest.approx((-298., 70.5, -273., 90.5))
+                same_support(original_outer[x], candidate_outer[x])
+                # On the corrected outer plane the V tessellation classifies
+                # a pre-existing 1 mm edge segment as strict; its physical
+                # support is already present in the original, not new material.
+                assert new[x].length == pytest.approx(1., abs=1e-6)
+                assert new[x].bounds == pytest.approx((-298., 88.5, -297., 88.5))
+                assert new[x].difference(original_outer[x].buffer(1e-6)).is_empty
             assert any(
                 "灰：原偵測交線；橘：兩三角片內部穿越" in text.get_text()
                 for text in fig.texts
@@ -1027,9 +1084,9 @@ def test_real_tk_w620_d4_check_button_uses_exact_preplaced_lower_v_solid(
                       if isinstance(w,ttk.Button)
                       and "另存看圖 DXF" in w.cget("text"))
             save.invoke()
-            assert errors and "V_MITER_FIRST_BEND_SOURCE_CHANGED_RESELECT_REQUIRED" in str(
-                errors[-1]
-            )
+            assert errors and "重新選擇左右第一道折線" in str(errors[-1])
+            assert "V_MITER_FIRST_BEND_SOURCE_CHANGED_RESELECT_REQUIRED" not in str(errors[-1])
+            assert "V_MITER_FIRST_BEND_SOURCE_CHANGED_RESELECT_REQUIRED" in caplog.text
             assert not filename.exists()
             assert designer._phase6_input_snapshot==unchanged
     finally:
@@ -1044,7 +1101,7 @@ def test_real_tk_w620_d4_check_button_uses_exact_preplaced_lower_v_solid(
 
 @pytest.mark.parametrize("first_axis",("x","y"))
 def test_native_tk_d4_check_refuses_stale_saved_bend_identity_same_axis(
-    first_axis,monkeypatch,
+    first_axis,monkeypatch,caplog,
 ):
     """Real Settings button: changed physical X BEND endpoint, same X/Y labels.
 
@@ -1128,20 +1185,20 @@ def test_native_tk_d4_check_refuses_stale_saved_bend_identity_same_axis(
         before=deepcopy(designer._phase6_input_snapshot)
         existing=tuple(
             w for w in designer.root.winfo_children()
-            if isinstance(w,tk.Toplevel) and "CHECK_NOT_CNC" in w.title()
+            if isinstance(w,tk.Toplevel) and hasattr(w, "_tail_d4_check_figure")
         )
         button.invoke()
         root.update_idletasks();root.update()
         after=tuple(
             w for w in designer.root.winfo_children()
-            if isinstance(w,tk.Toplevel) and "CHECK_NOT_CNC" in w.title()
+            if isinstance(w,tk.Toplevel) and hasattr(w, "_tail_d4_check_figure")
         )
         assert after==existing,(
             "D4_CHECK_STALE_FINITE_BEND_SHOWED_WINDOW",first_axis,
         )
-        assert "V_MITER_FIRST_BEND_SOURCE_CHANGED_RESELECT_REQUIRED" in (
-            designer.settings_status_var.get()
-        )
+        assert "重新選擇左右第一道折線" in designer.settings_status_var.get()
+        assert "V_MITER_FIRST_BEND_SOURCE_CHANGED_RESELECT_REQUIRED" not in designer.settings_status_var.get()
+        assert "V_MITER_FIRST_BEND_SOURCE_CHANGED_RESELECT_REQUIRED" in caplog.text
         assert designer._phase6_input_snapshot==before
         # No new CHECK button/dialog exists, and the Factory source is
         # unchanged even though the stored selection is stale.
@@ -1157,7 +1214,7 @@ def test_native_tk_d4_check_refuses_stale_saved_bend_identity_same_axis(
 @pytest.mark.parametrize("first_axis",("x","y"))
 @pytest.mark.parametrize("bottom",(31.,34.))
 def test_real_tk_d4_check_original_square_hole_collision_refuses(
-    first_axis,bottom,
+    first_axis,bottom,caplog,
 ):
     """Real 31/34 mm colliding lower folds cannot move the square or fall back."""
     if os.name!="nt" and not os.environ.get("DISPLAY"):
@@ -1207,11 +1264,12 @@ def test_real_tk_d4_check_original_square_hole_collision_refuses(
         root.update_idletasks();root.update()
         assert not [
             w for w in designer.root.winfo_children()
-            if isinstance(w,tk.Toplevel) and "CHECK_NOT_CNC" in w.title()
+            if isinstance(w,tk.Toplevel) and hasattr(w, "_tail_d4_check_figure")
         ],("D4_CHECK_MOVED_ORIGINAL_SQUARE_HOLE",first_axis)
-        assert "V_MITER_LOWER_CUTTING_CONFLICTS_WITH_ORIGINAL_HOLE" in (
-            designer.settings_status_var.get()
-        )
+        assert "與原孔相衝突" in designer.settings_status_var.get()
+        assert "下折長度與原孔位置" in designer.settings_status_var.get()
+        assert "V_MITER_LOWER_CUTTING_CONFLICTS_WITH_ORIGINAL_HOLE" not in designer.settings_status_var.get()
+        assert "V_MITER_LOWER_CUTTING_CONFLICTS_WITH_ORIGINAL_HOLE" in caplog.text
         assert designer._phase6_input_snapshot==before
     finally:
         if designer is not None:
@@ -1220,7 +1278,7 @@ def test_real_tk_d4_check_original_square_hole_collision_refuses(
         root.destroy()
 
 
-def test_real_tk_d4_check_top_fold_raw_factory_mismatch_rejected():
+def test_real_tk_d4_check_top_fold_raw_factory_mismatch_rejected(caplog):
     """Real GUI top17: reject changed raw/Factory exterior, never fake CHECK."""
     if os.name!="nt" and not os.environ.get("DISPLAY"):
         pytest.skip("requires real Tk/Xvfb GUI")
@@ -1272,13 +1330,13 @@ def test_real_tk_d4_check_top_fold_raw_factory_mismatch_rejected():
         root.update_idletasks();root.update()
         windows=[
             w for w in designer.root.winfo_children()
-            if isinstance(w,tk.Toplevel) and "CHECK_NOT_CNC" in w.title()
+            if isinstance(w,tk.Toplevel) and hasattr(w, "_tail_d4_check_figure")
         ]
         assert not windows,("D4_CHECK_ACCEPTED_DIFFERENT_FACTORY_SOURCE",
                             designer.settings_status_var.get())
-        assert "TAIL_IMAGE_V90_FACTORY_SOURCE_DIFFERENT" in (
-            designer.settings_status_var.get()
-        )
+        assert "原始板件輪廓與目前折彎來源不一致" in designer.settings_status_var.get()
+        assert "TAIL_IMAGE_V90_FACTORY_SOURCE_DIFFERENT" not in designer.settings_status_var.get()
+        assert "TAIL_IMAGE_V90_FACTORY_SOURCE_DIFFERENT" in caplog.text
         assert designer._phase6_input_snapshot==before
     finally:
         if win is not None:
@@ -1290,7 +1348,7 @@ def test_real_tk_d4_check_top_fold_raw_factory_mismatch_rejected():
         root.destroy()
 
 
-def test_native_selected_dxf_exports_one_confirmed_tail_trial(tmp_path, monkeypatch):
+def test_native_selected_dxf_exports_one_confirmed_tail_trial(tmp_path, monkeypatch, caplog):
     """Real Main button, real V source, no mocked resolver or DXF writer."""
     from collections import Counter
     from tkinter import filedialog, messagebox
@@ -1425,7 +1483,8 @@ def test_native_selected_dxf_exports_one_confirmed_tail_trial(tmp_path, monkeypa
         monkeypatch.setattr(filedialog, "askdirectory", lambda **_kw: str(invalid_output))
         button.invoke()
         assert not list(invalid_output.iterdir())
-        assert "V_FIRST_ARTICLE_MARKING_ENDPOINTS_CHANGED" in errors[-1][1]
+        assert "打標位置" in errors[-1][1] and "V_FIRST_ARTICLE" not in errors[-1][1]
+        assert "V_FIRST_ARTICLE_MARKING_ENDPOINTS_CHANGED" in caplog.text
         assert out.read_bytes() == good_bytes
 
         # A measurable change to the verified stock must still be refused.
@@ -1436,7 +1495,8 @@ def test_native_selected_dxf_exports_one_confirmed_tail_trial(tmp_path, monkeypa
                             lambda scene: translate(unshifted_stock(scene), xoff=1e-6))
         button.invoke()
         assert not list(invalid_output.iterdir())
-        assert "V_FIRST_ARTICLE_APPROVED_CUTTING_CHANGED" in errors[-1][1]
+        assert "切割輪廓" in errors[-1][1] and "V_FIRST_ARTICLE" not in errors[-1][1]
+        assert "V_FIRST_ARTICLE_APPROVED_CUTTING_CHANGED" in caplog.text
         monkeypatch.setattr(trial, "material_polygon_from_final_scene", unshifted_stock)
 
         # Primary Main persists a fresh Vault as Quantity mode. Reopen the

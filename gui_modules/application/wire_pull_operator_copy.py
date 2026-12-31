@@ -46,6 +46,21 @@ def side_anchor_error_text(error: Exception, *, coordinate_space='UV') -> str:
     return f'壁虎孔預覽未完成，請核對來源、孔組及 {coordinate_label} 座標。'
 
 
+def saved_export_error_text(error: Exception) -> str | None:
+    """Translate verified saved-export refusals only at the UI boundary."""
+    detail = str(error)
+    messages = {
+        "WIRE_PULL_PRIMARY_UNSAVED_EDIT": "請先確認或取消目前預覽或變更，儲存專案後再出圖。",
+        "WIRE_PULL_PRIMARY_PROJECT_SWITCHED": "目前專案已切換，請回到要出圖的專案，重新確認後再出圖。",
+        "WIRE_PULL_SAVED_SOURCE_CHANGED": "專案來源已變更，請重新開啟專案並核對板件後再出圖。",
+        "WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED": "後蓋與箱身的配對孔尚未確認，請先確認後蓋配對孔並儲存專案，再輸出正式 DXF。",
+    }
+    guidance = messages.get(detail)
+    if guidance is not None:
+        _LOG.warning("Wire-pull saved export rejected: %s", detail)
+    return guidance
+
+
 def dual_fastener_check_export_text(error: Exception) -> str | None:
     """Describe the next operator action only for the saved dual-pair CHECK."""
     if error.args != ('WIRE_PULL_DUAL_ENDCAP_FASTENER_CUT_CHECK_ONLY',):

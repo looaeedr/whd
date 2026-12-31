@@ -185,18 +185,18 @@ def test_main_saves_reopens_and_withdraws_explicit_left_strip_profiles(tmp_path,
 @pytest.mark.requires_tk_display
 @pytest.mark.skipif(sys.platform.startswith('linux') and not os.environ.get('DISPLAY'),
                     reason='requires native Tk display')
-def test_main_operator_creates_cancels_saves_and_withdraws_folded_strip(tmp_path, monkeypatch):
-    _exercise_strip_main(tmp_path, monkeypatch, vertical=False)
+def test_main_operator_creates_cancels_saves_and_withdraws_folded_strip(tmp_path, monkeypatch, caplog):
+    _exercise_strip_main(tmp_path, monkeypatch, caplog, vertical=False)
 
 
 @pytest.mark.requires_tk_display
 @pytest.mark.skipif(sys.platform.startswith('linux') and not os.environ.get('DISPLAY'),
                     reason='requires native Tk display')
-def test_main_top_bottom_strip_reopens_and_composes_one_dxf(tmp_path, monkeypatch):
-    _exercise_strip_main(tmp_path, monkeypatch, vertical=True)
+def test_main_top_bottom_strip_reopens_and_composes_one_dxf(tmp_path, monkeypatch, caplog):
+    _exercise_strip_main(tmp_path, monkeypatch, caplog, vertical=True)
 
 
-def _exercise_strip_main(tmp_path, monkeypatch, *, vertical):
+def _exercise_strip_main(tmp_path, monkeypatch, caplog, *, vertical):
     before = make(25., 3.)
     src = write_project(tmp_path/'original.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': before})
     root = tk.Tk()
@@ -372,8 +372,12 @@ def _exercise_strip_main(tmp_path, monkeypatch, *, vertical):
 
         monkeypatch.setattr(filedialog, 'asksaveasfilename', changed_after_picker)
         try:
+            caplog.clear()
             app.output_export_button.invoke(); root.update()
-            assert 'WIRE_PULL_SAVED_SOURCE_CHANGED' in errors.pop()
+            message = errors.pop()
+            assert "專案來源已變更" in message and "重新開啟專案" in message
+            assert "WIRE_PULL_SAVED_SOURCE_CHANGED" not in message
+            assert "WIRE_PULL_SAVED_SOURCE_CHANGED" in caplog.text
             assert (formal.read_bytes(), formal.stat().st_mtime_ns) == published
         finally:
             path.write_bytes(saved)

@@ -8,6 +8,7 @@ manufacuring request, R/BA, or an artificial connecting shell face.
 """
 from __future__ import annotations
 
+import logging
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
@@ -94,6 +95,50 @@ def _fit_equal_3d(ax, triangles):
         limits(center-half,center+half)
 
 
+def tail_d4_check_error_text(exc):
+    """Translate only the operator-facing refusal; keep the exact source log."""
+    logging.getLogger(__name__).warning("Tail D4 CHECK rejected: %s", exc, exc_info=True)
+    detail = str(exc)
+    if detail == "V_MITER_GUI_BEND_NOT_LINKED_TO_FOLD":
+        return "封尾折線未能對應原折彎，請核對已保存的實體折線與折彎設定，再開啟檢查圖。"
+    if detail in ("V_MITER_FIRST_BEND_SOURCE_CHANGED_RESELECT_REQUIRED",
+                  "V_MITER_FIRST_BEND_STORED_SOURCE_INVALID",
+                  "V_MITER_FIRST_BEND_PARTIAL_SELECTION_FORBIDDEN"):
+        return "封尾首折來源已變更或無效，請重新選擇左右第一道折線，再開啟檢查圖。"
+    if detail == "V_MITER_LOWER_CUTTING_CONFLICTS_WITH_ORIGINAL_HOLE":
+        return "封尾下方 V 型截角與原孔相衝突，請核對下折長度與原孔位置，修正後再開啟檢查圖。"
+    if detail == "TAIL_IMAGE_V90_FACTORY_SOURCE_DIFFERENT" or detail.startswith("TAIL_IMAGE_V90_FACTORY_SOURCE_DIFFERENT:"):
+        return "封尾原始板件輪廓與目前折彎來源不一致，請核對原始板件與折彎尺寸後重新開啟檢查圖。"
+    if detail == "TAIL_D4_CHECK_MIXED_ORDER_UNSUPPORTED":
+        return "Ø4 檢查圖尚未支援左右不同的第一折線；原 V 型來源與折序仍保留。"
+    if detail == "TAIL_D4_CHECK_GUI_SOURCE_CHANGED_REOPEN_PREVIEW":
+        return "封尾來源或第一折已變更，請關閉此檢查圖，重新開啟最新來源後再另存。"
+    if detail == "TAIL_D4_CHECK_DXF_FILENAME_MUST_DECLARE_CHECK_NOT_CNC":
+        return "檔名缺少非加工識別字樣，請保留預設檔名末尾的識別字樣與 DXF 副檔名。"
+    if isinstance(exc, FileExistsError):
+        return "已有同名檢查圖，不會覆蓋。請選擇其他檔名或資料夾。"
+    if detail == "TAIL_D4_CHECK_DXF_DIRECTORY_MISSING":
+        return "儲存資料夾不存在，請重新選擇有效的資料夾。"
+    return "封尾檢查圖來源或 DXF 驗證未通過，請核對原專案、板件及第一折後重新開啟檢查圖。"
+
+
+def _save_tail_d4_check_dialog(win, first_axis, save_dxf):
+    filename=filedialog.asksaveasfilename(
+        parent=win,title="另存 Ø4 檢查圖 DXF（不得加工）",
+        defaultextension=".dxf",
+        filetypes=[("AutoCAD ASCII DXF", "*.dxf")],
+        initialfile="tail_d4_"+first_axis+"_CHECK_NOT_CNC.dxf",
+    )
+    if not filename:
+        return
+    try:
+        save_dxf(filename)
+    except (ValueError,TypeError,OSError) as exc:
+        messagebox.showerror("Ø4 檢查圖未輸出", tail_d4_check_error_text(exc), parent=win)
+    else:
+        messagebox.showinfo("Ø4 檢查圖", "已產生非加工看圖 DXF",parent=win)
+
+
 def show_tail_d4_check_window(
     parent, *, flat, check, body_world, placed_world, first_axis,
     save_dxf, assembly_check, world_source_faces=None,
@@ -138,31 +183,18 @@ def show_tail_d4_check_window(
         if world_candidate is not None else ""
     )
     win=tk.Toplevel(parent)
-    win.title("WHD 封尾 Ø4 CHECK_NOT_CNC — 不能加工")
+    win.title("WHD 封尾 Ø4 檢查圖（不得加工）")
     win.geometry("1480x940")
     toolbar=ttk.Frame(win)
     toolbar.pack(fill=tk.X,padx=8,pady=(6,3))
     ttk.Label(toolbar,text=(
-        "封尾 Ø4｜真 Factory／專案來源｜"
+        "封尾 Ø4｜原始板件／專案來源｜"
         +first_axis.upper()+"/"+first_axis.upper()
-        +"｜CHECK_NOT_CNC｜R2_MODEL_UNRESOLVED｜裝配體積未驗收"
+        +"｜檢查圖，不得加工｜成形模型未確認｜裝配體積未驗收"
         +evidence_note
     )).pack(side=tk.LEFT)
     def save():
-        filename=filedialog.asksaveasfilename(
-            parent=win,title="另存 Ø4 看圖 CHECK DXF（不得加工）",
-            defaultextension=".dxf",
-            filetypes=[("AutoCAD ASCII DXF", "*.dxf")],
-            initialfile="tail_d4_"+first_axis+"_CHECK_NOT_CNC.dxf",
-        )
-        if not filename:
-            return
-        try:
-            save_dxf(filename)
-        except (ValueError,TypeError,OSError) as exc:
-            messagebox.showerror("Ø4 CHECK 來源未通過",str(exc),parent=win)
-        else:
-            messagebox.showinfo("Ø4 CHECK", "已產生非加工看圖 DXF",parent=win)
+        return _save_tail_d4_check_dialog(win, first_axis, save_dxf)
     ttk.Button(toolbar,text="另存看圖 DXF（非加工）",command=save).pack(
         side=tk.RIGHT,padx=4,
     )
@@ -202,7 +234,7 @@ def show_tail_d4_check_window(
         elif isinstance(primitive,manufacturing_api.TailD4PreviewLinePrimitive) and primitive.layer=="MARKING":
             flat_ax.plot((primitive.p1.x,primitive.p2.x),(primitive.p1.y,primitive.p2.y),
                          color="#9b278f",linewidth=.9)
-    flat_ax.set_title("2D 真 CUTTING／原孔／有限 BEND 參考",fontsize=10)
+    flat_ax.set_title("2D 真實切割輪廓／原孔／有限折線參考",fontsize=10)
     flat_ax.set_aspect("equal",adjustable="box")
     flat_ax.set_xlabel("X mm");flat_ax.set_ylabel("Y mm")
     flat_ax.grid(alpha=.2)
@@ -242,8 +274,8 @@ def show_tail_d4_check_window(
             assembly_check.crossing_pair_count,len(strict),original_note,
         ),fontsize=10,
     )
-    assembly_ax.set_xlabel("World X");assembly_ax.set_ylabel("World Y")
-    assembly_ax.set_zlabel("World Z")
+    assembly_ax.set_xlabel("全域 X");assembly_ax.set_ylabel("全域 Y")
+    assembly_ax.set_zlabel("全域 Z")
 
     # Center world-X section through the true source upper Fold domains.
     # The Y/Z coordinates come directly from the assembled T mesh.
@@ -260,8 +292,8 @@ def show_tail_d4_check_window(
     for a,b in sections:
         section_ax.plot((a[2],b[2]),(a[1],b[1]),
                         color="#075985",linewidth=1.)
-    section_ax.set_title("上方兩折：真 T 殼 world-X 中央剖面",fontsize=10)
-    section_ax.set_xlabel("World Z mm");section_ax.set_ylabel("World Y mm")
+    section_ax.set_title("上方兩折：真實板厚殼體全域 X 中央剖面",fontsize=10)
+    section_ax.set_xlabel("全域 Z mm");section_ax.set_ylabel("全域 Y mm")
     section_ax.set_aspect("equal",adjustable="datalim")
     section_ax.grid(alpha=.2)
 
@@ -282,11 +314,12 @@ def show_tail_d4_check_window(
         _native_world_y_up(
             ax,elev=20,azim=54 if ax is left_ax else -54,
         )
-        ax.set_title(name+"：真正同源 Ø4 槽底放大",fontsize=10)
-        ax.set_xlabel("World X");ax.set_ylabel("World Y")
-        ax.set_zlabel("World Z")
+        ax.set_title({"bottom_left": "左下槽", "bottom_right": "右下槽"}.get(name, "下角槽")
+                     +"：真正同源 Ø4 槽底放大",fontsize=10)
+        ax.set_xlabel("全域 X");ax.set_ylabel("全域 Y")
+        ax.set_zlabel("全域 Z")
     volume_message=(
-        "Body 非封閉：體積干涉無法驗證"
+        "箱身非封閉：體積干涉無法驗證"
         if not assembly_check.body_edges_manifold_closed
         else "體積干涉未由表面穿越證實"
     )
@@ -298,8 +331,8 @@ def show_tail_d4_check_window(
     world=assembly_check.crossing_world_bounds
     if uv is not None and world is not None:
         location=(
-            "命中 Tail UV x %.2f..%.2f / y %.2f..%.2f mm；"
-            "world Y %.2f..%.2f mm；"
+            "命中 封尾 UV x %.2f..%.2f / y %.2f..%.2f mm；"
+            "全域 Y %.2f..%.2f mm；"
             "左槽 %d／右槽 %d／其他 %d 個命中面"
         ) % (
             uv[0][0],uv[0][1],uv[1][0],uv[1][1],
@@ -308,9 +341,9 @@ def show_tail_d4_check_window(
             regions.get("other",0),
         )
     else:
-        location="目前未找到可回溯的 Tail UV 命中面"
+        location="目前未找到可回溯的 封尾 UV 命中面"
     figure.suptitle(
-        "WHD #3317 Ø4 CHECK_NOT_CNC — Y 向上；"
+        "WHD #3317 Ø4 檢查圖（不得加工）｜Y 向上；"
         +volume_message+"；切面密合仍未驗收",fontsize=11,
     )
     # Inspection-only annotation; no changes to actual physical triangles.
