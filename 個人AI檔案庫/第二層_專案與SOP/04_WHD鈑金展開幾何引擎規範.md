@@ -154,6 +154,7 @@ whd_schema: WHD_DOC_META_V1
 - 多 Bay 箱身左／後／右各自依實際 Set/Bay 的持久化分片 occupant 身分保存手動 MARKING；stable_id、板名、相同 Stock SHA、底板／中隔 owner 及原全域箱身結構 owner 都不是其實體 owner。原結構 owner 只作世代邊界。Bay 移除重增、實體結構退役、已保存後板模式變更應退役受影響 occupant；僅 runtime 選連／模式投影不得誤退原 owner。原未解 scope 的單 Bay root 墨線不得重新掛入其他 Bay，選中此墨線時原守門拒絕。
 - GUI 僅轉交原選取 Set/Bay、原 same-operation bound geometry 與現有打標工具。Confirm 經 Engine 驗證實體來源、saved/live owner、source SHA，將原 receiving_layout、結構世代與原 root marking ledger 共同提交，不得以單獨 role feature 或重簽 seal 取代。保存重開保持已確認 occupant；同專案已存底板／其他實體分片墨線複製續用原檔案 SHA、原驗證 literal/group placement、來源與目標 owner/stock、群組新 ID 及最後 Confirm 檢查；不能複製製造資格或同一實體。錯欄位、來源漂移與舊 receipt 拒絕。
 - 同一既有分片複製 API 可由另外已存受電箱專案選擇已驗 scoped 底板或實體分片墨線；選擇／定位／Confirm 均重驗 donor 與 target 的獨立檔案 SHA、原實體 owner／scope／stock、target 當前操作 receipt 及原 literal/group 位置守門。同檔、同 owner 或 Save As 未分配同實體的舊版本不冒充外部來源；未支援 Family／Quantity 不推導新 owner，不複製出圖資格。
+- 已驗的受電箱明確套／連箱身分片墨線，也可跨已存專案選取至已驗普通金庫型封頭、封尾、門板或底板。以原分片 occupant、實體 stock seal、獨立檔案 SHA 與目標當前 normal receipt 重驗；選擇／定位／確認共用原墨線位置、群組及材料守門，同檔、同 owner、錯板、過期 receipt、未合格及 Quantity 仍拒絕。GUI 僅顯示套／連與板件名稱並轉交選取 token；不以底板 owner 代替分片、不新增製造出口或授權。
 - 只選箱身、明確「逐連逐片(箱身打標)」、同原 export_current_receiving_multibay_dxf 的 bound Bay 與正常出圖資格；先核每個選中實體的原 saved/live pre-EAR stock 及原 EAR 物理來源，再由原 MARKING projector 附加已驗墨線。原 CUTTING、BEND、孔位、EAR 及未選／其他板件不變，原 writer 逐片重開、byte seals、前後 source guard 與原子回滾仍須通過。不默改 ALL／分組選項，不新增製造權威、不放行原 CHECK/NFB/PAD 或整櫃 MFG-2。縮回單 Bay 僅原有效 scoped occupant 與未變 stock 可走同一逐片路徑；實際尺寸／接縫孔變更必拒舊 seal，已退役墨線保存但不轉掛。
 
 ## [CURRENT] #2517 Quantity 封頭尾 Hole Editor 實體 T 與正式 Request 同源（2026-11-11）

@@ -1210,7 +1210,7 @@ def test_scoped_receiving_donor_to_normal_vault_target(tmp_path, target_key, sha
     assert extra[0]==("CIRCLE" if shape=="circle" else "LWPOLYLINE")
     assert donor.read_bytes()==src_bytes and tp.read_bytes()==tp_bytes and live==saved
 
-def test_true_main_scoped_donor_to_vault_head(tmp_path, monkeypatch):
+def test_true_main_scoped_donor_to_vault_head(tmp_path, monkeypatch, *, body_piece=False):
     from pathlib import Path
     from tkinter import filedialog,messagebox,simpledialog
     import tkinter as tk
@@ -1221,7 +1221,11 @@ def test_true_main_scoped_donor_to_vault_head(tmp_path, monkeypatch):
     from ezdxf.lldxf.tagwriter import TagCollector
     import ezdxf
 
-    donor=_marked_external_scoped_donor(tmp_path)
+    if body_piece:
+        from tests.test_issue3414_ordinary_endcap_copy_candidate import _saved_scoped_body_donor_fixture
+        donor,_,_,_=_saved_scoped_body_donor_fixture(tmp_path,"line")
+    else:
+        donor=_marked_external_scoped_donor(tmp_path)
     donor_bytes=donor.read_bytes()
     target=tmp_path/"ordinary-target.p6fold"
     target.write_bytes((Path(__file__).parent/"fixtures/vault_overlay_w400_t2_fw25.p6fold").read_bytes())
@@ -1259,7 +1263,8 @@ def test_true_main_scoped_donor_to_vault_head(tmp_path, monkeypatch):
         def choose(title,prompt,**kw):
             choices.append(prompt)
             assert title=="選擇來源板件"
-            row=next(row for row in prompt.splitlines() if "受電箱第1套／第1連底板" in row)
+            expected="受電箱第1套／第1連箱身右側片" if body_piece else "受電箱第1套／第1連底板"
+            row=next(row for row in prompt.splitlines() if expected in row)
             return int(row.split(".",1)[0])
         def place():
             app.activate_part("head");root.update()

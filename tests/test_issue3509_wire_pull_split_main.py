@@ -393,13 +393,15 @@ def test_primary_main_split_preview_cancel_confirm_save_open_2d_3d_and_export_ga
         designer.output_export_button.invoke()
         root.update()
         assert folder_dialogs == []
-        assert "WIRE_PULL_LEFT_SPLIT_OPENINGS_CHECK_ONLY" in str(messages[-1])
+        assert "獨立開口" in str(messages[-1]) and "不可正式出圖" in str(messages[-1])
+        assert "WIRE_PULL_" not in str(messages[-1])
+        assert "WIRE_PULL_LEFT_SPLIT_OPENINGS_CHECK_ONLY" in caplog.text
         assert _dxf_files(output) == old_files
     finally:
         root.destroy()
 
 
-def test_primary_main_independent_covers_select_preview_save_and_withdraw(tmp_path, monkeypatch):
+def test_primary_main_independent_covers_select_preview_save_and_withdraw(tmp_path, monkeypatch, caplog):
     """Real Main ray selection followed by the source-only cover transaction."""
     from matplotlib.backend_bases import MouseEvent
     from mpl_toolkits.mplot3d import proj3d
@@ -504,7 +506,9 @@ def test_primary_main_independent_covers_select_preview_save_and_withdraw(tmp_pa
         designer.output_export_button.invoke()
         root.update()
         assert not choosers
-        assert 'WIRE_PULL_LEFT_INDEPENDENT_COVERS_CHECK_ONLY' in str(messages[-1])
+        assert '獨立蓋板' in str(messages[-1]) and '不可正式出圖' in str(messages[-1])
+        assert 'WIRE_PULL_' not in str(messages[-1])
+        assert 'WIRE_PULL_LEFT_INDEPENDENT_COVERS_CHECK_ONLY' in caplog.text
         assert _dxf_files(output) == existing_dxf
         assert controls._check_banner.winfo_ismapped()
         controls.independent_cover_remove_id.set('slice-a')

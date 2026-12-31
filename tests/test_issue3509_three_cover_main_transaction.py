@@ -7,7 +7,7 @@ from phase6_project_file import PROJECT_SCHEMA, read_project, write_project
 from test_issue3509_three_cover_check_main import _source, _text, OPENINGS, ROWS, FACE, pytestmark
 
 
-def test_three_cover_main_transaction(tmp_path, monkeypatch):
+def test_three_cover_main_transaction(tmp_path, monkeypatch, caplog):
     from gui import Phase6PrimaryApplication
     from matplotlib.backend_bases import MouseEvent
     from mpl_toolkits.mplot3d import proj3d
@@ -67,7 +67,9 @@ def test_three_cover_main_transaction(tmp_path, monkeypatch):
         monkeypatch.setattr(filedialog,'askopenfilename',lambda **kw:str(savepath));designer.project_file_menu.invoke(0);root.update();controls=designer._wire_pull_source_controls
         assert controller.committed_snapshot()==read_project(savepath)['snapshot']
         dialogs.clear();messages.clear();designer.output_export_button.invoke();root.update()
-        assert not dialogs and any('WIRE_PULL_LEFT_THREE_INDEPENDENT_COVERS_CHECK_ONLY' in str(m) for m in messages)
+        assert not dialogs and any('獨立蓋板' in str(m) and '不可正式出圖' in str(m) for m in messages)
+        assert all('WIRE_PULL_' not in str(m) for m in messages)
+        assert 'WIRE_PULL_LEFT_THREE_INDEPENDENT_COVERS_CHECK_ONLY' in caplog.text
         assert (sha256(old.read_bytes()).hexdigest(),old.stat().st_mtime_ns)==before
         if controls._assembly_face_mode.get()!='cover': controls.assembly_cover_mode_button.invoke()
         axis=controls.axis;canvas=axis.figure.canvas;axis.view_init(elev=0,azim=180);canvas.draw()
@@ -115,7 +117,9 @@ def test_three_cover_main_transaction(tmp_path, monkeypatch):
         assert all(j in check_after.geometry.joints for j in check_before.geometry.joints)
         assert controller.committed_snapshot()['wire_pull_standard']['manual']==snapshot['wire_pull_standard']['manual']
         dialogs.clear();messages.clear();designer.output_export_button.invoke();root.update()
-        assert not dialogs and any('WIRE_PULL_LEFT_THREE_INDEPENDENT_COVERS_CHECK_ONLY' in str(m) for m in messages)
+        assert not dialogs and any('獨立蓋板' in str(m) and '不可正式出圖' in str(m) for m in messages)
+        assert all('WIRE_PULL_' not in str(m) for m in messages)
+        assert 'WIRE_PULL_LEFT_THREE_INDEPENDENT_COVERS_CHECK_ONLY' in caplog.text
         assert (sha256(old.read_bytes()).hexdigest(),old.stat().st_mtime_ns)==before
         assert not errors
     finally:

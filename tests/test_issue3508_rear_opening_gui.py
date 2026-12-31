@@ -198,3 +198,49 @@ def test_rear_opening_gui_labels_u_and_v_bounds_in_coordinate_order(tmp_path, mo
         assert 'U 239.000…870.000；V 0.000…411.000' in window.rear_face_bounds.get()
     finally:
         root.destroy()
+
+
+def test_primary_source_family_engine_rejection_is_operator_chinese(tmp_path, monkeypatch, caplog):
+    """Actual Tcl family trace and Engine topology refusals preserve prior input/files."""
+    from copy import deepcopy
+    from types import SimpleNamespace
+    from gui_modules.project_actions import select_primary_source_family
+    from gui_modules.application.fold_designer_composition_settings import on_baseline_model_changed
+
+    existing = tmp_path / 'existing'
+    _seed_real_dxfs(existing)
+    before = _files(existing)
+    root = tk.Tcl()
+    for w, h, d, t, diagnostic, guidance in (
+        (20, 411, 223, 3, 'WIRE_PULL_OPENING_BLOCKED_BY_RETURNS', '寬度'),
+        (637, 20, 223, 3, 'WIRE_PULL_ENDCAPS_OVERLAP', '高度'),
+        (637, 411, 223, 200, 'WIRE_PULL_INVALID_DIMENSION: left', '板厚'),
+        (0, 411, 223, 3, 'W 包外尺寸必須是大於 0 的有限數值', '寬度'),
+    ):
+        model = tk.StringVar(master=root, value='金庫型')
+        designer = SimpleNamespace(
+            _phase6_baseline_guard=False, _phase6_baseline_last_model='金庫型',
+            baseline_model_var=model, _phase6_box_whd={'w': w, 'h': h, 'd': d},
+            _settings_values={'t': t}, _phase6_committed_source_result=None,
+        )
+        host = SimpleNamespace(fold_designer_app=designer, root=root)
+        designer._phase6_source_family_callback = lambda value: select_primary_source_family(host, value)
+        original = deepcopy((designer._phase6_box_whd, designer._settings_values))
+        errors = []
+        monkeypatch.setattr(messagebox, 'showerror', lambda title, text, **kw: errors.append((title, text)))
+        callback = model.trace_add('write', lambda *_: on_baseline_model_changed(SimpleNamespace(app=designer), {}))
+        try:
+            model.set('拉線箱')
+            assert model.get() == designer._phase6_baseline_last_model == '金庫型'
+            assert designer._phase6_baseline_guard is False
+            assert designer._phase6_committed_source_result is None
+            assert (designer._phase6_box_whd, designer._settings_values) == original
+            assert len(errors) == 1 and errors[0][0] == '拉線箱來源未確認'
+            assert guidance in errors[0][1] and 'WIRE_PULL_' not in errors[0][1]
+            assert diagnostic in caplog.text
+            assert _files(existing) == before
+        finally:
+            model.trace_remove('write', callback)
+    for path in existing.glob('*.dxf'):
+        doc = ezdxf.readfile(path)
+        assert doc.units == 4 and not doc.audit().errors

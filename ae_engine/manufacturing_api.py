@@ -4765,6 +4765,7 @@ from .operator_manual_marking_copy import (
     list_external_box_piece_scoped_copy_candidates, list_external_scoped_marking_copy_candidates,
     supports_saved_scoped_donor_to_vault_target, list_saved_scoped_donor_to_vault_copy_candidates,
     supports_saved_scoped_donor_to_ordinary_target, list_saved_scoped_donor_to_ordinary_copy_candidates,
+    list_saved_scoped_body_donor_to_vault_copy_candidates,
     verify_external_box_piece_scoped_copy,
     place_external_box_piece_scoped_copy,
     list_saved_endcap_marking_copy_candidates, list_saved_custom_marking_copy_parts,

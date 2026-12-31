@@ -110,7 +110,9 @@ def test_head_corner_parameter_unlock_previews_engine_2d_3d_without_committing(t
         assert reopened.render_data.material.equals(after.render_data.material)
         assert reopened.formed_world_triangles == after.formed_world_triangles
         designer.output_export_button.invoke()
-        assert 'WIRE_PULL_HEAD_REAR_CORNER_CHECK_ONLY' in str(errors[-1])
+        assert '封頭截角' in str(errors[-1]) and '不可正式出圖' in str(errors[-1])
+        assert 'WIRE_PULL_HEAD_REAR_CORNER_CHECK_ONLY' not in str(errors[-1])
+        assert 'WIRE_PULL_HEAD_REAR_CORNER_CHECK_ONLY' in caplog.text
         with pytest.raises(ValueError, match='WIRE_PULL_HEAD_REAR_CORNER_CHECK_ONLY'):
             api.inspect_wire_pull_saved_export(target)
         assert controls.preview_head_corner(withdraw=True)

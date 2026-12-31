@@ -27,6 +27,22 @@ _SIDE_ANCHOR_ERRORS = {
 }
 
 
+def source_family_error_text(error: Exception) -> str:
+    """Translate a refused new wire-pull source without changing its validation."""
+    detail = str(error)
+    _LOG.warning('Wire-pull family selection rejected: %s', detail)
+    if detail == 'WIRE_PULL_OPENING_BLOCKED_BY_RETURNS':
+        return '箱體寬度不足，兩側折邊擋住前方開口；請增加寬度或核對板厚後再選擇拉線箱。'
+    if detail == 'WIRE_PULL_ENDCAPS_OVERLAP':
+        return '箱體高度不足，封頭與封尾相互重疊；請調整高度後再選擇拉線箱。'
+    if detail == 'WIRE_PULL_INVALID_DIMENSION' or detail.startswith('WIRE_PULL_INVALID_DIMENSION: '):
+        return '原板件尺寸或板厚不適用於拉線箱，請核對寬度、高度、深度及板厚後再試。'
+    for field, label in (('W', '寬度'), ('H', '高度'), ('D', '深度'), ('T', '板厚')):
+        if detail == f'{field} 包外尺寸必須是大於 0 的有限數值':
+            return f'{label}必須輸入大於零的有效數值，請修正設定後再選擇拉線箱。'
+    return '無法建立拉線箱來源，請核對原箱體尺寸與板厚後再選擇；原箱型不變。'
+
+
 def side_anchor_error_text(error: Exception, *, coordinate_space='UV') -> str:
     detail = str(error)
     _LOG.warning('Wire-pull wall anchor rejected: %s', detail)
@@ -54,6 +70,16 @@ def saved_export_error_text(error: Exception) -> str | None:
         "WIRE_PULL_PRIMARY_PROJECT_SWITCHED": "目前專案已切換，請回到要出圖的專案，重新確認後再出圖。",
         "WIRE_PULL_SAVED_SOURCE_CHANGED": "專案來源已變更，請重新開啟專案並核對板件後再出圖。",
         "WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED": "後蓋與箱身的配對孔尚未確認，請先確認後蓋配對孔並儲存專案，再輸出正式 DXF。",
+        "WIRE_PULL_FOLDED_COVER_CHECK_ONLY": "折邊蓋目前只供檢查，不可正式出圖；請確認符合正式配對條件，或先撤除檢查蓋板。",
+        "WIRE_PULL_HEAD_REAR_CORNER_CHECK_ONLY": "封頭截角目前只供檢查，不可正式出圖；請先撤除截角試算後再出圖。",
+        "WIRE_PULL_HEAD_TAIL_FASTENER_BAND_CHECK_ONLY": "封頭／封尾固定帶配對目前只供檢查，不可正式出圖；請完成該面正式配對驗證並儲存專案。",
+        "WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY": "共開口固定條目前只供檢查，不可正式出圖；請核對固定條與配對孔是否符合正式出圖條件。",
+        "WIRE_PULL_SHARED_OPENING_STRIP_PROFILE_CHECK_ONLY": "這種共開口固定條形狀目前只供檢查，不可正式出圖；請保留檢查專案或先撤除固定條。",
+        "WIRE_PULL_LEFT_SPLIT_OPENINGS_CHECK_ONLY": "左側獨立開口目前只供檢查，不可正式出圖；請保留檢查專案，或撤除獨立開口後再出圖。",
+        "WIRE_PULL_LEFT_INDEPENDENT_COVERS_CHECK_ONLY": "左側獨立蓋板目前只供檢查，不可正式出圖；請核對蓋板及其配對孔的正式出圖條件。",
+        "WIRE_PULL_LEFT_THREE_INDEPENDENT_COVERS_CHECK_ONLY": "左側三片獨立蓋板目前只供檢查，不可正式出圖；請保留檢查專案，或撤除蓋板後核對原開口。",
+        "WIRE_PULL_LEFT_THREE_INDEPENDENT_COVER_FIXED_PAIRS_CHECK_ONLY": "三片獨立蓋板的配對孔目前只供檢查，不可正式出圖；請保留檢查專案，勿將試配當成正式加工。",
+        "WIRE_PULL_HEAD_TAIL_FLAT_COVER_CHECK_ONLY": "封頭／封尾外貼平蓋目前只供檢查，不可正式出圖；請核對蓋板及配對孔的正式出圖條件。",
     }
     guidance = messages.get(detail)
     if guidance is not None:

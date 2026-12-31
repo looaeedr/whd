@@ -8,7 +8,7 @@ from tests.test_issue3508_wire_pull_part_fold_inputs import _source
 
 @pytest.mark.requires_tk_display
 @pytest.mark.skipif(sys.platform.startswith('linux') and not os.environ.get('DISPLAY'),reason='requires Tk display')
-def test_main_fold_preview_rejects_changed_inputs_and_project_switch(tmp_path,monkeypatch):
+def test_main_fold_preview_rejects_changed_inputs_and_project_switch(tmp_path,monkeypatch, caplog):
     import gui
     base=_source(WirePullBoxSpec(637,411,223,3))
     other=_source(WirePullBoxSpec(647,411,223,3))
@@ -69,7 +69,9 @@ def test_main_fold_preview_rejects_changed_inputs_and_project_switch(tmp_path,mo
         assert fp()==old
         control=open_(saveas);assert controller.committed_snapshot()==saved
         designer.output_export_button.invoke();root.update()
-        assert errors and 'WIRE_PULL_FOLDED_COVER_CHECK_ONLY' in errors[-1][1] and not pickers
+        assert errors and '折邊蓋' in errors[-1][1] and '不可正式出圖' in errors[-1][1] and not pickers
+        assert 'WIRE_PULL_FOLDED_COVER_CHECK_ONLY' not in errors[-1][1]
+        assert 'WIRE_PULL_FOLDED_COVER_CHECK_ONLY' in caplog.text
         assert path.read_bytes()==raw and otherpath.read_bytes()==other_raw and fp()==old and not callbacks
     finally:root.destroy()
 

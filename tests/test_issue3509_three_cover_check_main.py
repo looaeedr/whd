@@ -145,7 +145,9 @@ def test_three_detached_main(tmp_path, monkeypatch, case, caplog):
             clear()
             designer.output_export_button.invoke()
             root.update()
-            assert not dialogs and 'WIRE_PULL_LEFT_SPLIT_OPENINGS_CHECK_ONLY' in str(messages[-1])
+            assert not dialogs and '獨立開口' in str(messages[-1]) and '不可正式出圖' in str(messages[-1])
+            assert 'WIRE_PULL_' not in str(messages[-1])
+            assert 'WIRE_PULL_LEFT_SPLIT_OPENINGS_CHECK_ONLY' in caplog.text
             print('cancel and export rejection, original saved and DXF unchanged', flush=True)
         elif case == 'sha_during_confirm':
             confirm = api.confirm_wire_pull_three_independent_covers_check_source

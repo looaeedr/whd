@@ -148,6 +148,24 @@ def test_primary_true_canvas_target_selected_saved_group_copy_undo_reopen_normal
 
         source_before, target_before = origin.read_bytes(), destination.read_bytes()
 
+        # The actual Main Canvas must show the Engine's missing-spacing
+        # rejection in Traditional Chinese and not create a draft row.
+        original_rows = tuple(state.live_context.feature_list)
+        state.manual_group_spacing_x.set("")
+        state.manual_group_spacing_y.set("30")
+        state.manual_group_tools["quad_l"].invoke()
+        click_target(Vec2(110, 100))
+        message = state.manual_mark_status.cget("text")
+        assert "請輸入大於零的 X 向群組間距" in message
+        assert "MANUAL_GROUP_" not in message
+        assert "MANUAL_GROUP_SPACING_X_REQUIRED" in caplog.text
+        assert tuple(state.live_context.feature_list) == original_rows
+        assert str(state.confirm_all_btn.cget("state")) == "disabled"
+        state.manual_mark_select_button.invoke()
+        root.update()
+        assert not state.manual_mark_status.cget("text")
+        assert str(state.confirm_all_btn.cget("state")) == "normal"
+
         # Keep an unrelated valid hole draft while exercising the real
         # Copy button's file-selection stage (not canvas placement).
         state.selected_catalog_text.set("＋ 自訂圓孔")
@@ -657,6 +675,12 @@ def test_primary_scoped_receiving_external_scoped_base_plate_copy(tmp_path, monk
 def test_primary_scoped_receiving_donor_to_vault_head(tmp_path,monkeypatch):
     from tests.test_issue3414_scoped_marking_proto import test_true_main_scoped_donor_to_vault_head
     test_true_main_scoped_donor_to_vault_head(tmp_path,monkeypatch)
+
+
+@pytest.mark.requires_tk_display
+def test_primary_scoped_body_donor_to_vault_head(tmp_path, monkeypatch):
+    from tests.test_issue3414_scoped_marking_proto import test_true_main_scoped_donor_to_vault_head
+    test_true_main_scoped_donor_to_vault_head(tmp_path,monkeypatch,body_piece=True)
 
 
 @pytest.mark.requires_tk_display

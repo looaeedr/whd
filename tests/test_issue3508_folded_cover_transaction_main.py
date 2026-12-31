@@ -11,7 +11,7 @@ from phase6_project_file import read_project,write_project,PROJECT_SCHEMA
 
 @pytest.mark.requires_tk_display
 @pytest.mark.skipif(sys.platform.startswith('linux') and not os.environ.get('DISPLAY'),reason='requires Tk display')
-def test_main_explicit_fold_check_confirm_cancel_remove_and_export(tmp_path,monkeypatch):
+def test_main_explicit_fold_check_confirm_cancel_remove_and_export(tmp_path,monkeypatch, caplog):
     import gui
     spec=WirePullBoxSpec(637,411,223,3)
     hole=CircleFeature(4,FeatureAnchor.ABSOLUTE_FINISHED_FACE,Vec2(400,260))
@@ -68,7 +68,9 @@ def test_main_explicit_fold_check_confirm_cancel_remove_and_export(tmp_path,monk
         d.project_file_menu.invoke(2);root.update();assert read_project(saved)['snapshot']==v8
         open_(saved);control=d._wire_pull_source_controls;assert c.committed_snapshot()==v8
         d.output_export_button.invoke();root.update()
-        assert errors and 'WIRE_PULL_FOLDED_COVER_CHECK_ONLY' in errors[-1][1] and not pickers and fp()==old
+        assert errors and '折邊蓋' in errors[-1][1] and '不可正式出圖' in errors[-1][1] and not pickers and fp()==old
+        assert 'WIRE_PULL_FOLDED_COVER_CHECK_ONLY' not in errors[-1][1]
+        assert 'WIRE_PULL_FOLDED_COVER_CHECK_ONLY' in caplog.text
         v8bytes=saved.read_bytes();control.fold_remove_preview_button.invoke();root.update()
         assert c.committed_snapshot()==v8 and saved.read_bytes()==v8bytes
         control.fold_cancel_button.invoke();root.update();assert c.committed_snapshot()==v8

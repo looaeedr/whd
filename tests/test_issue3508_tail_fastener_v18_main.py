@@ -17,7 +17,7 @@ from tests.test_issue3508_head_tail_flat_cover_check_main import (
 
 @pytest.mark.requires_tk_display
 def test_main_explicit_tail_manufacturing_confirm_save_open_uses_composed_export(
-        tmp_path, monkeypatch):
+        tmp_path, monkeypatch, caplog):
     """Only an explicit Main consent promotes saved head v17 CHECK to Engine v18."""
     import gui
     import ezdxf
@@ -130,7 +130,9 @@ def test_main_explicit_tail_manufacturing_confirm_save_open_uses_composed_export
         # The ordinary Main DXF button remains fail-closed on unconfirmed v17.
         designer.output_export_button.invoke()
         root.update()
-        assert errors and 'WIRE_PULL_HEAD_TAIL_FASTENER_BAND_CHECK_ONLY' in str(errors[-1])
+        assert errors and '固定帶' in str(errors[-1]) and '不可正式出圖' in str(errors[-1])
+        assert 'WIRE_PULL_HEAD_TAIL_FASTENER_BAND_CHECK_ONLY' not in str(errors[-1])
+        assert 'WIRE_PULL_HEAD_TAIL_FASTENER_BAND_CHECK_ONLY' in caplog.text
         assert pickers == []
         assert _fingerprints(old_dxf) == old_dxfs
 
