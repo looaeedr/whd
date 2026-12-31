@@ -782,7 +782,7 @@ def test_actual_whd_gui_d4_check_window_four_factory_holes_and_native_world(
 ))
 def test_real_tk_w620_d4_check_button_uses_exact_preplaced_lower_v_solid(
     first_axis,record_selection,width,height,depth,bottom,
-    record_property,monkeypatch,tmp_path,
+    record_property,monkeypatch,tmp_path,caplog,
 ):
     """Real GUI click; world mesh & source triplets are Engine-owned.
 
@@ -925,6 +925,19 @@ def test_real_tk_w620_d4_check_button_uses_exact_preplaced_lower_v_solid(
             from shapely.ops import unary_union
             classified = assembly.classified_surface_pairs
             original = assembly.original_classified_surface_pairs
+            # Diagnostic only; keep the original strict baseline assertions below.
+            from hashlib import sha256
+            from collections import Counter
+            import warnings
+            import shapely
+            def fingerprint(mesh):
+                return sha256(repr(mesh).encode()).hexdigest()
+            warnings.warn("D4_BASELINE_NATIVE_COMPARE " + repr((
+                first_axis, shapely.__version__, len(body), len(placed),
+                fingerprint(body), fingerprint(placed), len(classified),
+                len(original), Counter(row.kind for row in classified),
+                Counter(row.kind for row in original),
+            )), RuntimeWarning)
             assert len(classified) == assembly.crossing_pair_count == 318
             assert len(original) == 131
             rear = tuple(
@@ -1027,9 +1040,9 @@ def test_real_tk_w620_d4_check_button_uses_exact_preplaced_lower_v_solid(
                       if isinstance(w,ttk.Button)
                       and "另存看圖 DXF" in w.cget("text"))
             save.invoke()
-            assert errors and "V_MITER_FIRST_BEND_SOURCE_CHANGED_RESELECT_REQUIRED" in str(
-                errors[-1]
-            )
+            assert errors and "重新選擇左右第一道折線" in str(errors[-1])
+            assert "V_MITER_FIRST_BEND_SOURCE_CHANGED_RESELECT_REQUIRED" not in str(errors[-1])
+            assert "V_MITER_FIRST_BEND_SOURCE_CHANGED_RESELECT_REQUIRED" in caplog.text
             assert not filename.exists()
             assert designer._phase6_input_snapshot==unchanged
     finally:
@@ -1044,7 +1057,7 @@ def test_real_tk_w620_d4_check_button_uses_exact_preplaced_lower_v_solid(
 
 @pytest.mark.parametrize("first_axis",("x","y"))
 def test_native_tk_d4_check_refuses_stale_saved_bend_identity_same_axis(
-    first_axis,monkeypatch,
+    first_axis,monkeypatch,caplog,
 ):
     """Real Settings button: changed physical X BEND endpoint, same X/Y labels.
 
@@ -1139,9 +1152,9 @@ def test_native_tk_d4_check_refuses_stale_saved_bend_identity_same_axis(
         assert after==existing,(
             "D4_CHECK_STALE_FINITE_BEND_SHOWED_WINDOW",first_axis,
         )
-        assert "V_MITER_FIRST_BEND_SOURCE_CHANGED_RESELECT_REQUIRED" in (
-            designer.settings_status_var.get()
-        )
+        assert "重新選擇左右第一道折線" in designer.settings_status_var.get()
+        assert "V_MITER_FIRST_BEND_SOURCE_CHANGED_RESELECT_REQUIRED" not in designer.settings_status_var.get()
+        assert "V_MITER_FIRST_BEND_SOURCE_CHANGED_RESELECT_REQUIRED" in caplog.text
         assert designer._phase6_input_snapshot==before
         # No new CHECK button/dialog exists, and the Factory source is
         # unchanged even though the stored selection is stale.
@@ -1157,7 +1170,7 @@ def test_native_tk_d4_check_refuses_stale_saved_bend_identity_same_axis(
 @pytest.mark.parametrize("first_axis",("x","y"))
 @pytest.mark.parametrize("bottom",(31.,34.))
 def test_real_tk_d4_check_original_square_hole_collision_refuses(
-    first_axis,bottom,
+    first_axis,bottom,caplog,
 ):
     """Real 31/34 mm colliding lower folds cannot move the square or fall back."""
     if os.name!="nt" and not os.environ.get("DISPLAY"):
@@ -1209,9 +1222,10 @@ def test_real_tk_d4_check_original_square_hole_collision_refuses(
             w for w in designer.root.winfo_children()
             if isinstance(w,tk.Toplevel) and hasattr(w, "_tail_d4_check_figure")
         ],("D4_CHECK_MOVED_ORIGINAL_SQUARE_HOLE",first_axis)
-        assert "V_MITER_LOWER_CUTTING_CONFLICTS_WITH_ORIGINAL_HOLE" in (
-            designer.settings_status_var.get()
-        )
+        assert "與原孔相衝突" in designer.settings_status_var.get()
+        assert "下折長度與原孔位置" in designer.settings_status_var.get()
+        assert "V_MITER_LOWER_CUTTING_CONFLICTS_WITH_ORIGINAL_HOLE" not in designer.settings_status_var.get()
+        assert "V_MITER_LOWER_CUTTING_CONFLICTS_WITH_ORIGINAL_HOLE" in caplog.text
         assert designer._phase6_input_snapshot==before
     finally:
         if designer is not None:
@@ -1220,7 +1234,7 @@ def test_real_tk_d4_check_original_square_hole_collision_refuses(
         root.destroy()
 
 
-def test_real_tk_d4_check_top_fold_raw_factory_mismatch_rejected():
+def test_real_tk_d4_check_top_fold_raw_factory_mismatch_rejected(caplog):
     """Real GUI top17: reject changed raw/Factory exterior, never fake CHECK."""
     if os.name!="nt" and not os.environ.get("DISPLAY"):
         pytest.skip("requires real Tk/Xvfb GUI")
@@ -1276,9 +1290,9 @@ def test_real_tk_d4_check_top_fold_raw_factory_mismatch_rejected():
         ]
         assert not windows,("D4_CHECK_ACCEPTED_DIFFERENT_FACTORY_SOURCE",
                             designer.settings_status_var.get())
-        assert "TAIL_IMAGE_V90_FACTORY_SOURCE_DIFFERENT" in (
-            designer.settings_status_var.get()
-        )
+        assert "原始板件輪廓與目前折彎來源不一致" in designer.settings_status_var.get()
+        assert "TAIL_IMAGE_V90_FACTORY_SOURCE_DIFFERENT" not in designer.settings_status_var.get()
+        assert "TAIL_IMAGE_V90_FACTORY_SOURCE_DIFFERENT" in caplog.text
         assert designer._phase6_input_snapshot==before
     finally:
         if win is not None:

@@ -105,6 +105,10 @@ def tail_d4_check_error_text(exc):
                   "V_MITER_FIRST_BEND_STORED_SOURCE_INVALID",
                   "V_MITER_FIRST_BEND_PARTIAL_SELECTION_FORBIDDEN"):
         return "封尾首折來源已變更或無效，請重新選擇左右第一道折線，再開啟檢查圖。"
+    if detail == "V_MITER_LOWER_CUTTING_CONFLICTS_WITH_ORIGINAL_HOLE":
+        return "封尾下方 V 型截角與原孔相衝突，請核對下折長度與原孔位置，修正後再開啟檢查圖。"
+    if detail == "TAIL_IMAGE_V90_FACTORY_SOURCE_DIFFERENT" or detail.startswith("TAIL_IMAGE_V90_FACTORY_SOURCE_DIFFERENT:"):
+        return "封尾原始板件輪廓與目前折彎來源不一致，請核對原始板件與折彎尺寸後重新開啟檢查圖。"
     if detail == "TAIL_D4_CHECK_MIXED_ORDER_UNSUPPORTED":
         return "Ø4 檢查圖尚未支援左右不同的第一折線；原 V 型來源與折序仍保留。"
     if detail == "TAIL_D4_CHECK_GUI_SOURCE_CHANGED_REOPEN_PREVIEW":
