@@ -621,7 +621,9 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # Same run: lane 6 timed out; whole suite 601.90s, lane 10 799.71s.
     "tests/test_issue3509_left_shared_opening_strip_project.py": 10,
     # Run 52641956877: lane 6 timeout, module 318.77s; balance lane 5 after its 252.31s module moves to 17.
-    "tests/test_issue3509_left_shared_opening_strip_main.py": 5,
+    # Run 52932852178: lane 5 exit124 at 99%; complete six-node suite ~685.93s.
+    # Lane 1 1137.51s / prior 1580.76s; move its measured rear_left_main to lane 8 below.
+    "tests/test_issue3509_left_shared_opening_strip_main.py": 1,
     "tests/test_issue3508_left_fixed_pair_check.py": 14,
     # Run 52830717541: whole suite 519.20s; lane 15 773.80s (1152.22s on 52821778387).
     "tests/test_issue3508_left_cover_seal_pairs_check.py": 15,
@@ -680,7 +682,9 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_rear_left_project.py": 2,
     "tests/test_issue3508_rear_left_export.py": 17,
     # Run 52859566892: lane 4 hit 2100s at 99%; complete suite 267.34s, lane 1 898.78s.
-    "tests/test_issue3508_rear_left_main.py": 1,
+    # Run 52932852178: complete suite 193.84s (269.65s on 52917604003);
+    # lane 8 1491.19s / prior 1080.16s. Free lane 1 for the whole shared-opening suite.
+    "tests/test_issue3508_rear_left_main.py": 8,
     "tests/test_issue3508_right_flat_cover_main.py": 1,
     "tests/test_issue3508_rear_marking_corner.py": 4,
     "tests/test_issue3508_rear_opening.py": 6,
