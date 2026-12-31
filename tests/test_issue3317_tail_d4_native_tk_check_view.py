@@ -938,6 +938,44 @@ def test_real_tk_w620_d4_check_button_uses_exact_preplaced_lower_v_solid(
                 len(original), Counter(row.kind for row in classified),
                 Counter(row.kind for row in original),
             )), RuntimeWarning)
+            # Diagnostic replay of the historic pre-2ed895c04 radial material-side
+            # choice on the SAME native inner skin (never used by product).
+            from ae_engine.assembly_geometry import _triangle_unit_normal
+            assert len(body) % 2 == 0
+            inner = tuple(body[::2])
+            envelope = triangle_bounds(inner)
+            cx = sum(envelope[0]) / 2.
+            cz = sum(envelope[2]) / 2.
+            historical = []
+            changed_outer = []
+            for i, mid in enumerate(inner):
+                n = _triangle_unit_normal(mid)
+                centroid = tuple(sum(p[k] for p in mid)/3. for k in range(3))
+                radial = n[0]*(centroid[0]-cx)+n[2]*(centroid[2]-cz)
+                assert abs(radial) > 1e-8
+                direction = 1. if radial > 0 else -1.
+                outer = tuple(tuple(float(p[k])+direction*2.*n[k] for k in range(3)) for p in mid)
+                now = body[2*i+1]
+                assert all(abs(sum((p[k]-q[k])**2 for k in range(3))-4.) <= 1e-6 for p,q in zip(mid,now))
+                if any(abs(p[k]-q[k]) > 1e-6 for p,q in zip(now,outer) for k in range(3)):
+                    changed_outer.append((2*i+1,mid,outer,now))
+                historical.extend((mid,outer))
+            old_side = inspect_native_d4_assembly_world(
+                historical,placed,tail_faces=source_faces,source_uv=source_uv,
+                openings=flat.opening_source_points_xy,
+                original_tail_world=actual["original_solid"],
+            )
+            def pair_summary(rows, mesh):
+                rear = [row for row in rows if all(abs(p[2]+90.5)<=1e-6 for p in mesh[row.body_triangle_index])]
+                strict = [(row.body_triangle_index,row.tail_triangle_index,row.segment) for row in rows
+                          if row.kind == "STRICT_TRIANGLE_INTERIOR"]
+                return (len(rows),len(rear),Counter(r.kind for r in rear),strict)
+            warnings.warn("D4_RADIAL_REPLAY " + repr((first_axis,
+                len(changed_outer),[row[0] for row in changed_outer],
+                pair_summary(old_side.classified_surface_pairs,historical),
+                pair_summary(old_side.original_classified_surface_pairs,historical),
+                pair_summary(classified,body),pair_summary(original,body),
+            )), RuntimeWarning)
             assert len(classified) == assembly.crossing_pair_count == 318
             assert len(original) == 131
             rear = tuple(
