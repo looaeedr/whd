@@ -13,6 +13,7 @@ from gui_modules.editors.hole_editor import messagebox
 from gui_modules.project.export_actions import export_selected_dxf
 from phase6_project_file import read_project
 from tests.test_issue3415_primary_marking_menu_roundtrip import _actual_editor_confirm
+from tests.test_issue3412_manual_marking_first_sheet import actual_sheet
 from tests.test_issue3414_scoped_marking_proto import _raw_write, _real_source, _resize
 from tests.test_issue3414_manual_copy_engine import (
     test_box_body_piece_donor_rejects_unsupported_targets as _assert_box_body_piece_donor_target_scope,
@@ -2068,3 +2069,577 @@ def test_external_saved_scoped_body_piece_copy_has_distinct_file_and_physical_ow
     finally:
         source_path.write_bytes(original_bytes)
     assert sha256(source_path.read_bytes()).hexdigest()==sd and sha256(target_path.read_bytes()).hexdigest()==td
+
+
+def _saved_scoped_body_donor_fixture(tmp_path, kind, key="box_body:right_side"):
+    from copy import deepcopy
+    from phase6_project_file import PROJECT_SCHEMA, write_project
+
+    source=read_project(make_same_project_scoped_split_donor(tmp_path/"seed.p6fold"))["snapshot"]
+    source=_resize(source,2)
+    real=_real_source()
+    for bi in range(2):
+        cfg=real["receiving_layout"]["sets"][0]["bays"][bi]["nfb_config"]
+        source["receiving_layout"]=api.update_receiving_bay(source["receiving_layout"],set_index=0,bay_index=bi,
+            nfb_config_submitted=True,nfb_config=deepcopy(cfg))
+    donor=api.open_receiving_body_piece_marking_draft(source,key,set_index=0,bay_index=0)
+    center=donor.receipt.context.render_data.material.representative_point()
+    mark=api.create_physical_sheet_mark(donor.receipt,(),tool=kind,**(
+        dict(midpoint=Vec2(center.x,center.y),length=5.,angle_deg=0.) if kind=="line"
+        else dict(centre=Vec2(center.x,center.y),diameter=5.) if kind=="circle"
+        else dict(center=Vec2(center.x,center.y),arm_x=4.,arm_y=6.)))
+    source=api.prepare_receiving_body_piece_marking_commit(source,donor,(mark,),set_index=0,bay_index=0)
+    donor_path=write_project(tmp_path/"donor.p6fold",{"schema":PROJECT_SCHEMA,"snapshot":source})
+    source=read_project(donor_path)["snapshot"]
+    donor=api.open_receiving_body_piece_marking_draft(source,key,set_index=0,bay_index=0)
+    mark,=donor.saved_marks
+    assert donor.owner_id and not api.open_receiving_body_piece_marking_draft(source,key,set_index=0,bay_index=1).saved_marks
+    return donor_path,source,donor,mark
+
+
+@pytest.mark.parametrize("target_key,kind,source_key", [
+    ("head","line","box_body:right_side"), ("tail","l","box_body:left_side"),
+    ("door","circle","box_body:back"), ("base_plate","line","box_body:right_side"),
+])
+def test_saved_scoped_body_donor_to_normal_vault_target(tmp_path,target_key,kind,source_key):
+    """An explicit saved Bay piece, not its base plate or globally aliased root."""
+    from copy import deepcopy
+    from pathlib import Path
+    from hashlib import sha256
+    from dataclasses import replace
+    from collections import Counter
+    from ezdxf.lldxf.tagwriter import TagCollector
+    from phase6_project_file import PROJECT_SCHEMA, write_project
+    from phase6_designer_workspace import Phase6DesignerWorkspace
+
+    donor_path,source,donor,mark=_saved_scoped_body_donor_fixture(tmp_path,kind,source_key)
+    key=donor.part_key
+    target_path=tmp_path/"ordinary-target.p6fold"
+    target_path.write_bytes((Path(__file__).parent/"fixtures/vault_overlay_w400_t2_fw25.p6fold").read_bytes())
+    saved=read_project(target_path)["snapshot"]; live=deepcopy(saved)
+    geometry=api.resolve_saved_ordinary_copy_geometry(live,target_key)
+    opened=api.open_selected_ordinary_marking_modal_source(live,geometry,target_key)
+    assert opened.output_capability=="verified_normal"
+    def fp(p):
+        return sha256(p.read_bytes()).hexdigest(),p.stat().st_mtime_ns
+    protected={p:fp(p) for p in (donor_path,target_path)}
+    source_ports=dict(source_snapshot=source,source_project_path=donor_path,
+        source_project_sha256=fp(donor_path)[0],source_part_key=key,
+        source_scoped_owner_id=donor.owner_id,resolve_saved_geometry=api.resolve_saved_ordinary_copy_geometry)
+    target=dict(target_snapshot=saved,target_project_path=target_path,target_project_sha256=fp(target_path)[0],
+        target_part_key=target_key,target_live_snapshot=live,target_live_geometry=geometry,
+        target_opened_receipt=opened,resolve_saved_geometry=api.resolve_saved_ordinary_copy_geometry)
+    assert api.supports_saved_scoped_donor_to_vault_target(live,opened,target_key)
+    # Existing selection routes only list base-plate owners (never substitute
+    # them for the explicitly selected right body-piece physical owner).
+    rows=api.list_saved_scoped_donor_to_ordinary_copy_candidates(source=source_ports,target=target)
+    assert rows and all(r[0]!=donor.owner_id for r in rows)
+    rows=api.list_saved_scoped_body_donor_to_vault_copy_candidates(source=source_ports,target=target)
+    assert not api.list_saved_scoped_body_donor_to_vault_copy_candidates(
+        source=source_ports,target={**target,"target_version_id":"wrong"})
+    if target_key=="head":
+        seed=tmp_path/"seed.p6fold"
+        seed_source={**source_ports,"source_snapshot":read_project(seed)["snapshot"],
+                     "source_project_path":seed,"source_project_sha256":fp(seed)[0]}
+        assert api.list_saved_scoped_donor_to_ordinary_copy_candidates(source=seed_source,target=target)
+        assert not api.list_saved_scoped_body_donor_to_vault_copy_candidates(source=seed_source,target=target)
+    row,=rows
+    assert row[:4]==(donor.owner_id,0,0,key) and row[5]==kind
+    ports=dict(source_group_id=row[4],source=source_ports,target=target)
+    actual,current=api.verify_saved_endcap_marking_copy(**ports)
+    assert actual==mark and current.owner_id==opened.owner_id
+    for bad in (dict(source_scoped_owner_id="wrong"),dict(source_part_key="box_body:left_side" if key=="box_body:back" else "box_body:back"),
+                dict(source_project_sha256="0"*64),dict(source_snapshot=saved)):
+        with pytest.raises(ValueError):
+            api.verify_saved_endcap_marking_copy(**dict(ports,source={**source_ports,**bad}))
+    for bad in (dict(target_opened_receipt=None),dict(target_opened_receipt=replace(opened,source_sha256="0"*64)),
+                dict(target_project_sha256="0"*64),dict(target_version_id="wrong")):
+        with pytest.raises(ValueError):
+            api.verify_saved_endcap_marking_copy(**dict(ports,target={**target,**bad}))
+    other_key="tail" if target_key=="head" else "head"
+    other_g=api.resolve_saved_ordinary_copy_geometry(live,other_key)
+    other=api.open_selected_ordinary_marking_modal_source(live,other_g,other_key)
+    with pytest.raises(ValueError,match="SOURCE_GROUP"):
+        api.verify_saved_endcap_marking_copy(**dict(ports,target={**target,"target_part_key":other_key,
+            "target_opened_receipt":other,"target_live_geometry":other_g}))
+    alias=tmp_path/"alias-donor.p6fold"
+    alias.write_bytes(donor_path.read_bytes())
+    with pytest.raises(ValueError,match="SOURCE_GROUP"):
+        api.verify_saved_endcap_marking_copy(**dict(ports,source={**source_ports,"source_project_path":alias}))
+    # Actual saved file revision changes after selection reject the old token.
+    donor_bytes=donor_path.read_bytes()
+    donor_path.write_bytes(donor_bytes+b"\n")
+    try:
+        with pytest.raises(ValueError,match="SOURCE_SAVED_SOURCE_CHANGED"):
+            api.verify_saved_endcap_marking_copy(**ports)
+    finally:
+        donor_path.write_bytes(donor_bytes)
+        import os
+        os.utime(donor_path,ns=(donor_path.stat().st_atime_ns,protected[donor_path][1]))
+    with pytest.raises(api.ManualCopyPlacementRejected):
+        api.place_saved_endcap_marking_copy(**ports,target_features=(),target_position=Vec2(-1e6,-1e6))
+    pos=opened.context.render_data.material.representative_point()
+    clone=api.place_saved_endcap_marking_copy(**ports,target_features=(),target_position=Vec2(pos.x,pos.y))
+    if kind=="l":
+        assert api.group_parameters(clone)["group_id"]!=api.group_parameters(mark)["group_id"]
+        assert api.group_parameters(clone)["members"]==api.group_parameters(mark)["members"]
+    before=api.save_selected_resolved_manufacturing_dxf(saved,geometry,{target_key:True},tmp_path/"prior",
+        read_current_owner_source=lambda:(saved,geometry))
+    workspace=Phase6DesignerWorkspace.from_snapshot(saved)
+    update=api.prepare_workspace_initial_owner_marking_commit(saved,opened,opened,(clone,))
+    assert workspace.commit_owner_marking_update(update,model=saved["model"],read_current_receipt=lambda:opened)
+    final=read_project(_raw_write(tmp_path/"copied.p6fold",{**saved,"workspace":workspace.snapshot()}))["snapshot"]
+    g=api.resolve_saved_ordinary_copy_geometry(final,target_key)
+    after_receipt=api.open_selected_ordinary_marking_modal_source(final,g,target_key)
+    assert api.open_workspace_owner_marking_draft(final,after_receipt).saved_marks==(clone,)
+    after=api.save_selected_resolved_manufacturing_dxf(final,g,{target_key:True},tmp_path/"after",
+        read_current_owner_source=lambda:(final,g))
+    p,=before.values();q,=after.values()
+    def tags(file):
+        doc=ezdxf.readfile(file);assert doc.units==4 and not doc.audit().errors
+        return Counter((e.dxftype(),e.dxf.layer,tuple((t.code,t.value) for t in TagCollector.dxftags(e)
+            if t.code not in (5,330))) for e in doc.modelspace())
+    old,new=tags(p),tags(q)
+    assert not old-new
+    extra=tuple((new-old).elements())
+    assert len(extra)==(2 if kind=="l" else 1) and all(e[1]=="MARKING" for e in extra)
+    assert all(fp(p)==value for p,value in protected.items())
+    assert live==saved
+
+
+def test_manual_marking_controller_rejections_use_operator_chinese(tmp_path, caplog, actual_sheet):
+    """Real Tcl values, composition commands, session and physical Engine; widget ports only."""
+    from types import SimpleNamespace
+    from gui_modules.editors.hole_editor_composition import _install_manual_marking_actions
+    from phase6_hole_editor_session import Phase6HoleEditorSession, HoleEditorAction
+
+    _, render, context, _, _ = actual_sheet
+    tcl = tk.Tcl()
+    features = []
+    session = Phase6HoleEditorSession("base_plate", features)
+    draft = api.open_physical_sheet_marking("base_plate", context=context)
+
+    class Port:
+        def __init__(self):
+            self.values = {}
+        def configure(self, **values):
+            self.values.update(values)
+        def invoke(self):
+            return self.values["command"]()
+        def cget(self, key):
+            return self.values.get(key, "")
+        def bind(self, *_args):
+            pass
+
+    state = SimpleNamespace(
+        host=None, part_key="base_plate", editor=SimpleNamespace(),
+        manual_marking_draft=draft, feature_list=features,
+        live_context=SimpleNamespace(feature_list=features), hole_session=session,
+        d=SimpleNamespace(tk=tk, manufacturing_api=api), manual_mark_mode=[False],
+        manual_group_tool=["select"], insert_mode=[False], indicator_redraw=[None],
+        canvas_view=SimpleNamespace(canvas_to_world=lambda x,y: Vec2(x,y)),
+        redraw=lambda: None, refresh_created=lambda: None,
+        sync_all=lambda: api.validate_physical_sheet_marking_draft(draft, tuple(features)),
+        on_confirm_features=None, manual_group_tools={k:Port() for k in ("cross","l","pair_l","quad_l")},
+    )
+    for name in ("manual_mark_status","confirm_all_btn","manual_mark_draw_button",
+                 "manual_mark_select_button","manual_round_button","manual_group_apply_offset",
+                 "manual_group_apply_size","manual_group_rotate","manual_group_mirror",
+                 "manual_mark_copy_button","undo_btn","delete_btn","insert_btn","canvas"):
+        setattr(state,name,Port())
+    for name in ("on_canvas_down","on_canvas_drag","on_canvas_up","toggle_created_process",
+                 "on_canvas_right","rotate_selected","delete_selected","on_created_select",
+                 "undo_last_action","set_insert_mode","on_catalog_double_click"):
+        setattr(state,name,lambda *_a,**_kw:None)
+    for name, value in {
+        "manual_group_member":"","manual_group_offset_x":"","manual_group_offset_y":"",
+        "manual_group_spacing_x":"","manual_group_spacing_y":"30","manual_group_arm_x":"12",
+        "manual_group_arm_y":"12","manual_group_angle":"0","manual_mark_pattern":"solid",
+        "manual_mark_dash":"2","manual_mark_gap":"2","manual_mark_length":"12",
+        "manual_mark_angle":"0","manual_round_diameter":"10",
+    }.items():
+        setattr(state,name,tk.StringVar(master=tcl,value=value))
+    _install_manual_marking_actions(state)
+    event = SimpleNamespace(x=100,y=100)
+    state.manual_group_tools["quad_l"].invoke()
+    state.on_canvas_down(event)
+    assert not features
+    assert state.confirm_all_btn.cget("state") == tk.DISABLED
+    warning = state.manual_mark_status.cget("text")
+    assert "請輸入大於零的 X 向群組間距" in warning and "MANUAL_GROUP_" not in warning
+    assert "MANUAL_GROUP_SPACING_X_REQUIRED" in caplog.text
+    state.manual_group_spacing_x.set("40")
+    state.on_canvas_down(event)
+    assert len(features) == 1 and api.is_manual_group(features[0])
+    assert state.confirm_all_btn.cget("state") == tk.NORMAL
+    state.manual_mark_select_button.invoke()
+    session.execute(HoleEditorAction.select(0))
+    original = features[0]
+    before = api.with_physical_sheet_features("base_plate", render, tuple(features))
+    old = api.save_part_render_data_dxf(before,tmp_path/"before.dxf",overwrite=False,verify_reopen=True)
+    old_path = tmp_path / "before.dxf"
+    old_bytes, old_mtime = old_path.read_bytes(), old_path.stat().st_mtime_ns
+    state.manual_group_arm_x.set("abc")
+    assert state.manual_group_apply_size.invoke() is False
+    assert features[0] is original
+    warning = state.manual_mark_status.cget("text")
+    assert "橫向臂長必須是有效數字" in warning and "arm_x" not in warning
+    assert "手動打標 arm_x 必須是有限數字" in caplog.text
+    state.manual_round_button.invoke()
+    state.on_canvas_down(SimpleNamespace(x=-1000,y=-1000))
+    assert features == [original]
+    warning = state.manual_mark_status.cget("text")
+    assert "圓周超出實際板料" in warning and "ROUND_MARKING_" not in warning
+    assert "ROUND_MARKING_CIRCUMFERENCE_OUTSIDE_RETAINED_MATERIAL" in caplog.text
+    state.manual_mark_select_button.invoke()
+    after = api.with_physical_sheet_features("base_plate", render, tuple(features))
+    assert before.scene.primitives == after.scene.primitives
+    new = api.save_part_render_data_dxf(after,tmp_path/"after.dxf",overwrite=False,verify_reopen=True)
+    assert (old_path.read_bytes(), old_path.stat().st_mtime_ns) == (old_bytes, old_mtime)
+    for file in (old,new):
+        dx = ezdxf.readfile(file)
+        assert dx.header["$INSUNITS"] == 4 and not dx.audit().errors
+
+
+def test_saved_scoped_body_donor_to_independent_ordinary_receiving_piece(tmp_path):
+    """External scoped donor to an existing independent ordinary receiving split receipt."""
+    from pathlib import Path
+    from hashlib import sha256
+    from dataclasses import replace
+    from copy import deepcopy
+    import ezdxf
+    from phase6_project_file import PROJECT_SCHEMA, write_project
+    from phase6_designer_workspace import Phase6DesignerWorkspace
+    from tests.test_issue3414_box_body_piece_marking_export import _raw
+    from ae_engine.operator_manual_marking_copy import _scoped_body_copy_selection_key
+
+    donor_path,donor_saved,donor,mark=_saved_scoped_body_donor_fixture(tmp_path,'line','box_body:left_side')
+    target_path=tmp_path/'ordinary-target.p6fold'
+    target_path.write_bytes((Path(__file__).parent/'fixtures/issue3414_saved_box_body_piece_marking_donor.p6fold').read_bytes())
+    target_saved=read_project(target_path)['snapshot']
+    key='box_body:right_side'
+    live={**target_saved,'box_body_structure':target_saved['workspace']['box_body_structure']}
+    g=api.resolve_saved_ordinary_copy_geometry(target_saved,key)
+    draft,opened=api.open_box_body_piece_marking_modal_source(live,g,key)
+    assert api.supports_saved_box_body_piece_copy_target(opened)
+    fp=lambda p:(sha256(Path(p).read_bytes()).hexdigest(),Path(p).stat().st_mtime_ns)
+    source_ports=dict(source_snapshot=donor_saved,source_project_path=donor_path,
+        source_project_sha256=fp(donor_path)[0],source_part_key=donor.part_key,
+        source_scoped_owner_id=donor.owner_id,resolve_saved_geometry=api.resolve_saved_ordinary_copy_geometry)
+    target=dict(target_snapshot=target_saved,target_project_path=target_path,target_project_sha256=fp(target_path)[0],
+        target_part_key=key,target_live_snapshot=live,target_live_geometry=g,target_opened_receipt=opened,
+        resolve_saved_geometry=api.resolve_saved_ordinary_copy_geometry)
+    assert api.supports_saved_scoped_donor_to_ordinary_target(live,opened,key)
+    assert not api.list_saved_scoped_body_donor_to_vault_copy_candidates(source=source_ports,target=target)
+    # Use the existing token binding (the product's new picker must emit this exact identity).
+    binding=(str(target_path.resolve()),target['target_project_sha256'],opened.part_key,opened.owner_id,opened.source_sha256)
+    token=_scoped_body_copy_selection_key(str(Path(donor_path).resolve()),source_ports['source_project_sha256'],
+        0,0,donor.part_key,donor.owner_id,donor.source_sha256,mark,binding)
+    ports=dict(source_group_id=token,source=source_ports,target=target)
+    actual,current=api.verify_saved_endcap_marking_copy(**ports)
+    assert actual==mark and current.owner_id==opened.owner_id
+    rows=api.list_saved_scoped_body_donor_to_ordinary_copy_candidates(source=source_ports,target=target)
+    chosen,=tuple(row for row in rows if row[0]==donor.owner_id)
+    assert chosen[:5]==(donor.owner_id,0,0,donor.part_key,token)
+    # In the real Main chooser both the old ordinary same-project donor
+    # picker and the new external scoped picker run. The latter must return
+    # no candidates for samefile, not break the valid former path.
+    same_source={**source_ports,'source_snapshot':target_saved,'source_project_path':target_path,
+                 'source_project_sha256':fp(target_path)[0]}
+    assert not api.list_saved_scoped_body_donor_to_ordinary_copy_candidates(source=same_source,target=target)
+    same_parts=api.list_saved_box_body_piece_marking_copy_parts(
+        source_snapshot=target_saved,source_project_path=target_path,source_project_sha256=fp(target_path)[0],
+        target_snapshot=target_saved,target_project_path=target_path,target_project_sha256=fp(target_path)[0],
+        target_part_key=key,target_live_snapshot=live,target_live_geometry=g,target_opened_receipt=opened)
+    assert 'box_body:left_side' in same_parts
+    # Real Save As predecessor: single-Bay seed before the donor was scoped.
+    # Same role/scope and unassigned ordinary root stock is not an independent donor.
+    alias_path=tmp_path/'seed.p6fold'
+    alias=read_project(alias_path)['snapshot']
+    alias_live={**alias,'box_body_structure':alias['workspace']['box_body_structure']}
+    alias_g=api.resolve_saved_ordinary_copy_geometry(alias,donor.part_key)
+    _,alias_receipt=api.open_box_body_piece_marking_modal_source(alias_live,alias_g,donor.part_key)
+    assert alias_receipt.owner_id is None and api.supports_saved_box_body_piece_copy_target(alias_receipt)
+    alias_target={**target,'target_snapshot':alias,'target_project_path':alias_path,
+        'target_project_sha256':fp(alias_path)[0],'target_part_key':donor.part_key,
+        'target_live_snapshot':alias_live,'target_live_geometry':alias_g,'target_opened_receipt':alias_receipt}
+    assert not api.list_saved_scoped_body_donor_to_ordinary_copy_candidates(source=source_ports,target=alias_target)
+    alias_binding=(str(alias_path.resolve()),fp(alias_path)[0],alias_receipt.part_key,
+                   alias_receipt.owner_id,alias_receipt.source_sha256)
+    alias_token=_scoped_body_copy_selection_key(str(Path(donor_path).resolve()),source_ports['source_project_sha256'],
+        0,0,donor.part_key,donor.owner_id,donor.source_sha256,mark,alias_binding)
+    with pytest.raises(ValueError,match='MANUAL_COPY_SOURCE_GROUP_AMBIGUOUS'):
+        api.verify_saved_endcap_marking_copy(source_group_id=alias_token,source=source_ports,target=alias_target)
+
+    # Reopen a root-only copy of the actual donor structure (the scoped ledger
+    # is not copied). Its durable root stock anchor is the same physical
+    # identity, not the separate scoped mark owner UUID.
+    from ae_engine.box_body_structure_state import read_box_body_piece_marking_owner
+    anchor_copy=deepcopy(alias)
+    anchor_copy['workspace']['box_body_structure']=deepcopy(donor.structure)
+    if 'box_body_structure' in anchor_copy:
+        anchor_copy['box_body_structure']=deepcopy(donor.structure)
+    anchor_path=write_project(tmp_path/'same-root-stock.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':anchor_copy})
+    anchor_saved=read_project(anchor_path)['snapshot']
+    anchor_live={**anchor_saved,'box_body_structure':anchor_saved['workspace']['box_body_structure']}
+    anchor_g=api.resolve_saved_ordinary_copy_geometry(anchor_saved,donor.part_key)
+    _,anchor_receipt=api.open_box_body_piece_marking_modal_source(anchor_live,anchor_g,donor.part_key)
+    assert anchor_receipt.owner_id==read_box_body_piece_marking_owner(donor.structure,donor.part_key)
+    assert anchor_receipt.owner_id!=donor.owner_id
+    anchor_target={**alias_target,'target_snapshot':anchor_saved,'target_project_path':anchor_path,
+        'target_project_sha256':fp(anchor_path)[0],'target_live_snapshot':anchor_live,
+        'target_live_geometry':anchor_g,'target_opened_receipt':anchor_receipt}
+    assert not api.list_saved_scoped_body_donor_to_ordinary_copy_candidates(source=source_ports,target=anchor_target)
+    anchor_binding=(str(anchor_path.resolve()),fp(anchor_path)[0],anchor_receipt.part_key,
+                    anchor_receipt.owner_id,anchor_receipt.source_sha256)
+    anchor_token=_scoped_body_copy_selection_key(str(Path(donor_path).resolve()),source_ports['source_project_sha256'],
+        0,0,donor.part_key,donor.owner_id,donor.source_sha256,mark,anchor_binding)
+    with pytest.raises(ValueError,match='MANUAL_COPY_SOURCE_GROUP_AMBIGUOUS'):
+        api.verify_saved_endcap_marking_copy(source_group_id=anchor_token,source=source_ports,target=anchor_target)
+
+    # A same-role root target with a different durable stock owner is not
+    # ambiguous, even though default set/bay labels happen to match.
+    left_g=api.resolve_saved_ordinary_copy_geometry(target_saved,donor.part_key)
+    _,left_receipt=api.open_box_body_piece_marking_modal_source(live,left_g,donor.part_key)
+    assert left_receipt.owner_id and left_receipt.owner_id!=donor.owner_id
+    left_target={**target,'target_part_key':donor.part_key,'target_live_geometry':left_g,
+                 'target_opened_receipt':left_receipt}
+    left_row,=api.list_saved_scoped_body_donor_to_ordinary_copy_candidates(source=source_ports,target=left_target)
+    assert left_row[:4]==(donor.owner_id,0,0,donor.part_key)
+    assert api.verify_saved_endcap_marking_copy(source_group_id=left_row[4],source=source_ports,target=left_target)[0]==mark
+    with pytest.raises(ValueError):
+        api.verify_saved_endcap_marking_copy(**{**ports,'target':left_target})
+    for overrides in (dict(source_scoped_owner_id='wrong'),dict(source_part_key='box_body:back'),
+                      dict(source_project_sha256='0'*64),
+                      dict(source_project_path=target_path,source_snapshot=target_saved,source_project_sha256=fp(target_path)[0])):
+        with pytest.raises(ValueError):
+            api.verify_saved_endcap_marking_copy(**{**ports,'source':{**source_ports,**overrides}})
+    for overrides in (dict(target_opened_receipt=None),dict(target_opened_receipt=replace(opened,source_sha256='0'*64)),
+                      dict(target_version_id='wrong'),dict(target_live_snapshot={**live,'model':'金庫型'})):
+        with pytest.raises(ValueError):
+            api.verify_saved_endcap_marking_copy(**{**ports,'target':{**target,**overrides}})
+    wrong=deepcopy(live)
+    wrong['box_body_structure']=api.activate_structure_with_defaults(live['box_body_structure'],'integral',800)
+    with pytest.raises(ValueError,match='TARGET_LIVE_OWNER_CHANGED'):
+        api.verify_saved_endcap_marking_copy(**{**ports,'target':{**target,'target_live_snapshot':wrong}})
+    before=api.save_selected_resolved_manufacturing_dxf(live,g,{'box_body':True},tmp_path/'before',
+        read_current_owner_source=lambda:(live,g))
+    protected={p:fp(p) for p in (donor_path,target_path,*before.values())}
+    with pytest.raises(api.ManualCopyPlacementRejected):
+        api.place_saved_endcap_marking_copy(**ports,target_features=draft.saved_marks,target_position=Vec2(-1000,-1000))
+    center=opened.context.render_data.material.representative_point()
+    clone=api.place_saved_endcap_marking_copy(**ports,target_features=draft.saved_marks,
+        target_position=Vec2(center.x,center.y+30))
+    workspace=Phase6DesignerWorkspace.from_snapshot(target_saved)
+    assert workspace.commit_box_body_piece_marking(draft,(*draft.saved_marks,clone),read_current=lambda:(live,g))
+    ws=workspace.snapshot()
+    final=read_project(write_project(tmp_path/'copied.p6fold',{'schema':PROJECT_SCHEMA,
+        'snapshot':{**target_saved,'workspace':ws,api.ROOT_MARKING_STORE_KEY:ws[api.ROOT_MARKING_STORE_KEY]}}))['snapshot']
+    final={**final,'box_body_structure':final['workspace']['box_body_structure']}
+    finalg=api.resolve_saved_ordinary_copy_geometry(final,key)
+    final_draft,_=api.open_box_body_piece_marking_modal_source(final,finalg,key)
+    assert final_draft.saved_marks==(*draft.saved_marks,clone)
+    after=api.save_selected_resolved_manufacturing_dxf(final,finalg,{'box_body':True},tmp_path/'after',
+        read_current_owner_source=lambda:(final,finalg))
+    assert len(before)==len(after)==3
+    for part in before:
+        old,new=before[part],after[part]
+        for f in old,new:
+            doc=ezdxf.readfile(f);assert doc.units==4 and not doc.audit().errors
+        assert _raw(old,{'CUTTING','BEND','BLIND_HOLE'})==_raw(new,{'CUTTING','BEND','BLIND_HOLE'})
+        base,marking=_raw(old,{'MARKING'}),_raw(new,{'MARKING'})
+        assert marking[:len(base)]==base and len(marking)==len(base)+(part==draft.physical_key)
+    assert all(fp(p)==value for p,value in protected.items())
+
+
+def test_real_marking_confirm_rejects_stale_stock_with_chinese_modal_and_stays_open(tmp_path, monkeypatch, caplog):
+    """Actual composition/lifecycle, saved physical stock and a real Engine stale owner."""
+    from types import SimpleNamespace
+    from pathlib import Path
+    from copy import deepcopy
+    from gui_modules.editors.hole_editor import HoleEditorContextSwitcher, HoleEditorModalLifecycle, messagebox
+    from gui_modules.editors.hole_editor_controls import HoleEditorIndicatorContextRefresh, HoleEditorPageNavigation
+    from gui_modules.editors.hole_editor_composition import _build_navigation_and_lifecycle
+    from phase6_hole_editor_session import Phase6HoleEditorSession
+
+    path=tmp_path/'marked.p6fold'
+    path.write_bytes((Path(__file__).parent/'fixtures/issue3414_saved_box_body_piece_marking_donor.p6fold').read_bytes())
+    saved=read_project(path)['snapshot'];key='box_body:left_side'
+    live={**saved,'box_body_structure':saved['workspace']['box_body_structure']}
+    g=api.resolve_saved_ordinary_copy_geometry(saved,key)
+    draft,receipt=api.open_box_body_piece_marking_modal_source(live,g,key)
+    assert draft.owner_id and receipt.owner_id==draft.owner_id and draft.saved_marks
+    old=path.read_bytes(),path.stat().st_mtime_ns
+    folder=tmp_path/'original-dxf'
+    outputs=api.save_selected_resolved_manufacturing_dxf(live,g,{'box_body':True},folder,
+        read_current_owner_source=lambda:(live,g))
+    protected={p:(Path(p).read_bytes(),Path(p).stat().st_mtime_ns) for p in outputs.values()}
+    from phase6_designer_workspace import Phase6DesignerWorkspace
+    workspace=Phase6DesignerWorkspace.from_snapshot(saved)
+    workspace.set_box_body_structure_state(api.activate_structure_with_defaults(workspace.box_body_structure_state(),'integral',800))
+    workspace.set_box_body_structure_state(api.activate_structure_with_defaults(workspace.box_body_structure_state(),'three_piece_side_back_split',800))
+    changed=deepcopy(live)
+    changed['box_body_structure']=workspace.box_body_structure_state()
+    replacement=workspace.snapshot()
+    with pytest.raises(ValueError,match='ROOT_MARKING_OWNER_STALE') as actual:
+        workspace.commit_box_body_piece_marking(draft,draft.saved_marks,read_current=lambda:(changed,g))
+    events=[];errors=[]
+    features=list(draft.saved_marks)
+    session=Phase6HoleEditorSession(key,features)
+
+    class Port:
+        def __init__(self):self.values={}
+        def configure(self,**kw):self.values.update(kw)
+        def invoke(self):return self.values['command']()
+    class Window:
+        def destroy(self):events.append('destroy')
+    state=SimpleNamespace(
+        d=SimpleNamespace(_HoleEditorContextSwitcher=HoleEditorContextSwitcher,
+                          _HoleEditorIndicatorContextRefresh=HoleEditorIndicatorContextRefresh,
+                          _HoleEditorPageNavigation=HoleEditorPageNavigation,_HoleEditorModalLifecycle=HoleEditorModalLifecycle),
+        part_key=key,manual_marking_draft=receipt,hole_session=session,
+        live_context=SimpleNamespace(feature_list=features),door_editor_context=None,indicator_component_contexts={},
+        cancel_active_edit=lambda:None,insert_mode=[False],insert_btn=Port(),active_part_key=[key],
+        position_authority=[None],baseline_status_var=None,baseline_status_label=None,
+        refresh_created=lambda:None,refresh_reference_fields=lambda:None,redraw=lambda:None,
+        indicator_component_context_provider=None,indicator_mode_var=None,collect_indicator_state=lambda:None,
+        set_indicator_page_visible=lambda _:None,editor_tabs=None,indicator_page=None,component_tabs=None,
+        toolbar=None,main_page=None,indicator_door_page=None,commit_active_edit=lambda **kw:None,
+        sync_all=lambda:events.append('sync'),validate_current_indicator_fit=lambda **kw:True,
+        door_indicator_state=None,door_indicator_commit=None,editor_closed=[False],editor=Window(),
+        on_close=lambda:events.append('close'),on_confirm=None,set_insert_mode=lambda _:None,
+        undo_last_action=lambda:None,
+    )
+    for name in ('confirm_ref_btn','cancel_ref_btn','undo_btn','confirm_all_btn','cancel_all_btn'):
+        setattr(state,name,Port())
+    def commit(rows):
+        # No mocked exception: the original public Engine must reject this
+        # actual replaced structural source before the modal can finish.
+        workspace.commit_box_body_piece_marking(draft,tuple(rows),read_current=lambda:(changed,g))
+        events.append('commit')
+    state.on_confirm_features=commit
+    monkeypatch.setattr(messagebox,'showerror',lambda title,msg,**kw:errors.append((title,msg)))
+    _build_navigation_and_lifecycle(state)
+    caplog.clear()
+    state.confirm_all_btn.invoke()
+    assert not state.editor_closed[0] and not events
+    assert tuple(features)==draft.saved_marks and workspace.snapshot()==replacement
+    assert (path.read_bytes(),path.stat().st_mtime_ns)==old
+    assert all((Path(p).read_bytes(),Path(p).stat().st_mtime_ns)==v for p,v in protected.items())
+    assert len(errors)==1 and '實體板件' in errors[0][1] and '重新選擇' in errors[0][1]
+    assert 'ROOT_MARKING_' not in str(errors) and str(actual.value) in caplog.text
+
+
+@pytest.mark.parametrize(("kind", "part"), (("line", "box_body:left_side"), ("circle", "box_body:back")))
+def test_external_scoped_body_piece_literal_to_selected_receiving_base_plate(tmp_path, kind, part):
+    """Normal selected Bay bottom plate; the donor is its own per-Bay body owner."""
+    from copy import deepcopy
+    from hashlib import sha256
+    from tests.test_issue3414_scoped_marking_proto import _ids, _assert_two_distinct_marks
+    from tests.test_issue1502_current_csv_multi_bay_once import _provider
+    from collections import Counter
+    from ezdxf.lldxf.tagwriter import TagCollector
+    from ae_engine.sheetmetal_drawing import LinePrimitive
+
+    donor_path, donor_saved, donor, original = _saved_scoped_body_donor_fixture(tmp_path, kind, part)
+    target_path = _raw_write(tmp_path / "target.p6fold", _real_source())
+    saved = read_project(target_path)["snapshot"]
+    live = deepcopy(saved)
+    a, b = _ids(saved)
+    opened = api.open_physical_sheet_marking("base_plate", snapshot=live, selection=(0, 1), expected_owner=b)
+    def fp(p):
+        return sha256(p.read_bytes()).hexdigest(), p.stat().st_mtime_ns
+    protected = {p: fp(p) for p in (donor_path, target_path)}
+    source = dict(source_project_path=donor_path, source_project_sha256=fp(donor_path)[0], source_snapshot=donor_saved)
+    target = dict(target_project_path=target_path, target_project_sha256=fp(target_path)[0],
+                  target_snapshot=saved, target_live_snapshot=live, opened_target=opened)
+    assert not api.list_external_box_piece_scoped_copy_candidates(source=source, target=target)
+    assert all(row[0] != donor.owner_id for row in api.list_external_scoped_marking_copy_candidates(source=source, target=target))
+    row, = api.list_external_scoped_body_piece_copy_candidates(source=source, target=target)
+    assert row[:4] == (donor.owner_id, 0, 0, part) and row[5] == kind
+    assert donor.owner_id not in (a,b)
+    ports = dict(source=source, target=target, source_owner_id=donor.owner_id,
+                 source_scoped_part_key=part, source_group_id=row[4])
+    mark, current = api.verify_external_box_piece_scoped_copy(**ports)
+    assert mark == original and current.owner_id == b
+    reject = (
+        dict(source_owner_id="wrong-owner"),
+        dict(source_scoped_part_key="box_body:right_side"),
+        dict(source_scoped_part_key="base_plate"),
+        dict(source_scoped_part_key=None),
+        dict(source_part_key=part),
+        dict(source_group_id="wrong-token"),
+    )
+    for bad in reject:
+        with pytest.raises(ValueError):
+            api.verify_external_box_piece_scoped_copy(**{**ports, **bad})
+    for bad in (dict(source_project_sha256="0"*64), dict(source_snapshot=saved)):
+        with pytest.raises(ValueError):
+            api.verify_external_box_piece_scoped_copy(**{**ports, "source": {**source, **bad}})
+    other = api.open_physical_sheet_marking("base_plate", snapshot=live, selection=(0,0), expected_owner=a)
+    for bad in (dict(target_project_sha256="0"*64), dict(opened_target=other),
+                dict(target_live_snapshot=_resize(live,1))):
+        with pytest.raises(ValueError):
+            api.verify_external_box_piece_scoped_copy(**{**ports, "target": {**target, **bad}})
+    alias = tmp_path / "alias.p6fold"
+    alias.write_bytes(donor_path.read_bytes())
+    with pytest.raises(ValueError, match="SOURCE_GROUP"):
+        api.verify_external_box_piece_scoped_copy(**{**ports, "source": {**source, "source_project_path": alias}})
+    same = {**source, "source_project_path": target_path, "source_project_sha256": fp(target_path)[0], "source_snapshot": saved}
+    with pytest.raises(ValueError, match="SAME_PHYSICAL_PROJECT"):
+        api.list_external_scoped_body_piece_copy_candidates(source=same, target=target)
+    # Persisted stale stock seal cannot be offered, nor rebound using an unrelated plate owner.
+    drift = deepcopy(donor_saved)
+    drift[api.ROOT_MARKING_STORE_KEY]["records"][donor.owner_id]["source_sha256"] = "0"*64
+    drift_path = _raw_write(tmp_path/"drift.p6fold", drift)
+    drift_source = dict(source_project_path=drift_path, source_project_sha256=fp(drift_path)[0],
+                        source_snapshot=read_project(drift_path)["snapshot"])
+    assert not api.list_external_scoped_body_piece_copy_candidates(source=drift_source, target=target)
+    with pytest.raises(ValueError, match="SOURCE_GROUP"):
+        api.verify_external_box_piece_scoped_copy(**{**ports, "source": drift_source})
+    if kind == "line":
+        group_dir = tmp_path/"group-source"; group_dir.mkdir()
+        group_path, group_saved, group_donor, group_mark = _saved_scoped_body_donor_fixture(group_dir, "l", part)
+        assert api.is_manual_group(group_mark)
+        group_source = dict(source_project_path=group_path, source_project_sha256=fp(group_path)[0], source_snapshot=group_saved)
+        assert not api.list_external_scoped_body_piece_copy_candidates(source=group_source, target=target)
+    with pytest.raises(api.ManualCopyPlacementRejected):
+        api.place_external_box_piece_scoped_copy(**ports, target_features=(), target_position=Vec2(-1e6,-1e6))
+    guide = next(p for p in opened.context.render_data.scene.primitives if isinstance(p, LinePrimitive) and p.layer == "BEND")
+    pos = Vec2((guide.p1.x+guide.p2.x)/2+35, (guide.p1.y+guide.p2.y)/2)
+    clone = api.place_external_box_piece_scoped_copy(**ports, target_features=(), target_position=pos)
+    assert clone != original
+    result = {**live, api.SCOPED_BASE_PLATE_MARKS: api.commit_physical_sheet_marking(current, opened, (clone,)).scoped_store}
+    final = read_project(_raw_write(tmp_path/"confirmed.p6fold", result))["snapshot"]
+    assert a not in final[api.SCOPED_BASE_PLATE_MARKS]
+    assert final[api.SCOPED_BASE_PLATE_MARKS][b]["features"] == [clone]
+    assert api.open_receiving_body_piece_marking_draft(donor_saved, part, set_index=0, bay_index=0).saved_marks == (original,)
+    def export(s, name):
+        return api.export_current_receiving_multibay_dxf(s, physical_bay_geometry_provider=_provider(s)[0],
+            flags={"base_plate": True}, output_dir=tmp_path/name, pre_commit_guard=lambda: None)
+    before, after = export(saved,"before"), export(final,"after")
+    _assert_two_distinct_marks(after,((),(clone,)))
+    assert set(before)==set(after)
+    def tags(file):
+        doc=ezdxf.readfile(file);audit=doc.audit();assert doc.units==4 and not audit.errors and not audit.fixes
+        return Counter((e.dxftype(),e.dxf.layer,tuple((t.code,t.value) for t in TagCollector.dxftags(e)
+                       if t.code not in (5,330))) for e in doc.modelspace())
+    for key in before:
+        prior,new=tags(before[key]),tags(after[key])
+        assert not prior-new
+        extra=tuple((new-prior).elements())
+        assert len(extra)==int("_bay_2:" in key)
+        assert all(x[1]=="MARKING" for x in extra)
+    donor_output=api.export_current_receiving_multibay_dxf(donor_saved,
+        physical_bay_geometry_provider=_bound_body_mark_test_provider(donor_saved),
+        require_bay_identity=True,flags={"box_body":True},output_dir=tmp_path/"donor-formal",
+        pre_commit_guard=lambda:None)
+    assert len(donor_output)==12
+    selected = []
+    for key,path in donor_output.items():
+        counts=tags(path)
+        if "_bay_1:" in key and key.endswith(part.replace(":","_")):
+            selected.append(key)
+            assert any(x[1]=="MARKING" for x in counts)
+    assert len(selected)==1
+    assert all(fp(p)==value for p,value in protected.items()) and live==saved

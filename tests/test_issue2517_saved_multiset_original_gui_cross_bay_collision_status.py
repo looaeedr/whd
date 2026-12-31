@@ -173,3 +173,78 @@ def test_original_gui_widget_inserts_on_demand_engine_diagnostic_not_geometry():
     assert "receiving_collision_geometry=resolved" in composer
     assert "receiving_collision_identity=" in composer
     assert "plan_receiving_bay_preview_offset_rebase" not in widget
+
+
+@pytest.mark.requires_tk_display
+def test_native_saved_cross_bay_diagnostic_refusal_is_chinese_and_keeps_source(tmp_path, monkeypatch, caplog):
+    import os
+    if os.name != 'nt' and not os.environ.get('DISPLAY'):
+        pytest.skip('requires a real Tk display')
+    import tkinter as tk
+    from tkinter import ttk, messagebox
+    from gui import Phase6PrimaryApplication
+    import fold_designer_bridge as bridge
+
+    saved, original_bytes, _source = _saved_with_real_inner_door_state(tmp_path)
+    old_stat = saved.stat().st_mtime_ns
+    root = tk.Tk()
+    root.withdraw()
+    errors = []
+    monkeypatch.setattr(messagebox, 'showerror', lambda *a, **kw: errors.append(a))
+    monkeypatch.setattr(messagebox, 'showwarning', lambda *a, **kw: errors.append(a))
+    try:
+        host = Phase6PrimaryApplication(root)
+        host.load_phase6_project(saved, open_designer=True)
+        root.update()
+        assert not errors, errors
+        app = host.fold_designer_app
+        composition, namespace = bridge._phase6_composition(app), vars(bridge)
+        caplog.clear()
+        assert not composition.open_receiving_layer_preview(namespace, 99)
+        assert len(errors) == 1, errors
+        initial_warning = str(errors[0])
+        errors.clear()
+        assert composition.open_receiving_layer_preview(namespace, 0)
+        root.update()
+        win = next(w for w in app.root.winfo_children() if hasattr(w, '_phase6_receiving_audit_cross_bay'))
+        view = win._phase6_receiving_preview_2d
+        requests = tuple(view.requests)
+        assert len(requests) == 2 and all(r.receiving_collision_geometry is not None for r in requests)
+        old = deepcopy(app.designer_workspace.snapshot())
+        def widgets(parent):
+            for child in parent.winfo_children():
+                yield child
+                yield from widgets(child)
+        button = next(w for w in widgets(win) if isinstance(w, ttk.Button) and w.cget('text') == '跨連 3D 碰撞診斷')
+        button.invoke(); root.update()
+        audit = win._phase6_receiving_cross_bay_collision_audit
+        popup = win._phase6_receiving_cross_bay_3d_popup
+        assert audit is not None and audit.complete and popup is not None and popup.winfo_exists()
+        assert '非實體體積穿透或製造放行證明' in view.status.get()
+        original = composition.receiving_bay_preview_request
+        # Reversed genuine Bay sources are deliberately presented to the real public Engine.
+        with monkeypatch.context() as m:
+            m.setattr(composition, 'receiving_bay_preview_request', lambda ns, si, bi: original(ns, si, 1-bi))
+            button.invoke(); root.update()
+        identity_warning = view.status.get()
+        assert win._phase6_receiving_cross_bay_collision_audit is None
+        assert win._phase6_receiving_cross_bay_3d_popup is None and not popup.winfo_exists()
+        # Same real request with wrong physical dimensions must fail closed, not create a visual result.
+        with monkeypatch.context() as m:
+            m.setattr(composition, 'receiving_bay_preview_request', lambda ns, si, bi: replace(original(ns, si, bi), finished_dimensions=(10,20,30)) if bi == 1 else original(ns, si, bi))
+            button.invoke(); root.update()
+        dimension_warning = view.status.get()
+        assert win._phase6_receiving_cross_bay_collision_audit is None
+        assert win._phase6_receiving_cross_bay_3d_popup is None
+        assert tuple(view.requests) == requests and app.designer_workspace.snapshot() == old
+        assert saved.read_bytes() == original_bytes and saved.stat().st_mtime_ns == old_stat
+        assert not errors, errors
+        assert (
+            '重新選取' in initial_warning and 'Receiving Set' not in initial_warning
+            and '重新選取' in identity_warning and 'RECEIVING_CROSS_BAY_' not in identity_warning
+            and '核對' in dimension_warning and 'RECEIVING_CROSS_BAY_' not in dimension_warning
+        ), (initial_warning, identity_warning, dimension_warning)
+        for raw in ('Receiving Set preview layer_index out of range', 'RECEIVING_CROSS_BAY_PREVIEW_IDENTITY_DRIFT', 'RECEIVING_CROSS_BAY_PREVIEW_DIMENSION_DRIFT'):
+            assert raw in caplog.text
+    finally:
+        root.destroy()

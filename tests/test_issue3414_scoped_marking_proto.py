@@ -62,7 +62,7 @@ def _draw(editor, dx):
     return tuple(state.live_context.feature_list)
 
 
-def test_actual_left_boards_distinct_native_marks_save_reopen_and_stale_refusal(tmp_path, monkeypatch):
+def test_actual_left_boards_distinct_native_marks_save_reopen_and_stale_refusal(tmp_path, monkeypatch, caplog):
     import tkinter as tk
     from tkinter import filedialog, messagebox
     import gui
@@ -202,7 +202,9 @@ def test_actual_left_boards_distinct_native_marks_save_reopen_and_stale_refusal(
         _actual_editor_confirm(editor)
         root.update()
         assert editor.winfo_exists()
-        assert errors and "SCOPED_MARK_EDITOR_OWNER_STALE" in errors[-1]
+        assert errors and "所選連的底板實體已變更" in errors[-1] and "重新選擇" in errors[-1]
+        assert "SCOPED_MARK_EDITOR_OWNER_STALE" not in errors[-1]
+        assert "SCOPED_MARK_EDITOR_OWNER_STALE" in caplog.text
         current = app._phase6_input_snapshot
         assert api.normalize_scoped_base_plate_mark_ledger(
             current[api.SCOPED_BASE_PLATE_MARKS],
@@ -839,6 +841,11 @@ def test_external_box_piece_source_picker_scoped_receiving_save_reopen(tmp_path,
         donor_path = donor["source_project_path"]
     elif source_piece == "scoped-base-plate":
         donor_path = _marked_external_scoped_donor(tmp_path)
+    elif source_piece == "scoped-body-piece":
+        from tests.test_issue3414_ordinary_endcap_copy_candidate import _saved_scoped_body_donor_fixture
+        donor_dir = tmp_path / "scoped-body-source"
+        donor_dir.mkdir()
+        donor_path, _, _, _ = _saved_scoped_body_donor_fixture(donor_dir, "line", "box_body:left_side")
     donor_bytes = donor_path.read_bytes()
     donor_copy = tmp_path / "donor.p6fold"; donor_copy.write_bytes(donor_bytes)
     target = _raw_write(tmp_path / "target.p6fold", _real_source())
@@ -867,7 +874,8 @@ def test_external_box_piece_source_picker_scoped_receiving_save_reopen(tmp_path,
             choices.append(prompt)
             if title == "選擇箱身實體打標／普通金庫型板件／受電箱底板":
                 label = {"box_body:left_side": "箱身左側片", "box_body:back": "箱身後片", "box_body:right_side": "箱身右側片",
-                         "head": "金庫型封頭", "door": "金庫型門板", "scoped-base-plate": "第1套／第1連底板"}[source_piece]
+                         "head": "金庫型封頭", "door": "金庫型門板", "scoped-base-plate": "第1套／第1連底板",
+                         "scoped-body-piece": "第1套／第1連箱身左側片"}[source_piece]
                 row = next(row for row in prompt.splitlines() if label in row)
                 return int(row.split(".", 1)[0])
             return 1
@@ -1210,7 +1218,7 @@ def test_scoped_receiving_donor_to_normal_vault_target(tmp_path, target_key, sha
     assert extra[0]==("CIRCLE" if shape=="circle" else "LWPOLYLINE")
     assert donor.read_bytes()==src_bytes and tp.read_bytes()==tp_bytes and live==saved
 
-def test_true_main_scoped_donor_to_vault_head(tmp_path, monkeypatch):
+def test_true_main_scoped_donor_to_vault_head(tmp_path, monkeypatch, *, body_piece=False):
     from pathlib import Path
     from tkinter import filedialog,messagebox,simpledialog
     import tkinter as tk
@@ -1221,7 +1229,11 @@ def test_true_main_scoped_donor_to_vault_head(tmp_path, monkeypatch):
     from ezdxf.lldxf.tagwriter import TagCollector
     import ezdxf
 
-    donor=_marked_external_scoped_donor(tmp_path)
+    if body_piece:
+        from tests.test_issue3414_ordinary_endcap_copy_candidate import _saved_scoped_body_donor_fixture
+        donor,_,_,_=_saved_scoped_body_donor_fixture(tmp_path,"line")
+    else:
+        donor=_marked_external_scoped_donor(tmp_path)
     donor_bytes=donor.read_bytes()
     target=tmp_path/"ordinary-target.p6fold"
     target.write_bytes((Path(__file__).parent/"fixtures/vault_overlay_w400_t2_fw25.p6fold").read_bytes())
@@ -1259,7 +1271,8 @@ def test_true_main_scoped_donor_to_vault_head(tmp_path, monkeypatch):
         def choose(title,prompt,**kw):
             choices.append(prompt)
             assert title=="選擇來源板件"
-            row=next(row for row in prompt.splitlines() if "受電箱第1套／第1連底板" in row)
+            expected="受電箱第1套／第1連箱身右側片" if body_piece else "受電箱第1套／第1連底板"
+            row=next(row for row in prompt.splitlines() if expected in row)
             return int(row.split(".",1)[0])
         def place():
             app.activate_part("head");root.update()

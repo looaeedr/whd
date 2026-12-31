@@ -54,6 +54,9 @@ _COPY_ERROR_TEXT = {
     "PHYSICAL_SHEET_MARKING_TOOL_UNSUPPORTED": "目標板件不支援這種打標形態。請選擇支援的打標或板件。",
     "PHYSICAL_SHEET_MARKING_SOURCE_STALE": "板件來源已變更。請重新開啟繪圖區。",
     "PHYSICAL_SHEET_MARKING_OWNER_STALE": "實體板件已變更。請重新選擇板件。",
+    "SCOPED_MARK_EDITOR_OWNER_STALE": "所選連的底板實體已變更。請重新選擇板件並開啟繪圖區。",
+    "SCOPED_MARK_EDITOR_SOURCE_STALE": "所選底板的板料或打標來源已變更。請重新開啟繪圖區。",
+    "PHYSICAL_MARK_PROJECT_SESSION_STALE": "目前專案已切換。請重新選擇板件並開啟繪圖區。",
 }
 # Exact existing Engine messages that describe real placement failures;
 # arbitrary exception text (including mixed Chinese and technical IDs) is not displayed.
@@ -84,6 +87,66 @@ def _marking_copy_error_text(error, *, retryable=False):
     return "跨板打標條件未通過。請核對已存來源與目標板件，必要時查看診斷紀錄。"
 
 
+# This is presentation only. Engine still owns dimensions, material, identity,
+# source validation and the complete transaction; raw diagnostics stay in logs.
+_MARKING_ERROR_TEXT = {
+    "MANUAL_GROUP_SPACING_X_REQUIRED": "請輸入大於零的 X 向群組間距。",
+    "MANUAL_GROUP_SPACING_Y_REQUIRED": "請輸入大於零的 Y 向群組間距。",
+    "MANUAL_GROUP_NEGATIVE_SPACING": "群組間距不可為負數。",
+    "MANUAL_GROUP_BAD_PATTERN": "請選擇實線或虛線。",
+    "MANUAL_GROUP_BAD_MEMBER_ID": "群組角點已變更，請重新雙擊所需角點。",
+    "MANUAL_GROUP_PHYSICAL_ID_CHANGED": "板件或打標來源已變更，請重新開啟繪圖區。",
+    "MANUAL_GROUP_NOT_IN_SHEET": "所選群組已不在目前板件，請重新選擇。",
+    "ROUND_MARKING_CIRCUMFERENCE_OUTSIDE_RETAINED_MATERIAL": "圓周超出實際板料或碰觸孔位，請調整圓心或直徑。",
+    "ROUND_MARKING_DIAMETER_INVALID": "圓打標直徑不合法，請重新輸入。",
+    "ROUND_MARKING_CENTRE_INVALID": "圓心位置不合法，請重新選點。",
+    "ROUND_MARKING_SELECTED_SOURCE_REQUIRED": "請先選擇可編輯的圓打標。",
+    "STRAIGHT_MARKING_SELECTED_SOURCE_REQUIRED": "請先選擇可編輯的線打標。",
+    "STRAIGHT_MARKING_DISPLACEMENT_REQUIRED": "請重新選取線打標與移動位置。",
+    "ROUND_MARKING_PHYSICAL_OWNER_MISMATCH": "圓打標與目前板件不一致，請重新開啟繪圖區。",
+    "C_DIVIDER_SAVED_CORNER_SOURCE_REQUIRED": "中隔板缺少已儲存的封頭與封尾完整截角設定。請先確認設定並儲存、重開專案，再開啟打標。",
+    "C_DIVIDER_SAVED_WORKSPACE_REQUIRED": "中隔板缺少已儲存的板件工作區或設定。請先儲存完整專案並重新開啟，再開啟打標。",
+    "ROOT_MARKING_WORKSPACE_STALE": "目前工作區的打標來源已變更。請重新開啟板件繪圖區並核對來源。",
+    "ROOT_MARKING_SOURCE_STALE": "已存實體板料來源已變更。請重開專案並重新選擇板件。",
+    "ROOT_MARKING_DRAFT_STALE": "打標編輯來源已變更。請重新選擇板件並開啟繪圖區。",
+    "ROOT_MARKING_STOCK_RECEIPT_REQUIRED": "尚未取得實體板件的打標來源驗證。請重新開啟正確板件。",
+    "C_DIVIDER_MARKING_ONLY": "此板件目前只接受打標，不可新增孔位。",
+    "SCOPED_MARK_LEDGER_LINE_OR_CIRCLE_REQUIRED": "此板件目前只接受線打標或圓打標。",
+    "手動打標不可沿 CUTTING 邊界": "手動打標不可沿切割邊界。",
+}
+_MARKING_NUMERIC_FIELDS = {
+    "spacing_x": "X 向群組間距", "spacing_y": "Y 向群組間距",
+    "arm_x": "橫向臂長", "arm_y": "縱向臂長",
+    "offset_x": "X 向角點偏移", "offset_y": "Y 向角點偏移",
+    "center_x": "中心 X 座標", "center_y": "中心 Y 座標",
+    "angle": "角度", "dash": "虛線實段長度", "gap": "虛線間隔",
+    "直徑": "直徑", "圓心 X": "圓心 X 座標", "圓心 Y": "圓心 Y 座標",
+    "長度": "長度", "方向": "方向", "角度": "角度",
+    "實段長度": "虛線實段長度", "留白長度": "虛線間隔",
+    "中點 X": "中點 X 座標", "中點 Y": "中點 Y 座標",
+}
+for _field, _label in _MARKING_NUMERIC_FIELDS.items():
+    _MARKING_ERROR_TEXT[f"手動打標 {_field} 必須是有限數字"] = f"{_label}必須是有效數字。"
+    _MARKING_ERROR_TEXT[f"手動打標 {_field} 必須是正有限數字"] = f"{_label}必須是大於零的有效數字。"
+
+
+def _physical_marking_error_text(error):
+    raw = str(error)
+    logging.getLogger(__name__).warning("physical marking rejected: %s", raw)
+    message = _MARKING_ERROR_TEXT.get(raw) or _COPY_ERROR_TEXT.get(raw.partition(":")[0])
+    if message is not None:
+        return message
+    if raw in _COPY_PLACEMENT_MESSAGES:
+        return raw
+    if raw in {
+        "手動打標不可為零長度", "手動打標線型只能為實線或虛線",
+        "手動打標分段數量超出限制", "手動打標線型不合法",
+        "手動打標方向不合法", "手動打標中點必須是物理座標",
+    }:
+        return raw
+    return "打標或孔位未通過檢查。請確認目前板件、打標尺寸及位置，必要時查看診斷紀錄。"
+
+
 class _ManualCopyConfirmRejected(ValueError):
     """Operator-facing text from the copy-specific pre-commit checks."""
 
@@ -91,6 +154,16 @@ class _ManualCopyConfirmRejected(ValueError):
 def _copy_confirm_error_message(error):
     if isinstance(error, _ManualCopyConfirmRejected):
         return ("跨板打標無法確認", str(error))
+    return None
+
+
+def _operator_editor_confirm_error_message(error, *, marking_draft=None):
+    """Present an existing marking refusal without closing/committing the editor."""
+    copy_message = _copy_confirm_error_message(error)
+    if copy_message is not None:
+        return copy_message
+    if marking_draft is not None:
+        return ("打標／孔位無法確認", _physical_marking_error_text(error))
     return None
 
 
@@ -943,7 +1016,8 @@ def _build_navigation_and_lifecycle(s):
         set_insert_mode=s.set_insert_mode,
         cancel_active_edit=s.cancel_active_edit,
         sync_on_cancel=not getattr(s, "skip_cancel_sync", False),
-        before_commit_error_message=_copy_confirm_error_message,
+        before_commit_error_message=lambda error: _operator_editor_confirm_error_message(
+            error, marking_draft=getattr(s, "manual_marking_draft", None)),
     )
     if str(s.part_key).startswith("inner_door:"):
         def accept_verified_openings(verified):
@@ -1032,7 +1106,7 @@ def _guard_manual_marking_sync(s):
                 )
             except (ValueError, TypeError, RuntimeError) as mark_error:
                 s.manual_mark_status.configure(
-                    text="打標／孔位無法確認：" + str(mark_error),
+                    text="打標／孔位無法確認：" + _physical_marking_error_text(mark_error),
                     fg="#ff453a",
                 )
                 s.confirm_all_btn.configure(state=s.d.tk.DISABLED)
@@ -1075,7 +1149,7 @@ def _install_manual_marking_actions(s):
             )
         except (ValueError, TypeError, RuntimeError) as exc:
             s.manual_mark_status.configure(
-                text="打標／孔位無法確認：" + str(exc), fg="#ff453a",
+                text="打標／孔位無法確認：" + _physical_marking_error_text(exc), fg="#ff453a",
             )
             s.confirm_all_btn.configure(state=d.tk.DISABLED)
         else:
@@ -1181,7 +1255,7 @@ def _install_manual_marking_actions(s):
             )
         except (ValueError, TypeError, RuntimeError) as exc:
             s.manual_mark_status.configure(
-                text="群組編輯被拒絕：" + str(exc), fg="#ff453a")
+                text="群組編輯被拒絕：" + _physical_marking_error_text(exc), fg="#ff453a")
             return False
         s.hole_session.execute(HoleEditorAction.replace_selected_committed(changed))
         s.refresh_created()
@@ -1330,7 +1404,7 @@ def _install_manual_marking_actions(s):
                     dash=s.manual_mark_dash.get(), gap=s.manual_mark_gap.get(),
                 )
         except (ValueError, TypeError, RuntimeError) as exc:
-            warning = "打標位置不合法：" + str(exc)
+            warning = "打標位置不合法：" + _physical_marking_error_text(exc)
             marking_rejection = warning
             s.manual_mark_status.configure(text=warning, fg="#ff453a")
             s.confirm_all_btn.configure(state=d.tk.DISABLED)
@@ -1343,7 +1417,7 @@ def _install_manual_marking_actions(s):
             s.sync_all()
         except (ValueError, TypeError, RuntimeError) as exc:
             s.manual_mark_status.configure(
-                text="打標提交被拒絕：" + str(exc), fg="#ff453a",
+                text="打標提交被拒絕：" + _physical_marking_error_text(exc), fg="#ff453a",
             )
             s.confirm_all_btn.configure(state=d.tk.DISABLED)
         s.redraw()
@@ -1419,7 +1493,7 @@ def _install_manual_marking_actions(s):
                         displacement=type(cursor_down)(dx, dy),
                     )
             except (ValueError, TypeError, RuntimeError) as exc:
-                marking_rejection = label + "移動被拒絕：" + str(exc)
+                marking_rejection = label + "移動被拒絕：" + _physical_marking_error_text(exc)
                 s.redraw()
                 return "break"
             marking_rejection = None
@@ -1936,7 +2010,8 @@ def _install_manual_marking_actions(s):
                       opened_target=s.manual_marking_draft)
         pieces = api.list_external_box_piece_scoped_copy_candidates(source=source, target=target)
         scoped_sources = api.list_external_scoped_marking_copy_candidates(source=source, target=target)
-        if not (pieces or scoped_sources):
+        scoped_body_sources = api.list_external_scoped_body_piece_copy_candidates(source=source, target=target)
+        if not (pieces or scoped_sources or scoped_body_sources):
             raise ValueError("MANUAL_COPY_SOURCE_GROUP_MISSING")
         piece_labels = {"box_body:left_side": "箱身左側片", "box_body:back": "箱身後片",
                         "box_body:right_side": "箱身右側片",
@@ -1946,6 +2021,10 @@ def _install_manual_marking_actions(s):
                    for piece, key, kind, x, y, size in pieces]
         options.extend((f"第{si+1}套／第{bi+1}連底板", {"source_owner_id": owner, "source_group_id": key}, kind, x, y, size)
                        for owner, si, bi, key, kind, x, y, size in scoped_sources)
+        options.extend((f"第{si+1}套／第{bi+1}連{piece_labels[part]}",
+                        {"source_owner_id": owner, "source_scoped_part_key": part, "source_group_id": key},
+                        kind, x, y, size)
+                       for owner, si, bi, part, key, kind, x, y, size in scoped_body_sources)
         labels = [f"{i}. {label} {'圓徑' if kind == 'circle' else '直線'} {size:.2f} mm，X={x:.2f}, Y={y:.2f}"
                   for i, (label, _, kind, x, y, size) in enumerate(options, 1)]
         picked = simpledialog.askinteger("選擇箱身實體打標／普通金庫型板件／受電箱底板", "\n".join(labels),
@@ -2088,6 +2167,7 @@ def _install_manual_marking_actions(s):
                     target_version_id=copy_version,
                 )
                 scoped_ordinary_rows = ()
+                scoped_body_rows = ()
                 scoped_source = dict(source_snapshot=source_data, source_project_path=source_path,
                                      source_project_sha256=source_sha, source_part_key="base_plate",
                                      resolve_saved_geometry=api.resolve_saved_ordinary_copy_geometry)
@@ -2098,13 +2178,19 @@ def _install_manual_marking_actions(s):
                                      target_opened_receipt=s.manual_marking_draft)
                 if (api.supports_saved_scoped_donor_to_ordinary_target(
                             copy_opening_snapshot, s.manual_marking_draft, s.part_key, version_id=copy_version)
-                        and api.scoped_base_plate_mark_status(source_data)):
+                        and api.operator_canonical_family_name(source_data) == "受電箱"):
                     scoped_geometry, scoped_live = live_copy_target(target_path)
                     scoped_target.update(target_live_snapshot=scoped_live, target_live_geometry=scoped_geometry)
-                    scoped_ordinary_rows = api.list_saved_scoped_donor_to_ordinary_copy_candidates(
+                    if api.scoped_base_plate_mark_status(source_data):
+                        scoped_ordinary_rows = api.list_saved_scoped_donor_to_ordinary_copy_candidates(
+                            source=scoped_source, target=scoped_target)
+                    scoped_body_rows = api.list_saved_scoped_body_donor_to_ordinary_copy_candidates(
                         source=scoped_source, target=scoped_target)
+                # Normalize display tuples only; the Engine owns every selection token.
+                scoped_choices = tuple((owner, si, bi, "base_plate", *option)
+                                       for owner, si, bi, *option in scoped_ordinary_rows) + tuple(scoped_body_rows)
                 source_role = None
-                if custom_parts or box_body_parts or scoped_ordinary_rows:
+                if custom_parts or box_body_parts or scoped_choices:
                     choices = [(label, None) for label in ("封頭", "封尾", "門板", "底板")]
                     choices += [(label, None) for label in (
                         "C 水平中隔", "上層內門面板", "上層內門左側框", "上層內門右側框",
@@ -2116,8 +2202,13 @@ def _install_manual_marking_actions(s):
                     }
                     choices.extend((body_labels[key], key) for key in box_body_parts)
                     scoped_offset = len(choices)
-                    choices.extend((f"受電箱第{si+1}套／第{bi+1}連底板：{'圓徑' if kind == 'circle' else '直線'} {size:.2f} mm，X={x:.2f}, Y={y:.2f}", None)
-                                   for _, si, bi, _, kind, x, y, size in scoped_ordinary_rows)
+                    scoped_labels = {**body_labels, "base_plate": "底板"}
+                    kind_labels = {"circle": "圓徑", "line": "直線", "l": "L 型",
+                                   "cross": "十字", "pair_l": "雙 L", "quad_l": "四角 L"}
+                    for _, si, bi, part, _, kind, x, y, size in scoped_choices:
+                        size_text = f" {size:.2f} mm" if size is not None else ""
+                        choices.append((f"受電箱第{si+1}套／第{bi+1}連{scoped_labels[part]}："
+                                        f"{kind_labels.get(kind, '打標群組')}{size_text}，X={x:.2f}, Y={y:.2f}", None))
                     choice = simpledialog.askinteger(
                         "選擇來源板件", "選擇已存來源板件：\n" + "\n".join(
                             f"{i}. {label}" for i, (label, _) in enumerate(choices, 1)
@@ -2128,11 +2219,11 @@ def _install_manual_marking_actions(s):
                     if choice > scoped_offset:
                         if original_confirm_features is None:
                             raise ValueError("MANUAL_COPY_TARGET_EDITOR_CONFIRM_REQUIRED")
-                        owner, _, _, key, *_ = scoped_ordinary_rows[choice - scoped_offset - 1]
-                        receipt = dict(source={**scoped_source, "source_scoped_owner_id": owner},
+                        owner, _, _, part, key, kind, *_ = scoped_choices[choice - scoped_offset - 1]
+                        receipt = dict(source={**scoped_source, "source_scoped_owner_id": owner, "source_part_key": part},
                                        target=scoped_target, source_group_id=key)
-                        mark, _ = api.verify_saved_endcap_marking_copy(**verified_copy_args(receipt))
-                        anchor = "圓心" if api.is_manual_round_mark(mark) else "中點"
+                        api.verify_saved_endcap_marking_copy(**verified_copy_args(receipt))
+                        anchor = {"circle": "圓心", "line": "中點", "l": "轉角", "cross": "交點"}.get(kind, "群組中心")
                         return stage_copy(receipt, f"打標複製：點選目標{anchor}（Esc 取消）")
                     source_label, source_role = choices[choice - 1]
                 else:
@@ -2733,7 +2824,7 @@ def open_unified_hole_editor(
             try:
                 open_marking_editor(s.cancel_all)
             except (ValueError, TypeError, RuntimeError) as exc:
-                s.d.messagebox.showerror("打標失敗", str(exc))
+                s.d.messagebox.showerror("打標失敗", _physical_marking_error_text(exc))
 
         button = s.d.tk.Button(s.editor._hole_header_fullscreen.master,
                                text=("打標" if (s.part_key in (s.d.manufacturing_api.UPPER_PANEL_KEY, s.d.manufacturing_api.TOP_FRAME_KEY)

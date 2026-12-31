@@ -119,7 +119,7 @@ def _button(window,text):
     return next(w for w in descendants(window) if isinstance(w,tk.Button) and w.cget('text')==text)
 
 
-def test_top_frame_native_main_mark_cancel_save_open_and_dxf(actual_sources,tmp_path,monkeypatch):
+def test_top_frame_native_main_mark_cancel_save_open_and_dxf(actual_sources,tmp_path,monkeypatch,caplog):
     from gui import Phase6PrimaryApplication
     from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
     errors=_dialogs(monkeypatch)
@@ -224,8 +224,11 @@ def test_top_frame_native_main_mark_cancel_save_open_and_dxf(actual_sources,tmp_
         print('native late Main replacement after all destination moves; rollback',len(moved),errors)
         errors.clear();load(marked_path)
         w,state=marking();replace_now()
+        caplog.clear()
         _actual_editor_confirm(w)
-        assert errors and ('ROOT_MARKING_OWNER_STALE' in str(errors) or 'ROOT_MARKING_SELECTION_STALE' in str(errors)),errors
+        assert errors and '已變更' in str(errors) and '重新選擇' in str(errors), errors
+        assert 'ROOT_MARKING_' not in str(errors)
+        assert 'ROOT_MARKING_OWNER_STALE' in caplog.text or 'ROOT_MARKING_SELECTION_STALE' in caplog.text
         assert w.winfo_exists() and _bytes(folder)==old
         errors.clear();_button(w,'取消全部').invoke();root.update()
         new_path,new=save('new_owner')

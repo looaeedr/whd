@@ -13,7 +13,7 @@ from tests.test_issue3508_primary_part_dimensions_and_angles import _menu_choice
 
 
 @pytest.mark.requires_tk_display
-@pytest.mark.skipif(not os.environ.get('DISPLAY'), reason='requires a real Tk display')
+@pytest.mark.skipif(os.name != 'nt' and not os.environ.get('DISPLAY'), reason='requires a real Tk display')
 def test_head_corner_parameter_unlock_previews_engine_2d_3d_without_committing(tmp_path, monkeypatch, caplog):
     import gui
     import fold_designer_bridge as bridge
@@ -46,8 +46,11 @@ def test_head_corner_parameter_unlock_previews_engine_2d_3d_without_committing(t
         root.update()
         assert controls._head_corner_frame.winfo_ismapped()
         controls.head_corner_amount.set('.25')
+        caplog.clear()
         controls.head_corner_preview_button.invoke()
-        assert 'ADDS_MATERIAL' in controls.status.get()
+        assert '封頭尺寸不能小於目前截角' in controls.status.get()
+        assert '重新預覽' in controls.status.get() and 'WIRE_PULL_' not in controls.status.get()
+        assert 'WIRE_PULL_HEAD_REAR_CORNER_CHECK_ADDS_MATERIAL' in caplog.text
         assert designer._phase6_committed_source_result.geometry is baseline
 
         controls.head_corner_amount.set('.75')
@@ -110,7 +113,9 @@ def test_head_corner_parameter_unlock_previews_engine_2d_3d_without_committing(t
         assert reopened.render_data.material.equals(after.render_data.material)
         assert reopened.formed_world_triangles == after.formed_world_triangles
         designer.output_export_button.invoke()
-        assert 'WIRE_PULL_HEAD_REAR_CORNER_CHECK_ONLY' in str(errors[-1])
+        assert '封頭截角' in str(errors[-1]) and '不可正式出圖' in str(errors[-1])
+        assert 'WIRE_PULL_HEAD_REAR_CORNER_CHECK_ONLY' not in str(errors[-1])
+        assert 'WIRE_PULL_HEAD_REAR_CORNER_CHECK_ONLY' in caplog.text
         with pytest.raises(ValueError, match='WIRE_PULL_HEAD_REAR_CORNER_CHECK_ONLY'):
             api.inspect_wire_pull_saved_export(target)
         assert controls.preview_head_corner(withdraw=True)

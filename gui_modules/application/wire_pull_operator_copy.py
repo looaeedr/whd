@@ -27,6 +27,22 @@ _SIDE_ANCHOR_ERRORS = {
 }
 
 
+def source_family_error_text(error: Exception) -> str:
+    """Translate a refused new wire-pull source without changing its validation."""
+    detail = str(error)
+    _LOG.warning('Wire-pull family selection rejected: %s', detail)
+    if detail == 'WIRE_PULL_OPENING_BLOCKED_BY_RETURNS':
+        return '箱體寬度不足，兩側折邊擋住前方開口；請增加寬度或核對板厚後再選擇拉線箱。'
+    if detail == 'WIRE_PULL_ENDCAPS_OVERLAP':
+        return '箱體高度不足，封頭與封尾相互重疊；請調整高度後再選擇拉線箱。'
+    if detail == 'WIRE_PULL_INVALID_DIMENSION' or detail.startswith('WIRE_PULL_INVALID_DIMENSION: '):
+        return '原板件尺寸或板厚不適用於拉線箱，請核對寬度、高度、深度及板厚後再試。'
+    for field, label in (('W', '寬度'), ('H', '高度'), ('D', '深度'), ('T', '板厚')):
+        if detail == f'{field} 包外尺寸必須是大於 0 的有限數值':
+            return f'{label}必須輸入大於零的有效數值，請修正設定後再選擇拉線箱。'
+    return '無法建立拉線箱來源，請核對原箱體尺寸與板厚後再選擇；原箱型不變。'
+
+
 def side_anchor_error_text(error: Exception, *, coordinate_space='UV') -> str:
     detail = str(error)
     _LOG.warning('Wire-pull wall anchor rejected: %s', detail)
@@ -53,12 +69,233 @@ def saved_export_error_text(error: Exception) -> str | None:
         "WIRE_PULL_PRIMARY_UNSAVED_EDIT": "請先確認或取消目前預覽或變更，儲存專案後再出圖。",
         "WIRE_PULL_PRIMARY_PROJECT_SWITCHED": "目前專案已切換，請回到要出圖的專案，重新確認後再出圖。",
         "WIRE_PULL_SAVED_SOURCE_CHANGED": "專案來源已變更，請重新開啟專案並核對板件後再出圖。",
+        "WIRE_PULL_INDEPENDENT_COVER_SOURCE_CHANGED": "獨立蓋板的已存來源已變更，請重新開啟原專案，核對並重新確認蓋板後再出圖。",
         "WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED": "後蓋與箱身的配對孔尚未確認，請先確認後蓋配對孔並儲存專案，再輸出正式 DXF。",
+        "WIRE_PULL_FOLDED_COVER_CHECK_ONLY": "折邊蓋目前只供檢查，不可正式出圖；請確認符合正式配對條件，或先撤除檢查蓋板。",
+        "WIRE_PULL_HEAD_REAR_CORNER_CHECK_ONLY": "封頭截角目前只供檢查，不可正式出圖；請先撤除截角試算後再出圖。",
+        "WIRE_PULL_HEAD_TAIL_FASTENER_BAND_CHECK_ONLY": "封頭／封尾固定帶配對目前只供檢查，不可正式出圖；請完成該面正式配對驗證並儲存專案。",
+        "WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY": "共開口固定條目前只供檢查，不可正式出圖；請核對固定條與配對孔是否符合正式出圖條件。",
+        "WIRE_PULL_SHARED_OPENING_STRIP_PROFILE_CHECK_ONLY": "這種共開口固定條形狀目前只供檢查，不可正式出圖；請保留檢查專案或先撤除固定條。",
+        "WIRE_PULL_LEFT_SPLIT_OPENINGS_CHECK_ONLY": "左側獨立開口目前只供檢查，不可正式出圖；請保留檢查專案，或撤除獨立開口後再出圖。",
+        "WIRE_PULL_LEFT_INDEPENDENT_COVERS_CHECK_ONLY": "左側獨立蓋板目前只供檢查，不可正式出圖；請核對蓋板及其配對孔的正式出圖條件。",
+        "WIRE_PULL_LEFT_THREE_INDEPENDENT_COVERS_CHECK_ONLY": "左側三片獨立蓋板目前只供檢查，不可正式出圖；請保留檢查專案，或撤除蓋板後核對原開口。",
+        "WIRE_PULL_LEFT_THREE_INDEPENDENT_COVER_FIXED_PAIRS_CHECK_ONLY": "三片獨立蓋板的配對孔目前只供檢查，不可正式出圖；請保留檢查專案，勿將試配當成正式加工。",
+        "WIRE_PULL_HEAD_TAIL_FLAT_COVER_CHECK_ONLY": "封頭／封尾外貼平蓋目前只供檢查，不可正式出圖；請核對蓋板及配對孔的正式出圖條件。",
     }
     guidance = messages.get(detail)
     if guidance is not None:
         _LOG.warning("Wire-pull saved export rejected: %s", detail)
     return guidance
+
+
+
+def head_tail_cover_preview_text(warning_code: str) -> str:
+    """Render a valid, unconfirmed cover CHECK without exposing the Engine token."""
+    _LOG.warning("Wire-pull head/tail cover preview: %s", warning_code)
+    return '封頭／封尾外貼平蓋預覽僅供檢查；尚未確認或存檔，未授權正式出圖。'
+
+
+def head_tail_cover_error_text(error: Exception) -> str:
+    """Keep original refusal diagnostics, with actionable operator guidance."""
+    detail = str(error)
+    _LOG.warning("Wire-pull head/tail cover operation rejected: %s", detail)
+    if detail in ('WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_CHANGED',
+                  'WIRE_PULL_FIXED_GROUP_SOURCE_STALE',
+                  'WIRE_PULL_HEAD_TAIL_FLAT_COVER_RECORD_CHANGED'):
+        return '封頭／封尾蓋的專案來源已變更，請重新開啟原專案並重新預覽。'
+    if detail in ('WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_STALE',
+                  'WIRE_PULL_HOLE_DEFAULTS_UNSAVED_PREVIEW'):
+        return '目前有未確認的設定或預覽，請先確認或取消，再預覽封頭／封尾蓋。'
+    if detail == 'WIRE_PULL_HEAD_TAIL_FLAT_COVER_SAVED_PROJECT_REQUIRED':
+        return '請先儲存專案，再預覽封頭／封尾蓋。'
+    if detail in ('WIRE_PULL_HEAD_TAIL_FLAT_COVER_FACE_REQUIRED',
+                  'WIRE_PULL_HEAD_TAIL_FLAT_COVER_IDENTITY_CHANGED'):
+        return '所選蓋板面不符，請重新選取封頭或封尾的實體外皮。'
+    if detail == 'WIRE_PULL_HEAD_TAIL_FLAT_COVER_BASE_REQUIRED':
+        return '目前專案來源不適用於這項外貼平蓋操作，請核對原板件及已確認的蓋板。'
+    if isinstance(error, OSError):
+        return '無法讀取原專案，請核對檔案位置並重新開啟後再預覽。'
+    return '封頭／封尾蓋變更未完成，請核對原專案、所選外皮與蓋板條件後重新預覽。'
+
+
+
+def three_cover_preview_text(warning_code: str) -> str:
+    """Present the detached physical receipt, leaving its token in diagnostics."""
+    _LOG.warning("Wire-pull three-cover preview: %s", warning_code)
+    return '三片獨立蓋板預覽僅供檢查；確認後可保存專案，不可正式出圖。'
+
+
+def three_cover_preview_error_text(error: Exception) -> str:
+    return independent_cover_error_text(error, three=True)
+
+
+def independent_cover_error_text(error: Exception, *, three=False) -> str:
+    """Present both two-cover and three-cover refusals without changing the solver."""
+    detail = str(error)
+    if detail in ('WIRE_PULL_SAVED_SOURCE_CHANGED', 'WIRE_PULL_PROJECT_SOURCE_CHANGED',
+                  'WIRE_PULL_FIXED_GROUP_SOURCE_STALE'):
+        if three:
+            return three_cover_source_error_text(error)
+        _LOG.warning("Wire-pull independent cover source rejected: %s", detail)
+        return '專案來源已變更，請重新開啟專案後再預覽獨立蓋板。'
+    _LOG.warning("Wire-pull independent cover operation rejected: %s", detail)
+    if detail in (
+        '請先取消三片 CHECK，再重新預覽。',
+        '請到 3D 組合體並先確認或取消目前變更。',
+        '請使用套蓋選面，在 3D 組合體選擇箱身左側。',
+        '請先確認獨立蓋板，再預覽所選蓋的普通配對孔。',
+        '三片 CHECK 必須對應已儲存的三個開口 ID。',
+        '請先重新預覽獨立蓋板。',
+        '專案、所選面或蓋板輸入已變更，請重新預覽。',
+        '請在 3D 逐一選取並記錄三個已裝蓋板。',
+        '孔位欄位已變更；請先按「記錄此蓋」。',
+        '請先點選實體蓋板。',
+        '請輸入一列未安裝蓋板：開口 ID,U0,V0,U1,V1,板厚。',
+        '請輸入兩或三列：開口 ID,U0,V0,U1,V1,板厚。',
+        '請選已裝開口 ID，輸入 U0,V0,U1,V1 與起始槽向 0/90°。',
+    ):
+        return detail
+    if detail.startswith('could not convert string to float:'):
+        return '蓋板尺寸或配對孔座標格式無效，請輸入有效數值後重新預覽。'
+    if detail == 'WIRE_PULL_HOLE_DEFAULTS_UNSAVED_PREVIEW':
+        return '請先確認或取消壁虎孔預設變更，再重新預覽獨立蓋板。'
+    if detail == 'WIRE_PULL_INDEPENDENT_COVER_SOURCE_CHANGED':
+        return '蓋板的保存來源已變更，請重新開啟原專案並重新預覽。'
+    prefix = 'WIRE_PULL_INDEPENDENT_COVER_'
+    if detail.startswith(prefix + 'PAIR_PENETRATION:'):
+        import re
+        volume = detail.partition(':')[2].strip()
+        if re.fullmatch(r'[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)? mm³', volume):
+            return f'蓋板實體重疊（{volume}），請調整蓋板範圍或位置，再重新預覽。'
+        return '蓋板實體重疊，請調整蓋板範圍或位置，再重新預覽。'
+    if detail == prefix + 'PAIR_CLEARANCE_UNVERIFIED':
+        return '蓋板之間沒有確認可用間隙，請調整範圍或位置，再重新預覽。'
+    if detail in (prefix + 'OPENING_IDS_CHANGED', prefix + 'OPENING_MISMATCH',
+                  prefix + 'OTHER_OPENING_INTERSECTION'):
+        return '蓋板與原開口不相符，請核對開口及各蓋板範圍後重新預覽。'
+    if detail == prefix + 'FIXED_OPENING_IDS_CHANGED':
+        return '所選配對孔開口已不存在或不相符，請重新選取已安裝蓋板的開口。'
+    if detail == prefix + 'FIXED_CONTACT_INSUFFICIENT':
+        return '配對孔所在位置的接觸面不足，請核對蓋板範圍與孔位後重新預覽。'
+    if detail == prefix + 'FIXED_MATERIAL_OR_MARKING_CONFLICT':
+        return '配對孔與板料範圍或既有打標有衝突，請核對板料及孔位後重新預覽。'
+    if detail == prefix + 'SEAT_CONTACT_UNVERIFIED':
+        return '蓋板接觸面未通過檢查，請核對蓋板範圍和板厚後重新預覽。'
+    if isinstance(error, OSError):
+        return '無法讀取原專案，請核對檔案位置並重新開啟。'
+    return ('三片獨立蓋板未能完成操作，請核對原開口、所選面、蓋板範圍及板厚後重新預覽。' if three
+            else '獨立蓋板未能完成操作，請核對原開口、所選面、蓋板範圍及板厚後重新預覽。')
+
+
+
+def split_opening_error_text(error: Exception) -> str:
+    """Translate split-opening status only; source and physical validation stay in Engine."""
+    detail = str(error)
+    _LOG.warning('Wire-pull split opening operation rejected: %s', detail)
+    prefix = 'WIRE_PULL_LEFT_SPLIT_OPENING_'
+    messages = {
+        prefix + 'PREVIEW_REQUIRED': '請先預覽分割開口，再確認變更。',
+        prefix + 'PREVIEW_ALREADY_ACTIVE': '已有分割開口預覽，請先確認或取消。',
+        prefix + 'DRAFT_CHANGED': '開口輸入已變更，請取消目前預覽並重新預覽後確認。',
+        prefix + 'SOURCE_CHANGED': '專案來源已變更，請重新開啟原專案並重新預覽。',
+        'WIRE_PULL_PROJECT_SOURCE_CHANGED': '專案來源已變更，請重新開啟原專案並重新預覽。',
+        prefix + 'EXPECTED_SOURCE_REQUIRED': '缺少已確認的專案來源，請重新開啟專案後再預覽。',
+        prefix + 'OTHER_EDIT_ACTIVE': '有其他未確認的操作，請先確認或取消，再編輯分割開口。',
+        prefix + 'PROJECT_VERSION_UNSUPPORTED': '目前保存的蓋板或專案狀態不支援分割開口編輯，請核對原板件來源。',
+        prefix + 'FACE_REQUIRED': '請選取箱身左側實體板面，再重新預覽。',
+        prefix + 'FACE_SOURCE_INVALID': '左側開口的實體板面來源不符，請重新開啟專案並核對選面。',
+        prefix + 'OWNER_INVALID': '開口所屬實體板件不符，請重新選取箱身左側。',
+        prefix + 'SELECT_ONE_ID': '請先在清單選取一個要撤除的開口。',
+        prefix + 'ID_INVALID': '開口識別碼不合法，請重新輸入。',
+        prefix + 'ID_DUPLICATE': '開口識別碼重複，請為兩個開口輸入不同識別碼。',
+        prefix + 'NOT_FOUND': '所選開口已不存在，請重新選取。',
+        prefix + 'PROFILE_INVALID': '開口範圍不合法，請核對 U/V 起訖座標。',
+        prefix + 'SOURCE_INVALID': '開口來源不合法，請核對識別碼及 U/V 座標。',
+        prefix + 'MATERIAL_CONFLICT': '開口超出可用板料或與既有開口、孔位或打標重疊，請調整 U/V 範圍。',
+        'WIRE_PULL_LEFT_SPLIT_OPENINGS_REQUIRED': '請至少輸入一個開口及完整 U/V 座標。',
+    }
+    if detail in messages:
+        return messages[detail]
+    for row in (1, 2):
+        if detail == f'{prefix}ROW_{row}_INCOMPLETE':
+            return f'第{row}列開口資料不完整，請輸入識別碼與全部 U/V 座標。'
+        if detail == f'{prefix}ROW_{row}_NUMBER_INVALID':
+            return f'第{row}列開口的 U/V 座標必須是有效數字，請修正後重新預覽。'
+    if detail.startswith(prefix + 'PREVIEW_FAILED:'):
+        return '分割開口預覽失敗；已還原原確認來源，請重新預覽。'
+    return '分割開口操作未完成，請核對目前專案、開口識別碼及 U/V 座標後重新預覽。'
+
+
+
+
+def rear_corner_error_text(error: Exception, *, part: str) -> str:
+    """One operator-facing translation for the existing head and tail CHECKs."""
+    label = {'head': '封頭', 'tail': '封尾'}[part]
+    detail = str(error)
+    _LOG.warning("Wire-pull %s rear corner operation rejected: %s", part, detail)
+    prefix = 'WIRE_PULL_' + part.upper() + '_REAR_CORNER_'
+    if detail in (
+        f'請先選取{label}。',
+        '請先確認或取消目前變更。',
+        f'請先對目前{label}重新預覽截角。',
+        '截角尺寸已變更，請先重新預覽。',
+    ):
+        return detail
+    if detail == prefix + 'CHECK_ADDS_MATERIAL':
+        return f'{label}尺寸不能小於目前截角；這個值會補回材料，請調整尺寸後重新預覽。'
+    if detail == prefix + 'CHECK_PART_REQUIRED':
+        return f'請選取有折邊的{label}；平板{label}不適用此項檢查。'
+    if detail in (prefix + 'CHECK_SOURCE_CHANGED', 'WIRE_PULL_FIXED_GROUP_SOURCE_STALE',
+                  'WIRE_PULL_PROJECT_SOURCE_CHANGED', 'WIRE_PULL_SAVED_SOURCE_CHANGED'):
+        return f'{label}截角的專案來源已變更，請重新開啟原專案並重新預覽。'
+    if detail == prefix + 'CHECK_SOURCE_REQUIRED':
+        return f'目前專案缺少可驗證的{label}截角來源，請核對保存專案後重新預覽。'
+    if detail == 'WIRE_PULL_HOLE_DEFAULTS_UNSAVED_PREVIEW':
+        return f'請先確認或取消壁虎孔預設變更，再預覽{label}截角。'
+    if detail in (prefix + 'AMOUNT_REQUIRED', 'WIRE_PULL_INVALID_DIMENSION: rear_corner_amount_t',
+                  'WIRE_PULL_SOURCE_REQUIRED: rear_corner_amount_t') or detail.startswith('could not convert string to float:'):
+        return f'請輸入有效的{label}截角尺寸，再重新預覽。'
+    if detail == f'feature outside feature surface: {part}':
+        return f'這個尺寸會碰到{label}現有孔位或超出板材範圍，請調整截角後重新預覽。'
+    if detail in ('corner reliefs consume blank height', 'corner reliefs consume blank width'):
+        return f'這個截角尺寸超出{label}可用板材範圍，請調整尺寸後重新預覽。'
+    return f'{label}截角操作未完成；請核對目前專案及截角尺寸，必要時重新開啟已存專案。'
+
+
+
+
+def head_tail_fastener_band_preview_text(warning_code: str) -> str:
+    _LOG.warning('Wire-pull head/tail fastener band preview: %s', warning_code)
+    return '固定帶僅供檢查；兩張 2D 與 × 標記僅供核對，未新增孔或修改專案。'
+
+
+def head_tail_fastener_band_error_text(error: Exception) -> str:
+    """The saved fixed-band receipt keeps its exact diagnostics in the log."""
+    detail = str(error)
+    _LOG.warning('Wire-pull head/tail fastener band operation rejected: %s', detail)
+    prefix = 'WIRE_PULL_HEAD_TAIL_FASTENER_BAND_'
+    if detail in (prefix + 'SOURCE_CHANGED', prefix + 'CHECK_SOURCE_CHANGED',
+                  prefix + 'REPLAY_CHANGED', prefix + 'RECORD_CHANGED',
+                  'WIRE_PULL_SAVED_SOURCE_CHANGED', 'WIRE_PULL_PROJECT_SOURCE_CHANGED',
+                  'WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_CHANGED'):
+        return '固定帶的專案來源已變更，請重新開啟原專案並重新預覽。'
+    if detail == 'WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_STALE':
+        return '目前有未確認的設定或預覽，請先確認或取消，再預覽固定帶。'
+    if detail in (prefix + 'PROJECT_REQUIRED', 'WIRE_PULL_HEAD_TAIL_FLAT_COVER_SAVED_PROJECT_REQUIRED'):
+        return '請先儲存封頭／封尾蓋板專案，再預覽固定帶。'
+    if detail == prefix + 'ASSEMBLY_COVER_MODE_REQUIRED':
+        return '請回到 3D 組合體，使用套蓋選面選取封頭或封尾外皮。'
+    if detail in (prefix + 'FACE_REQUIRED', prefix + 'SAVED_COVER_REQUIRED', prefix + 'V16_SOURCE_REQUIRED'):
+        return '所選外皮與已存封頭／封尾蓋板不符，請重新選取對應的實體外皮。'
+    if detail in (prefix + 'OVERLAY_REQUIRED', prefix + 'OVERLAY_JOINT_REQUIRED',
+                  prefix + 'OVERLAY_JOINT_CHANGED', prefix + 'FORM_UNSUPPORTED'):
+        return '目前蓋板的裝配來源未通過固定帶檢查，請核對已存蓋板及接觸面。'
+    if (detail in (prefix + 'INPUT_REQUIRED', prefix + 'INPUT_INVALID', prefix + 'ID_REQUIRED')
+            or detail.startswith('could not convert string to float:')):
+        return '固定帶識別碼、範圍或中心線座標不合法，請核對輸入後重新預覽。'
+    if isinstance(error, OSError):
+        return '無法讀取原專案，請核對檔案位置並重新開啟。'
+    return '固定帶未能完成檢查，請核對原蓋板、所選外皮與固定帶輸入後重新預覽。'
 
 
 def dual_fastener_check_export_text(error: Exception) -> str | None:

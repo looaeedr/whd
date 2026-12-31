@@ -22,7 +22,7 @@ def test_three_cover_main_controller_reopens_actual_v19(tmp_path, source):
     assert committed==v19 and len(rows)==7
 
 
-def test_three_cover_main_reopen_routes_check_and_formal_to_exact_writer(tmp_path, source, monkeypatch):
+def test_three_cover_main_reopen_routes_check_and_formal_to_exact_writer(tmp_path, source, monkeypatch, caplog):
     v19, _ = source
     check=api.confirm_wire_pull_three_independent_cover_fixed_pairs_check_source(
         v19,expected_snapshot=v19,identity=HOST,pair_rows=PAIRS)
@@ -57,8 +57,15 @@ def test_three_cover_main_reopen_routes_check_and_formal_to_exact_writer(tmp_pat
         return view
 
     check_view=open_project(check,'paired-check.p6fold')
+    check_path=tmp_path/'paired-check.p6fold'
+    before=check_path.read_bytes(),check_path.stat().st_mtime_ns
+    caplog.clear()
     export_actions._export_primary_wire_pull_saved_dxf(host,designer,check_view)
-    assert not chooser and red and 'CHECK_ONLY' in red[-1]
+    assert not chooser and red and '配對孔' in red[-1] and '不可正式出圖' in red[-1]
+    assert 'WIRE_PULL_' not in red[-1]
+    assert 'WIRE_PULL_LEFT_THREE_INDEPENDENT_COVER_FIXED_PAIRS_CHECK_ONLY' in caplog.text
+    assert not target.exists() and (check_path.read_bytes(),check_path.stat().st_mtime_ns)==before
+    assert controller.committed_snapshot()==check
     red.clear()
     view=open_project(formal,'formal.p6fold')
     export_actions._export_primary_wire_pull_saved_dxf(host,designer,view)

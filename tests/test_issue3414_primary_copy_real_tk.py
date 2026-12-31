@@ -148,6 +148,24 @@ def test_primary_true_canvas_target_selected_saved_group_copy_undo_reopen_normal
 
         source_before, target_before = origin.read_bytes(), destination.read_bytes()
 
+        # The actual Main Canvas must show the Engine's missing-spacing
+        # rejection in Traditional Chinese and not create a draft row.
+        original_rows = tuple(state.live_context.feature_list)
+        state.manual_group_spacing_x.set("")
+        state.manual_group_spacing_y.set("30")
+        state.manual_group_tools["quad_l"].invoke()
+        click_target(Vec2(110, 100))
+        message = state.manual_mark_status.cget("text")
+        assert "請輸入大於零的 X 向群組間距" in message
+        assert "MANUAL_GROUP_" not in message
+        assert "MANUAL_GROUP_SPACING_X_REQUIRED" in caplog.text
+        assert tuple(state.live_context.feature_list) == original_rows
+        assert str(state.confirm_all_btn.cget("state")) == "disabled"
+        state.manual_mark_select_button.invoke()
+        root.update()
+        assert not state.manual_mark_status.cget("text")
+        assert str(state.confirm_all_btn.cget("state")) == "normal"
+
         # Keep an unrelated valid hole draft while exercising the real
         # Copy button's file-selection stage (not canvas placement).
         state.selected_catalog_text.set("＋ 自訂圓孔")
@@ -458,6 +476,11 @@ def test_primary_scoped_receiving_donor_copy_to_unowned_split_body_piece(tmp_pat
 
 
 @pytest.mark.requires_tk_display
+def test_primary_scoped_body_donor_copy_to_unowned_ordinary_split_body_piece(tmp_path,monkeypatch):
+    _native_copy_to_unowned_split_body_piece(tmp_path,monkeypatch,same_project=False,donor_kind="scoped-body")
+
+
+@pytest.mark.requires_tk_display
 def test_primary_same_project_scoped_base_mark_to_split_body_with_original_ear_export(tmp_path,monkeypatch):
     _native_copy_to_unowned_split_body_piece(tmp_path,monkeypatch,same_project=True,donor_kind="scoped-base")
 
@@ -488,6 +511,10 @@ def _native_copy_to_unowned_split_body_piece(tmp_path, monkeypatch, *, same_proj
     elif donor_kind=="scoped-base":
         from tests.test_issue3414_scoped_marking_proto import _marked_external_scoped_donor
         source=Path(_marked_external_scoped_donor(tmp_path,"line"))
+    elif donor_kind=="scoped-body":
+        from tests.test_issue3414_ordinary_endcap_copy_candidate import _saved_scoped_body_donor_fixture
+        source,_,_,_=_saved_scoped_body_donor_fixture(tmp_path,"line","box_body:left_side")
+        source=Path(source)
     elif donor_kind is not None:
         from tests.test_issue3414_custom_source_owner import make_saved_receipted_copy_donor
         donor,mark=make_saved_receipted_copy_donor(tmp_path,donor_kind)
@@ -529,7 +556,7 @@ def _native_copy_to_unowned_split_body_piece(tmp_path, monkeypatch, *, same_proj
         assert state.manual_mark_copy_button.winfo_ismapped()
         monkeypatch.setattr(filedialog,"askopenfilename",lambda **kw:str(source))
         def choose_label(title,prompt,**kw):
-            if donor_kind=="scoped-base":
+            if donor_kind in ("scoped-base","scoped-body"):
                 raise AssertionError("scoped receiving donor must use the explicit owner chooser")
             if donor_kind=="top":
                 assert "上層內門上框" in prompt
@@ -541,6 +568,10 @@ def _native_copy_to_unowned_split_body_piece(tmp_path, monkeypatch, *, same_proj
                 if donor_kind=="scoped-base":
                     rows=[line for line in prompt.splitlines() if "受電箱第1套／第1連底板" in line]
                     assert len(rows)==1
+                    return int(rows[0].split(".")[0].strip())
+                if donor_kind=="scoped-body":
+                    rows=[line for line in prompt.splitlines() if "受電箱第1套／第1連箱身左側片" in line]
+                    assert len(rows)==1 and "受電箱第1套／第2連箱身左側片" not in prompt
                     return int(rows[0].split(".")[0].strip())
                 if donor_kind=="custom":
                     rows=[line for line in prompt.splitlines() if "自訂板件：加強板" in line]
@@ -654,9 +685,21 @@ def test_primary_scoped_receiving_external_scoped_base_plate_copy(tmp_path, monk
     test_external_box_piece_source_picker_scoped_receiving_save_reopen(tmp_path, monkeypatch, "scoped-base-plate")
 
 @pytest.mark.requires_tk_display
+def test_primary_scoped_body_piece_donor_to_selected_receiving_base_plate(tmp_path, monkeypatch):
+    from tests.test_issue3414_scoped_marking_proto import test_external_box_piece_source_picker_scoped_receiving_save_reopen
+    test_external_box_piece_source_picker_scoped_receiving_save_reopen(tmp_path, monkeypatch, "scoped-body-piece")
+
+
+@pytest.mark.requires_tk_display
 def test_primary_scoped_receiving_donor_to_vault_head(tmp_path,monkeypatch):
     from tests.test_issue3414_scoped_marking_proto import test_true_main_scoped_donor_to_vault_head
     test_true_main_scoped_donor_to_vault_head(tmp_path,monkeypatch)
+
+
+@pytest.mark.requires_tk_display
+def test_primary_scoped_body_donor_to_vault_head(tmp_path, monkeypatch):
+    from tests.test_issue3414_scoped_marking_proto import test_true_main_scoped_donor_to_vault_head
+    test_true_main_scoped_donor_to_vault_head(tmp_path,monkeypatch,body_piece=True)
 
 
 @pytest.mark.requires_tk_display

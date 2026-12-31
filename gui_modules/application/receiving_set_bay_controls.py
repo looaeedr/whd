@@ -8,6 +8,7 @@ Tk widgets only and never owns manufacturing geometry.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import logging
 from typing import Callable, Iterable
 
 
@@ -129,6 +130,22 @@ def receiving_live_cross_bay_collision_display_status(
     if layout_reader() != original:
         raise ValueError("RECEIVING_CROSS_BAY_SOURCE_DRIFT")
     return audit, text
+
+
+def receiving_cross_bay_diagnostic_error_text(error):
+    """Translate the existing diagnostic refusal; retain the exact code in logs."""
+    detail = str(error)
+    logging.getLogger(__name__).warning("Receiving cross-Bay 3D diagnostic rejected: %s", detail)
+    code = detail.partition(":")[0]
+    if code in {"RECEIVING_CROSS_BAY_SOURCE_DRIFT", "RECEIVING_CROSS_BAY_PREVIEW_IDENTITY_DRIFT",
+                "RECEIVING_CROSS_BAY_PREVIEW_COUNT_DRIFT", "RECEIVING_CROSS_BAY_SET_INDEX_INVALID"}:
+        return "目前套／連來源已變更或不相符，請重新選取套／連後再執行診斷。"
+    if code == "RECEIVING_CROSS_BAY_AT_LEAST_TWO_BAYS_REQUIRED":
+        return "至少需要兩連才能執行跨連診斷，請重新選取套／連。"
+    if code in {"RECEIVING_CROSS_BAY_PREVIEW_DIMENSION_DRIFT", "RECEIVING_CROSS_BAY_PREVIEW_THICKNESS_DRIFT",
+                "RECEIVING_CROSS_BAY_THICKNESS_INVALID"}:
+        return "預覽尺寸或板厚與目前來源不符，請核對箱體尺寸及板厚後重新執行診斷。"
+    return "無法取得完整的跨連診斷結果，請核對目前套／連與實體來源後重新開啟預覽。"
 
 
 def open_receiving_layer_preview(
@@ -261,7 +278,7 @@ def open_receiving_layer_preview(
                 view.status.set(status)
             except Exception as exc:
                 clear_cross_bay_diagnostic()
-                view.status.set("跨連 3D 碰撞尚未完成：" + str(exc))
+                view.status.set("跨連 3D 碰撞尚未完成：" + receiving_cross_bay_diagnostic_error_text(exc))
         subscribe = settings_ports.get("subscribe")
         if callable(subscribe):
             subscribe(clear_cross_bay_diagnostic)

@@ -12,7 +12,7 @@ from tests.test_issue3508_head_tail_flat_cover_check_main import _assembly_dimen
 
 
 @pytest.mark.requires_tk_display
-def test_three_cover_saved_main_native_composed(tmp_path, source, monkeypatch):
+def test_three_cover_saved_main_native_composed(tmp_path, source, monkeypatch, caplog):
     v19, original_path = source
     check=api.confirm_wire_pull_three_independent_cover_fixed_pairs_check_source(
         v19,expected_snapshot=v19,identity=HOST,pair_rows=PAIRS)
@@ -56,11 +56,17 @@ def test_three_cover_saved_main_native_composed(tmp_path, source, monkeypatch):
             assert tuple(part.part_key for part in parts[-3:])==tuple('left_independent_cover:'+i for i in IDS)
             assert '641 × 411 × 223 mm' in _assembly_dimension_title(designer)
             if expected==check:
+                saved_before=path.read_bytes(),path.stat().st_mtime_ns
+                caplog.clear()
                 designer.output_export_button.invoke()
                 root.update()
-                assert len(errors)==1 and 'CHECK_ONLY' in errors[0]
+                assert len(errors)==1 and '配對孔' in errors[0] and '不可正式出圖' in errors[0]
+                assert 'WIRE_PULL_' not in errors[0]
+                assert 'WIRE_PULL_LEFT_THREE_INDEPENDENT_COVER_FIXED_PAIRS_CHECK_ONLY' in caplog.text
                 errors.clear()
                 assert not choices and not output.exists()
+                assert (path.read_bytes(),path.stat().st_mtime_ns)==saved_before
+                assert host.project_controller.committed_snapshot()==check
         ctl = designer._wire_pull_source_controls
         assert ctl.independent_formal_confirm_button.winfo_ismapped()
         ctl.independent_formal_confirm_button.invoke()

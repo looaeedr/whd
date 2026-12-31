@@ -504,5 +504,6 @@ def select_primary_source_family(host, model):
             designer.baseline_model_var.set(previous_model)
         finally:
             designer._phase6_baseline_guard = False
-        messagebox.showerror("拉線箱來源未確認", str(exc), parent=host.root)
+        from gui_modules.application.wire_pull_operator_copy import source_family_error_text
+        messagebox.showerror("拉線箱來源未確認", source_family_error_text(exc), parent=host.root)
     return True

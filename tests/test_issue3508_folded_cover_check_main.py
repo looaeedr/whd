@@ -50,7 +50,9 @@ def test_main_open_fold_check_replay_export_denied_and_bad_source(tmp_path,monke
         d.project_file_menu.invoke(2);root.update();assert read_project(saveas)['snapshot']==v8
         open_(saveas);assert c.committed_snapshot()==v8
         d.output_export_button.invoke();root.update()
-        assert errors and 'WIRE_PULL_FOLDED_COVER_CHECK_ONLY' in errors[-1][1]
+        assert errors and '折邊蓋' in errors[-1][1] and '不可正式出圖' in errors[-1][1]
+        assert 'WIRE_PULL_FOLDED_COVER_CHECK_ONLY' not in errors[-1][1]
+        assert 'WIRE_PULL_FOLDED_COVER_CHECK_ONLY' in caplog.text
         assert not pickers and fp()==old and path.read_bytes()==original
         before=c.committed_snapshot(); geometry=d._phase6_committed_source_result
         payload=json.loads(original);payload['snapshot']['wire_pull_standard']['spec']['width']+=1
@@ -128,7 +130,7 @@ def test_wire_pull_source_panel_keeps_plot_visible_in_small_main(tmp_path, monke
 
 @pytest.mark.requires_tk_display
 @pytest.mark.skipif(sys.platform.startswith('linux') and not os.environ.get('DISPLAY'), reason='requires Tk display')
-def test_saved_folded_cover_pair_main_view_only_and_drift(tmp_path, monkeypatch):
+def test_saved_folded_cover_pair_main_view_only_and_drift(tmp_path, monkeypatch, caplog):
     import gui
     from ae_engine import WirePullBoxSpec
 
@@ -186,7 +188,9 @@ def test_saved_folded_cover_pair_main_view_only_and_drift(tmp_path, monkeypatch)
         assert all(not canvas.find_all() for canvas in controls._folded_pair_canvases)
         assert (path.read_bytes(), path.stat().st_mtime_ns) == (raw, stamp)
         d.output_export_button.invoke()
-        assert errors and not chooser and 'WIRE_PULL_FOLDED_COVER_CHECK_ONLY' in errors[-1][1]
+        assert errors and not chooser and '折邊蓋' in errors[-1][1] and '不可正式出圖' in errors[-1][1]
+        assert 'WIRE_PULL_FOLDED_COVER_CHECK_ONLY' not in errors[-1][1]
+        assert 'WIRE_PULL_FOLDED_COVER_CHECK_ONLY' in caplog.text
 
         controls.left_pair_preview_button.invoke()
         assert controls._folded_pair_pending is not None

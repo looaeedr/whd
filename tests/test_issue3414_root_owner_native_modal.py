@@ -16,7 +16,7 @@ KEY = api.ROOT_MARKING_STORE_KEY
 OWNER_KEY = api.ROOT_PHYSICAL_OCCUPANCY_KEY
 
 
-def test_established_ordinary_left_cursor_first_confirm_and_replacement_isolated(tmp_path, monkeypatch):
+def test_established_ordinary_left_cursor_first_confirm_and_replacement_isolated(tmp_path, monkeypatch, caplog):
     from gui import Phase6PrimaryApplication
 
     root = tk.Tk()
@@ -400,7 +400,8 @@ def test_established_ordinary_left_cursor_first_confirm_and_replacement_isolated
         monkeypatch.setattr(messagebox, "showerror", lambda title, text, **kw: errors.append(text))
         _actual_editor_confirm(editor)
         root.update()
-        assert errors == ["ROOT_MARKING_OWNER_STALE"]
+        assert errors == ["實體板件身分已變更。請重新選擇板件並開啟繪圖區。"]
+        assert "ROOT_MARKING_OWNER_STALE" in caplog.text
         assert editor.winfo_exists()
         state.cancel_all_btn.invoke()
         root.update()

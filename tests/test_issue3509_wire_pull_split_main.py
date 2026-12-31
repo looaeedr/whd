@@ -160,11 +160,14 @@ def test_primary_main_split_preview_cancel_confirm_save_open_2d_3d_and_export_ga
         assert u0_entry.get() == "45"
         # A programmatic draft update may arrive despite the UI lock.
         split_controls.rows[0]["u0"].set("49")
+        caplog.clear()
         split_controls.confirm_button.invoke()
         root.update()
         assert controller.committed_snapshot() == source
         assert split_controls.preview_pending
-        assert "WIRE_PULL_LEFT_SPLIT_OPENING_DRAFT_CHANGED" in split_controls.status.get()
+        assert "輸入已變更" in split_controls.status.get() and "重新預覽" in split_controls.status.get()
+        assert "WIRE_PULL_" not in split_controls.status.get()
+        assert "WIRE_PULL_LEFT_SPLIT_OPENING_DRAFT_CHANGED" in caplog.text
         split_controls.rows[0]["u0"].set("45")
         assert _opening_path(split_controls.opening_artists["main-slice-a"]) == (
             (45.0, 75.0, 75.0, 45.0, 45.0), (270.0, 270.0, 320.0, 320.0, 270.0),
@@ -393,13 +396,22 @@ def test_primary_main_split_preview_cancel_confirm_save_open_2d_3d_and_export_ga
         designer.output_export_button.invoke()
         root.update()
         assert folder_dialogs == []
-        assert "WIRE_PULL_LEFT_SPLIT_OPENINGS_CHECK_ONLY" in str(messages[-1])
+        assert "獨立開口" in str(messages[-1]) and "不可正式出圖" in str(messages[-1])
+        assert "WIRE_PULL_" not in str(messages[-1])
+        assert "WIRE_PULL_LEFT_SPLIT_OPENINGS_CHECK_ONLY" in caplog.text
         assert _dxf_files(output) == old_files
+        old_controls.opening_list.selection_set(0)
+        old_controls.remove_button.invoke()
+        old_controls.confirm_button.invoke()
+        root.update()
+        assert not api.project_wire_pull_left_split_openings(controller.committed_snapshot())
+        assert "已撤除全部" in old_controls.status.get() and "不可正式出圖" not in old_controls.status.get()
+        assert _dxf_files(output) == old_files and not errors
     finally:
         root.destroy()
 
 
-def test_primary_main_independent_covers_select_preview_save_and_withdraw(tmp_path, monkeypatch):
+def test_primary_main_independent_covers_select_preview_save_and_withdraw(tmp_path, monkeypatch, caplog):
     """Real Main ray selection followed by the source-only cover transaction."""
     from matplotlib.backend_bases import MouseEvent
     from mpl_toolkits.mplot3d import proj3d
@@ -457,6 +469,17 @@ def test_primary_main_independent_covers_select_preview_save_and_withdraw(tmp_pa
         assert controls._mesh_selected_face == face
 
         good = 'slice-a,37,258,79.5,332,1;slice-b,80.5,258,114,332,4'
+        for left,right,token,phrase in ((81,79,'PAIR_PENETRATION','重疊'),(80,80,'PAIR_CLEARANCE_UNVERIFIED','間隙')):
+            controls.independent_cover_placements.set(
+                f'slice-a,37,258,{left},332,3;slice-b,{right},258,114,332,3')
+            caplog.clear()
+            controls.independent_cover_preview_button.invoke()
+            root.update()
+            assert controls._preview is None and controller.committed_snapshot() == source
+            status=controls.status.get()
+            assert phrase in status and '重新' in status and 'WIRE_PULL_' not in status
+            assert 'WIRE_PULL_INDEPENDENT_COVER_'+token in caplog.text
+            assert source_path.read_bytes()==raw and _dxf_files(output)==existing_dxf
         controls.independent_cover_placements.set(good)
         controls.assembly_cover_preview_button.invoke()
         root.update()
@@ -504,7 +527,9 @@ def test_primary_main_independent_covers_select_preview_save_and_withdraw(tmp_pa
         designer.output_export_button.invoke()
         root.update()
         assert not choosers
-        assert 'WIRE_PULL_LEFT_INDEPENDENT_COVERS_CHECK_ONLY' in str(messages[-1])
+        assert '獨立蓋板' in str(messages[-1]) and '不可正式出圖' in str(messages[-1])
+        assert 'WIRE_PULL_' not in str(messages[-1])
+        assert 'WIRE_PULL_LEFT_INDEPENDENT_COVERS_CHECK_ONLY' in caplog.text
         assert _dxf_files(output) == existing_dxf
         assert controls._check_banner.winfo_ismapped()
         controls.independent_cover_remove_id.set('slice-a')

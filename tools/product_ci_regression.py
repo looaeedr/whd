@@ -621,7 +621,9 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # Same run: lane 6 timed out; whole suite 601.90s, lane 10 799.71s.
     "tests/test_issue3509_left_shared_opening_strip_project.py": 10,
     # Run 52641956877: lane 6 timeout, module 318.77s; balance lane 5 after its 252.31s module moves to 17.
-    "tests/test_issue3509_left_shared_opening_strip_main.py": 5,
+    # Run 52932852178: lane 5 exit124 at 99%; complete six-node suite ~685.93s.
+    # Lane 1 1137.51s / prior 1580.76s; move its measured rear_left_main to lane 8 below.
+    "tests/test_issue3509_left_shared_opening_strip_main.py": 1,
     "tests/test_issue3508_left_fixed_pair_check.py": 14,
     # Run 52830717541: whole suite 519.20s; lane 15 773.80s (1152.22s on 52821778387).
     "tests/test_issue3508_left_cover_seal_pairs_check.py": 15,
@@ -680,7 +682,9 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_rear_left_project.py": 2,
     "tests/test_issue3508_rear_left_export.py": 17,
     # Run 52859566892: lane 4 hit 2100s at 99%; complete suite 267.34s, lane 1 898.78s.
-    "tests/test_issue3508_rear_left_main.py": 1,
+    # Run 52932852178: complete suite 193.84s (269.65s on 52917604003);
+    # lane 8 1491.19s / prior 1080.16s. Free lane 1 for the whole shared-opening suite.
+    "tests/test_issue3508_rear_left_main.py": 8,
     "tests/test_issue3508_right_flat_cover_main.py": 1,
     "tests/test_issue3508_rear_marking_corner.py": 4,
     "tests/test_issue3508_rear_opening.py": 6,
@@ -701,7 +705,9 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_head_corner_parameter_main.py": 2,
     "tests/test_issue3508_tail_corner_check_engine_api.py": 3,
     "tests/test_issue3508_tail_corner_parameter_main.py": 7,
-    "tests/test_issue3508_wire_pull_part_fold_inputs.py": 2,
+    # Run 52939578555: lane 2 used 2024.76s; this whole 13-node file took ~281s.
+    # Lane 15 used 1000.74s, preserving measured headroom without splitting.
+    "tests/test_issue3508_wire_pull_part_fold_inputs.py": 15,
     "tests/test_issue3508_right_side_opening_main.py": 8,
     "tests/test_issue3414_upper_panel_owner.py": 2,
     "tests/test_issue3414_upper_panel_marking.py": 4,
@@ -788,14 +794,18 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # both Main tests passed in ~445.55s, lane 0 took 882s. Keep Engine replay in 12.
     "tests/test_issue3508_folded_pair_check_main.py": 0,
     # #3509 flat primary: keep the real Main flow separate from Engine replay.
-    # PR #3666 run 50638483263: lane 4 timed out twice; lane 15 had spare capacity.
-    "tests/test_issue3509_flat_formal_main.py": 15,
-    # Keep withdrawal independent of formal Main (15) and Engine replay (12).
+    # Ready run 52917604003 lane 15 hit 2100s at 99%; prior run
+    # 52910782837 measured 2056.28s, this complete module 429.87s.
+    # Lane 7 measured 1166.44s; keep withdrawal in 8 and Engine replay in 12.
+    "tests/test_issue3509_flat_formal_main.py": 7,
+    # Keep withdrawal independent of formal Main (7) and Engine replay (12).
     # Run 51968332713 lane 14 timed out at 99% in this last test. Prior
     # completed runs 51961727559 / 51901745012 measured 355.81 / 429.91s
     # for this test; lane 8 took 1027.20 / 982.89 / 827.72s in these
     # three runs (latest first). Move the complete module, not its cases.
-    "tests/test_issue3509_flat_withdraw_main.py": 8,
+    # Run 52939578555: lane 8 timed out at 99% in this final whole suite.
+    # Prior complete 359.15s, latest unfinished >=414s; lane 5 used 951.24s.
+    "tests/test_issue3509_flat_withdraw_main.py": 5,
     "tests/test_issue3509_flat_primary.py": 12,
     "tests/test_issue3317_tail_native_whd_gui_reload.py": 14,
     "tests/test_issue3317_main_open_presence_sync.py": 7,

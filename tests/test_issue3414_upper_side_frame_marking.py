@@ -34,7 +34,7 @@ def check(path, side, marks):
     assert Counter(e.dxf.layer for e in doc.modelspace()) == expected
 
 
-def test_side_native_main_mark_save_open_and_atomic_guard(actual_sources, tmp_path, monkeypatch):
+def test_side_native_main_mark_save_open_and_atomic_guard(actual_sources, tmp_path, monkeypatch,caplog):
     from gui import Phase6PrimaryApplication
     from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
     from gui_modules.application.door_layout_host_adapter import _commit_main_door_grid_edit
@@ -143,8 +143,10 @@ def test_side_native_main_mark_save_open_and_atomic_guard(actual_sources, tmp_pa
         assert _bytes(folder)==old and not tuple(folder.glob('.whd-export-*'))
         print('native late after all destination moves:',len(moved),errors,old)
         errors.clear(); load(marked_path)
-        w,state=marking(KEYS['left']); replace_now(); _actual_editor_confirm(w)
-        assert errors and ('ROOT_MARKING_OWNER_STALE' in str(errors) or 'ROOT_MARKING_SELECTION_STALE' in str(errors)),errors
+        w,state=marking(KEYS['left']); replace_now(); caplog.clear(); _actual_editor_confirm(w)
+        assert errors and '已變更' in str(errors) and '重新選擇' in str(errors), errors
+        assert 'ROOT_MARKING_' not in str(errors)
+        assert 'ROOT_MARKING_OWNER_STALE' in caplog.text or 'ROOT_MARKING_SELECTION_STALE' in caplog.text
         assert w.winfo_exists() and _bytes(folder)==old
         errors.clear(); _button(w,'取消全部').invoke(); root.update()
         new_path,new = save('new_owner'); load(new_path)

@@ -1023,9 +1023,10 @@ def open_receiving_layer_preview(self, namespace, layer_index):
         preview = self.receiving_layer_preview_payload(namespace, layer_index)
     except Exception as exc:
         from tkinter import messagebox
+        from .receiving_settings_preview_2d import receiving_settings_error_text
         messagebox.showwarning(
             "2D 預覽失敗",
-            str(exc),
+            receiving_settings_error_text(exc),
             parent=getattr(app, "root", None),
         )
         return False

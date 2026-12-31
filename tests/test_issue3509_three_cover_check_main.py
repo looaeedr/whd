@@ -104,8 +104,12 @@ def test_three_detached_main(tmp_path, monkeypatch, case, caplog):
             assert (old.read_bytes(), old.stat().st_mtime_ns) == witness
         def preview():
             controls.independent_cover_placements.set(_text(ROWS))
+            caplog.clear()
             controls.independent_cover_preview_button.invoke()
             root.update()
+            status=controls.status.get()
+            assert '三片' in status and '不可正式出圖' in status and 'WIRE_PULL_' not in status
+            assert 'WIRE_PULL_LEFT_INDEPENDENT_COVERS_CHECK_ONLY' in caplog.text
             pending = controls._independent_detached_pending
             assert pending is not None, controls.status.get()
             assert pending['check'] == expected
@@ -145,7 +149,9 @@ def test_three_detached_main(tmp_path, monkeypatch, case, caplog):
             clear()
             designer.output_export_button.invoke()
             root.update()
-            assert not dialogs and 'WIRE_PULL_LEFT_SPLIT_OPENINGS_CHECK_ONLY' in str(messages[-1])
+            assert not dialogs and '獨立開口' in str(messages[-1]) and '不可正式出圖' in str(messages[-1])
+            assert 'WIRE_PULL_' not in str(messages[-1])
+            assert 'WIRE_PULL_LEFT_SPLIT_OPENINGS_CHECK_ONLY' in caplog.text
             print('cancel and export rejection, original saved and DXF unchanged', flush=True)
         elif case == 'sha_during_confirm':
             confirm = api.confirm_wire_pull_three_independent_covers_check_source
@@ -167,8 +173,12 @@ def test_three_detached_main(tmp_path, monkeypatch, case, caplog):
             assert not controls.preview_independent_covers()
             bad = (ROWS[0], ('slice-b', (78, 258, 114, 332), 4), ROWS[2])
             controls.independent_cover_placements.set(_text(bad))
+            caplog.clear()
             assert not controls.preview_independent_covers()
-            assert 'PAIR_PENETRATION' in controls.status.get()
+            status=controls.status.get()
+            assert '重疊' in status and '調整' in status and 'mm³' in status
+            assert 'WIRE_PULL_' not in status
+            assert 'WIRE_PULL_INDEPENDENT_COVER_PAIR_PENETRATION' in caplog.text
             clear()
         elif case == 'face':
             pick(controls, left=False)

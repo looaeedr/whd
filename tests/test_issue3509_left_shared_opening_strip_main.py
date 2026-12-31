@@ -66,7 +66,8 @@ def test_main_opens_strip_two_covers_and_shared_screws_without_allowing_dxf(tmp_
         monkeypatch.setattr(filedialog, 'asksaveasfilename',
                             lambda **kw: pytest.fail('CHECK reached composed DXF chooser'))
         d.output_export_button.invoke();root.update()
-        assert 'WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY' in errors[-1]
+        assert '固定條' in errors[-1] and '不可正式出圖' in errors[-1]
+        assert 'WIRE_PULL_' not in errors[-1] and 'WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY' in caplog.text
         assert confirmed.read_bytes()==before_bytes
 
         bad_payload=json.loads(before_bytes)
@@ -94,7 +95,7 @@ def test_main_opens_strip_two_covers_and_shared_screws_without_allowing_dxf(tmp_
 @pytest.mark.requires_tk_display
 @pytest.mark.skipif(sys.platform.startswith('linux') and not os.environ.get('DISPLAY'),
                     reason='requires native Tk display')
-def test_main_saves_reopens_and_withdraws_explicit_left_strip_profiles(tmp_path, monkeypatch):
+def test_main_saves_reopens_and_withdraws_explicit_left_strip_profiles(tmp_path, monkeypatch, caplog):
     import gui
 
     original_snapshot = make(25., 3.)
@@ -169,7 +170,8 @@ def test_main_saves_reopens_and_withdraws_explicit_left_strip_profiles(tmp_path,
                                 lambda **_kwargs: pytest.fail('CHECK reached DXF directory chooser'))
             designer.output_export_button.invoke()
             root.update()
-            assert 'WIRE_PULL_SHARED_OPENING_STRIP_PROFILE_CHECK_ONLY' in errors[-1]
+            assert '固定條形狀' in errors[-1] and '不可正式出圖' in errors[-1]
+            assert 'WIRE_PULL_' not in errors[-1] and 'WIRE_PULL_SHARED_OPENING_STRIP_PROFILE_CHECK_ONLY' in caplog.text
             assert (sentinel.read_bytes(), sentinel.stat().st_mtime_ns) == old
 
             controls.strip_remove_button.invoke()
@@ -179,7 +181,7 @@ def test_main_saves_reopens_and_withdraws_explicit_left_strip_profiles(tmp_path,
             root.update()
             assert host.project_controller.committed_snapshot() == original_snapshot
         assert len(errors) >= len(cases)
-        assert all('WIRE_PULL_SHARED_OPENING_STRIP_PROFILE_CHECK_ONLY' in error for error in errors)
+        assert all('固定條形狀' in error and '不可正式出圖' in error and 'WIRE_PULL_' not in error for error in errors)
         assert not callbacks
     finally:
         root.destroy()
@@ -321,7 +323,9 @@ def _exercise_strip_main(tmp_path, monkeypatch, caplog, *, vertical):
             for chooser in ('asksaveasfilename','askdirectory'):
                 monkeypatch.setattr(filedialog,chooser,lambda **kw:pytest.fail('V CHECK reaches export chooser'))
             app.output_export_button.invoke(); root.update()
-            assert 'WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY' in errors.pop()
+            message = errors.pop()
+            assert '固定條' in message and '不可正式出圖' in message and 'WIRE_PULL_' not in message
+            assert 'WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY' in caplog.text
             assert not list(tmp_path.glob('*.dxf'))
             open_project(path)
         # The ordinary Main button publishes all seven qualified source pieces together.
@@ -404,7 +408,7 @@ def _exercise_strip_main(tmp_path, monkeypatch, caplog, *, vertical):
 @pytest.mark.skipif(sys.platform.startswith('linux') and not os.environ.get('DISPLAY'),
                     reason='requires native Tk display')
 @pytest.mark.parametrize('version',(11,40))
-def test_main_saved_single_seam_parent_fold_preview_cancel_save_open(tmp_path,monkeypatch,version):
+def test_main_saved_single_seam_parent_fold_preview_cancel_save_open(tmp_path,monkeypatch,version,caplog):
     import gui
     from tests.test_issue3509_left_shared_opening_strip_project import _shared_fold_source
     from tests.test_issue3508_primary_part_dimensions_and_angles import _menu_choice,_settle
@@ -459,9 +463,18 @@ def test_main_saved_single_seam_parent_fold_preview_cancel_save_open(tmp_path,mo
         assert ctl.preview_button.instate(('disabled',))
         monkeypatch.setattr(filedialog,'asksaveasfilename',lambda **kw:pytest.fail('CHECK reached chooser'))
         monkeypatch.setattr(filedialog,'askdirectory',lambda **kw:pytest.fail('CHECK reached chooser'))
+        saved_before = target.read_bytes(), target.stat().st_mtime_ns
+        caplog.clear()
         designer.output_export_button.invoke();root.update()
         blocker=('WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY' if version==11 else
                  'WIRE_PULL_SHARED_OPENING_STRIP_PROFILE_CHECK_ONLY')
-        assert blocker in errors.pop() and not errors and not callbacks
+        expected = '共開口固定條' if version==11 else '固定條形狀'
+        assert len(errors)==1
+        message=errors.pop()
+        assert expected in message and '不可正式出圖' in message
+        assert 'WIRE_PULL_' not in message and blocker in caplog.text
+        assert not errors and not callbacks
+        assert (target.read_bytes(), target.stat().st_mtime_ns)==saved_before
+        assert controller.committed_snapshot()==candidate and path.read_bytes()==old
     finally:
         root.destroy()

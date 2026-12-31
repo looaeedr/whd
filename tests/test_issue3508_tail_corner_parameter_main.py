@@ -12,19 +12,20 @@ from phase6_project_file import PROJECT_SCHEMA, read_project, write_project
 from tests.test_issue3508_primary_part_dimensions_and_angles import _menu_choice
 
 
-def test_tail_corner_known_operator_messages_remain_actionable():
+def test_tail_corner_known_operator_messages_remain_actionable(caplog):
     from gui_modules.application.wire_pull_source_controls import WirePullSourceControls
 
     display = WirePullSourceControls._tail_corner_error_text
     for message in ('請先選取封尾。', '請先確認或取消目前變更。',
                     '請先對目前封尾重新預覽截角。', '截角尺寸已變更，請先重新預覽。'):
         assert display(ValueError(message)) == message
-    assert display(ValueError('unrecognized engine failure')) == '封尾截角檢查失敗；原專案未修改。'
+    assert display(ValueError('unrecognized engine failure')) == '封尾截角操作未完成；請核對目前專案及截角尺寸，必要時重新開啟已存專案。'
+    assert 'unrecognized engine failure' in caplog.text
 
 
 @pytest.mark.requires_tk_display
 @pytest.mark.skipif(os.name != 'nt' and not os.environ.get('DISPLAY'), reason='requires a real Tk display')
-def test_tail_corner_parameter_unlock_previews_engine_2d_3d_without_committing(tmp_path, monkeypatch):
+def test_tail_corner_parameter_unlock_previews_engine_2d_3d_without_committing(tmp_path, monkeypatch, caplog):
     import gui
     import fold_designer_bridge as bridge
 
@@ -57,8 +58,11 @@ def test_tail_corner_parameter_unlock_previews_engine_2d_3d_without_committing(t
         assert controls._tail_corner_frame.winfo_ismapped()
         assert not controls._head_corner_frame.winfo_ismapped()
         controls.tail_corner_amount.set('.25')
+        caplog.clear()
         controls.tail_corner_preview_button.invoke()
-        assert '不能小於目前截角' in controls.status.get()
+        assert '封尾尺寸不能小於目前截角' in controls.status.get()
+        assert '重新預覽' in controls.status.get() and 'WIRE_PULL_' not in controls.status.get()
+        assert 'WIRE_PULL_TAIL_REAR_CORNER_CHECK_ADDS_MATERIAL' in caplog.text
         assert designer._phase6_committed_source_result.geometry is baseline
 
         controls.tail_corner_amount.set('.75')
