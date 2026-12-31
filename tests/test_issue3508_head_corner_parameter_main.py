@@ -13,7 +13,7 @@ from tests.test_issue3508_primary_part_dimensions_and_angles import _menu_choice
 
 
 @pytest.mark.requires_tk_display
-@pytest.mark.skipif(not os.environ.get('DISPLAY'), reason='requires a real Tk display')
+@pytest.mark.skipif(os.name != 'nt' and not os.environ.get('DISPLAY'), reason='requires a real Tk display')
 def test_head_corner_parameter_unlock_previews_engine_2d_3d_without_committing(tmp_path, monkeypatch, caplog):
     import gui
     import fold_designer_bridge as bridge

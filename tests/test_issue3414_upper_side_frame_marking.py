@@ -91,8 +91,7 @@ def test_side_native_main_mark_save_open_and_atomic_guard(actual_sources, tmp_pa
             key = KEYS[side]
             w,state = marking(key); assert not marks(state)
             saved_marks[side] = draw(w,state,length); owners[side] = state.manual_marking_draft.owner_id
-            caplog.clear()
-        _actual_editor_confirm(w); root.update(); assert not errors and not w.winfo_exists(), errors
+            _actual_editor_confirm(w); root.update(); assert not errors and not w.winfo_exists(), errors
         assert owners['left'] != owners['right'] and saved_marks['left'] != saved_marks['right']
         marked_path,saved = save('marked')
         for side,key in KEYS.items():
@@ -144,7 +143,7 @@ def test_side_native_main_mark_save_open_and_atomic_guard(actual_sources, tmp_pa
         assert _bytes(folder)==old and not tuple(folder.glob('.whd-export-*'))
         print('native late after all destination moves:',len(moved),errors,old)
         errors.clear(); load(marked_path)
-        w,state=marking(KEYS['left']); replace_now(); _actual_editor_confirm(w)
+        w,state=marking(KEYS['left']); replace_now(); caplog.clear(); _actual_editor_confirm(w)
         assert errors and '已變更' in str(errors) and '重新選擇' in str(errors), errors
         assert 'ROOT_MARKING_' not in str(errors)
         assert 'ROOT_MARKING_OWNER_STALE' in caplog.text or 'ROOT_MARKING_SELECTION_STALE' in caplog.text
