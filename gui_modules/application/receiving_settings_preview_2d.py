@@ -98,7 +98,8 @@ def receiving_settings_error_text(error, *, committed=False):
         return "不支援的開關品牌，請重新選取。"
     if "內門層數" in detail:
         return "內門層數不合法，請選擇一層或兩層。"
-    if detail in ("Receiving set_index out of range", "Receiving bay_index out of range", "Receiving Bay selection index out of range"):
+    if detail in ("Receiving set_index out of range", "Receiving bay_index out of range",
+                  "Receiving Bay selection index out of range", "Receiving Set preview layer_index out of range"):
         return "所選套或連已不存在，請重新選取。"
     if committed:
         return "已保留提交的設定，但無法重建預覽；請核對板件、尺寸與來源後重新開啟預覽。"
