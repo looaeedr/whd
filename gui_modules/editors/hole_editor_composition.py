@@ -2089,24 +2089,27 @@ def _install_manual_marking_actions(s):
                 rows=api.list_saved_scoped_body_piece_copy_candidates(**verified_copy_args(binding))
                 labels={"base_plate":"底板","box_body:left_side":"箱身左側片",
                         "box_body:back":"箱身後片","box_body:right_side":"箱身右側片"}
+                ordinary_labels={"head":"封頭","tail":"封尾","door":"門板","base_plate":"底板"}
                 kinds={"line":"直線","circle":"圓","l":"L","cross":"十字","pair_l":"雙L","four_l":"四角L"}
 
                 def describe_rows(options):
                     lines=[]
                     for index,(si,bi,part,owner,token,kind,x,y,size) in enumerate(options,1):
                         size_text=f" {size:.2f} mm" if size is not None else ""
-                        lines.append(f"{index}. 第{si+1}套／第{bi+1}連{labels[part]}：{kinds.get(kind,kind)}{size_text}，X={x:.2f}，Y={y:.2f}")
+                        name = (f"金庫型{ordinary_labels[part]}" if si is None and bi is None
+                                else f"第{si+1}套／第{bi+1}連{labels[part]}")
+                        lines.append(f"{index}. {name}：{kinds.get(kind,kind)}{size_text}，X={x:.2f}，Y={y:.2f}")
                     return lines
 
                 lines=describe_rows(rows)
-                lines.append(f"{len(rows)+1}. 選擇其他已儲存受電箱專案的實體分片／底板")
+                lines.append(f"{len(rows)+1}. 選擇其他已儲存受電箱專案的實體分片／底板或普通金庫型專案的板件")
                 choice=simpledialog.askinteger("選擇來源板件","選擇本專案已儲存的實體墨線：\n"+"\n".join(lines),
                     parent=s.editor,minvalue=1,maxvalue=len(lines))
                 if choice is None:
                     return False
                 if choice==len(lines):
                     source_project=filedialog.askopenfilename(
-                        parent=s.editor,title="選擇已儲存受電箱來源專案 .p6fold",
+                        parent=s.editor,title="選擇已儲存來源專案 .p6fold",
                         filetypes=(("WHD 專案","*.p6fold"),))
                     if not source_project:
                         return False

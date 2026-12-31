@@ -11,7 +11,7 @@ from tests.test_issue2517_direct_door_partspec_original_source_engine_gate impor
 from tests.test_issue3414_scoped_marking_proto import _raw_write
 from tests.test_issue3414_root_owner_native_modal import _actual_editor_confirm
 
-def test_real_vault_head_and_tail_selected_together(tmp_path, monkeypatch):
+def test_real_vault_head_and_tail_selected_together(tmp_path, monkeypatch, caplog):
     row = _row()
     row.update(multi_door_enabled=False, existing_parts=['box_body','head','tail'])
     initial = _raw_write(tmp_path/'ordinary-vault.p6fold',row)
@@ -96,7 +96,9 @@ def test_real_vault_head_and_tail_selected_together(tmp_path, monkeypatch):
         monkeypatch.setattr(messagebox,'askyesno',on_overwrite)
         try:
             main.export_selected_dxf(); root.update()
-            assert any('VAULT_SAVED_ENDCAPS_EXPORT_SOURCE_CHANGED' in str(e) for e in errors),errors
+            assert any("\u5b58\u6a94\u4f86\u6e90\u5df2\u8b8a\u66f4" in str(e) for e in errors),errors
+            assert "VAULT_SAVED_ENDCAPS_EXPORT_SOURCE_CHANGED" not in str(errors)
+            assert "VAULT_SAVED_ENDCAPS_EXPORT_SOURCE_CHANGED" in caplog.text
             assert {f.name:(hashlib.sha256(f.read_bytes()).hexdigest(),f.stat().st_mtime_ns) for f in main_dir.iterdir()}==protected
             print('NATIVE_MAIN_STALE_SOURCE_PROTECTS_BOTH_DXFS',flush=True)
         finally:
