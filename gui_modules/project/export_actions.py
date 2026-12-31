@@ -1484,7 +1484,17 @@ def export_selected_dxf(self, *, tail_trial=False):
             scoped_mark_source or {}, flags, group_mode,
         )
     except ValueError as exc:
-        messagebox.showerror("底板無法輸出", str(exc))
+        logging.getLogger(__name__).warning("Scoped BasePlate export rejected: %s", exc, exc_info=True)
+        detail = str(exc)
+        if detail == "SCOPED_MARK_SAVED_OWNER_ORPHANED":
+            guidance = "原打標所屬的連或底板已不存在，請核對原專案與分連板件；不要將打標套到其他底板。"
+        elif detail.startswith("SCOPED_MARK_BASE_PLATE_EXPORT_NOT_RELEASED"):
+            guidance = "此專案有分連底板打標。請取消合圖及其他板件選取，單獨勾選底板後再出圖；若仍不符合來源資格，請重新核對原專案。"
+        elif detail in ("SCOPED_MARK_SAVED_SOURCE_UNVERIFIED", "SCOPED_MARK_SAVED_SOURCE_INVALID", "SCOPED_MARK_LEDGER_INVALID", "SCOPED_MARK_LEDGER_OWNER_INVALID", "SCOPED_MARK_LEDGER_LINE_OR_CIRCLE_REQUIRED"):
+            guidance = "底板打標的保存來源無效或未驗證，請重新開啟原專案並核對分連底板與打標。"
+        else:
+            guidance = "底板出圖來源不符，請核對當前連、底板選取及已儲存的板件來源後再試。"
+        messagebox.showerror("底板無法輸出", guidance)
         return
     saved_endcap = None
     if not callable(getattr(designer, "_phase6_resolve_manufacturing_geometry", None)):

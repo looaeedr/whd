@@ -3,6 +3,8 @@
 from copy import deepcopy
 from types import SimpleNamespace
 
+import pytest
+
 from ae_engine.receiving_inner_door_candidates import (
     create_inner_candidate, inner_config, inner_versions,
 )
@@ -376,3 +378,54 @@ def test_issue1500_previous_project_must_not_leak_candidates_after_load():
     )
     saved = _compose_phase6_project_snapshot_from_main_gui(host)
     assert "receiving_inner_door_candidates" not in saved
+
+
+@pytest.mark.parametrize("mark_bay,group,code,expected", [
+    (1, None, "SCOPED_MARK_SAVED_OWNER_ORPHANED", "已不存在"),
+    (0, "ALL", "SCOPED_MARK_BASE_PLATE_EXPORT_NOT_RELEASED", "單獨勾選底板"),
+])
+def test_scoped_base_export_refusals_display_chinese_and_keep_previous_dxf(
+    tmp_path, monkeypatch, caplog, mark_bay, group, code, expected,
+):
+    """Drive the actual Main export callback with saved scoped owners and Tcl state."""
+    import tkinter as tk
+    import ezdxf
+    from pathlib import Path
+    from gui_modules.project import export_actions as gui
+    from tests.test_issue3414_scoped_singleton_base_plate import _narrowed, _export
+
+    for directory in ("valid", "challenge"):
+        (tmp_path / directory).mkdir()
+    valid, _ = _narrowed(tmp_path / "valid")
+    source, _ = _narrowed(tmp_path / "challenge", mark_bay=mark_bay)
+    previous, = _export(valid, tmp_path / "existing").values()
+    previous = Path(previous)
+    before = previous.read_bytes(), previous.stat().st_mtime_ns
+    original_doc = ezdxf.readfile(previous)
+    assert original_doc.units == 4 and not original_doc.audit().errors
+    notices = []
+    monkeypatch.setattr(gui.messagebox, "showerror", lambda title, body, **kw: notices.append((title, body)))
+    monkeypatch.setattr(gui.filedialog, "askdirectory", lambda **kw: pytest.fail("rejected export opened the folder chooser"))
+    tcl = tk.Tcl()
+    snapshot = deepcopy(source)
+    # No manufacturing API, source resolution, or validation is replaced.
+    host = SimpleNamespace(
+        fold_designer_app=SimpleNamespace(_phase6_input_snapshot=source),
+        _flush_phase6_authoritative_state=lambda: None,
+        _phase6_current_existing_parts=lambda: ("box_body", "base_plate"),
+        _has_any_indicator_box=lambda: False,
+        get_float_values=lambda: {k: source[k] for k in ("w", "h", "d", "t", "fw")},
+        draw_stock_var=tk.BooleanVar(master=tcl, value=False),
+        receiving_dxf_group_mode_var=None if group is None else tk.StringVar(master=tcl, value=group),
+        **{f"export_{key}_var": tk.BooleanVar(master=tcl, value=key == "base_plate")
+           for key in ("z", "head", "tail", "door", "base_plate", "ib", "ib_door")},
+    )
+    assert gui.export_selected_dxf(host) is None
+    assert source == snapshot
+    assert len(notices) == 1 and notices[0][0] == "底板無法輸出"
+    assert expected in notices[0][1] and "SCOPED_MARK" not in notices[0][1]
+    assert code in caplog.text
+    assert (previous.read_bytes(), previous.stat().st_mtime_ns) == before
+    assert list((tmp_path / "existing").iterdir()) == [previous]
+    reopened = ezdxf.readfile(previous)
+    assert reopened.units == 4 and not reopened.audit().errors

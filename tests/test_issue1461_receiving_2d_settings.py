@@ -304,3 +304,50 @@ def test_actual_receiving_bad_committed_preview_is_localized_and_cleared(monkeyp
         assert view.tiles and not view.status.get()
     finally:
         root.destroy()
+
+
+def test_quantity_preview_real_brand_conflict_operator_guidance(caplog):
+    from ae_engine import manufacturing_api as api
+    from gui_modules.application.receiving_settings_preview_2d import receiving_settings_error_text
+    from tests.test_issue1504_ac21_swt14_quantity_brand_scoping import _refs, _config
+    model = api.QuantityModel()
+    original = model.selected_version_id
+    ref, _ = _refs()
+    model.set_version_nfb_config(original, submitted=True, config=_config(ref, 0))
+    model.set_version_nfb_parent_brand(original, "東元", legacy_default="士林")
+    snapshot = {"model": "受電箱", "active_mode": "quantity",
+                "receiving_quantity_box": {"w": 800, "h": 1600, "d": 350, "switch_brand": "士林"},
+                "quantity": model.snapshot(), "nfb_config_submitted": True,
+                "nfb_config": model.nfb_config_for_version(original)["nfb_config"]}
+    before = deepcopy(snapshot)
+    with pytest.raises(ValueError, match="NFB_QUANTITY_INHERITED_MODEL_NEEDS_RESELECTION") as caught:
+        api.project_receiving_committed_csv_nfb_pair_layer_count(snapshot)
+    for committed in (True, False):
+        shown = receiving_settings_error_text(caught.value, committed=committed)
+        assert "品牌" in shown and "重新選擇" in shown and "開關型號" in shown
+        assert "NFB_QUANTITY" not in shown and "nfb:quantity" not in shown
+    assert str(caught.value) in caplog.text
+    assert snapshot == before
+
+
+def test_quantity_preview_real_unselected_tail_hole_operator_guidance(caplog):
+    from ae_engine import manufacturing_api as api
+    from ae_engine.sheetmetal_features import CircleFeature, FeatureAnchor, Vec2
+    from phase6_receiving_modes import fresh_receiving_mode
+    from gui_modules.application.receiving_settings_preview_2d import receiving_settings_error_text
+    source = fresh_receiving_mode("quantity", {"w": 800, "h": 1700, "d": 350})
+    model = api.QuantityModel.from_payload(source["quantity"])
+    first = model.selected_version_id
+    second = model.add_version()
+    model.set_features("tail", [CircleFeature(anchor=FeatureAnchor.PANEL_CENTER, offset=Vec2(430, 0), diameter=8)])
+    model.select(first)
+    source["quantity"] = model.snapshot()
+    before = deepcopy(source)
+    with pytest.raises(ValueError, match=second) as caught:
+        api.require_valid_operator_quantity_features(source)
+    for committed in (True, False):
+        shown = receiving_settings_error_text(caught.value, committed=committed)
+        assert "封尾" in shown and "孔型版本" in shown and "越界或失效" in shown
+        assert second not in shown
+    assert str(caught.value) in caplog.text
+    assert source == before

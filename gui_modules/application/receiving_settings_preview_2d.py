@@ -6,6 +6,7 @@ nothing is flattened into individual manufacturing sheet drawings.
 from __future__ import annotations
 
 import logging
+import re
 
 from ae_engine import manufacturing_api
 from whd_theme import apply_mpl_dark_theme
@@ -75,6 +76,14 @@ def receiving_settings_error_text(error, *, committed=False):
     """Keep engine diagnostics in the log, and present actionable operator text."""
     detail = str(error)
     logging.getLogger(__name__).warning("Receiving settings rejected (committed=%s): %s", committed, detail)
+    if detail.startswith("NFB_QUANTITY_INHERITED_MODEL_NEEDS_RESELECTION:"):
+        return "繼承的開關型號與目前品牌不符，請在孔型版本的開關設定重新選擇開關型號。"
+    if detail.startswith("不能輸出 DXF："):
+        rows = detail.removeprefix("不能輸出 DXF：").split("；")
+        matches = [re.fullmatch(r"quantity-v[1-9][0-9]*／(封頭|封尾)／特徵 [1-9][0-9]* 越界或失效", row) for row in rows]
+        if all(matches):
+            roles = "、".join(dict.fromkeys(match.group(1) for match in matches))
+            return f"有孔型版本的{roles}孔位越界或失效，請核對各版本孔位與共用箱體尺寸。"
     if detail == "目前未連接既有 Hole Editor":
         return "目前無法開啟孔位編輯器，請重新開啟折彎設計畫面後再試。"
     if detail in ("BOX_BODY_PIECE_OUTSIDE_DATUM_INVALID", "BOX_BODY_PIECE_OUTSIDE_DATUM_INCOMPLETE"):
