@@ -2176,7 +2176,15 @@ def list_saved_scoped_body_donor_to_ordinary_copy_candidates(*, source, target):
                 version_id=target.get("target_version_id"))
                 for snapshot in (target["target_snapshot"], target["target_live_snapshot"]))):
         return ()
-    rows, _ = _saved_scoped_body_donor_to_ordinary_rows(source=source, target=target)
+    try:
+        rows, _ = _saved_scoped_body_donor_to_ordinary_rows(source=source, target=target)
+    except ValueError as error:
+        # The ordinary chooser also lists its existing same-project donors.
+        # An external-only scope must be absent, not abort that whole chooser.
+        # Verify still rejects an explicit same-file scoped token.
+        if error.args == ("MANUAL_COPY_SAME_PHYSICAL_PROJECT",):
+            return ()
+        raise
     return tuple(row for row, _ in rows)
 
 

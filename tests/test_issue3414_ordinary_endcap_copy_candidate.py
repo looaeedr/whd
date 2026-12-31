@@ -2341,6 +2341,17 @@ def test_saved_scoped_body_donor_to_independent_ordinary_receiving_piece(tmp_pat
     rows=api.list_saved_scoped_body_donor_to_ordinary_copy_candidates(source=source_ports,target=target)
     chosen,=tuple(row for row in rows if row[0]==donor.owner_id)
     assert chosen[:5]==(donor.owner_id,0,0,donor.part_key,token)
+    # In the real Main chooser both the old ordinary same-project donor
+    # picker and the new external scoped picker run. The latter must return
+    # no candidates for samefile, not break the valid former path.
+    same_source={**source_ports,'source_snapshot':target_saved,'source_project_path':target_path,
+                 'source_project_sha256':fp(target_path)[0]}
+    assert not api.list_saved_scoped_body_donor_to_ordinary_copy_candidates(source=same_source,target=target)
+    same_parts=api.list_saved_box_body_piece_marking_copy_parts(
+        source_snapshot=target_saved,source_project_path=target_path,source_project_sha256=fp(target_path)[0],
+        target_snapshot=target_saved,target_project_path=target_path,target_project_sha256=fp(target_path)[0],
+        target_part_key=key,target_live_snapshot=live,target_live_geometry=g,target_opened_receipt=opened)
+    assert 'box_body:left_side' in same_parts
     # Real Save As predecessor: single-Bay seed before the donor was scoped.
     # Same role/scope and unassigned ordinary root stock is not an independent donor.
     alias_path=tmp_path/'seed.p6fold'
