@@ -313,3 +313,67 @@ def test_saved_project_real_single_confirm_discloses_missing_source(tmp_path):
         )
     finally:
         root.destroy()
+
+
+@pytest.mark.requires_tk_display
+def test_partial_legacy_base_refuses_original_designer_button_in_chinese(tmp_path, monkeypatch, caplog):
+    """Real old-project read and button refusal; only dialogs are captured."""
+    from tkinter import messagebox
+    import gui
+    from ae_engine import manufacturing_api
+    from phase6_project_file import read_project
+    source = tmp_path / "partial-legacy-receiving.p6fold"
+    original = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    original["snapshot"]["receiving_base_plate"] = {"pattern": "CENTER_DOUBLE_SIDE_FOLD"}
+    source.write_text(json.dumps(original, ensure_ascii=False), encoding="utf-8")
+    before = source.read_bytes(), source.stat().st_mtime_ns
+    saved = read_project(source)["snapshot"]
+    evidence = manufacturing_api.inspect_receiving_base_plate_display_source(saved, saved["model"])
+    assert evidence.status == "INVALID"
+    assert evidence.reason.startswith("RECEIVING_BASE_PLATE_CONFIG_INCOMPLETE:")
+    from phase6_final_scene_view import receiving_base_source_display_warnings
+    warning = receiving_base_source_display_warnings(saved, saved["model"])
+    errors, callback_errors = [], []
+    monkeypatch.setattr(messagebox, "showerror", lambda title, message, **kw: errors.append((title, message)))
+    monkeypatch.setattr(messagebox, "showwarning", lambda title, message, **kw: errors.append((title, message)))
+    root = tk.Tk()
+    root.withdraw()
+    root.report_callback_exception = lambda typ, value, trace: callback_errors.append(str(value))
+    try:
+        main = gui.BoxCalculatorGUI(root)
+        main.load_phase6_project(source, open_designer=False)
+        root.update()
+        with pytest.raises(ValueError, match="RECEIVING_BASE_PLATE_CONFIG_INCOMPLETE"):
+            main.open_original_fold_designer()
+        buttons = [widget for widget in _walk(root)
+                   if isinstance(widget, tk.Button)
+                   and widget.cget("text") == "\u958b\u555f\u6298\u5f4e / 3D \u8a2d\u8a08"]
+        assert main.fold_designer_button in buttons and len(buttons) == 2
+        for button in buttons:
+            button.invoke()
+            root.update()
+        assert not callback_errors, callback_errors
+        assert len(errors) == 2, errors
+        assert all("\u5e95\u677f\u914d\u7f6e\u4e0d\u5b8c\u6574" in text for _, text in errors)
+        assert all(evidence.reason not in text for _, text in errors)
+        assert "\u5e95\u677f\u914d\u7f6e\u4e0d\u5b8c\u6574" in warning[0]
+        assert evidence.reason not in warning[0]
+        assert evidence.reason in caplog.text
+        assert main.fold_designer_app is None
+        assert main.fold_designer_window is None
+        assert (source.read_bytes(), source.stat().st_mtime_ns) == before
+        assert manufacturing_api.inspect_receiving_base_plate_display_source(saved, saved["model"]) == evidence
+        assert not list(tmp_path.glob("*.dxf"))
+        # Same button still opens a valid legacy source lacking a configured
+        # base. A missing source must not be mistaken for this invalid source.
+        valid = tmp_path / "normal-legacy.p6fold"
+        valid.write_bytes(FIXTURE.read_bytes())
+        main.load_phase6_project(valid, open_designer=False)
+        root.update()
+        main.fold_designer_button.invoke()
+        root.update()
+        assert main.fold_designer_app is not None
+        assert not callback_errors and len(errors) == 2
+        assert (source.read_bytes(), source.stat().st_mtime_ns) == before
+    finally:
+        root.destroy()

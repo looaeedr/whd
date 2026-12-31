@@ -1259,6 +1259,25 @@ def _reload_current_baseline_features(self):
             if isinstance(cache, dict):
                 cache.clear()
 
+def open_original_fold_designer_for_operator(self):
+    """GUI button only; direct callers retain the existing full exception."""
+    from .receiving_operator_copy import receiving_base_source_error_text
+    import logging
+    try:
+        return self.open_original_fold_designer()
+    except (ValueError, TypeError, KeyError) as exc:
+        text = receiving_base_source_error_text(exc)
+        if text is None:
+            raise
+        logging.getLogger(__name__).warning(
+            "Receiving base source prevents Fold Designer open: %s", exc, exc_info=True,
+        )
+        messagebox.showwarning(
+            "折彎設計尚未開啟", text + "原始存檔不變。", parent=self.root,
+        )
+        return None
+
+
 def open_original_fold_designer(self, *, target_window=None):
     if self.fold_designer_window is not None:
         try:

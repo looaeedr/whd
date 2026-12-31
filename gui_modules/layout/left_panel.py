@@ -39,7 +39,7 @@ def build_left_panel(host, ctrl_pad_frame):
     host.baseline_var.trace_add("write", lambda *args: host.on_baseline_changed())
 
     host.fold_designer_button = tk.Button(
-        ctrl_pad_frame, text="開啟折彎 / 3D 設計", command=host.open_original_fold_designer,
+        ctrl_pad_frame, text="開啟折彎 / 3D 設計", command=host.open_original_fold_designer_for_operator,
         font=('Microsoft JhengHei', 10, 'bold'), bg=host.COLOR_ACCENT, fg="#ffffff",
         activebackground=host.COLOR_ACCENT, activeforeground="#ffffff", bd=0, cursor="hand2"
     )

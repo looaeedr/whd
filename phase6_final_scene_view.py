@@ -15,7 +15,10 @@ from __future__ import annotations
 # Complete Matplotlib projection registration before any lazy art3d import.
 # Importing mpl_toolkits.mplot3d.art3d first can circularly import
 # matplotlib.projections and leave the global registry without Axes3D.
+import logging
+
 from ae_engine import manufacturing_api
+from gui_modules.application.receiving_operator_copy import receiving_base_source_error_text
 
 from phase6_final_scene_contracts import (
     AssemblyScenePart,
@@ -92,8 +95,14 @@ def receiving_base_source_display_warnings(snapshot, cabinet_family):
         snapshot, cabinet_family,
     )
     if evidence.status == "INVALID":
+        logging.getLogger(__name__).warning(
+            "Receiving base display source rejected: %s", evidence.reason,
+        )
+        text = receiving_base_source_error_text(evidence.reason) or (
+            "請核對底板設定與已提交的實體來源，必要時查看診斷紀錄。"
+        )
         return (
-            "受電箱實體底板來源驗證失敗：" + evidence.reason
+            "受電箱實體底板來源驗證失敗：" + text
             + "；不可冒用通用底板或假畫固定片打標線",
         )
     if evidence.status == "UNAVAILABLE":
