@@ -27,7 +27,7 @@ def _text(rows):
 
 
 @pytest.mark.parametrize("case", ("basic", "rows", "face", "sha", "epoch", "open", "sha_during_confirm"))
-def test_three_detached_main(tmp_path, monkeypatch, case):
+def test_three_detached_main(tmp_path, monkeypatch, case, caplog):
     from gui import Phase6PrimaryApplication
     from matplotlib.backend_bases import MouseEvent
     from mpl_toolkits.mplot3d import proj3d
@@ -137,7 +137,9 @@ def test_three_detached_main(tmp_path, monkeypatch, case):
                     ImageGrab.grab(xdisplay=os.environ.get('DISPLAY')).save(evidence / (key.replace(':', '_') + '.png'))
             designer.output_export_button.invoke()
             root.update()
-            assert not dialogs and 'WIRE_PULL_PRIMARY_UNSAVED_EDIT' in str(messages[-1])
+            assert not dialogs and '確認或取消' in str(messages[-1]) and '儲存' in str(messages[-1])
+            assert 'WIRE_PULL_PRIMARY_UNSAVED_EDIT' not in str(messages[-1])
+            assert 'WIRE_PULL_PRIMARY_UNSAVED_EDIT' in caplog.text
             unchanged()
             controls.independent_cover_cancel_button.invoke()
             clear()

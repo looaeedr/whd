@@ -421,7 +421,7 @@ def test_saved_d4_trial_rejects_late_stage_mark_edit_and_preserves_source(tmp_pa
     assert not tuple(tmp_path.glob(".whd-tail-trial-*"))
 
 
-def test_native_saved_d4_window_explicit_trial_and_review_stay_separate(tmp_path, monkeypatch):
+def test_native_saved_d4_window_explicit_trial_and_review_stay_separate(tmp_path, monkeypatch, caplog):
     import os
     if os.name!="nt" and not os.environ.get("DISPLAY"):
         pytest.skip("native Tk display unavailable")
@@ -451,13 +451,36 @@ def test_native_saved_d4_window_explicit_trial_and_review_stay_separate(tmp_path
         page["extension_state"]["tail_d4_check_widget"].invoke()
         root.update()
         windows=[w for w in designer.root.winfo_children()
-                 if isinstance(w,tk.Toplevel) and "CHECK_NOT_CNC" in w.title()]
+                 if isinstance(w,tk.Toplevel) and hasattr(w, "_tail_d4_check_figure")]
         assert len(windows)==1, designer.settings_status_var.get()
         win=windows[0]
         def widgets(w):
             for child in w.winfo_children():
                 yield child
                 yield from widgets(child)
+        assert "檢查圖（不得加工）" in win.title() and "CHECK_NOT_CNC" not in win.title()
+        assert "檢查圖（不得加工）" in win._tail_d4_check_figure._suptitle.get_text()
+        check_button, = [w for w in widgets(win) if w.winfo_class() in ("TButton", "Button")
+                         and "另存看圖 DXF" in w.cget("text")]
+        invalid = tmp_path / "bad-check.dxf"
+        check_path = tmp_path / "saved_CHECK_NOT_CNC.dxf"
+        filenames = iter((invalid, check_path, check_path))
+        monkeypatch.setattr(filedialog, "asksaveasfilename", lambda **kw: str(next(filenames)))
+        check_button.invoke(); root.update()
+        assert len(errors) == 1 and "預設檔名" in errors[-1][1]
+        assert "TAIL_D4_CHECK_DXF" not in errors[-1][1]
+        assert "TAIL_D4_CHECK_DXF_FILENAME_MUST_DECLARE_CHECK_NOT_CNC" in caplog.text
+        assert not invalid.exists()
+        errors.clear()
+        check_button.invoke(); root.update()
+        check_doc = ezdxf.readfile(check_path)
+        assert check_doc.units == 4 and not check_doc.audit().errors
+        assert {entity.dxf.layer for entity in check_doc.modelspace()} == {"CHECK", "DATUM"}
+        old_check = check_path.read_bytes(), check_path.stat().st_mtime_ns
+        check_button.invoke(); root.update()
+        assert len(errors) == 1 and "已有同名" in errors[-1][1]
+        assert (check_path.read_bytes(), check_path.stat().st_mtime_ns) == old_check
+        errors.clear()
         button,=[w for w in widgets(win) if w.winfo_class() in ("TButton","Button")
                   and w.cget("text")=="首件試作匯出（未認證）"]
         button.invoke();root.update()
@@ -757,3 +780,46 @@ def test_native_live_d4_direct_button_after_dimension_edit_no_save(tmp_path, mon
             assert (source.read_bytes(),source.stat().st_mtime_ns)==original
     finally:
         root.destroy()
+
+
+def test_d4_check_dialog_rejection_displays_chinese_and_preserves_real_check(
+    tmp_path, monkeypatch, caplog,
+):
+    from ae_engine.operator_tail_v_saved_2d_source import _resolve_saved_marked_tail_inputs
+    from gui_modules.application import tail_d4_check_view as view
+    source, snapshot, digest = _selected_d4_trial_source(tmp_path)
+    spec, raw, resolved, record = _resolve_saved_marked_tail_inputs(snapshot)
+    flat, checks = api.build_operator_tail_d4_check_from_original(
+        spec, original_render_data=raw, resolved_render_data=resolved,
+        factory_square_marking=record,
+    )
+    assert not checks["x"].manufacturing_approved
+    target = tmp_path / "original_CHECK_NOT_CNC.dxf"
+    invalid = tmp_path / "not-a-check.dxf"
+    api.save_operator_tail_d4_check_dxf(flat, target, first_axis="x")
+    original = target.read_bytes(), target.stat().st_mtime_ns
+    doc = ezdxf.readfile(target)
+    assert doc.units == 4 and not doc.audit().errors
+    assert {entity.dxf.layer for entity in doc.modelspace()} == {"CHECK", "DATUM"}
+    assert not {"CUTTING", "BEND", "MARKING"}.intersection({layer.dxf.name for layer in doc.layers})
+    errors = []
+    monkeypatch.setattr(view.messagebox, "showerror", lambda title, text, **kw:
+                        errors.append((title, text)))
+    monkeypatch.setattr(view.messagebox, "showinfo", lambda *a, **kw: pytest.fail("拒絕卻顯示成功"))
+    chosen = iter((invalid, target))
+    monkeypatch.setattr(view.filedialog, "asksaveasfilename", lambda **kw: str(next(chosen)))
+    # This is the actual toolbar dialog handler and existing Engine CHECK
+    # writer. Only the modal visual sinks are replaced for headless testing.
+    for _ in range(2):
+        view._save_tail_d4_check_dialog(
+            None, "x", lambda path: api.save_operator_tail_d4_check_dxf(
+                flat, path, first_axis="x", overwrite=False,
+            ),
+        )
+    assert len(errors) == 2
+    assert "預設檔名" in errors[0][1] and "TAIL_D4_CHECK_DXF" not in errors[0][1]
+    assert "已有同名" in errors[1][1] and str(target) not in errors[1][1]
+    assert "TAIL_D4_CHECK_DXF_FILENAME_MUST_DECLARE_CHECK_NOT_CNC" in caplog.text
+    assert str(target) in caplog.text
+    assert not invalid.exists() and (target.read_bytes(), target.stat().st_mtime_ns) == original
+    assert sha256(source.read_bytes()).hexdigest() == digest

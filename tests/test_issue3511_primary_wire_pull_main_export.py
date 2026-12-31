@@ -135,7 +135,7 @@ def test_primary_button_opens_saves_reopens_and_exports_four_p1_dxfs(tmp_path, m
 
 
 def test_primary_button_rejects_unconfirmed_edit_before_picker_and_preserves_dxfs(
-    tmp_path, monkeypatch,
+    tmp_path, monkeypatch, caplog,
 ):
     source_path, _ = _make_project(tmp_path / "source.p6fold")
     saved_path = tmp_path / "main-saved.p6fold"
@@ -160,7 +160,9 @@ def test_primary_button_rejects_unconfirmed_edit_before_picker_and_preserves_dxf
 
         assert not callback_errors, callback_errors
         assert not dialogs, "unconfirmed Main edits must block before the folder picker"
-        assert errors and "WIRE_PULL_PRIMARY_UNSAVED_EDIT" in errors[-1][1]
+        assert errors and "確認或取消" in errors[-1][1] and "儲存" in errors[-1][1]
+        assert "WIRE_PULL_PRIMARY_UNSAVED_EDIT" not in errors[-1][1]
+        assert "WIRE_PULL_PRIMARY_UNSAVED_EDIT" in caplog.text
         assert _fingerprints(out) == before
         print("UNCONFIRMED MAIN EDIT", errors[-1][1], "picker not opened; old four DXF SHA/mtime unchanged", before)
     finally:
@@ -168,7 +170,7 @@ def test_primary_button_rejects_unconfirmed_edit_before_picker_and_preserves_dxf
 
 
 def test_primary_button_rejects_project_switch_during_picker_before_staging(
-    tmp_path, monkeypatch,
+    tmp_path, monkeypatch, caplog,
 ):
     source_path, _ = _make_project(tmp_path / "source.p6fold")
     other_path, _ = _make_project(tmp_path / "other.p6fold", width=700)
@@ -194,7 +196,9 @@ def test_primary_button_rejects_project_switch_during_picker_before_staging(
 
         assert not callback_errors, callback_errors
         assert Path(controller.project_path) == other_path
-        assert errors and "WIRE_PULL_PRIMARY_PROJECT_SWITCHED" in errors[-1][1]
+        assert errors and "專案已切換" in errors[-1][1] and "重新確認" in errors[-1][1]
+        assert "WIRE_PULL_PRIMARY_PROJECT_SWITCHED" not in errors[-1][1]
+        assert "WIRE_PULL_PRIMARY_PROJECT_SWITCHED" in caplog.text
         assert _fingerprints(out) == before
         assert {path.name for path in out.iterdir()} == set(before)
         print("PICKER PROJECT SWITCH", errors[-1][1], "no staging/output change; old four DXF SHA/mtime unchanged", before)
@@ -203,7 +207,7 @@ def test_primary_button_rejects_project_switch_during_picker_before_staging(
 
 
 def test_primary_button_rolls_back_if_project_switches_during_atomic_commit(
-    tmp_path, monkeypatch,
+    tmp_path, monkeypatch, caplog,
 ):
     source_path, _ = _make_project(tmp_path / "source.p6fold")
     other_path, _ = _make_project(tmp_path / "other.p6fold", width=700)
@@ -252,7 +256,9 @@ def test_primary_button_rolls_back_if_project_switches_during_atomic_commit(
 
         assert not callback_errors, callback_errors
         assert Path(controller.project_path) == other_path
-        assert errors and "WIRE_PULL_PRIMARY_PROJECT_SWITCHED" in errors[-1][1]
+        assert errors and "專案已切換" in errors[-1][1] and "重新確認" in errors[-1][1]
+        assert "WIRE_PULL_PRIMARY_PROJECT_SWITCHED" not in errors[-1][1]
+        assert "WIRE_PULL_PRIMARY_PROJECT_SWITCHED" in caplog.text
         assert commit_guard_calls == (
             [(False, i) for i in range(1, 5)]
             + [(True, i) for i in range(1, 8)]

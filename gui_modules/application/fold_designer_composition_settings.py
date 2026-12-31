@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from pathlib import Path
+import logging
 import tkinter as tk
 from ae_engine import manufacturing_api
 from ae_engine.sheetmetal_geometry import CornerTypeId
@@ -420,7 +421,7 @@ def settings_context_extension_projection(self, namespace, context):
                 )
             )
         except (ValueError,TypeError) as exc:
-            lower_v["first_bend_source_error"]=str(exc)
+            lower_v["first_bend_source_error"]=_tail_v_operator_error_text(exc)
             if str(exc)==_TAIL_FIRST_BEND_STALE and lower_v.get("choice")=="v90":
                 try:
                     options,confirm=self.project_selected_tail_first_bend_reselection_for_app()
@@ -428,7 +429,7 @@ def settings_context_extension_projection(self, namespace, context):
                     lower_v["first_bend_reselection"]=confirm
                     lower_v["first_bend_status"]={"bottom_left":None,"bottom_right":None,"selected":False}
                 except (ValueError,TypeError) as recovery_error:
-                    lower_v["first_bend_source_error"]=str(recovery_error)
+                    lower_v["first_bend_source_error"]=_tail_v_operator_error_text(recovery_error)
     return {
         "receiving_base_plate": receiving_base,
         "box_structure": (
@@ -451,6 +452,28 @@ def settings_context_extension_projection(self, namespace, context):
             "tail_lower_v": lower_v,
         },
     }
+
+def _tail_v_operator_error_text(exc, *, operation="首折"):
+    """Display guidance without altering the Engine's rejected source or code."""
+    logging.getLogger(__name__).warning("Tail V selection rejected: %s", exc, exc_info=True)
+    detail = str(exc)
+    if detail == "V_MITER_GUI_BEND_NOT_LINKED_TO_FOLD":
+        return "封尾折線未能對應原折彎，請核對實體折線與折彎設定內容；原截角選擇不變。"
+    if detail in ("TAIL_D4_CHECK_GUI_SOURCE_CHANGED_REOPEN_PREVIEW",
+                  "V_MITER_FIRST_BEND_SOURCE_CHANGED_RESELECT_REQUIRED",
+                  "V_MITER_FIRST_BEND_STORED_SOURCE_INVALID",
+                  "V_MITER_FIRST_BEND_RESELECT_SOURCE_REQUIRED"):
+        return "封尾首折來源已變更或失效，請重新開啟封尾設定並重新選擇左右兩側首折。"
+    if detail in ("V_MITER_FIRST_BEND_PARTIAL_SELECTION_FORBIDDEN",
+                  "V_MITER_FIRST_BEND_BOTH_CORNERS_REQUIRED",
+                  "V_MITER_FIRST_BEND_PHYSICAL_LINE_REQUIRED"):
+        return "請選擇左右兩側現有的實體折線作為第一折，未完成前不會更新原設定。"
+    if detail.startswith("V_MITER_FIRST_BEND_"):
+        return "封尾首折實體來源未通過驗證，請核對封尾尺寸與原有折線，重新選擇左右首折。"
+    if operation == "截角":
+        return "V 型截角來源或原有避空未通過驗證，請核對封尾尺寸、折線與孔位；原截角選擇不變。"
+    return "封尾首折來源未通過驗證，請核對原板件與折線並重新選擇首折；原設定不變。"
+
 
 _TAIL_FIRST_BEND_STALE = "V_MITER_FIRST_BEND_SOURCE_CHANGED_RESELECT_REQUIRED"
 
@@ -602,22 +625,13 @@ def show_tail_d4_check(self, namespace):
             trial_callback=getattr(app, "_phase6_tail_trial_export_callback", None),
         )
     except (ValueError,TypeError,OSError) as exc:
+        from gui_modules.application.tail_d4_check_view import tail_d4_check_error_text
+        guidance = tail_d4_check_error_text(exc)
         status=getattr(app,"settings_status_var",None)
         if status is not None:
-            error=str(exc)
-            if ("V_MITER_FIRST_BEND_SOURCE_CHANGED_RESELECT_REQUIRED" in error
-                    or "V_MITER_FIRST_BEND_STORED_SOURCE_INVALID" in error
-                    or "V_MITER_FIRST_BEND_PARTIAL_SELECTION_FORBIDDEN" in error):
-                status.set(
-                    "Ø4 CHECK 來源折線身分已變更或無效，請重新選擇第一道折線："
-                    +error
-                )
-                if error==_TAIL_FIRST_BEND_STALE:
-                    app.root.after_idle(lambda: self.refresh_tail_first_bend_settings())
-            elif error=="TAIL_D4_CHECK_MIXED_ORDER_UNSUPPORTED":
-                status.set("Ø4 CHECK 尚未支援左右不同的第一折線；原 V 型來源與折序仍保留。")
-            else:
-                status.set("Ø4 CHECK 無法安全產生："+error)
+            status.set(guidance)
+            if str(exc)==_TAIL_FIRST_BEND_STALE:
+                app.root.after_idle(lambda: self.refresh_tail_first_bend_settings())
         return None
 
 
@@ -667,8 +681,9 @@ def select_tail_lower_v_choice(self, namespace, choice_var):
     except (ValueError,TypeError) as exc:
         choice_var.set("V 型" if current=="v90" else "原樣")
         status=getattr(app,"settings_status_var",None)
+        guidance = _tail_v_operator_error_text(exc, operation="截角")
         if status is not None:
-            status.set(str(exc))
+            status.set(guidance)
         return False
     if requested==current:
         return True
@@ -786,8 +801,9 @@ def select_tail_lower_v_first_bends(self, namespace, left_var, right_var):
                     != "OPERATOR_SELECTED_PHYSICAL_BEND"):
                 raise ValueError("V_MITER_FIRST_BEND_CANDIDATE_NOT_PROJECTED")
     except (ValueError,TypeError) as exc:
+        guidance = _tail_v_operator_error_text(exc)
         if status is not None:
-            status.set(str(exc))
+            status.set(guidance)
         if str(exc)==_TAIL_FIRST_BEND_STALE:
             app.root.after_idle(lambda: self.refresh_tail_first_bend_settings())
         return False

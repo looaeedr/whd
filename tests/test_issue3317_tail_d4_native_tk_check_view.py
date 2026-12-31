@@ -239,7 +239,7 @@ def test_actual_whd_gui_d4_check_window_four_factory_holes_and_native_world(
         root.update()
         matches=[
             w for w in designer.root.winfo_children()
-            if isinstance(w,tk.Toplevel) and "CHECK_NOT_CNC" in w.title()
+            if isinstance(w,tk.Toplevel) and hasattr(w, "_tail_d4_check_figure")
         ]
         assert len(matches)==1, (
             "D4_NATIVE_GUI_CHECK_VIEW_NOT_SHOWN",
@@ -679,12 +679,12 @@ def test_actual_whd_gui_d4_check_window_four_factory_holes_and_native_world(
         assert left_ax._vertical_axis==right_ax._vertical_axis==1
         assert (left_ax.elev,left_ax.azim)==(20,54)
         assert (right_ax.elev,right_ax.azim)==(20,-54)
-        assert any("Tail UV" in text.get_text() for text in figure.texts)
+        assert any("封尾 UV" in text.get_text() for text in figure.texts)
         section=figure.axes[2]
         assert section.lines, "native upper two folds source section missing"
         assert figure.axes[3].collections and figure.axes[4].collections
         assert any(
-            "CHECK_NOT_CNC" in str(t.get_text())
+            "檢查圖（不得加工）" in str(t.get_text())
             for t in figure.texts
         )
         root.update_idletasks()
@@ -862,7 +862,7 @@ def test_real_tk_w620_d4_check_button_uses_exact_preplaced_lower_v_solid(
         root.update_idletasks();root.update()
         windows=[
             w for w in designer.root.winfo_children()
-            if isinstance(w,tk.Toplevel) and "CHECK_NOT_CNC" in w.title()
+            if isinstance(w,tk.Toplevel) and hasattr(w, "_tail_d4_check_figure")
         ]
         assert len(windows)==1,designer.settings_status_var.get()
         win=windows[0]
@@ -1128,13 +1128,13 @@ def test_native_tk_d4_check_refuses_stale_saved_bend_identity_same_axis(
         before=deepcopy(designer._phase6_input_snapshot)
         existing=tuple(
             w for w in designer.root.winfo_children()
-            if isinstance(w,tk.Toplevel) and "CHECK_NOT_CNC" in w.title()
+            if isinstance(w,tk.Toplevel) and hasattr(w, "_tail_d4_check_figure")
         )
         button.invoke()
         root.update_idletasks();root.update()
         after=tuple(
             w for w in designer.root.winfo_children()
-            if isinstance(w,tk.Toplevel) and "CHECK_NOT_CNC" in w.title()
+            if isinstance(w,tk.Toplevel) and hasattr(w, "_tail_d4_check_figure")
         )
         assert after==existing,(
             "D4_CHECK_STALE_FINITE_BEND_SHOWED_WINDOW",first_axis,
@@ -1207,7 +1207,7 @@ def test_real_tk_d4_check_original_square_hole_collision_refuses(
         root.update_idletasks();root.update()
         assert not [
             w for w in designer.root.winfo_children()
-            if isinstance(w,tk.Toplevel) and "CHECK_NOT_CNC" in w.title()
+            if isinstance(w,tk.Toplevel) and hasattr(w, "_tail_d4_check_figure")
         ],("D4_CHECK_MOVED_ORIGINAL_SQUARE_HOLE",first_axis)
         assert "V_MITER_LOWER_CUTTING_CONFLICTS_WITH_ORIGINAL_HOLE" in (
             designer.settings_status_var.get()
@@ -1272,7 +1272,7 @@ def test_real_tk_d4_check_top_fold_raw_factory_mismatch_rejected():
         root.update_idletasks();root.update()
         windows=[
             w for w in designer.root.winfo_children()
-            if isinstance(w,tk.Toplevel) and "CHECK_NOT_CNC" in w.title()
+            if isinstance(w,tk.Toplevel) and hasattr(w, "_tail_d4_check_figure")
         ]
         assert not windows,("D4_CHECK_ACCEPTED_DIFFERENT_FACTORY_SOURCE",
                             designer.settings_status_var.get())
@@ -1290,7 +1290,7 @@ def test_real_tk_d4_check_top_fold_raw_factory_mismatch_rejected():
         root.destroy()
 
 
-def test_native_selected_dxf_exports_one_confirmed_tail_trial(tmp_path, monkeypatch):
+def test_native_selected_dxf_exports_one_confirmed_tail_trial(tmp_path, monkeypatch, caplog):
     """Real Main button, real V source, no mocked resolver or DXF writer."""
     from collections import Counter
     from tkinter import filedialog, messagebox
@@ -1425,7 +1425,8 @@ def test_native_selected_dxf_exports_one_confirmed_tail_trial(tmp_path, monkeypa
         monkeypatch.setattr(filedialog, "askdirectory", lambda **_kw: str(invalid_output))
         button.invoke()
         assert not list(invalid_output.iterdir())
-        assert "V_FIRST_ARTICLE_MARKING_ENDPOINTS_CHANGED" in errors[-1][1]
+        assert "打標位置" in errors[-1][1] and "V_FIRST_ARTICLE" not in errors[-1][1]
+        assert "V_FIRST_ARTICLE_MARKING_ENDPOINTS_CHANGED" in caplog.text
         assert out.read_bytes() == good_bytes
 
         # A measurable change to the verified stock must still be refused.
@@ -1436,7 +1437,8 @@ def test_native_selected_dxf_exports_one_confirmed_tail_trial(tmp_path, monkeypa
                             lambda scene: translate(unshifted_stock(scene), xoff=1e-6))
         button.invoke()
         assert not list(invalid_output.iterdir())
-        assert "V_FIRST_ARTICLE_APPROVED_CUTTING_CHANGED" in errors[-1][1]
+        assert "切割輪廓" in errors[-1][1] and "V_FIRST_ARTICLE" not in errors[-1][1]
+        assert "V_FIRST_ARTICLE_APPROVED_CUTTING_CHANGED" in caplog.text
         monkeypatch.setattr(trial, "material_polygon_from_final_scene", unshifted_stock)
 
         # Primary Main persists a fresh Vault as Quantity mode. Reopen the

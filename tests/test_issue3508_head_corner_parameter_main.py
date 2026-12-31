@@ -14,7 +14,7 @@ from tests.test_issue3508_primary_part_dimensions_and_angles import _menu_choice
 
 @pytest.mark.requires_tk_display
 @pytest.mark.skipif(not os.environ.get('DISPLAY'), reason='requires a real Tk display')
-def test_head_corner_parameter_unlock_previews_engine_2d_3d_without_committing(tmp_path, monkeypatch):
+def test_head_corner_parameter_unlock_previews_engine_2d_3d_without_committing(tmp_path, monkeypatch, caplog):
     import gui
     import fold_designer_bridge as bridge
 
@@ -73,7 +73,9 @@ def test_head_corner_parameter_unlock_previews_engine_2d_3d_without_committing(t
         designer.project_file_menu.invoke(2)
         designer.output_export_button.invoke()
         assert sum('請先取消預覽' in str(error) for error in errors) == 2
-        assert any('WIRE_PULL_PRIMARY_UNSAVED_EDIT' in str(error) for error in errors)
+        assert any('確認或取消' in str(error) and '儲存' in str(error) for error in errors)
+        assert all('WIRE_PULL_PRIMARY_UNSAVED_EDIT' not in str(error) for error in errors)
+        assert 'WIRE_PULL_PRIMARY_UNSAVED_EDIT' in caplog.text
         assert saved.read_bytes() == original
         controls.cancel_head_corner()
         root.update()

@@ -265,7 +265,7 @@ from tests.test_issue3317_tail_reselection_post_publication import (
 )
 
 
-def test_issue3317_tail_same_v_reselection_true_main_save_reopen(tmp_path, monkeypatch):
+def test_issue3317_tail_same_v_reselection_true_main_save_reopen(tmp_path, monkeypatch, caplog):
     """Same V, real Main and finite first bends survive Save As and reopen."""
     from copy import deepcopy
     from tkinter import filedialog, messagebox
@@ -325,7 +325,9 @@ def test_issue3317_tail_same_v_reselection_true_main_save_reopen(tmp_path, monke
             try:
                 confirm.invoke()
                 assert d._phase6_input_snapshot[key]==old
-                assert "SOURCE_CHANGED_REOPEN_PREVIEW" in d.settings_status_var.get()
+                assert "首折來源已變更" in d.settings_status_var.get()
+                assert "SOURCE_CHANGED_REOPEN_PREVIEW" not in d.settings_status_var.get()
+                assert "TAIL_D4_CHECK_GUI_SOURCE_CHANGED_REOPEN_PREVIEW" in caplog.text
             finally:
                 d.state.profiles=profile
             original_resolve=api.resolve_manufacturing_request
@@ -341,7 +343,9 @@ def test_issue3317_tail_same_v_reselection_true_main_save_reopen(tmp_path, monke
                     confirm.invoke()
                     assert seen==[True]
                     assert d._phase6_input_snapshot[key]==old
-                    assert "SOURCE_CHANGED_REOPEN_PREVIEW" in d.settings_status_var.get()
+                    assert "首折來源已變更" in d.settings_status_var.get()
+                    assert "SOURCE_CHANGED_REOPEN_PREVIEW" not in d.settings_status_var.get()
+                    assert "TAIL_D4_CHECK_GUI_SOURCE_CHANGED_REOPEN_PREVIEW" in caplog.text
                 finally:
                     d.state.profiles=profile
         confirm.invoke(); flush(d)
@@ -349,7 +353,7 @@ def test_issue3317_tail_same_v_reselection_true_main_save_reopen(tmp_path, monke
     def check(d):
         def windows():
             return {w for w in d.root.winfo_children()
-                    if isinstance(w,tk.Toplevel) and "CHECK_NOT_CNC" in w.title()}
+                    if isinstance(w,tk.Toplevel) and hasattr(w, "_tail_d4_check_figure")}
         before=deepcopy(d._phase6_input_snapshot); old=windows()
         page(d)["tail_d4_check_widget"].invoke(); flush(d)
         assert d._phase6_input_snapshot==before

@@ -70,7 +70,7 @@ def _dxf_files(folder):
 
 
 def test_primary_main_split_preview_cancel_confirm_save_open_2d_3d_and_export_gate(
-    tmp_path, monkeypatch,
+    tmp_path, monkeypatch, caplog,
 ):
     from gui import Phase6PrimaryApplication
 
@@ -194,7 +194,9 @@ def test_primary_main_split_preview_cancel_confirm_save_open_2d_3d_and_export_ga
         designer.output_export_button.invoke()
         root.update()
         assert folder_dialogs == []
-        assert "WIRE_PULL_PRIMARY_UNSAVED_EDIT" in str(messages[-1])
+        assert "確認或取消" in str(messages[-1]) and "儲存" in str(messages[-1])
+        assert "WIRE_PULL_PRIMARY_UNSAVED_EDIT" not in str(messages[-1])
+        assert "WIRE_PULL_PRIMARY_UNSAVED_EDIT" in caplog.text
         assert _dxf_files(output) == old_files
 
         assert split_controls.cancel()

@@ -463,3 +463,246 @@ def test_v_export_rejection_displays_only_operator_guidance(monkeypatch, caplog)
     assert len(visible) == 1 and "尚未認證" in visible[0][1]
     assert "V_MITER_GUI" not in visible[0][1]
     assert "V_MITER_GUI_CHECK_ONLY_UNCERTIFIED" in caplog.text
+
+
+@pytest.mark.parametrize("failure,diagnostic,guidance", (
+    ("unapproved_fold", "V_FIRST_ARTICLE_ONLY_APPROVED_TAIL_T2_V15", "尺寸、板厚或折彎"),
+    ("invalid_quantity", "NFB quantity v2 requires at least one submitted scope", "孔型版本"),
+    ("check_source", "V_MITER_GUI_BEND_NOT_LINKED_TO_FOLD", "折線未能對應"),
+    ("choice_source", "V_MITER_GUI_BEND_NOT_LINKED_TO_FOLD", "折線未能對應"),
+), ids=("unapproved_fold", "invalid_quantity", "check_source", "choice_source"))
+def test_saved_tail_v_rejection_is_localized_and_preserves_dxf(
+    tmp_path, monkeypatch, caplog, failure, diagnostic, guidance,
+):
+    # A saved controller, actual Tcl selection variables and the production
+    # Main export callback with real PartSpec/render ports. No Tk window is
+    # claimed here; the existing native button suite covers widget wiring.
+    from copy import deepcopy
+    from types import SimpleNamespace
+    import tkinter as tk
+    from tkinter import filedialog, messagebox
+    import ezdxf
+    from gui import BoxCalculatorGUI
+    from gui_modules.project.export_actions import export_selected_dxf
+    from phase6_designer_workspace import Phase6DesignerWorkspace
+    from phase6_project_controller import Phase6ProjectController
+    from phase6_workspace_controller import Phase6WorkspaceController
+    from tests.test_issue3317_saved_tail_review_independent import _selected_d4_trial_source
+
+    old_source, old_snapshot, old_digest = _selected_d4_trial_source(tmp_path)
+    output = tmp_path / "out"
+    output.mkdir()
+    old_dxf = output / "old_TRIAL_UNCERTIFIED_1PC.dxf"
+    api.save_saved_tail_d4_trial_dxf(
+        old_source, old_snapshot, old_dxf, expected_source_sha256=old_digest,
+        confirmed=True, pre_commit_guard=lambda: None,
+    )
+    doc = ezdxf.readfile(old_dxf)
+    assert doc.units == 4 and not doc.audit().errors
+    old_bytes = old_dxf.read_bytes(), old_dxf.stat().st_mtime_ns
+
+    fixture = Path(__file__).parent / "fixtures" / "vault_overlay_w400_t2_fw25.p6fold"
+    payload = project.read_project(fixture)
+    raw = payload["snapshot"]
+    payload["snapshot"] = api.commit_operator_tail_lower_v_choice(
+        raw, "v90", tail_scene_values=raw,
+    )
+    source = project.write_project(tmp_path / "unapproved-v.p6fold", payload)
+    controller = Phase6ProjectController(
+        read_project=project.read_project, write_project=project.write_project,
+        schema=project.PROJECT_SCHEMA,
+    )
+    controller.load(source)
+    snapshot = controller.committed_snapshot()
+    assert snapshot["ybottom1"] == 15.0  # not the old 48 mm approved trial
+    source_bytes = Path(source).read_bytes(), Path(source).stat().st_mtime_ns
+    assert api.requires_tail_v_first_article_confirmation(
+        snapshot, {"tail": True}, draw_stock=False, group_mode=None,
+    )
+    assert not api.requires_saved_tail_v_2d_review(
+        snapshot, {"tail": True}, draw_stock=False, group_mode=None,
+    )
+
+    tcl = tk.Tcl()
+    host = BoxCalculatorGUI.__new__(BoxCalculatorGUI)
+    host.project_controller = controller
+    host.workspace_controller = Phase6WorkspaceController()
+    host.workspace_controller.commit_workspace(snapshot["workspace"])
+    host.workspace_controller.set_box_body_profile(snapshot["box_body_profile"])
+    host.assembly_relief_state = snapshot["assembly_relief"]
+    host.assembly_joint_state = {
+        key: snapshot[key] for key in ("assembly_joint_schema_version", "assembly_joints")
+    }
+    workspace = Phase6DesignerWorkspace.from_snapshot(snapshot)
+    designer = SimpleNamespace(
+        _phase6_input_snapshot=deepcopy(snapshot), designer_workspace=workspace,
+        _settings_values=deepcopy(snapshot["settings"]),
+        _phase6_box_whd={key: snapshot[key] for key in ("w", "h", "d")},
+        _phase6_corner_state=deepcopy(snapshot["corner_state"]),
+        _phase6_endcap_fw_state=deepcopy(snapshot["endcap_fw"]),
+        state=SimpleNamespace(
+            profiles=snapshot["part_profiles"].get(workspace.active_part, {}),
+            profiles_vault={"箱身": snapshot["box_body_profile"]},
+        ),
+        baseline_model_var=tk.StringVar(tcl, value=snapshot["model"]),
+        _scene_query_callback=host._query_fold_designer_render_data,
+        _part_spec_query_callback=host._fold_designer_part_spec_from_payload,
+    )
+    host.fold_designer_app = designer
+    for key in ("z", "head", "tail", "door", "base_plate", "ib", "ib_door"):
+        setattr(host, "export_" + key + "_var", tk.BooleanVar(tcl, value=key == "tail"))
+    host.draw_stock_var = tk.BooleanVar(tcl, value=False)
+    host.baseline_var = tk.StringVar(tcl, value=snapshot["model"])
+    host.get_float_values = lambda: {
+        key: snapshot[key] for key in ("w", "h", "d", "t", "fw")
+    }
+    host._phase6_current_existing_parts = lambda: tuple(
+        host.workspace_controller.current_existing_parts()
+    )
+    host._has_any_indicator_box = lambda: False
+    # There are no deferred UI edits in this already reopened test source.
+    host._flush_phase6_authoritative_state = lambda: None
+    host._baseline_source_model = lambda: snapshot["model"]
+
+    if failure == "invalid_quantity":
+        # A live quantity payload drift after actual Save/Open. Keep the saved
+        # source and valid workspace unchanged. The real routing validator
+        # rejects the malformed v2 payload before any folder dialog.
+        quantity = deepcopy(snapshot["quantity"])
+        quantity["schema"] = "phase6-quantity-v2"
+        for row in quantity["versions"]:
+            row.update(nfb_config=[], nfb_config_submitted=False)
+        designer._phase6_input_snapshot["quantity"] = quantity
+        with pytest.raises(ValueError, match=diagnostic):
+            api.requires_tail_v_first_article_confirmation(
+                designer._phase6_input_snapshot, {"tail": True},
+                draw_stock=False, group_mode=None,
+            )
+
+    if failure == "choice_source":
+        from phase6_manufacturing_adapter import (
+            build_manufacturing_request, build_scene_payload_for_app,
+            operator_finished_dimensions_for_app,
+        )
+        designer._phase6_input_snapshot.pop(TAIL_LOWER_V_SNAPSHOT_KEY)
+        designer._phase6_resolve_manufacturing_geometry = lambda: api.resolve_manufacturing_request(
+            build_manufacturing_request(
+                designer, scene_payload_builder=lambda key: build_scene_payload_for_app(designer, key),
+                render_data_provider=designer._scene_query_callback,
+                part_spec_provider=designer._part_spec_query_callback,
+                finished_dimensions_provider=lambda key=None: operator_finished_dimensions_for_app(designer, key),
+            ),
+        ).geometry
+
+    visible, dialogs = [], []
+    monkeypatch.setattr(messagebox, "showerror", lambda title, text, **kw:
+                        visible.append((title, text)))
+    monkeypatch.setattr(messagebox, "askyesno", lambda *a, **kw:
+                        dialogs.append("consent") or True)
+    monkeypatch.setattr(filedialog, "askdirectory", lambda **kw:
+                        dialogs.append("folder") or str(output))
+    before = deepcopy(designer._phase6_input_snapshot)
+    before_workspace = workspace.snapshot()
+    if failure == "check_source":
+        from gui_modules.application.fold_designer_composition_settings import show_tail_d4_check
+        designer.settings_status_var = tk.StringVar(tcl, value="")
+        assert show_tail_d4_check(SimpleNamespace(app=designer), None) is None
+        assert not visible and not dialogs
+        display = designer.settings_status_var.get()
+    elif failure == "choice_source":
+        from gui_modules.application.fold_designer_composition_settings import select_tail_lower_v_choice
+        designer.settings_status_var = tk.StringVar(tcl, value="")
+        choice = tk.StringVar(tcl, value="V 型")
+        assert not select_tail_lower_v_choice(SimpleNamespace(app=designer), None, choice)
+        assert choice.get() == "原樣" and not visible and not dialogs
+        display = designer.settings_status_var.get()
+    else:
+        assert export_selected_dxf(host) is None
+        assert dialogs == ([] if failure == "invalid_quantity" else ["consent", "folder"])
+        assert len(visible) == 1, visible
+        display = visible[0][1]
+    assert guidance in display, display
+    assert diagnostic not in display and "V_FIRST_ARTICLE" not in display
+    assert diagnostic in caplog.text
+    assert designer._phase6_input_snapshot == before
+    assert workspace.snapshot() == before_workspace
+    assert host.export_tail_var.get() and not host.export_head_var.get()
+    assert controller.committed_snapshot() == snapshot
+    assert (Path(source).read_bytes(), Path(source).stat().st_mtime_ns) == source_bytes
+    assert list(output.iterdir()) == [old_dxf]
+    assert (old_dxf.read_bytes(), old_dxf.stat().st_mtime_ns) == old_bytes
+
+
+@pytest.mark.requires_tk_display
+def test_native_tail_first_article_warning_and_verified_dxf(tmp_path, monkeypatch, caplog):
+    # Keep one canonical owner for the real legacy first-article button; the
+    # native source module itself is not a Product Regression selector.
+    from tests.test_issue3317_tail_d4_native_tk_check_view import (
+        test_native_selected_dxf_exports_one_confirmed_tail_trial,
+    )
+    test_native_selected_dxf_exports_one_confirmed_tail_trial(tmp_path, monkeypatch, caplog)
+
+
+@pytest.mark.parametrize("failure,diagnostic,guidance", (
+    ("changed", "TAIL_D4_CHECK_GUI_SOURCE_CHANGED_REOPEN_PREVIEW", "首折來源已變更"),
+    ("partial", "V_MITER_FIRST_BEND_PHYSICAL_LINE_REQUIRED", "左右兩側"),
+), ids=("changed", "partial"))
+def test_saved_tail_real_first_bend_reselection_refusal_status(
+    tmp_path, caplog, failure, diagnostic, guidance,
+):
+    from copy import deepcopy
+    import tkinter as tk
+    from types import SimpleNamespace
+    from hashlib import sha256
+    from phase6_designer_workspace import Phase6DesignerWorkspace
+    from gui_modules.application.fold_designer_adapter import Phase6FoldDesignerComposition
+    from gui_modules.application.fold_designer_composition_settings import select_tail_lower_v_first_bends
+    from tests.test_issue3317_saved_tail_review_independent import _selected_d4_trial_source
+
+    source, snapshot, digest = _selected_d4_trial_source(tmp_path)
+    workspace = Phase6DesignerWorkspace.from_snapshot(snapshot)
+    workspace.active_part = "tail"
+    tcl = tk.Tcl()
+    app = SimpleNamespace(
+        _phase6_input_snapshot=deepcopy(snapshot), designer_workspace=workspace,
+        _settings_values=deepcopy(snapshot["settings"]),
+        _phase6_box_whd={name: snapshot[name] for name in ("w", "h", "d")},
+        _phase6_corner_state=deepcopy(snapshot["corner_state"]),
+        _phase6_endcap_fw_state=deepcopy(snapshot["endcap_fw"]),
+        _phase6_endcap_bottom_wrap_state=deepcopy(snapshot.get("endcap_bottom_wrap", {})),
+        state=SimpleNamespace(
+            profiles=deepcopy(snapshot["part_profiles"]["tail"]),
+            profiles_vault={"箱身": deepcopy(snapshot["box_body_profile"])},
+        ),
+        baseline_model_var=tk.StringVar(tcl, value=snapshot["model"]),
+        settings_status_var=tk.StringVar(tcl, value=""),
+        root=tcl,
+        submit_update_intent=lambda *a, **kw: pytest.fail("拒絕後不能提交首折"),
+    )
+    key = api.TAIL_LOWER_V_FIRST_BENDS_KEY
+    # A stale persisted identity (not a fabricated manufacturing result).
+    app._phase6_input_snapshot[key]["bottom_left"]["x"][0][1] += 1.0
+    owner = Phase6FoldDesignerComposition.__new__(Phase6FoldDesignerComposition)
+    owner.app = app
+    # This is the real detached request and real Engine first-bend recovery;
+    # neither the guard nor any Engine method is replaced.
+    options, confirm = owner.project_selected_tail_first_bend_reselection_for_app()
+    left = tk.StringVar(tcl, value=options["bottom_left"]["x"]["label"])
+    right = tk.StringVar(tcl, value=options["bottom_right"]["x"]["label"])
+    left._phase6_first_bend_reselection = right._phase6_first_bend_reselection = (options, confirm)
+    if failure == "changed":
+        app.state.profiles = deepcopy(app.state.profiles)
+    else:
+        left.set("")
+    before = deepcopy(app._phase6_input_snapshot)
+    old_workspace = workspace.snapshot()
+    old_source = source.read_bytes(), source.stat().st_mtime_ns
+    assert not select_tail_lower_v_first_bends(owner, None, left, right)
+    display = app.settings_status_var.get()
+    assert guidance in display and diagnostic not in display, display
+    assert diagnostic in caplog.text
+    assert app._phase6_input_snapshot == before
+    assert app._phase6_input_snapshot[key] != snapshot[key]
+    assert workspace.snapshot() == old_workspace
+    assert sha256(source.read_bytes()).hexdigest() == digest
+    assert (source.read_bytes(), source.stat().st_mtime_ns) == old_source

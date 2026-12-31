@@ -17,7 +17,7 @@ from tests.test_issue3508_rear_fixed_pairs_main_gui import (
 @pytest.mark.requires_tk_display
 @pytest.mark.skipif(sys.platform.startswith('linux') and not os.environ.get('DISPLAY'),
                     reason='requires Tk display')
-def test_main_rear_seal_confirm_cancel_open_formal_and_disabled(tmp_path, monkeypatch):
+def test_main_rear_seal_confirm_cancel_open_formal_and_disabled(tmp_path, monkeypatch, caplog):
     from gui import Phase6PrimaryApplication
 
     path = tmp_path/'v3.p6fold'
@@ -96,7 +96,9 @@ def test_main_rear_seal_confirm_cancel_open_formal_and_disabled(tmp_path, monkey
         monkeypatch.setattr(filedialog,'askdirectory',drift_chooser)
         app.output_export_button.invoke()
         root.update()
-        assert 'WIRE_PULL_SAVED_SOURCE_CHANGED' in str(issues),issues
+        assert '來源已變更' in str(issues) and '重新開啟專案' in str(issues), issues
+        assert 'WIRE_PULL_SAVED_SOURCE_CHANGED' not in str(issues)
+        assert 'WIRE_PULL_SAVED_SOURCE_CHANGED' in caplog.text
         assert signature(destination)==new_state and signature()==old
         checked.write_bytes(active_bytes)
         issues.clear()
