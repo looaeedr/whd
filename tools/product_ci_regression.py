@@ -679,7 +679,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_opposed_side_covers_main.py": 7,
     "tests/test_issue3508_rear_left_project.py": 2,
     "tests/test_issue3508_rear_left_export.py": 17,
-    "tests/test_issue3508_rear_left_main.py": 4,
+    # Run 52859566892: lane 4 hit 2100s at 99%; complete suite 267.34s, lane 1 898.78s.
+    "tests/test_issue3508_rear_left_main.py": 1,
     "tests/test_issue3508_right_flat_cover_main.py": 1,
     "tests/test_issue3508_rear_marking_corner.py": 4,
     "tests/test_issue3508_rear_opening.py": 6,
@@ -691,7 +692,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_primary_fixed_group_batch.py": 4,
     "tests/test_issue3508_primary_source_workspace.py": 9,
     "tests/test_issue3508_wire_pull_physical_face_selection_engine_api.py": 11,
-    "tests/test_issue3508_rear_fixed_pairs_project_persistence.py": 4,
+    # Run 52873026050: lane 10 timed out at 99%; whole suite ~325s, lane 6 920.44s.
+    "tests/test_issue3508_rear_fixed_pairs_project_persistence.py": 6,
     "tests/test_issue3508_remove_confirmed_rear_cover_main.py": 11,
     "tests/test_issue3511_primary_wire_pull_main_export.py": 11,
     # Same run: lane 12 timed out; whole suite 622.96s, lane 13 988.84s.

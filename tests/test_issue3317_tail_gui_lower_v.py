@@ -445,3 +445,21 @@ def test_corner_data_routes_saved_v_to_2d_request_only(tmp_path, monkeypatch):
     assert got.render_data.material.equals(expected.material)
     with pytest.raises(AssertionError, match="CORNER_DATA_MUST_NOT_COMPUTE_FOLDED_MESH"):
         corner_data_unfold_projection_for_key(composition, ports, "head")
+
+
+def test_v_export_rejection_displays_only_operator_guidance(monkeypatch, caplog):
+    from types import SimpleNamespace
+    from tkinter import messagebox, filedialog
+    from gui_modules.project.export_actions import export_selected_dxf
+    choices = api.change_operator_v_miter_gui_choice(
+        {}, "head", "bottom", {"top": True, "bottom": True}, enabled=True,
+    )
+    visible = []
+    monkeypatch.setattr(messagebox, "showerror", lambda title, body, **kw: visible.append((title, body)))
+    monkeypatch.setattr(filedialog, "askdirectory", lambda **kw: pytest.fail("blocked export opened folder chooser"))
+    host = SimpleNamespace(v_miter_gui_check_corners=choices)
+    assert export_selected_dxf(host) is None
+    assert host.v_miter_gui_check_corners == choices
+    assert len(visible) == 1 and "尚未認證" in visible[0][1]
+    assert "V_MITER_GUI" not in visible[0][1]
+    assert "V_MITER_GUI_CHECK_ONLY_UNCERTIFIED" in caplog.text

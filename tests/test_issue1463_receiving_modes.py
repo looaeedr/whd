@@ -105,7 +105,7 @@ def test_quantity_only_reload_requires_reverse_confirmation_and_saves_no_inactiv
     assert restored.snapshot()["quantity"]==model.snapshot()
 
 
-def test_real_gui_cancel_switch_common_edit_and_active_only_save(tmp_path, monkeypatch):
+def test_real_gui_cancel_switch_common_edit_and_active_only_save(tmp_path, monkeypatch, caplog):
     import tkinter as tk
     from tkinter import messagebox, filedialog
     import gui
@@ -287,7 +287,10 @@ def test_real_gui_cancel_switch_common_edit_and_active_only_save(tmp_path, monke
         root.update()
         win = next(c for c in app.root.winfo_children() if hasattr(c, "_phase6_receiving_preview_2d"))
         view = win._phase6_receiving_preview_2d
-        assert not view.requests and second in view.status.get() and "封尾" in view.status.get()
+        assert not view.requests and "封尾" in view.status.get()
+        assert "孔型版本" in view.status.get() and "越界或失效" in view.status.get()
+        assert second not in view.status.get()
+        assert f"{second}／封尾／特徵 1 越界或失效" in caplog.text
         win._phase6_receiving_settings_ports["dimensions"](1000,1700.5,420.25)
         root.update()
         assert view.requests and view.status.get() == ""
@@ -308,7 +311,9 @@ def test_real_gui_cancel_switch_common_edit_and_active_only_save(tmp_path, monke
         root.update()
         brand_view = brand_win._phase6_receiving_preview_2d
         assert not brand_view.requests
-        assert "NFB_QUANTITY_INHERITED_MODEL_NEEDS_RESELECTION" in brand_view.status.get()
+        assert "品牌不符" in brand_view.status.get() and "重新選擇開關型號" in brand_view.status.get()
+        assert "NFB_QUANTITY_INHERITED_MODEL_NEEDS_RESELECTION" not in brand_view.status.get()
+        assert "NFB_QUANTITY_INHERITED_MODEL_NEEDS_RESELECTION:" in caplog.text
         assert app.designer_workspace.snapshot()["receiving_quantity_box"]["switch_brand"] == "東元"
         # The following Save/Reload equality must compare the latest
         # committed Common Box, not the pre-brand-change local snapshot.

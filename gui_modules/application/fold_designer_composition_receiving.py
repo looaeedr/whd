@@ -3811,7 +3811,8 @@ def _restore_receiving_assembly_after_modal(owner, namespace):
                         "NFB_QUANTITY_INHERITED_MODEL_NEEDS_RESELECTION:"
                     ):
                         raise
-                    designer.settings_status_var.set(str(exc))
+                    from .receiving_settings_preview_2d import receiving_settings_error_text
+                    designer.settings_status_var.set(receiving_settings_error_text(exc, committed=True))
             return result
         scheduler.executor = execute_with_receiving_receipt
 

@@ -41,7 +41,7 @@ def resolved_batch(app):
 @pytest.mark.parametrize("family,first_count,second_count", [
     ("金庫型", 30, 20), ("受電箱", 30, 20), ("自訂", 30, 20),
     ("金庫型", 6, 4), ("金庫型", 3, 2)])
-def test_selectable_family_save_reload_real_output_custom_bom(family, first_count, second_count, tmp_path, monkeypatch):
+def test_selectable_family_save_reload_real_output_custom_bom(family, first_count, second_count, tmp_path, monkeypatch, caplog):
     import tkinter as tk
     from tkinter import messagebox, filedialog
     import gui
@@ -113,7 +113,9 @@ def test_selectable_family_save_reload_real_output_custom_bom(family, first_coun
             # Shihlin CSV model. No stale physical preview may be shown.
             preview = win._phase6_receiving_preview_2d
             assert not preview.requests
-            assert "NFB_QUANTITY_INHERITED_MODEL_NEEDS_RESELECTION" in preview.status.get()
+            assert "品牌不符" in preview.status.get() and "重新選擇開關型號" in preview.status.get()
+            assert "NFB_QUANTITY_INHERITED_MODEL_NEEDS_RESELECTION" not in preview.status.get()
+            assert "NFB_QUANTITY_INHERITED_MODEL_NEEDS_RESELECTION:" in caplog.text
             # #1331 defines switch-configuration layers, not sheet multiplicity.
             # Its future switch DXF is not an authority for inventing another door.
             assert ws.snapshot()["receiving_quantity_box"]["door_state"]["inner_doors"] == actual_doors

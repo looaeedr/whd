@@ -5,6 +5,9 @@ nothing is flattened into individual manufacturing sheet drawings.
 """
 from __future__ import annotations
 
+import logging
+import re
+
 from ae_engine import manufacturing_api
 from whd_theme import apply_mpl_dark_theme
 
@@ -67,6 +70,39 @@ def projected_assembly_parts(request):
         (role, key, _projected_outline(triangles))
         for role, key, triangles in _assembly_world_meshes(request)
     )
+
+
+def receiving_settings_error_text(error, *, committed=False):
+    """Keep engine diagnostics in the log, and present actionable operator text."""
+    detail = str(error)
+    logging.getLogger(__name__).warning("Receiving settings rejected (committed=%s): %s", committed, detail)
+    if detail.startswith("NFB_QUANTITY_INHERITED_MODEL_NEEDS_RESELECTION:"):
+        return "繼承的開關型號與目前品牌不符，請在孔型版本的開關設定重新選擇開關型號。"
+    if detail.startswith("不能輸出 DXF："):
+        rows = detail.removeprefix("不能輸出 DXF：").split("；")
+        matches = [re.fullmatch(r"quantity-v[1-9][0-9]*／(封頭|封尾)／特徵 [1-9][0-9]* 越界或失效", row) for row in rows]
+        if all(matches):
+            roles = "、".join(dict.fromkeys(match.group(1) for match in matches))
+            return f"有孔型版本的{roles}孔位越界或失效，請核對各版本孔位與共用箱體尺寸。"
+    if detail == "目前未連接既有 Hole Editor":
+        return "目前無法開啟孔位編輯器，請重新開啟折彎設計畫面後再試。"
+    if detail in ("BOX_BODY_PIECE_OUTSIDE_DATUM_INVALID", "BOX_BODY_PIECE_OUTSIDE_DATUM_INCOMPLETE"):
+        return "箱身分片的包外尺寸來源無效或不完整，請重新開啟專案並核對箱身結構。"
+    if detail == "資料來源不可製造":
+        return "資料來源不可製造，請核對目前板件及尺寸設定。"
+    if detail in ("寬必須輸入正整數毫米", "高必須輸入正整數毫米", "深必須輸入正整數毫米"):
+        return detail + "，請重新輸入。"
+    if detail in ("新 W 不符合門分割", "新 H 不符合門分割", "新尺寸無法套用：門分割資料不完整"):
+        return "新尺寸與門分割不相容，請核對門格與箱體寬高。"
+    if detail == "不支援的開關品牌":
+        return "不支援的開關品牌，請重新選取。"
+    if "內門層數" in detail:
+        return "內門層數不合法，請選擇一層或兩層。"
+    if detail in ("Receiving set_index out of range", "Receiving bay_index out of range", "Receiving Bay selection index out of range"):
+        return "所選套或連已不存在，請重新選取。"
+    if committed:
+        return "已保留提交的設定，但無法重建預覽；請核對板件、尺寸與來源後重新開啟預覽。"
+    return "受電箱設定來源或輸入不符，請重新選取套／連並核對本次設定。"
 
 
 class CommittedPreviewError(ValueError):
@@ -206,7 +242,7 @@ class ReceivingSettingsPreview2D:
         self.ax.set_axis_off()
         self._home = (self.ax.get_xlim(), self.ax.get_ylim())
         self._sync_visibility_controls()
-        self.status.set("設定已提交；2D 預覽失敗：" + str(message))
+        self.status.set("設定已提交；2D 預覽失敗：" + receiving_settings_error_text(message, committed=True))
         self.canvas.draw_idle()
 
     def _sync_visibility_controls(self):
