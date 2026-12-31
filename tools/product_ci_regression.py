@@ -692,8 +692,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_primary_fixed_group_batch.py": 4,
     "tests/test_issue3508_primary_source_workspace.py": 9,
     "tests/test_issue3508_wire_pull_physical_face_selection_engine_api.py": 11,
-    # Same run: complete suite 356.23s, lane 10 987.51s (1234.56s on 52849727839).
-    "tests/test_issue3508_rear_fixed_pairs_project_persistence.py": 10,
+    # Run 52873026050: lane 10 timed out at 99%; whole suite ~325s, lane 6 920.44s.
+    "tests/test_issue3508_rear_fixed_pairs_project_persistence.py": 6,
     "tests/test_issue3508_remove_confirmed_rear_cover_main.py": 11,
     "tests/test_issue3511_primary_wire_pull_main_export.py": 11,
     # Same run: lane 12 timed out; whole suite 622.96s, lane 13 988.84s.
