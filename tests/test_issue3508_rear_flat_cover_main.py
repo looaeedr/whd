@@ -224,7 +224,7 @@ def test_main_rear_flat_cover_source_roundtrip(tmp_path, monkeypatch, caplog):
 
 
 @pytest.mark.parametrize("entry", ("designer", "main"))
-@pytest.mark.parametrize("reason", ("rear_owner", "folded_source", "invalid_json", "missing", "schema", "missing_snapshot"))
+@pytest.mark.parametrize("reason", ("rear_owner", "folded_source", "shared_strip", "invalid_json", "missing", "schema", "missing_snapshot"))
 def test_project_read_refusal_is_chinese_and_keeps_original_project(
     tmp_path, monkeypatch, caplog, entry, reason,
 ):
@@ -276,6 +276,21 @@ def test_project_read_refusal_is_chinese_and_keeps_original_project(
         bad.write_text(json.dumps(raw, ensure_ascii=False))
         expected = ("折蓋", "來源", "請重新")
         exc_type = ValueError
+    elif reason == "shared_strip":
+        from tests.test_issue3509_left_shared_opening_folded_strip_check import make
+        from ae_engine.cabinet_types.wire_pull_shared_opening_strip_check import StripScrewPlacement
+        source_strip = make(25., 3.)
+        saved, _ = api.confirm_wire_pull_left_shared_opening_strip_check(
+            source_strip, expected_snapshot=source_strip, identity=("box_body", "left"),
+            seam_u=130., strip_thickness_mm=3., cover_thickness_mm=3.,
+            screws=(StripScrewPlacement("a", 0, 117., 180., 9., 13., 0, 5.1),
+                    StripScrewPlacement("b", 1, 143., 180., 9., 13., 90, 5.1)))
+        write_project(bad, {"schema": PROJECT_SCHEMA, "snapshot": saved})
+        raw = json.loads(bad.read_text())
+        raw["snapshot"]["wire_pull_standard"]["left_shared_opening_strip_check"]["base_sha256"] = "0"*64
+        bad.write_text(json.dumps(raw, ensure_ascii=False))
+        expected = ("共開口固定條", "板件來源與原專案不一致", "重新選擇有效的原始存檔")
+        exc_type = ValueError
     elif reason == "invalid_json":
         bad.write_text('{"snapshot":', encoding="utf-8")
         expected = ("檔案內容", "不完整", "請重新")
@@ -303,6 +318,8 @@ def test_project_read_refusal_is_chinese_and_keeps_original_project(
         assert original_reason == "WIRE_PULL_REAR_COVER_PROJECT_OWNER_INVALID"
     if reason == "folded_source":
         assert original_reason == "WIRE_PULL_FOLD_CHECK_SOURCE_CHANGED"
+    if reason == "shared_strip":
+        assert original_reason == "WIRE_PULL_SHARED_STRIP_PROJECT_SOURCE_CHANGED"
     shown, callback_calls = [], []
     monkeypatch.setattr(filedialog, "askopenfilename", lambda **kw: str(bad))
     monkeypatch.setattr(messagebox, "showerror", lambda title, message, **kw: shown.append((title, message)))

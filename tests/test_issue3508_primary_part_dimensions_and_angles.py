@@ -744,3 +744,44 @@ def _check_saved_rear_fold_main(tmp_path, monkeypatch, *, paired):
         assert not errors,errors
     finally:
         root.destroy()
+
+
+def test_saved_rear_fold_navigation_retains_physical_manual_editor_target(tmp_path):
+    """Original menu controller selects an actual physical v3 sheet, not the overlay."""
+    from types import SimpleNamespace
+    from gui_modules.application.wire_pull_source_controls import WirePullSourceControls
+    from phase6_project_controller import Phase6ProjectController
+
+    path = tmp_path / "v3.p6fold"
+    path.write_bytes((Path(__file__).parent / "fixtures/issue3508_wire_pull_rear_fixed_pairs_v3.p6fold").read_bytes())
+    saved = read_project(path)["snapshot"]
+    result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=saved))
+    ctl = WirePullSourceControls.__new__(WirePullSourceControls)
+    ctl.controller = Phase6ProjectController(read_project=read_project, write_project=write_project,
+                                             schema=PROJECT_SCHEMA, route_wire_pull=True)
+    ctl.controller.load_wire_pull_preview(path)
+    ctl._committed_result = result
+    ctl._identities = api.wire_pull_selectable_face_ids(result.geometry)
+    ctl._mesh_selected_face, ctl._confirmed_face = ("box_body", "rear"), None
+    ctl._face_selection_opening_draft = None
+    ctl._flat_cover_fold_edit = ctl._preview = None
+    ctl._dirty = False
+    interp = tk.Tcl()
+    ctl._assembly_face_mode = tk.StringVar(interp, value="opening")
+    ctl.designer = SimpleNamespace(_phase6_3d_display_mode="assembly",
+                                   designer_workspace=SimpleNamespace(active_part=None))
+    def bind(key):
+        ctl.designer.designer_workspace.active_part = key
+        ctl.designer._phase6_3d_display_mode = "single"
+        return True
+    ctl._bind_active_part_profiles = bind
+    ctl._select = lambda identity: setattr(ctl, "_mesh_selected_face", identity)
+    ctl._sync_flat_cover_fold_buttons = lambda: None
+    assert ctl._saved_rear_manual_part() is None
+    for key in ("box_body", "head", "tail", "lid"):
+        assert ctl.activate_part(key)
+        assert ctl.designer._phase6_3d_display_mode == "single"
+        assert ctl._saved_rear_manual_part() == key
+        assert api.wire_pull_selectable_face_render_part(result.geometry, ctl._mesh_selected_face) == key
+        assert ctl._mesh_selected_face != ("box_body", "rear")
+    assert ctl.controller.committed_snapshot() == saved

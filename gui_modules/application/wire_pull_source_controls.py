@@ -4079,9 +4079,21 @@ class WirePullSourceControls:
             self.status.set('請先確認或取消目前原板尺寸預覽，再切換板件。')
             return True
         if self._flat_cover_fold_available(key):
+            previous_face = getattr(self, "_mesh_selected_face", None)
             if self.designer._phase6_3d_display_mode == 'assembly':
                 self._cancel_face()
             bound = self._bind_active_part_profiles(key)
+            snapshot = self.controller.committed_snapshot() or {}
+            if bound and snapshot.get('wire_pull_standard', {}).get('version') == 3:
+                # The original-part Fold view must retain the same physical
+                # manual-hole selection contract as the assembly navigator.
+                # The covered rear face is not the original body owner.
+                geometry = self._committed_result.geometry
+                eligible = tuple(face for face in self._identities
+                                 if api.wire_pull_saved_rear_manual_editor_part(
+                                     snapshot, geometry, face) == key)
+                self._select(previous_face if previous_face in eligible else
+                             (eligible[0] if eligible else None))
             self._sync_flat_cover_fold_buttons()
             return bound
         if self._cover_transaction():

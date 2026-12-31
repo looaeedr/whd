@@ -113,6 +113,8 @@ def project_load_error_text(error: Exception) -> str:
     logging.getLogger(__name__).warning("Project load rejected: %s", detail, exc_info=True)
     if detail == "WIRE_PULL_REAR_COVER_PROJECT_OWNER_INVALID":
         return "後蓋的板件來源與原專案不一致，請重新選擇有效的原始存檔。"
+    if detail == "WIRE_PULL_SHARED_STRIP_PROJECT_SOURCE_CHANGED":
+        return "共開口固定條的板件來源與原專案不一致，請重新選擇有效的原始存檔。"
     if detail == "WIRE_PULL_FOLD_CHECK_SOURCE_CHANGED":
         return "折蓋的來源已變更，請重新開啟原始存檔並核對板件。"
     if isinstance(error, FileNotFoundError):
