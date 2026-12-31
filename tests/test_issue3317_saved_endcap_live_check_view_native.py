@@ -27,7 +27,7 @@ def _select_head(app):
 
 
 @pytest.mark.parametrize("saved_mode", ("RELIEF_HOLE", "ROUND_R"))
-def test_native_saved_head_2d3d_reopen_ignores_unsaved_live_switch(tmp_path, messages, saved_mode):
+def test_native_saved_head_2d3d_reopen_ignores_unsaved_live_switch(tmp_path, messages, saved_mode, caplog):
     import tkinter as tk
     from gui import BoxCalculatorGUI
 
@@ -84,10 +84,9 @@ def test_native_saved_head_2d3d_reopen_ignores_unsaved_live_switch(tmp_path, mes
         assert "避空前，不含左圖所選圓角／孔" in (
             view._saved_endcap_check_3d_warning.cget("text")
         )
-        assert "Pre-relief 3D" in view._saved_endcap_check_3d_figure.axes[0].get_title()
-        assert "NO selected R / relief hole" in (
-            view._saved_endcap_check_3d_figure.axes[0].get_title()
-        )
+        title = view._saved_endcap_check_3d_figure.axes[0].get_title()
+        assert "避空前 3D" in title and "不含所選圓角／避空孔" in title and "不可加工" in title
+        assert "Pre-relief" not in title and "NO selected" not in title
         model = fresh._make_original_fold_designer_snapshot()
         # The root snapshot is NOT the selected Head's physical payload.
         # Prove the Engine still rejects this mismatched SHA; never relax
@@ -154,9 +153,12 @@ def test_native_saved_head_2d3d_reopen_ignores_unsaved_live_switch(tmp_path, mes
         assert not view.winfo_exists()
         _select_head(fresh)
         messages.clear()
+        caplog.clear()
         fresh.v_miter_check_source_button.invoke()
         assert messages and messages[-1][0] == "error"
-        assert "V_MITER_LIVE_SOURCE_CHANGED" in messages[-1][1][1]
+        assert "來源已變更" in messages[-1][1][1] and "重新確認原板" in messages[-1][1][1]
+        assert "V_MITER_LIVE_SOURCE_CHANGED" not in messages[-1][1][1]
+        assert "V_MITER_LIVE_SOURCE_CHANGED" in caplog.text
         assert getattr(fresh, "_endcap_live_saved_check_window", None) is None
 
         # A fresh, valid project switch cannot keep a previous window.

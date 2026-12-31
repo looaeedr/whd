@@ -16,7 +16,7 @@ from tests.test_issue3509_left_shared_opening_folded_strip_check import make
 @pytest.mark.requires_tk_display
 @pytest.mark.skipif(sys.platform.startswith('linux') and not os.environ.get('DISPLAY'),
                     reason='requires native Tk display')
-def test_main_opens_strip_two_covers_and_shared_screws_without_allowing_dxf(tmp_path, monkeypatch):
+def test_main_opens_strip_two_covers_and_shared_screws_without_allowing_dxf(tmp_path, monkeypatch, caplog):
     import gui
     import fold_designer_bridge as bridge
 
@@ -75,7 +75,10 @@ def test_main_opens_strip_two_covers_and_shared_screws_without_allowing_dxf(tmp_
         bad.write_text(json.dumps(bad_payload,ensure_ascii=False),encoding='utf-8')
         current=d._phase6_committed_source_result
         open_(bad)
-        assert 'WIRE_PULL_SHARED_STRIP_PROJECT_SOURCE_CHANGED' in errors[-1]
+        assert '共開口固定條的板件來源與原專案不一致' in errors[-1]
+        assert '重新選擇有效的原始存檔' in errors[-1]
+        assert 'WIRE_PULL_SHARED_STRIP_PROJECT_SOURCE_CHANGED' not in errors[-1]
+        assert 'WIRE_PULL_SHARED_STRIP_PROJECT_SOURCE_CHANGED' in caplog.text
         assert host.project_controller.committed_snapshot()==after and d._phase6_committed_source_result is current
         assert sha256(confirmed.read_bytes()).hexdigest()==sha256(before_bytes).hexdigest()
         assert not callbacks

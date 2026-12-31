@@ -142,8 +142,11 @@ def exercise_main(source, original, opened, old_dxfs, tmp_path, monkeypatch, cap
         raw=json.loads(saved.read_text());raw['snapshot']['wire_pull_standard']['rear_flat_cover']['host_face']='right'
         bad.write_text(json.dumps(raw,ensure_ascii=False))
         files_before=fingerprints((source,saved,bad))
+        caplog.clear()
         open_main(bad)
-        assert messages and 'WIRE_PULL_REAR_COVER_PROJECT_OWNER_INVALID' in messages[-1][1],messages
+        assert messages and "後蓋" in messages[-1][1] and "來源" in messages[-1][1] and "請重新選擇" in messages[-1][1], messages
+        assert "WIRE_PULL_REAR_COVER_PROJECT_OWNER_INVALID" not in messages[-1][1]
+        assert "WIRE_PULL_REAR_COVER_PROJECT_OWNER_INVALID" in caplog.text
         assert Path(controller.project_path)==saved
         view(4,four)
         assert fingerprints((source,saved,bad))==files_before
@@ -218,3 +221,128 @@ def test_main_rear_flat_cover_source_roundtrip(tmp_path, monkeypatch, caplog):
     receipt=api.inspect_wire_pull_saved_export(paths[1])
     api.save_wire_pull_saved_project_dxf(paths[1],old,expected_source_sha256=receipt.source_sha256)
     exercise_main(*paths, old, tmp_path, monkeypatch, caplog)
+
+
+@pytest.mark.parametrize("entry", ("designer", "main"))
+@pytest.mark.parametrize("reason", ("rear_owner", "folded_source", "shared_strip", "invalid_json", "missing", "schema", "missing_snapshot"))
+def test_project_read_refusal_is_chinese_and_keeps_original_project(
+    tmp_path, monkeypatch, caplog, entry, reason,
+):
+    from types import SimpleNamespace
+    import phase6_project_file as file_owner
+    from phase6_project_controller import Phase6ProjectController
+    from gui_modules.application import fold_designer_composition_state as designer_actions
+    from gui_modules import project_actions
+    from test_issue3508_wire_pull_physical_face_selection_engine_api import _rear_project_source
+
+    bare, opening = _rear_project_source()
+    source = write_project(tmp_path / "original.p6fold", {"schema": PROJECT_SCHEMA, "snapshot": bare})
+    active = Phase6ProjectController(read_project=read_project, write_project=write_project,
+                                    schema=PROJECT_SCHEMA, route_wire_pull=True)
+    active.load_wire_pull_preview(source)
+    before = active.committed_snapshot(), active.project_path, active.project_load_epoch
+    receipt = api.inspect_wire_pull_saved_export(source)
+    out = tmp_path / "original-dxf"
+    api.save_wire_pull_saved_project_dxf(source, out, expected_source_sha256=receipt.source_sha256)
+    old = fingerprints(out.glob("*.dxf"))
+    assert len(old) == 4
+    import ezdxf
+    assert all(ezdxf.readfile(p).units == 4 and not ezdxf.readfile(p).audit().errors
+               for p in out.glob("*.dxf"))
+
+    bad = tmp_path / "invalid.p6fold"
+    if reason == "rear_owner":
+        cover = api.edit_wire_pull_rear_flat_cover_source(opening, enabled=True, cover_thickness_mm=2)
+        write_project(bad, {"schema": PROJECT_SCHEMA, "snapshot": cover})
+        raw = json.loads(bad.read_text())
+        raw["snapshot"]["wire_pull_standard"]["rear_flat_cover"]["host_face"] = "right"
+        bad.write_text(json.dumps(raw, ensure_ascii=False))
+        expected = ("後蓋", "來源", "請重新")
+        exc_type = ValueError
+    elif reason == "folded_source":
+        from ae_engine.contracts import FoldProfileSegment
+        from ae_engine.assembly_joint import AssemblyJoint, AssemblyJointRelation, AssemblyJointSource
+        from tests.test_issue3508_wire_pull_part_fold_inputs import _source
+        joint = AssemblyJoint("check-cover-left", "check-cover", "box_body", "inner", "left",
+                              AssemblyJointRelation.OVERLAY, source=AssemblyJointSource.USER_ADDED, direction="-X")
+        profile = (FoldProfileSegment(20, -90, phase6_key="fold"),
+                   FoldProfileSegment(180, None, core="core", phase6_key="core"))
+        saved = api.confirm_wire_pull_folded_cover_check_source(
+            _source(), host_identity=("box_body", "left"), host_edge="u_min", fold_axis="X",
+            profile=profile, span=100, thickness=4, joint=joint)
+        write_project(bad, {"schema": PROJECT_SCHEMA, "snapshot": saved})
+        raw = json.loads(bad.read_text())
+        raw["snapshot"]["wire_pull_standard"]["spec"]["width"] += 1
+        bad.write_text(json.dumps(raw, ensure_ascii=False))
+        expected = ("折蓋", "來源", "請重新")
+        exc_type = ValueError
+    elif reason == "shared_strip":
+        from tests.test_issue3509_left_shared_opening_folded_strip_check import make
+        from ae_engine.cabinet_types.wire_pull_shared_opening_strip_check import StripScrewPlacement
+        source_strip = make(25., 3.)
+        saved, _ = api.confirm_wire_pull_left_shared_opening_strip_check(
+            source_strip, expected_snapshot=source_strip, identity=("box_body", "left"),
+            seam_u=130., strip_thickness_mm=3., cover_thickness_mm=3.,
+            screws=(StripScrewPlacement("a", 0, 117., 180., 9., 13., 0, 5.1),
+                    StripScrewPlacement("b", 1, 143., 180., 9., 13., 90, 5.1)))
+        write_project(bad, {"schema": PROJECT_SCHEMA, "snapshot": saved})
+        raw = json.loads(bad.read_text())
+        raw["snapshot"]["wire_pull_standard"]["left_shared_opening_strip_check"]["base_sha256"] = "0"*64
+        bad.write_text(json.dumps(raw, ensure_ascii=False))
+        expected = ("共開口固定條", "板件來源與原專案不一致", "重新選擇有效的原始存檔")
+        exc_type = ValueError
+    elif reason == "invalid_json":
+        bad.write_text('{"snapshot":', encoding="utf-8")
+        expected = ("檔案內容", "不完整", "請重新")
+        exc_type = json.JSONDecodeError
+    elif reason == "missing":
+        expected = ("找不到", "專案檔案", "請重新")
+        exc_type = FileNotFoundError
+    elif reason == "schema":
+        raw = json.loads(source.read_text())
+        raw["schema"] = "unknown_schema"
+        bad.write_text(json.dumps(raw, ensure_ascii=False))
+        expected = ("專案格式", "不支援", "請重新")
+        exc_type = ValueError
+    else:
+        raw = json.loads(source.read_text())
+        raw.pop("snapshot")
+        bad.write_text(json.dumps(raw, ensure_ascii=False))
+        expected = ("專案資料未通過驗證", "重新選擇有效的原始存檔", "診斷紀錄")
+        exc_type = ValueError
+    originals = fingerprints(p for p in (source, bad) if p.exists())
+    with pytest.raises(exc_type) as physical:
+        read_project(bad)
+    original_reason = str(physical.value)
+    if reason == "rear_owner":
+        assert original_reason == "WIRE_PULL_REAR_COVER_PROJECT_OWNER_INVALID"
+    if reason == "folded_source":
+        assert original_reason == "WIRE_PULL_FOLD_CHECK_SOURCE_CHANGED"
+    if reason == "shared_strip":
+        assert original_reason == "WIRE_PULL_SHARED_STRIP_PROJECT_SOURCE_CHANGED"
+    shown, callback_calls = [], []
+    monkeypatch.setattr(filedialog, "askopenfilename", lambda **kw: str(bad))
+    monkeypatch.setattr(messagebox, "showerror", lambda title, message, **kw: shown.append((title, message)))
+
+    def actual_load(path, **_):
+        callback_calls.append(str(path))
+        return active.load_wire_pull_preview(path)
+
+    root = tk.Tcl()
+    if entry == "designer":
+        composition = SimpleNamespace(app=SimpleNamespace(root=root, _project_load_callback=actual_load),
+                                      _required=lambda ns, name: ns[name])
+        assert designer_actions.load_project_file(composition, {"_phase6_project_file": file_owner}) is None
+        assert not callback_calls  # real reader rejects before the existing callback
+    else:
+        host = SimpleNamespace(root=root, load_phase6_project=actual_load)
+        assert project_actions.open_phase6_project(host) is None
+        assert callback_calls == [str(bad)]  # real controller rejects before adoption
+    assert len(shown) == 1 and shown[0][0] == "讀檔失敗"
+    assert all(piece in shown[0][1] for piece in expected), shown
+    assert original_reason not in shown[0][1]
+    assert original_reason in caplog.text
+    assert (active.committed_snapshot(), active.project_path, active.project_load_epoch) == before
+    assert fingerprints(p for p in (source, bad) if p.exists()) == originals
+    assert bad.exists() == (reason != "missing")
+    assert fingerprints(out.glob("*.dxf")) == old

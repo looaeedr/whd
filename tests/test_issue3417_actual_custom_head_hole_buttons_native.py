@@ -53,7 +53,7 @@ def _source_circle(scene):
 
 @pytest.mark.parametrize("mode", ("ROUND_R", "RELIEF_HOLE"))
 def test_real_custom_head_hole_capture_save_new_tk_open_view_and_move_reject(
-    tmp_path, monkeypatch, mode,
+    tmp_path, monkeypatch, mode, caplog,
 ):
     from tkinter import messagebox
     from gui import BoxCalculatorGUI
@@ -146,9 +146,12 @@ def test_real_custom_head_hole_capture_save_new_tk_open_view_and_move_reject(
             circle.center.x + 13
         )
         messages.clear()
+        caplog.clear()
         fresh.v_miter_check_source_button.invoke()
         assert messages and messages[-1][0] == "error"
-        assert "V_MITER_LIVE_SOURCE_CHANGED" in messages[-1][1][1]
+        assert "來源已變更" in messages[-1][1][1] and "重新確認原板" in messages[-1][1][1]
+        assert "V_MITER_LIVE_SOURCE_CHANGED" not in messages[-1][1][1]
+        assert "V_MITER_LIVE_SOURCE_CHANGED" in caplog.text
         assert getattr(fresh, "_endcap_live_saved_check_window", None) is None
         assert path.read_bytes() == original_bytes
     finally:

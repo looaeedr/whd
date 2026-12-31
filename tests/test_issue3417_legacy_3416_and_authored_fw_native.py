@@ -108,7 +108,7 @@ finally:
 
 
 def test_original_3416_native_saved_nohole_opens_without_drift_but_w_change_rejects(
-    tmp_path, monkeypatch,
+    tmp_path, monkeypatch, caplog,
 ):
     from tkinter import messagebox
     original_file = tmp_path / "unchanged-native-3416.p6fold"
@@ -178,8 +178,11 @@ def test_original_3416_native_saved_nohole_opens_without_drift_but_w_change_reje
         close_saved_live_check_window(app)
         app.w_var.set(str(float(app.w_var.get()) + 10))
         errors.clear()
+        caplog.clear()
         app.v_miter_check_source_button.invoke()
-        assert errors and "V_MITER_LIVE_SOURCE_CHANGED" in errors[-1][1]
+        assert errors and "來源已變更" in errors[-1][1] and "重新確認原板" in errors[-1][1]
+        assert "V_MITER_LIVE_SOURCE_CHANGED" not in errors[-1][1]
+        assert "V_MITER_LIVE_SOURCE_CHANGED" in caplog.text
         assert getattr(app, "_endcap_live_saved_check_window", None) is None
         assert original_file.read_bytes() == original_bytes
         # A real authored -75.5 degree lower FW change on that SAME old
@@ -201,8 +204,11 @@ def test_original_3416_native_saved_nohole_opens_without_drift_but_w_change_reje
         assert any(row.phase6_key == "fw" and row.angle == -75.5
                    for row in edited_spec.fold_profile_y)
         errors.clear()
+        caplog.clear()
         app.v_miter_check_source_button.invoke()
-        assert errors and "V_MITER_LIVE_SOURCE_CHANGED" in errors[-1][1]
+        assert errors and "來源已變更" in errors[-1][1] and "重新確認原板" in errors[-1][1]
+        assert "V_MITER_LIVE_SOURCE_CHANGED" not in errors[-1][1]
+        assert "V_MITER_LIVE_SOURCE_CHANGED" in caplog.text
         assert getattr(app, "_endcap_live_saved_check_window", None) is None
         assert original_file.read_bytes() == original_bytes
     finally:
@@ -212,7 +218,7 @@ def test_original_3416_native_saved_nohole_opens_without_drift_but_w_change_reje
 
 @pytest.mark.parametrize("mode", ("ROUND_R", "RELIEF_HOLE"))
 def test_native_authored_lower_fw_minus_75_5_invalidates_old_saved_digest(
-    tmp_path, monkeypatch, mode,
+    tmp_path, monkeypatch, mode, caplog,
 ):
     from tkinter import messagebox
     errors = []
@@ -265,8 +271,11 @@ def test_native_authored_lower_fw_minus_75_5_invalidates_old_saved_digest(
         # The saved digest is bound to the original signed Fold even if the
         # physically drawn 2D BEND segment stayed at the same location.
         errors.clear()
+        caplog.clear()
         fresh.v_miter_check_source_button.invoke()
-        assert errors and "V_MITER_LIVE_SOURCE_CHANGED" in errors[-1][1]
+        assert errors and "來源已變更" in errors[-1][1] and "重新確認原板" in errors[-1][1]
+        assert "V_MITER_LIVE_SOURCE_CHANGED" not in errors[-1][1]
+        assert "V_MITER_LIVE_SOURCE_CHANGED" in caplog.text
         assert getattr(fresh, "_endcap_live_saved_check_window", None) is None
         assert getattr(fresh, ATTR)["head"]["bottom_left"] == original
         # Fresh capture of the actually authored -75.5 Fold is accepted,

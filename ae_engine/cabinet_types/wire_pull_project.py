@@ -875,12 +875,14 @@ def _edit_verified_parent_fold_source(base, part_key, axis, operator_rows, *, op
     return updated
 
 
-def _edit_rear_cover_check_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bounds=None):
-    """Replay the saved v2 CHECK using the original opening and cover owners."""
+def _edit_rear_cover_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bounds=None):
+    """Replay the saved rear cover and, only for v3, the exact confirmed pair set."""
     from ..project_feature_codec import _decode
 
     source = _decode(snapshot)
-    original, _, _ = _restore_project(source)
+    original, _, _, old_pairs = _restore_project(
+        source, include_rear_fixed_holes=False, return_fixed_holes=True,
+    )
     cover_t = original.spec.rear_flat_cover_thickness_mm
     if cover_t is None:
         raise ValueError("WIRE_PULL_REAR_COVER_PROJECT_SOURCE_REQUIRED")
@@ -892,10 +894,29 @@ def _edit_rear_cover_check_fold_source(snapshot, part_key, axis, operator_rows, 
     )
     if updated == base:
         return deepcopy(snapshot)
-    # The original v2 physical resolver rechecks actual rear contact, opening
-    # reprojection, surrounding stock, all holes and cover identity. No v3
-    # pairing receipt or manufacturing qualification is copied or issued.
-    return edit_rear_flat_cover_source(updated, enabled=True, cover_thickness_mm=cover_t)
+    # The original physical resolver rechecks rear contact, opening
+    # reprojection, surrounding stock, all holes and the cover identity.
+    candidate = edit_rear_flat_cover_source(updated, enabled=True, cover_thickness_mm=cover_t)
+    if old_pairs is None:
+        return candidate  # v2 CHECK has no previously confirmed pair set.
+    # An already-confirmed v3 may survive only if every previously verified
+    # physical pair is identical. Use the same replay as the existing v3
+    # left-opening edit; do not call Confirm or promote a CHECK.
+    proposal, _, physical = _restore_project(candidate)
+    from .wire_pull_holes import _propose_rear_flat_cover_fixed_holes_check_from_source
+    pairs = _propose_rear_flat_cover_fixed_holes_check_from_source(
+        proposal, physical, ('box_body', 'rear'),
+    )
+    if (pairs.members != old_pairs.members
+            or _rear_fixed_holes_record(pairs) != _rear_fixed_holes_record(old_pairs)
+            or pairs.pitch_mm != old_pairs.pitch_mm
+            or pairs.opening_bounds_xy != old_pairs.opening_bounds_xy
+            or pairs.support_bounds_xy != old_pairs.support_bounds_xy
+            or pairs.existing_member_ids != old_pairs.existing_member_ids):
+        raise ValueError('WIRE_PULL_REAR_FIXED_HOLES_SOURCE_CHANGED')
+    result = _source_snapshot(proposal.spec, proposal, physical=pairs.geometry, rear_fixed_holes=pairs)
+    _restore_project(result)
+    return result
 
 
 def edit_part_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bounds=None):
@@ -925,9 +946,9 @@ def edit_part_fold_source(snapshot, part_key, axis, operator_rows, *, opening_bo
         raise ValueError('WIRE_PULL_LEFT_PAIR_PROJECT_EDIT_REQUIRED')
 
     version = snapshot.get(KEY, {}).get("version")
-    if type(version) is int and version == 2:
-        return _edit_rear_cover_check_fold_source(snapshot, part_key, axis, operator_rows,
-                                                 opening_bounds=opening_bounds)
+    if type(version) is int and version in (2, 3):
+        return _edit_rear_cover_fold_source(snapshot, part_key, axis, operator_rows,
+                                            opening_bounds=opening_bounds)
     if type(version) is int and version in (16, 20):
         from .wire_pull_head_tail_flat_cover_project import edit_fold_source
         return edit_fold_source(snapshot, part_key, axis, operator_rows,

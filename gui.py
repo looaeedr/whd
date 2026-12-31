@@ -1036,7 +1036,7 @@ class Phase6ApplicationHost:
         )
         from gui_modules.application.endcap_live_v_check_view import (
             close_saved_live_check_window, show_saved_endcap_live_check_window,
-            show_saved_endcap_live_bottom_pair_window,
+            show_saved_endcap_live_bottom_pair_window, saved_endcap_check_error_text,
         )
         # Invalidate first: even a stale replay or project change cannot
         # leave yesterday's candidate displayed as the current saved source.
@@ -1064,7 +1064,7 @@ class Phase6ApplicationHost:
                         self, snapshot, replayed,
                     )
                 except (TypeError, ValueError) as exc:
-                    unavailable = str(exc)
+                    unavailable = saved_endcap_check_error_text(exc, operation="pair")
                 return show_saved_endcap_live_bottom_pair_window(
                     self, replayed,
                     one_sheet_check=one_sheet,
@@ -1077,19 +1077,21 @@ class Phase6ApplicationHost:
         except (TypeError, ValueError, KeyError) as exc:
             messagebox.showerror(
                 "V 型斜接｜試算來源無效",
-                f"Engine 拒絕保存的未認證 V 型來源：{exc}",
+                saved_endcap_check_error_text(exc),
             )
             return None
 
     def capture_endcap_live_v_miter_check_source(self):
         from gui_modules.application.endcap_live_v_check_consumer import capture_current
-        from gui_modules.application.endcap_live_v_check_view import close_saved_live_check_window
+        from gui_modules.application.endcap_live_v_check_view import (
+            close_saved_live_check_window, saved_endcap_check_error_text,
+        )
         # An old popup may not survive an unsuccessful replacement capture.
         close_saved_live_check_window(self)
         try:
             row = capture_current(self)
         except (TypeError, ValueError) as exc:
-            messagebox.showerror("V 型斜接｜CHECK 來源未保存", str(exc))
+            messagebox.showerror("V 型斜接｜CHECK 來源未保存", saved_endcap_check_error_text(exc))
             return None
         messagebox.showinfo(
             "V 型斜接｜CHECK 來源",
@@ -1215,6 +1217,7 @@ class Phase6ApplicationHost:
 
     def export_v_miter_whole_sheet_check_dxf(self):
         """Save only a fresh Engine CHECK/DATUM diagnostic, not a production DXF."""
+        from gui_modules.application.endcap_live_v_check_view import whole_sheet_check_export_error_text
         part_key = self._current_manual_corner_part_key()
         if not self._corner_part_type_editable(part_key):
             messagebox.showerror("V 型斜接 CHECK", "目前板件不可進行 V 型試算。")
@@ -1233,7 +1236,7 @@ class Phase6ApplicationHost:
                 )
         except (TypeError, ValueError) as exc:
             messagebox.showerror(
-                "V 型斜接 CHECK", f"無法產生整片試算圖：{exc}",
+                "V 型斜接 CHECK", whole_sheet_check_export_error_text(exc),
             )
             return None
         target_path = filedialog.asksaveasfilename(
@@ -1262,7 +1265,7 @@ class Phase6ApplicationHost:
             )
         except (TypeError, ValueError, OSError) as exc:
             messagebox.showerror(
-                "V 型斜接 CHECK", f"試算 DXF 未儲存：{exc}",
+                "V 型斜接 CHECK", whole_sheet_check_export_error_text(exc, saving=True),
             )
             return None
         messagebox.showinfo(

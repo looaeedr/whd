@@ -5,6 +5,8 @@ These functions remain methods of Phase6ApplicationHost through explicit aliasin
 authority; this module owns only the existing GUI action wrappers.
 """
 from pathlib import Path
+import logging
+import json
 from tkinter import filedialog, messagebox
 
 from phase6_project_file import PROJECT_EXTENSION as PHASE6_PROJECT_EXTENSION
@@ -35,6 +37,27 @@ def _block_head_corner_preview_save(host):
     return True
 
 
+def project_save_error_text(error: Exception, *, pending_settings=False) -> str:
+    """Report actionable save refusals; preserve the diagnostic only in logs."""
+    detail = str(error)
+    logging.getLogger(__name__).warning("Project save rejected: %s", detail, exc_info=True)
+    if detail == "MANUFACTURING_RELIEF_CLEARANCE_INVALID":
+        return "淨空距離必須輸入有效數值，請修正淨空設定後再儲存；原存檔不變。"
+    if detail == "CURRENT_PART_FOLD_SOURCE_INVALID":
+        return "目前板件折彎來源無效，請核對尺寸及折彎設定後再儲存；原存檔不變。"
+    if detail == "CURRENT_PART_HOLE_SOURCE_INVALID":
+        return "目前板件孔位來源無效，請核對孔位及板件來源後再儲存；原存檔不變。"
+    if isinstance(error, (IsADirectoryError, NotADirectoryError, FileExistsError)):
+        return "儲存路徑與現有資料夾或檔案衝突，請重新選擇儲存位置或檔名。"
+    if isinstance(error, PermissionError):
+        return "儲存位置沒有寫入權限，請選擇可寫入的資料夾。"
+    if isinstance(error, OSError):
+        return "無法完成專案儲存，請核對儲存位置、可用空間及裝置連線後再試。"
+    if pending_settings:
+        return "尚有設定未能完成同步，請核對目前參數並確認後再儲存；原存檔不變。"
+    return "無法完成專案儲存，請核對目前板件、設定及目標檔案，必要時查看診斷紀錄。"
+
+
 def save_phase6_project_as(self, *, _active_part_hint=None):
         """把 committed 全專案另存到使用者選擇的 .p6fold 路徑。"""
         if _block_head_corner_preview_save(self):
@@ -61,7 +84,7 @@ def save_phase6_project_as(self, *, _active_part_hint=None):
                 active_part_hint=_active_part_hint,
             )
         except Exception as exc:
-            messagebox.showerror("存檔失敗", f"無法儲存 Phase6 專案：\n{exc}", parent=self.root)
+            messagebox.showerror("存檔失敗", project_save_error_text(exc), parent=self.root)
             return None
 
 def save_phase6_project(self, *, _active_part_hint=None):
@@ -81,8 +104,29 @@ def save_phase6_project(self, *, _active_part_hint=None):
                 active_part_hint=_active_part_hint,
             )
         except Exception as exc:
-            messagebox.showerror("存檔失敗", f"無法儲存 Phase6 專案：\n{exc}", parent=self.root)
+            messagebox.showerror("存檔失敗", project_save_error_text(exc), parent=self.root)
             return None
+
+def project_load_error_text(error: Exception) -> str:
+    """Keep project read reasons actionable in the UI, exact details in logs."""
+    detail = str(error)
+    logging.getLogger(__name__).warning("Project load rejected: %s", detail, exc_info=True)
+    if detail == "WIRE_PULL_REAR_COVER_PROJECT_OWNER_INVALID":
+        return "後蓋的板件來源與原專案不一致，請重新選擇有效的原始存檔。"
+    if detail == "WIRE_PULL_SHARED_STRIP_PROJECT_SOURCE_CHANGED":
+        return "共開口固定條的板件來源與原專案不一致，請重新選擇有效的原始存檔。"
+    if detail == "WIRE_PULL_FOLD_CHECK_SOURCE_CHANGED":
+        return "折蓋的來源已變更，請重新開啟原始存檔並核對板件。"
+    if isinstance(error, FileNotFoundError):
+        return "找不到專案檔案，請重新選擇存在的存檔。"
+    if isinstance(error, (json.JSONDecodeError, UnicodeError)):
+        return "專案檔案內容不完整或格式損毀，請重新選擇有效的存檔或備份。"
+    if isinstance(error, OSError):
+        return "無法讀取專案檔案，請確認檔案權限及儲存裝置後重新開啟。"
+    if detail.startswith("不支援的 Phase6 專案格式"):
+        return "目前不支援此專案格式，請重新選擇相容的 Phase6 專案。"
+    return "專案資料未通過驗證，請核對來源並重新選擇有效的原始存檔；必要時查看診斷紀錄。"
+
 
 def open_phase6_project(self):
         """把完整專案載入 committed 主 GUI，不強制開啟 3D。"""
@@ -96,7 +140,7 @@ def open_phase6_project(self):
             self.load_phase6_project(path, open_designer=False)
             return str(Path(path))
         except Exception as exc:
-            messagebox.showerror("讀檔失敗", f"無法讀取 Phase6 專案：\n{exc}", parent=self.root)
+            messagebox.showerror("讀檔失敗", project_load_error_text(exc), parent=self.root)
             return None
 
 def _discard_previous_project_designer_caches(designer):

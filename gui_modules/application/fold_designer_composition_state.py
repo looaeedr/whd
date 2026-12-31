@@ -663,9 +663,10 @@ def load_project_file(self, namespace):
         return str(path)
     except Exception as exc:
         try:
+            from gui_modules.project_actions import project_load_error_text
             messagebox.showerror(
                 "讀檔失敗",
-                f"無法讀取 Phase6 專案：\n{exc}",
+                project_load_error_text(exc),
                 parent=app.root,
             )
         except Exception:
@@ -685,6 +686,7 @@ def save_project_file(self, namespace, *, save_as=False):
         )
 
     from tkinter import filedialog, messagebox
+    from gui_modules.project_actions import project_save_error_text
 
     if getattr(app, "_phase6_pending_settings", None):
         try:
@@ -695,7 +697,7 @@ def save_project_file(self, namespace, *, save_as=False):
             # flush before any Save / Save As snapshot is built.
             messagebox.showerror(
                 "存檔失敗",
-                f"尚有設定未能完成同步，專案未儲存：\n{exc}",
+                project_save_error_text(exc, pending_settings=True),
                 parent=app.root,
             )
             return None
@@ -746,7 +748,7 @@ def save_project_file(self, namespace, *, save_as=False):
     except Exception as exc:
         messagebox.showerror(
             "存檔失敗",
-            f"無法儲存 Phase6 專案：\n{exc}",
+            project_save_error_text(exc),
             parent=app.root,
         )
         return None

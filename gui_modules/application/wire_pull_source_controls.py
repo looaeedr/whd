@@ -3730,7 +3730,7 @@ class WirePullSourceControls:
     def _sync_flat_cover_fold_buttons(self):
         source = self.controller.committed_snapshot() or {}
         version = source.get('wire_pull_standard', {}).get('version')
-        if type(version) is not int or version not in (2, 16, 20, *_SAVED_STRIP_PARENT_FOLD_VERSIONS):
+        if type(version) is not int or version not in (2, 3, 16, 20, *_SAVED_STRIP_PARENT_FOLD_VERSIONS):
             return
         key = self.designer.designer_workspace.active_part
         active = (self.designer._phase6_3d_display_mode == 'single'
@@ -3739,7 +3739,7 @@ class WirePullSourceControls:
         # A rear overlay already has normal assembly cover operations on
         # these same buttons. Only take over while in the selected Fold view
         # or a Fold transaction is pending; preserve the original controls.
-        if version == 2 and not active and not pending:
+        if version in (2, 3) and not active and not pending:
             return
         for name in ('preview_button', 'confirm_button', 'cancel_button'):
             widget = getattr(self, name, None)
@@ -3750,7 +3750,7 @@ class WirePullSourceControls:
     def _flat_cover_fold_available(self, key):
         source = self.controller.committed_snapshot() or {}
         version = source.get('wire_pull_standard', {}).get('version')
-        return (type(version) is int and version in (2, 16, 20, *_SAVED_STRIP_PARENT_FOLD_VERSIONS)
+        return (type(version) is int and version in (2, 3, 16, 20, *_SAVED_STRIP_PARENT_FOLD_VERSIONS)
                 and (version not in _SAVED_STRIP_PARENT_FOLD_VERSIONS or not any(getattr(self, name, None) is not None
                                              for name in ('_strip_pending', '_right_strip_pending')))
                 and self._assembly_face_mode.get() == 'opening'
@@ -3808,6 +3808,8 @@ class WirePullSourceControls:
     @staticmethod
     def _checked_fold_source_changed(pending):
         version = pending['snapshot']['wire_pull_standard']['version']
+        if version == 3:
+            return ValueError('WIRE_PULL_REAR_FIXED_HOLES_SOURCE_CHANGED')
         if version == 2:
             return ValueError('WIRE_PULL_REAR_COVER_PROJECT_SOURCE_REQUIRED')
         if version == 11:
@@ -3830,7 +3832,7 @@ class WirePullSourceControls:
                     'part_key': key, 'axis': str(axis),
                     'opening_inputs': self._v16_opening_inputs(),
                 }
-                if snapshot['wire_pull_standard']['version'] == 2:
+                if snapshot['wire_pull_standard']['version'] in (2, 3):
                     pending['rear_cover_inputs'] = (self.cover_enabled.get(), self.cover_thickness.get())
                 if snapshot['wire_pull_standard']['version'] in _SAVED_STRIP_PARENT_FOLD_VERSIONS:
                     pending['mixed_inputs'] = self._mixed_fold_operator_inputs()
@@ -3897,7 +3899,7 @@ class WirePullSourceControls:
             self._refresh_fixed_group_list(proposal, snapshot=candidate)
             self._sync_assembly_cover_actions()
             self.status.set('Engine 預覽原板尺寸；尚未確認，正式出圖仍須保存來源驗證。'
-                            if candidate['wire_pull_standard']['version'] == 11 else
+                            if candidate['wire_pull_standard']['version'] in (3, 11) else
                             'Engine 預覽原板尺寸；組合件仍僅供檢查，尚未確認。')
             return True
         except (OSError, ValueError, TypeError, OverflowError, KeyError) as exc:
@@ -3929,7 +3931,7 @@ class WirePullSourceControls:
                           display_dimensions=dimensions)
             self._bind_active_part_profiles(pending['part_key'], result)
             self.status.set('已確認原板尺寸；請存檔。正式出圖仍須通過 Engine 來源驗證。'
-                            if candidate['wire_pull_standard']['version'] == 11 else
+                            if candidate['wire_pull_standard']['version'] in (3, 11) else
                             '已確認原板尺寸；請存檔。組合件仍僅供檢查。')
             return True
         except (OSError, ValueError, TypeError, OverflowError, KeyError) as exc:
@@ -4077,9 +4079,21 @@ class WirePullSourceControls:
             self.status.set('請先確認或取消目前原板尺寸預覽，再切換板件。')
             return True
         if self._flat_cover_fold_available(key):
+            previous_face = getattr(self, "_mesh_selected_face", None)
             if self.designer._phase6_3d_display_mode == 'assembly':
                 self._cancel_face()
             bound = self._bind_active_part_profiles(key)
+            snapshot = self.controller.committed_snapshot() or {}
+            if bound and snapshot.get('wire_pull_standard', {}).get('version') == 3:
+                # The original-part Fold view must retain the same physical
+                # manual-hole selection contract as the assembly navigator.
+                # The covered rear face is not the original body owner.
+                geometry = self._committed_result.geometry
+                eligible = tuple(face for face in self._identities
+                                 if api.wire_pull_saved_rear_manual_editor_part(
+                                     snapshot, geometry, face) == key)
+                self._select(previous_face if previous_face in eligible else
+                             (eligible[0] if eligible else None))
             self._sync_flat_cover_fold_buttons()
             return bound
         if self._cover_transaction():

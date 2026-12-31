@@ -706,3 +706,369 @@ def test_saved_tail_real_first_bend_reselection_refusal_status(
     assert workspace.snapshot() == old_workspace
     assert sha256(source.read_bytes()).hexdigest() == digest
     assert (source.read_bytes(), source.stat().st_mtime_ns) == old_source
+
+@pytest.mark.parametrize("action", ("replay_drift", "capture_bad_source"))
+def test_saved_v_operator_refusal_is_chinese_without_changing_true_factory_source(
+    tmp_path, monkeypatch, caplog, action,
+):
+    from dataclasses import replace
+    from copy import deepcopy
+    from types import SimpleNamespace
+    import tkinter as tk
+    from tkinter import messagebox
+    import ezdxf
+    from gui import Phase6ApplicationHost
+    from ae_engine.contracts import EndCapPartSpec
+    from ae_engine.sheetmetal_geometry import CornerTypeId, CornerTypeSelection, FourCornerTypePolicy
+    from gui_modules.application.endcap_live_v_check_view import WINDOW_ATTR
+    from gui_modules.application.endcap_live_v_check_consumer import ATTR, KEY
+    from phase6_project_file import PROJECT_SCHEMA_V1, write_project, read_project
+    bottom = CornerTypeSelection(CornerTypeId.CROSS)
+    top = CornerTypeSelection(CornerTypeId.INSERT)
+    policy = FourCornerTypePolicy(bottom, bottom, top, top, 25.)
+    spec = EndCapPartSpec(width=400., depth=250., thickness=2., frame_width=25.,
+                           height=600., is_tail=False, fold_left=15., fold_right=15.,
+                           fold_top=16., fold_bottom=48., box_fold_left=15.,
+                           box_fold_right=15., corner_policy=policy)
+    render = api.build_operator_part_render_data(spec)
+    record = api.capture_endcap_live_v_miter_check_snapshot(
+        spec, render, "bottom_left", first_bend_axis="x", relief_mode="ROUND_R",
+    )
+    records = {"head": {"bottom_left": record}}
+    data = {"model": "自訂", "w": 400., "h": 600., "d": 250., "t": 2., "fw": 25.,
+            KEY: records, "v_miter_gui_check_corners": {"head": {"bottom_left": "V_MITER_CHECK"}},
+            "v_miter_gui_first_bend_axes": {"head": {"bottom_left": "x"}},
+            "v_miter_gui_relief_modes": {"head": {"bottom_left": "ROUND_R"}}}
+    source = write_project(tmp_path/"saved-check.p6fold", {"schema": PROJECT_SCHEMA_V1, "snapshot": data})
+    reopened = read_project(source)["snapshot"]
+    assert reopened[KEY] == records
+    before = deepcopy(reopened)
+    # Original Factory blank is a true normal DXF; not the saved CHECK.
+    target = tmp_path/"original-head.dxf"
+    api.save_part_render_data_dxf(render, target, verify_reopen=True)
+    old = (source.read_bytes(), source.stat().st_mtime_ns, target.read_bytes(), target.stat().st_mtime_ns)
+    assert ezdxf.readfile(target).units == 4 and not ezdxf.readfile(target).audit().errors
+    assert api.replay_endcap_live_v_miter_check_snapshot(spec, render, record).manufacturing_status.endswith("UNCERTIFIED")
+    actual = replace(spec, width=410.) if action == "replay_drift" else replace(spec, corner_policy=None)
+    actual_render = api.build_operator_part_render_data(actual)
+    if action == "replay_drift":
+        with pytest.raises(ValueError, match="V_MITER_LIVE_SOURCE_CHANGED") as error:
+            api.replay_endcap_live_v_miter_check_snapshot(actual, actual_render, record)
+        expected = ("來源已變更", "重新")
+    else:
+        with pytest.raises(ValueError, match="V_MITER_EXISTING_HOLE_SOURCE_UNVERIFIED") as error:
+            api.capture_endcap_live_v_miter_check_snapshot(actual, actual_render, "bottom_left",
+                                                          first_bend_axis="x", relief_mode="ROUND_R")
+        expected = ("原有開孔", "重新")
+    tcl = tk.Tcl()
+    host = SimpleNamespace(
+        manual_corner_pair_same={"head": {"bottom": False}},
+        manual_active_corner_var=tk.StringVar(tcl, value="bottom_left"),
+        v_miter_relief_mode_var=tk.StringVar(tcl, value="ROUND_R"),
+        _current_manual_corner_part_key=lambda: "head",
+        _pair_for_corner_target=lambda _target: "bottom",
+        _make_original_fold_designer_snapshot=lambda: reopened,
+        _fold_designer_part_spec_from_payload=lambda *_: (actual, None),
+        _query_fold_designer_render_data=lambda *_: actual_render,
+    )
+    setattr(host, ATTR, deepcopy(records))
+    shown = []
+    monkeypatch.setattr(messagebox, "showerror", lambda title, text, **kw: shown.append(text))
+    monkeypatch.setattr(messagebox, "showinfo", lambda *a, **kw: pytest.fail("拒絕不可顯示成功"))
+    result = (Phase6ApplicationHost.show_v_miter_check_source(host) if action == "replay_drift"
+              else Phase6ApplicationHost.capture_endcap_live_v_miter_check_source(host))
+    assert result is None and getattr(host, WINDOW_ATTR) is None
+    assert len(shown) == 1 and all(piece in shown[0] for piece in expected)
+    assert str(error.value) not in shown[0] and str(error.value) in caplog.text
+    assert getattr(host, ATTR) == records and reopened == before
+    assert (source.read_bytes(), source.stat().st_mtime_ns, target.read_bytes(), target.stat().st_mtime_ns) == old
+    assert not ezdxf.readfile(target).audit().errors
+    assert api.verify_saved_part_render_data_dxf(render, target).ok
+    with pytest.raises(ValueError, match="CHECK_ONLY_UNCERTIFIED"):
+        api.require_no_operator_v_miter_gui_check_for_export(reopened)
+
+
+@pytest.mark.parametrize("failure,expected,raw_token", (
+    ("first_fold", ("第一折", "請先"), "V_MITER_GUI_FIRST_BEND_REQUIRED"),
+    ("source_drift", ("來源已變更", "重新"), "V_MITER_CHECK_SOURCE_CHANGED_DURING_SAVE"),
+    ("existing_file", ("已存在", "另存"), "existing-check.dxf"),
+    ("bad_suffix", ("DXF", "副檔名"), "V_MITER_CHECK_DXF_PATH_MUST_END_DXF"),
+))
+def test_whole_sheet_v_check_export_refusal_is_chinese_and_preserves_actual_file(
+    tmp_path, monkeypatch, caplog, failure, expected, raw_token,
+):
+    from copy import deepcopy
+    from types import SimpleNamespace, MethodType
+    import tkinter as tk
+    import ezdxf
+    import gui
+    from ae_engine.sheetmetal_geometry import CornerTypeId, CornerTypeSelection, FourCornerTypePolicy
+
+    bottom = CornerTypeSelection(CornerTypeId.CROSS)
+    top = CornerTypeSelection(CornerTypeId.INSERT)
+    policy = FourCornerTypePolicy(bottom, bottom, top, top, 25.)
+    original_spec = EndCapPartSpec(
+        width=400., depth=250., thickness=2., frame_width=25., height=600.,
+        is_tail=False, fold_left=15., fold_right=15., fold_top=16., fold_bottom=48.,
+        box_fold_left=15., box_fold_right=15., corner_policy=policy,
+    )
+    original_render = api.build_operator_part_render_data(original_spec)
+    original = api.project_operator_v_miter_live_corner_check(
+        original_spec, original_render, "bottom_left", first_bend_axis="x", relief_mode="ROUND_R",
+    )
+    assert original.full_sheet_check_scene is not None
+    target = tmp_path/"existing-check.dxf"
+    api.save_v_miter_whole_sheet_check_dxf(original.full_sheet_check_scene, target)
+    normal = tmp_path/"original-head.dxf"
+    api.save_part_render_data_dxf(original_render, normal, verify_reopen=True)
+    state = {"model":"自訂", "w":400., "h":600., "d":250., "t":2., "fw":25.,
+             "v_miter_gui_check_corners":{"head":{"bottom_left":"V_MITER_CHECK"}},
+             "v_miter_gui_first_bend_axes":{"head":{"bottom_left":"x"}}}
+    path = project.write_project(tmp_path/"original.p6fold", {"schema":project.PROJECT_SCHEMA,"snapshot":state})
+    before = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in (target, normal, path)}
+    tcl = tk.Tcl()
+    host = SimpleNamespace(
+        v_miter_gui_check_corners=state["v_miter_gui_check_corners"],
+        v_miter_relief_mode_var=tk.StringVar(tcl,value="ROUND_R"),
+        _current_manual_corner_part_key=lambda:"head",
+        _corner_part_type_editable=lambda part: part=="head",
+        _normalize_manual_corner_target=lambda _:"bottom_left",
+        _make_original_fold_designer_snapshot=lambda:deepcopy(state),
+        _fold_designer_part_spec_from_payload=lambda _,payload:(replace(original_spec,width=payload["w"]),None),
+        _query_fold_designer_render_data=lambda _,payload:api.build_operator_part_render_data(
+            replace(original_spec,width=payload["w"])),
+    )
+    host._project_v_miter_gui_check_for_corner = MethodType(
+        gui.Phase6ApplicationHost._project_v_miter_gui_check_for_corner, host,
+    )
+    assert host._project_v_miter_gui_check_for_corner("head","bottom_left").full_sheet_check_scene == original.full_sheet_check_scene
+    pickers, errors = [], []
+    def choose(**_):
+        pickers.append(True)
+        if failure == "source_drift":
+            state["w"] = 410.
+        return str(tmp_path/"wrong.txt" if failure=="bad_suffix" else target)
+    monkeypatch.setattr(gui.filedialog,"asksaveasfilename",choose)
+    monkeypatch.setattr(gui.messagebox,"showerror",lambda title,message,**kw:errors.append(message))
+    monkeypatch.setattr(gui.messagebox,"showinfo",lambda *a,**kw:pytest.fail("拒絕不可顯示成功"))
+    if failure=="first_fold":
+        state["v_miter_gui_first_bend_axes"]={}
+    assert gui.Phase6ApplicationHost.export_v_miter_whole_sheet_check_dxf(host) is None
+    assert bool(pickers) == (failure!="first_fold")
+    assert len(errors)==1 and all(piece in errors[0] for piece in expected), errors
+    assert raw_token not in errors[0] and raw_token in caplog.text
+    assert {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in before} == before
+    assert not (tmp_path/"wrong.txt").exists()
+    assert not tuple(tmp_path.glob(".v_miter_check_*.dxf"))
+    doc = ezdxf.readfile(target)
+    assert doc.units==4 and not doc.audit().errors
+    assert all(e.dxf.layer in {"CHECK","DATUM"} for e in doc.modelspace())
+    assert api.verify_saved_part_render_data_dxf(original_render,normal).ok
+    with pytest.raises(ValueError,match="CHECK_ONLY_UNCERTIFIED"):
+        api.require_no_operator_v_miter_gui_check_for_export(state)
+    # A corrected request still uses the same actual CHECK writer.
+    state["w"]=400.
+    state["v_miter_gui_first_bend_axes"]={"head":{"bottom_left":"x"}}
+    corrected = tmp_path/"corrected-check.dxf"
+    monkeypatch.setattr(gui.filedialog,"asksaveasfilename",lambda **kw:str(corrected))
+    success=[]
+    monkeypatch.setattr(gui.messagebox,"showinfo",lambda title,message,**kw:success.append(message))
+    assert gui.Phase6ApplicationHost.export_v_miter_whole_sheet_check_dxf(host)==str(corrected)
+    assert len(success)==1 and len(errors)==1
+    from ezdxf.lldxf.tagwriter import TagCollector
+    def tags(file):
+        d=ezdxf.readfile(file)
+        assert d.units==4 and not d.audit().errors
+        return [[(t.code,t.value) for t in TagCollector.dxftags(e) if t.code not in (5,330)]
+                for e in d.modelspace()]
+    assert tags(corrected)==tags(target)
+    assert {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in before} == before
+
+
+def test_saved_pair_relief_hole_keeps_two_independent_views_and_explains_one_sheet_refusal(
+    tmp_path, monkeypatch, caplog,
+):
+    from copy import deepcopy
+    from types import SimpleNamespace
+    import tkinter as tk
+    from ae_engine.sheetmetal_geometry import CornerTypeId, CornerTypeSelection, FourCornerTypePolicy
+    from gui_modules.application.endcap_live_v_check_consumer import ATTR, KEY, _TailBottomPairReplayEnvelope
+    from gui_modules.application import endcap_live_v_check_view as view
+    import gui
+    import ezdxf
+
+    c = CornerTypeSelection(CornerTypeId.CROSS)
+    i = CornerTypeSelection(CornerTypeId.INSERT)
+    policy = FourCornerTypePolicy(c,c,i,i,25.)
+    spec = EndCapPartSpec(
+        width=400.,depth=250.,thickness=2.,frame_width=25.,height=600.,
+        is_tail=True,fold_left=15.,fold_right=15.,fold_top=16.,fold_bottom=48.,
+        box_fold_left=15.,box_fold_right=15.,corner_policy=policy,
+    )
+    render = api.build_operator_part_render_data(spec)
+    corners=("bottom_left","bottom_right")
+    axes=dict.fromkeys(corners,"x")
+    modes=dict.fromkeys(corners,"RELIEF_HOLE")
+    rows = api.capture_endcap_live_v_miter_bottom_pair_snapshots(
+        spec,render,first_bend_axes=axes,relief_modes=modes,
+    )
+    replayed = api.replay_endcap_live_v_miter_bottom_pair_snapshots(spec,render,rows)
+    assert all(v.full_sheet_check_scene is not None for v in replayed.values())
+    with pytest.raises(ValueError,match="V_MITER_TAIL_PAIR_2D_ROUND_R_SOURCE_REQUIRED"):
+        api.project_v_miter_custom_tail_bottom_pair_one_sheet_2d_check(spec,render,replayed)
+    positive=api.capture_endcap_live_v_miter_bottom_pair_snapshots(
+        spec,render,first_bend_axes=axes,relief_modes=dict.fromkeys(corners,"ROUND_R"),
+    )
+    assert api.project_v_miter_custom_tail_bottom_pair_one_sheet_2d_check(
+        spec,render,api.replay_endcap_live_v_miter_bottom_pair_snapshots(spec,render,positive),
+    ).scene is not None
+    data={"model":"自訂","w":400.,"h":600.,"d":250.,"t":2.,"fw":25.,
+          KEY:{"tail":rows},
+          "v_miter_gui_check_corners":{"tail":dict.fromkeys(corners,"V_MITER_CHECK")},
+          "v_miter_gui_first_bend_axes":{"tail":axes},
+          "v_miter_gui_relief_modes":{"tail":modes}}
+    saved=project.write_project(tmp_path/"saved-pair.p6fold",{"schema":project.PROJECT_SCHEMA,"snapshot":data})
+    snapshot=project.read_project(saved)["snapshot"]
+    before=deepcopy(snapshot)
+    normal=tmp_path/"original-tail.dxf"
+    api.save_part_render_data_dxf(render,normal,verify_reopen=True)
+    old={p:(p.read_bytes(),p.stat().st_mtime_ns) for p in (saved,normal)}
+    tcl=tk.Tcl()
+    host=SimpleNamespace(
+        manual_corner_pair_same={"tail":{"bottom":True}},
+        manual_active_corner_var=tk.StringVar(tcl,value="bottom"),
+        _current_manual_corner_part_key=lambda:"tail",
+        _pair_for_corner_target=lambda _:"bottom",
+        _make_original_fold_designer_snapshot=lambda:snapshot,
+        _fold_designer_part_spec_from_payload=lambda *_:(spec,None),
+        _query_fold_designer_render_data=lambda *_:render,
+    )
+    setattr(host,ATTR,deepcopy(snapshot[KEY]))
+    shown=[]
+    def view_port(current_host,replays,**kwargs):
+        assert current_host is host
+        shown.append((replays,kwargs))
+        return "shown-independent"
+    monkeypatch.setattr(view,"show_saved_endcap_live_bottom_pair_window",view_port)
+    monkeypatch.setattr(gui.messagebox,"showerror",lambda *a,**kw:pytest.fail(str(a)))
+    assert gui.Phase6ApplicationHost.show_v_miter_check_source(host)=="shown-independent"
+    assert len(shown)==1
+    envelope,params=shown[0]
+    assert isinstance(envelope,_TailBottomPairReplayEnvelope) and envelope.render_data is render
+    assert params["one_sheet_check"] is None
+    assert set(envelope.replays)==set(corners)
+    assert all(v.full_sheet_check_scene is not None and v.manufacturing_status.endswith("UNCERTIFIED")
+               for v in envelope.replays.values())
+    assert all(p.layer in {"CHECK","DATUM"} for v in envelope.replays.values() for p in v.full_sheet_check_scene.primitives)
+    assert "避空孔" in params["one_sheet_unavailable"] and "各自" in params["one_sheet_unavailable"]
+    assert "V_MITER_TAIL_PAIR_2D_ROUND_R_SOURCE_REQUIRED" not in params["one_sheet_unavailable"]
+    assert "V_MITER_TAIL_PAIR_2D_ROUND_R_SOURCE_REQUIRED" in caplog.text
+    assert snapshot==before and getattr(host,ATTR)==before[KEY]
+    assert {p:(p.read_bytes(),p.stat().st_mtime_ns) for p in old}==old
+    d=ezdxf.readfile(normal);assert d.units==4 and not d.audit().errors
+    assert api.verify_saved_part_render_data_dxf(render,normal).ok
+    with pytest.raises(ValueError,match="CHECK_ONLY_UNCERTIFIED"):
+        api.require_no_operator_v_miter_gui_check_for_export(snapshot)
+
+
+@pytest.mark.parametrize("mode,expected", (
+    ("missing-first-fold", "請先指定"),
+    ("ROUND_R", "偵測到表面相交"),
+    ("RELIEF_HOLE", "未偵測到實體穿透證據"),
+))
+def test_v_corner_panel_real_engine_diagnostics_are_localized(
+    tmp_path, caplog, mode, expected,
+):
+    from copy import deepcopy
+    from types import SimpleNamespace, MethodType
+    import tkinter as tk
+    import re
+    import gui
+    from gui_modules.parts.panels.assembly_corner import refresh_corner_type_panel
+    from ae_engine.sheetmetal_geometry import CornerTypeId, CornerTypeSelection, FourCornerTypePolicy
+
+    class Sink:
+        """Record real callback presentation; no synthetic geometry or rejection."""
+        def __init__(self): self.options = {}
+        def configure(self, **kw): self.options.update(kw)
+        def pack(self, **kw): pass
+        def pack_forget(self): pass
+        def winfo_ismapped(self): return True
+        def cget(self, name): return self.options.get(name, 170 if name=="width" else 110)
+        def delete(self, *args): pass
+        def create_text(self, *args, **kw): pass
+        def create_line(self, *args, **kw): pass
+        def create_polygon(self, *args, **kw): pass
+        def create_oval(self, *args, **kw): pass
+
+    b = CornerTypeSelection(CornerTypeId.CROSS)
+    t = CornerTypeSelection(CornerTypeId.INSERT)
+    spec = EndCapPartSpec(
+        width=400., depth=250., thickness=2., frame_width=25., height=600.,
+        is_tail=False, fold_left=15., fold_right=15., fold_top=16., fold_bottom=48.,
+        box_fold_left=15., box_fold_right=15.,
+        corner_policy=FourCornerTypePolicy(b,b,t,t,25.),
+    )
+    render = api.build_operator_part_render_data(spec)
+    target=tmp_path/"original-head.dxf"
+    api.save_part_render_data_dxf(render,target,verify_reopen=True)
+    original=(target.read_bytes(),target.stat().st_mtime_ns)
+    relief="ROUND_R" if mode=="missing-first-fold" else mode
+    state={
+        "v_miter_gui_check_corners":{"head":{"bottom_left":"V_MITER_CHECK"}},
+        "v_miter_gui_first_bend_axes":{} if mode=="missing-first-fold" else {"head":{"bottom_left":"x"}},
+        "v_miter_gui_relief_modes":{"head":{"bottom_left":relief}},
+    }
+    before=deepcopy(state)
+    tcl=tk.Tcl()
+    host=SimpleNamespace(
+        COLOR_INPUT_BG="#ffffff", COLOR_TEXT="#000000", COLOR_MUTED="#888888",
+        COLOR_TEXT_MUTED="#888888", COLOR_ACCENT="#444444", COLOR_PANEL="#cccccc",
+        manual_corner_state={"head":{}}, manual_corner_pair_same={"head":{"top":True,"bottom":False}},
+        manual_corner_pair_buttons={}, manual_corner_pair_same_checkbuttons={},
+        manual_corner_type_buttons={}, corner_type_small_canvases={},v_miter_first_bend_axis_radios=[],
+        _current_manual_corner_part_key=lambda:"head", _corner_part_type_editable=lambda _:True,
+        _corner_part_parameters_unlockable=lambda _:True, _manual_corner_parameters_unlocked=lambda _:False,
+        _manual_corner_parameters_editable=lambda _:True,_normalize_manual_corner_target=lambda _:"bottom_left",
+        _manual_selection_for_target=lambda *_:b,_corner_number_text=lambda x:str(x),
+        _CORNER_MODE_LABELS={},_CORNER_DIRECTION_LABELS={},
+        _make_original_fold_designer_snapshot=lambda:deepcopy(state),
+        _fold_designer_part_spec_from_payload=lambda *_:(spec,None),
+        _query_fold_designer_render_data=lambda *_:render,
+        v_miter_gui_check_corners=state["v_miter_gui_check_corners"],
+        v_miter_gui_first_bend_axes=state["v_miter_gui_first_bend_axes"],
+        v_miter_gui_relief_modes=state["v_miter_gui_relief_modes"],
+        _v_miter_radius_ba_trial_target=("head","bottom_left"),
+    )
+    for name in ("manual_top_same_var","manual_bottom_same_var","manual_corner_type_var",
+                 "manual_corner_amount_var","manual_corner_secondary_retain_var",
+                 "manual_corner_secondary_depth_var","v_miter_first_bend_axis_var",
+                 "manual_corner_cross_mode_var","manual_corner_direction_var"):
+        setattr(host,name,tk.StringVar(tcl))
+    host.v_miter_relief_mode_var=tk.StringVar(tcl,value=relief)
+    if b.cross_mode is not None:host._CORNER_MODE_LABELS[b.cross_mode]=str(b.cross_mode)
+    if b.direction is not None:host._CORNER_DIRECTION_LABELS[b.direction]=str(b.direction)
+    for name in ("corner_type_panel","corner_type_panel_anchor","manual_corner_part_label",
+                 "manual_corner_title_label","manual_corner_param_lock_button","manual_corner_editor_frame",
+                 "manual_corner_fixed_summary","v_miter_gui_check_radio","v_miter_first_bend_axis_frame",
+                 "v_miter_relief_mode_frame","manual_corner_param_frame","manual_corner_param_summary",
+                 "v_miter_check_3d_preview_canvas","v_miter_export_check_button",
+                 "v_miter_radius_ba_check_button","corner_type_preview_canvas"):
+        setattr(host,name,Sink())
+    host._project_v_miter_gui_check_for_corner=MethodType(gui.Phase6ApplicationHost._project_v_miter_gui_check_for_corner,host)
+    refresh_corner_type_panel(host)
+    text=host.manual_corner_param_summary.options["text"]
+    assert expected in text and ("禁止加工" in text or "不可當加工圖" in text)
+    assert not re.search(r"\bV_MITER_[A-Z0-9_]+",text),text
+    if mode=="missing-first-fold":
+        assert host.v_miter_export_check_button.options["state"]==tk.DISABLED
+        assert "V_MITER_GUI_FIRST_BEND_REQUIRED" in caplog.text
+    else:
+        live=host._project_v_miter_gui_check_for_corner("head","bottom_left",run_radius_ba_trial=True)
+        assert live.factory_radius_ba_check is not None and live.sharp_t_failure
+        assert live.sharp_t_failure in caplog.text
+        assert live.factory_radius_ba_check.curved_t_volume_status in caplog.text
+        assert host.v_miter_export_check_button.options["state"]==tk.NORMAL
+        assert f"{live.second_fold_angle_deg:g}°" in text
+    assert state==before and (target.read_bytes(),target.stat().st_mtime_ns)==original
+    assert api.verify_saved_part_render_data_dxf(render,target).ok

@@ -11,7 +11,7 @@ def choose(app):
 
 
 @pytest.mark.parametrize("axis",("x","y"))
-def test_actual_native_head_live_check_project_save_reopen(tmp_path,monkeypatch,axis):
+def test_actual_native_head_live_check_project_save_reopen(tmp_path,monkeypatch,axis,caplog):
     import tkinter as tk
     from gui import BoxCalculatorGUI
     from tkinter import messagebox
@@ -56,9 +56,12 @@ def test_actual_native_head_live_check_project_save_reopen(tmp_path,monkeypatch,
             fresh._apply_phase6_project_snapshot(bad)
             assert not view.winfo_exists()
             choose(fresh)
+            caplog.clear()
             fresh.v_miter_check_source_button.invoke()
             assert getattr(fresh, "_endcap_live_saved_check_window", None) is None
-            assert replies[-1][0]=="error" and "V_MITER_LIVE_SOURCE_CHANGED" in replies[-1][1]
+            assert replies[-1][0]=="error" and "來源已變更" in replies[-1][1] and "重新確認原板" in replies[-1][1]
+            assert "V_MITER_LIVE_SOURCE_CHANGED" not in replies[-1][1]
+            assert "V_MITER_LIVE_SOURCE_CHANGED" in caplog.text
             with pytest.raises(ValueError,match="V_MITER_LIVE_SOURCE_CHANGED"):
                 replay_current(fresh,fresh._make_original_fold_designer_snapshot())
             legacy=deepcopy(snap); legacy.pop(KEY)

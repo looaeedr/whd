@@ -377,7 +377,7 @@ def _issue1790_standalone_save_owner(path, *, initial_width=400):
     return state, Composition(), app, settings, events, errors
 
 
-def test_issue1790_fallback_save_flush_failure_keeps_existing_file_bytes(tmp_path, monkeypatch):
+def test_issue1790_fallback_save_flush_failure_keeps_existing_file_bytes(tmp_path, monkeypatch, caplog):
     from tkinter import messagebox
 
     path = tmp_path / "existing.p6fold"
@@ -396,10 +396,12 @@ def test_issue1790_fallback_save_flush_failure_keeps_existing_file_bytes(tmp_pat
     assert path.read_bytes() == original
     assert app._phase6_pending_settings == {"w": 500}
     assert events == [("flush", None)]
-    assert errors and "pending settings cannot be committed" in errors[0][1]
+    assert errors and "設定未能完成同步" in errors[0][1] and "再儲存" in errors[0][1]
+    assert "pending settings cannot be committed" not in errors[0][1]
+    assert "pending settings cannot be committed" in caplog.text
 
 
-def test_issue1790_fallback_save_flush_failure_does_not_create_new_file(tmp_path, monkeypatch):
+def test_issue1790_fallback_save_flush_failure_does_not_create_new_file(tmp_path, monkeypatch, caplog):
     from tkinter import messagebox
 
     path = tmp_path / "new.p6fold"
@@ -417,7 +419,9 @@ def test_issue1790_fallback_save_flush_failure_does_not_create_new_file(tmp_path
     assert state.save_project_file(comp, {}, save_as=True) is None
     assert not path.exists()
     assert app._phase6_pending_settings == {"w": 500}
-    assert errors and "settings transaction failed" in errors[0][1]
+    assert errors and "設定未能完成同步" in errors[0][1] and "再儲存" in errors[0][1]
+    assert "settings transaction failed" not in errors[0][1]
+    assert "settings transaction failed before Save As" in caplog.text
     assert events == []
 
 

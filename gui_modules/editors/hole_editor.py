@@ -8,6 +8,7 @@ existing controllers/AE/session seams.
 from __future__ import annotations
 
 from dataclasses import replace
+import logging
 from tkinter import messagebox
 
 from phase6_hole_editor_session import HoleEditorAction
@@ -142,6 +143,23 @@ class HoleEditorContextSwitcher:
         return True
 
 
+def _hole_creation_error_text(error):
+    """Translate only the operator presentation; keep the original diagnosis."""
+    logging.getLogger(__name__).warning("Hole creation rejected: %s", error, exc_info=True)
+    detail = str(error)
+    messages = {
+        "diameter must be a finite positive dimension": "孔徑必須為正有限數值，請重新輸入大於 0 的孔徑。",
+        "width must be a finite positive dimension": "方孔寬度必須為正有限數值，請重新輸入大於 0 的寬度。",
+        "height must be a finite positive dimension": "方孔高度必須為正有限數值，請重新輸入大於 0 的高度。",
+        "rotation must be 0/90/180/270/360 degrees": "旋轉角度無效，請重新選取 0°、90°、180°、270° 或 360°。",
+        "設定的布林值只接受 true/false、on/off 或 1/0": "盲孔設定無效，請重新勾選或取消盲孔。",
+        "請先從左側選擇孔型": "請先從左側選擇孔型",
+    }
+    if isinstance(error, FileNotFoundError):
+        return "找不到孔型來源檔案，請確認孔型檔案仍存在後重新選取。"
+    return messages.get(detail, "孔型資料或尺寸無效，請重新選取孔型並核對尺寸、旋轉角度及盲孔設定。")
+
+
 class HoleEditorFeatureFactory:
     """Create editor features while delegating catalog and geometry authority."""
 
@@ -194,7 +212,7 @@ class HoleEditorFeatureFactory:
             return self.feature_with_reference_anchor(feature, self.center_anchor)
         except (ValueError, TypeError, AttributeError, OverflowError,
                 FileNotFoundError) as exc:
-            self.show_error("開孔錯誤", str(exc))
+            self.show_error("開孔錯誤", _hole_creation_error_text(exc))
             return None
 
 

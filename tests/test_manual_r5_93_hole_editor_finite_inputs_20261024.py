@@ -151,3 +151,163 @@ def test_r5_93_negative_gap_edit_does_not_reselect_or_change_center(raw):
     assert dialog.round_center.get() == "unchanged"
     assert dialog.round_driver.get() == "center"
     assert dialog.sync_guard is False
+
+
+@pytest.mark.parametrize("driver,raw,expected", (
+    ("center", "nan", "孔心距必須為正有限數值"),
+    ("center", "0", "孔心距必須為正有限數值"),
+    ("gap", "invalid", "孔間距必須為有限數值且不得小於 0"),
+    ("gap", "-1", "孔間距不得小於 0"),
+))
+def test_round_pattern_real_tcl_refusal_is_chinese_and_preserves_original_dxf(
+    driver, raw, expected, tmp_path, monkeypatch, caplog,
+):
+    import tkinter as tk
+    from pathlib import Path
+    import ezdxf
+    from ae_engine.contracts import DoorPartSpec, ManufacturingContext
+    from gui_modules.editors import hole_editor_round_settings as view
+    from phase6_hole_editor_session import Phase6HoleEditorSession, HoleEditorAction
+    from tests.test_issue2517_hole_editor_operator_surfaces_engine_api import values
+    v = values()
+    surface = manufacturing_api.project_operator_hole_editor_door(
+        v, material_frame_width=25.0, baseline_model="",
+    )
+    seed = CircleFeature(diameter=10., anchor=FeatureAnchor.ABSOLUTE_FINISHED_FACE,
+                         offset=Vec2(100.,100.))
+    features = [seed]
+    session = Phase6HoleEditorSession("door", features)
+    session.execute(HoleEditorAction.select(0))
+    previous = session.snapshot()
+    spec = DoorPartSpec(width=v['w'], height=v['h'], thickness=v['t'], frame_width=v['fw'],
+                        model_name="金庫型", gap_w=v['door_gap_w'], gap_h=v['door_gap_h'],
+                        fold_left=v['door_fold_l'], fold_right=v['door_fold_r'],
+                        fold_top=v['door_fold_t'], fold_bottom=v['door_fold_b'],
+                        features=tuple(features), feature_space="finished_face")
+    ctx = ManufacturingContext(resource_root=Path(__file__).resolve().parents[1], draw_stock=False)
+    render = manufacturing_api.build_operator_part_render_data(spec, ctx)
+    target = tmp_path / "original-door.dxf"
+    manufacturing_api.save_part_render_data_dxf(render, target, verify_reopen=True)
+    doc = ezdxf.readfile(target)
+    assert doc.units == 4 and not doc.audit().errors
+    assert manufacturing_api.verify_saved_part_render_data_dxf(render, target).ok
+    original = target.read_bytes(), target.stat().st_mtime_ns
+    tcl = tk.Tcl()
+    dialog = view._RoundHoleSettingsDialog.__new__(view._RoundHoleSettingsDialog)
+    dialog.seed_snapshot = list(features)
+    dialog.idx, dialog.surface = 0, surface.surface
+    dialog.width, dialog.height = surface.width, surface.height
+    dialog.hole_session = session
+    dialog.round_direction = tk.StringVar(tcl, value="向右")
+    dialog.direction_map = {"向右":"right"}
+    dialog.round_driver = tk.StringVar(tcl, value=driver)
+    dialog.round_center = tk.StringVar(tcl, value=raw if driver=="center" else "25")
+    dialog.round_gap = tk.StringVar(tcl, value=raw if driver=="gap" else "15")
+    dialog.round_alignment = tk.StringVar(tcl, value="center")
+    dialog.neighbor_index = None
+    dialog.status_var = tk.StringVar(tcl, value="未預覽")
+    dialog.dialog = None
+    dialog._refresh_all = lambda: pytest.fail("拒絕前不得刷新或預覽")
+    shown = []
+    monkeypatch.setattr(view.messagebox, "showerror", lambda title, msg, **kw: shown.append((title,msg)))
+    with pytest.raises(ValueError) as physical:
+        manufacturing_api.plan_operator_round_hole_preview(
+            features, 0, surface.surface, width=surface.width, height=surface.height,
+            direction="right", driver=driver, value=raw,
+        )
+    dialog._apply_pattern()
+    assert session.snapshot() == previous and features == [seed]
+    assert dialog.status_var.get() == "未預覽"
+    assert len(shown) == 1 and expected in shown[0][1]
+    assert "請" in shown[0][1]
+    assert "round-hole pitch" not in shown[0][1]
+    assert str(physical.value) in caplog.text
+    assert (target.read_bytes(),target.stat().st_mtime_ns)==original
+    assert not ezdxf.readfile(target).audit().errors
+
+
+@pytest.mark.parametrize("field,raw,label,expected", (
+    ("diameter", "nan", "＋ 自訂圓孔", "孔徑"),
+    ("width", "0", "＋ 自訂方孔", "方孔寬度"),
+    ("height", "invalid", "＋ 自訂方孔", "方孔高度"),
+    ("rotation", "45°", "＋ 自訂方孔", "旋轉角度"),
+))
+def test_hole_factory_real_tcl_refusal_keeps_existing_door_dxf(
+    field, raw, label, expected, tmp_path, caplog,
+):
+    import tkinter as tk
+    from pathlib import Path
+    import ezdxf
+    from ae_engine.contracts import DoorPartSpec, ManufacturingContext
+    from gui_modules.editors.hole_editor import HoleEditorFeatureFactory
+    from phase6_hole_editor_session import Phase6HoleEditorSession, HoleEditorAction
+    from tests.test_issue2517_hole_editor_operator_surfaces_engine_api import values
+
+    v = values()
+    surface = manufacturing_api.project_operator_hole_editor_door(
+        v, material_frame_width=25.0, baseline_model="",
+    )
+    seed = CircleFeature(diameter=10., anchor=FeatureAnchor.ABSOLUTE_FINISHED_FACE,
+                         offset=Vec2(100., 100.))
+    rows = [seed]
+    session = Phase6HoleEditorSession("door", rows)
+    session.execute(HoleEditorAction.select(0))
+    before = session.snapshot()
+    spec = DoorPartSpec(width=v["w"], height=v["h"], thickness=v["t"], frame_width=v["fw"],
+                        model_name="金庫型", gap_w=v["door_gap_w"], gap_h=v["door_gap_h"],
+                        fold_left=v["door_fold_l"], fold_right=v["door_fold_r"],
+                        fold_top=v["door_fold_t"], fold_bottom=v["door_fold_b"],
+                        features=tuple(rows), feature_space="finished_face")
+    ctx = ManufacturingContext(resource_root=Path(__file__).resolve().parents[1], draw_stock=False)
+    render = manufacturing_api.build_operator_part_render_data(spec, ctx)
+    target = tmp_path / "original-door.dxf"
+    manufacturing_api.save_part_render_data_dxf(render, target, verify_reopen=True)
+    original = target.read_bytes(), target.stat().st_mtime_ns
+    assert ezdxf.readfile(target).units == 4
+    assert manufacturing_api.verify_saved_part_render_data_dxf(render, target).ok
+    tcl = tk.Tcl()
+    normal = {"diameter": "12", "width": "20", "height": "15", "rotation": "90°"}
+    controls = {k: tk.StringVar(tcl, value=raw if k == field else val)
+                for k, val in normal.items()}
+    shown = []
+    factory = HoleEditorFeatureFactory(
+        selected_catalog_text=tk.StringVar(tcl, value=label), rotation_var=controls["rotation"],
+        diameter_var=controls["diameter"], width_var=controls["width"],
+        height_var=controls["height"], blind_var=tk.BooleanVar(tcl, value=False),
+        context_provider=lambda: {"width": surface.width, "height": surface.height},
+        catalog_by_label={},
+        custom_circle_definition=manufacturing_api.operator_custom_circle_definition,
+        custom_rectangle_definition=manufacturing_api.operator_custom_rectangle_definition,
+        feature_from_definition=manufacturing_api.operator_hole_feature_from_definition,
+        feature_with_reference_anchor=manufacturing_api.operator_hole_feature_with_reference_anchor,
+        center_anchor=FeatureAnchor.ABSOLUTE_FINISHED_FACE,
+        show_error=lambda title, message: shown.append((title, message)),
+    )
+    with pytest.raises(ValueError) as rejected:
+        if field == "rotation":
+            manufacturing_api.operator_hole_rotation_from_control(raw)
+        elif field == "diameter":
+            manufacturing_api.operator_custom_circle_definition(raw)
+        else:
+            manufacturing_api.operator_custom_rectangle_definition(
+                controls["width"].get(), controls["height"].get(),
+            )
+    assert factory.make_feature(Vec2(200., 200.)) is None
+    assert len(shown) == 1 and shown[0][0] == "開孔錯誤"
+    assert expected in shown[0][1] and "請" in shown[0][1]
+    assert str(rejected.value) not in shown[0][1]
+    assert str(rejected.value) in caplog.text
+    assert session.snapshot() == before and rows == [seed]
+    assert (target.read_bytes(), target.stat().st_mtime_ns) == original
+    assert not ezdxf.readfile(target).audit().errors
+    controls[field].set(normal[field])
+    made = factory.make_feature(Vec2(200., 200.))
+    definition = (manufacturing_api.operator_custom_circle_definition("12") if field == "diameter"
+                  else manufacturing_api.operator_custom_rectangle_definition("20", "15"))
+    expected_feature = manufacturing_api.operator_hole_feature_from_definition(
+        definition, Vec2(200., 200.), surface.width, surface.height, rotation_deg=90,
+    )
+    assert made == manufacturing_api.operator_hole_feature_with_reference_anchor(
+        expected_feature, FeatureAnchor.ABSOLUTE_FINISHED_FACE,
+    )
+    assert len(shown) == 1 and session.snapshot() == before

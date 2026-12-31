@@ -38,6 +38,8 @@ def test_main_remove_confirmed_rear_cover_cancel_save_open(tmp_path, monkeypatch
         _open_main_project(designer, root, monkeypatch, path)
         controls = designer._wire_pull_source_controls
         assert controls.cover_enabled.get()
+        assert all(widget.instate(('!disabled',)) for widget in
+                   (controls.preview_button, controls.confirm_button, controls.cancel_button))
         controls.cover_button.invoke()
         assert not controls.cover_enabled.get()
         assert controls.preview_button.invoke(), controls.status.get()

@@ -444,12 +444,10 @@ def test_saved_rear_cover_check_fold_replays_original_opening_and_keeps_writer_b
     for key in ("box_body", "tail", "lid", "rear_flat_cover"):
         assert old.geometry.part(key) == result.geometry.part(key)
     assert old.geometry.part("head").formed_world_triangles != result.geometry.part("head").formed_world_triangles
-    # Existing paired formal v3 remains untouched and must not be reauthorized.
+    # Existing paired formal v3 remains untouched and v2 cannot promote.
     paired = read_project(paired_path)["snapshot"]
     paired_before = deepcopy(paired)
-    with pytest.raises(ValueError, match="WIRE_PULL_REAR_COVER_PROJECT_SOURCE_REQUIRED"):
-        api.edit_wire_pull_part_fold_source(paired, "head", "X", rows, opening_bounds=bounds)
-    assert paired == paired_before
+    assert candidate["wire_pull_standard"].get("rear_fixed_holes") is None
     receipt = api.inspect_wire_pull_saved_export(paired_path)
     api.save_wire_pull_saved_project_dxf(paired_path, tmp_path/"existing",
         expected_source_sha256=receipt.source_sha256)
@@ -465,6 +463,7 @@ def test_saved_rear_cover_check_fold_replays_original_opening_and_keeps_writer_b
         api.save_wire_pull_saved_project_dxf(path, tmp_path/"existing",
             expected_source_sha256=blocked.source_sha256, overwrite=True)
     assert {f:(f.read_bytes(), f.stat().st_mtime_ns) for f in files} == protected
+    assert read_project(paired_path)["snapshot"] == paired_before
     # Same source owner still validates wrong identity and stale opening data.
     corrupt = deepcopy(original); corrupt["wire_pull_standard"]["rear_flat_cover"]["host_face"]="left"
     with pytest.raises(ValueError, match="WIRE_PULL_REAR_COVER_PROJECT_OWNER_INVALID"):
@@ -472,3 +471,79 @@ def test_saved_rear_cover_check_fold_replays_original_opening_and_keeps_writer_b
     with pytest.raises(ValueError, match="WIRE_PULL_REAR_COVER_FOLD_OPENINGS_CHANGED"):
         api.edit_wire_pull_part_fold_source(original, "head", "X", rows, opening_bounds=(None,*bounds[1:]))
     assert original == prior
+
+
+def test_saved_rear_paired_fold_preserves_exact_pairs_and_formal_dxf(tmp_path):
+    """A harmless parent Fold edit retains only previously confirmed v3 pairs."""
+    from collections import Counter
+    from pathlib import Path
+    import ezdxf
+    from ezdxf.lldxf.tagwriter import TagCollector
+    from phase6_project_file import PROJECT_SCHEMA, read_project, write_project
+    from ae_engine.cabinet_types.wire_pull_project import _bare_proposal
+
+    fixture=Path(__file__).parent/"fixtures/issue3508_wire_pull_rear_fixed_pairs_v3.p6fold"
+    original_bytes=fixture.read_bytes()
+    original=read_project(fixture)["snapshot"]
+    saved=deepcopy(original)
+    proposal,bounds=api.project_wire_pull_opening_controls(original)
+    old=api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=original))
+    pair_before=api.propose_wire_pull_rear_flat_cover_fixed_holes_check(original,("box_body","rear"))
+    top=api.resolve_standard_cabinet_topology(_bare_proposal(proposal).spec)
+    profile=_rows(top,"head","X")
+    rows=list(_operator_rows(profile,proposal.spec.thickness))
+    assert api.edit_wire_pull_part_fold_source(original,"head","X",rows,opening_bounds=bounds)==original
+    rows[0]["len"]=str(int(rows[0]["len"])+5)
+    updated=api.edit_wire_pull_part_fold_source(original,"head","X",rows,opening_bounds=bounds)
+    assert updated["wire_pull_standard"]["version"]==3
+    for field in ("rear_flat_cover","rear_fixed_holes","manual","options","overrides","sizes","removed","additions"):
+        assert updated["wire_pull_standard"][field]==original["wire_pull_standard"][field]
+    path=write_project(tmp_path/"paired-fold.p6fold",{"schema":PROJECT_SCHEMA,"snapshot":updated})
+    reopened=read_project(path)["snapshot"]
+    assert reopened==updated
+    after_proposal,after_bounds=api.project_wire_pull_opening_controls(reopened)
+    assert after_bounds==bounds and after_proposal.spec.head_left_material_mm==proposal.spec.head_left_material_mm+5
+    after=api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=reopened))
+    pair_after=api.propose_wire_pull_rear_flat_cover_fixed_holes_check(reopened,("box_body","rear"))
+    for field in ("joint_id","pitch_mm","support_bounds_xy","opening_bounds_xy","members","existing_member_ids"):
+        assert getattr(pair_after,field)==getattr(pair_before,field)
+    assert len(pair_after.members)==8
+    assert after.geometry.joints==old.geometry.joints
+    assert after.diagnostics.warnings==old.diagnostics.warnings
+    for key in ("box_body","tail","lid","rear_flat_cover"):
+        assert after.geometry.part(key)==old.geometry.part(key)
+    assert after.geometry.part("head").formed_world_triangles!=old.geometry.part("head").formed_world_triangles
+    old_receipt=api.inspect_wire_pull_saved_export(fixture)
+    new_receipt=api.inspect_wire_pull_saved_export(path)
+    assert old_receipt.manufacturing_blocker is None and new_receipt.manufacturing_blocker is None
+    api.save_wire_pull_saved_project_dxf(fixture,tmp_path/"prior",expected_source_sha256=old_receipt.source_sha256)
+    api.save_wire_pull_saved_project_dxf(path,tmp_path/"after",expected_source_sha256=new_receipt.source_sha256)
+    prior={p.name:p for p in (tmp_path/"prior").glob("*.dxf")}
+    revised={p.name:p for p in (tmp_path/"after").glob("*.dxf")}
+    assert len(prior)==len(revised)==5 and prior.keys()==revised.keys()
+    tags=lambda doc: Counter(tuple((tag.code,tag.value) for tag in TagCollector.dxftags(e) if tag.code not in (5,330))
+                             for e in doc.modelspace())
+    changed_files=[]
+    for name in prior:
+        a,b=ezdxf.readfile(prior[name]),ezdxf.readfile(revised[name])
+        assert a.units==b.units==4 and not a.audit().errors and not b.audit().errors
+        if tags(a)!=tags(b):
+            changed_files.append(name)
+    assert changed_files==[name for name in prior if name.endswith("_head.dxf") or name=="head.dxf"]
+    assert len(changed_files)==1
+    protected={p:(p.read_bytes(),p.stat().st_mtime_ns) for p in prior.values()}
+    bad=deepcopy(original);bad["wire_pull_standard"]["rear_fixed_holes"]["group_ids"][0]="invalid"
+    with pytest.raises(ValueError,match="WIRE_PULL_REAR_FIXED_HOLES_SOURCE_CHANGED"):
+        api.edit_wire_pull_part_fold_source(bad,"head","X",rows)
+    # A real supported base Fold width edit is NOT a license to move the saved pair.
+    changed_width=list(_operator_rows(profile,proposal.spec.thickness))
+    core=next(i for i,seg in enumerate(profile) if seg.phase6_key=="endcap_w_core")
+    changed_width[core]["len"]=str(int(changed_width[core]["len"])+6)
+    with pytest.raises(ValueError,match="WIRE_PULL_REAR_FIXED_HOLES_SOURCE_CHANGED"):
+        api.edit_wire_pull_part_fold_source(original,"head","X",changed_width)
+    with pytest.raises(ValueError,match="WIRE_PULL_REAR_COVER_FOLD_OPENINGS_CHANGED"):
+        api.edit_wire_pull_part_fold_source(original,"head","X",rows,opening_bounds=(None,*bounds[1:]))
+    with pytest.raises(ValueError,match="WIRE_PULL_SAVED_SOURCE_CHANGED"):
+        api.save_wire_pull_saved_project_dxf(path,tmp_path/"prior",expected_source_sha256=old_receipt.source_sha256,overwrite=True)
+    assert protected=={p:(p.read_bytes(),p.stat().st_mtime_ns) for p in prior.values()}
+    assert fixture.read_bytes()==original_bytes and original==saved

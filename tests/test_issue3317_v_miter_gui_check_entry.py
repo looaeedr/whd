@@ -37,7 +37,7 @@ def test_empty_gui_check_entry_never_invents_fold_angle_or_material():
     assert "正式 CUTTING" in message
 
 
-def test_real_saved_check_snapshot_is_read_only_and_is_not_manufacture():
+def test_real_saved_check_snapshot_is_read_only_and_is_not_manufacture(caplog):
     scene, first, second, inputs = _real_trial_source()
     saved = manufacturing_api.capture_v_miter_relief_trial_snapshot(
         scene, first, second, **inputs,
@@ -48,7 +48,9 @@ def test_real_saved_check_snapshot_is_read_only_and_is_not_manufacture():
     assert "90°" in message
     assert "20 / 30 mm" in message
     assert "圓形避裂孔" in message
-    assert "V_MITER_RELIEF_FORMED_CONTACT_UNCERTIFIED" in message
+    assert "避裂及折後接合試算未認證" in message
+    assert "V_MITER_RELIEF_FORMED_CONTACT_UNCERTIFIED" not in message
+    assert "V_MITER_RELIEF_FORMED_CONTACT_UNCERTIFIED" in caplog.text
     assert "未綁定目前選取的角落" in message
     assert repr(source) == before
     assert list(scene.primitives) == [scene.primitives[0], first, second]
