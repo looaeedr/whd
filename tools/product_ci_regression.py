@@ -705,7 +705,9 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_head_corner_parameter_main.py": 2,
     "tests/test_issue3508_tail_corner_check_engine_api.py": 3,
     "tests/test_issue3508_tail_corner_parameter_main.py": 7,
-    "tests/test_issue3508_wire_pull_part_fold_inputs.py": 2,
+    # Run 52939578555: lane 2 used 2024.76s; this whole 13-node file took ~281s.
+    # Lane 15 used 1000.74s, preserving measured headroom without splitting.
+    "tests/test_issue3508_wire_pull_part_fold_inputs.py": 15,
     "tests/test_issue3508_right_side_opening_main.py": 8,
     "tests/test_issue3414_upper_panel_owner.py": 2,
     "tests/test_issue3414_upper_panel_marking.py": 4,
@@ -801,7 +803,9 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # completed runs 51961727559 / 51901745012 measured 355.81 / 429.91s
     # for this test; lane 8 took 1027.20 / 982.89 / 827.72s in these
     # three runs (latest first). Move the complete module, not its cases.
-    "tests/test_issue3509_flat_withdraw_main.py": 8,
+    # Run 52939578555: lane 8 timed out at 99% in this final whole suite.
+    # Prior complete 359.15s, latest unfinished >=414s; lane 5 used 951.24s.
+    "tests/test_issue3509_flat_withdraw_main.py": 5,
     "tests/test_issue3509_flat_primary.py": 12,
     "tests/test_issue3317_tail_native_whd_gui_reload.py": 14,
     "tests/test_issue3317_main_open_presence_sync.py": 7,

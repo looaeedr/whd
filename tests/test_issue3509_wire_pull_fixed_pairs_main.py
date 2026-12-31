@@ -10,7 +10,7 @@ from phase6_project_file import PROJECT_SCHEMA, read_project, write_project
 from test_issue3509_wire_pull_split_main import _dxf_files, _source, pytestmark
 
 
-def test_primary_main_independent_cover_fixed_pairs(tmp_path, monkeypatch):
+def test_primary_main_independent_cover_fixed_pairs(tmp_path, monkeypatch, caplog):
     """The saved v14 assembly, explicit operator inputs, and original Main owner."""
     from matplotlib.backend_bases import MouseEvent
     from mpl_toolkits.mplot3d import proj3d
@@ -117,11 +117,17 @@ def test_primary_main_independent_cover_fixed_pairs(tmp_path, monkeypatch):
         assert controls._preview is None and controller.committed_snapshot() == wide
         pick_left(controls)
         controls.independent_fixed_id.set('missing')
+        caplog.clear()
         assert not controls.preview_independent_covers(fixed_pairs=True)
         assert controls._preview is None and controller.committed_snapshot() == wide
+        assert '重新選取' in controls.status.get() and 'WIRE_PULL_' not in controls.status.get()
+        assert 'WIRE_PULL_INDEPENDENT_COVER_FIXED_OPENING_IDS_CHANGED' in caplog.text
         enter(controls, 'slice-b', A)
+        caplog.clear()
         assert not controls.preview_independent_covers(fixed_pairs=True)
         assert controls._preview is None and controller.committed_snapshot() == wide
+        assert '接觸面不足' in controls.status.get() and 'WIRE_PULL_' not in controls.status.get()
+        assert 'WIRE_PULL_INDEPENDENT_COVER_FIXED_CONTACT_INSUFFICIENT' in caplog.text
         enter(controls, 'slice-a', A)
         controls.independent_fixed_preview_button.invoke()
         root.update()
@@ -251,9 +257,16 @@ def test_primary_main_independent_cover_fixed_pairs(tmp_path, monkeypatch):
         controls = load(narrow_path)
         pick_left(controls)
         enter(controls, 'slice-a', (45,264,71,326))
+        caplog.clear()
         controls.independent_fixed_preview_button.invoke()
         assert controls._preview is None and controller.committed_snapshot() == narrow
-        assert 'CONFLICT' in controls.status.get() or 'CONTACT_INSUFFICIENT' in controls.status.get()
+        status = controls.status.get()
+        if 'WIRE_PULL_INDEPENDENT_COVER_FIXED_MATERIAL_OR_MARKING_CONFLICT' in caplog.text:
+            assert '板料範圍或既有打標有衝突' in status
+        else:
+            assert 'WIRE_PULL_INDEPENDENT_COVER_FIXED_CONTACT_INSUFFICIENT' in caplog.text
+            assert '接觸面不足' in status
+        assert 'WIRE_PULL_' not in status and '重新預覽' in status
         assert all(p.read_bytes() == data for p, data in raw.items())
         if supplied:
             assert base_path.read_bytes() == original_bytes

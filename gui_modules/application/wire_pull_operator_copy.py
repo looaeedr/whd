@@ -173,6 +173,12 @@ def independent_cover_error_text(error: Exception, *, three=False) -> str:
     if detail in (prefix + 'OPENING_IDS_CHANGED', prefix + 'OPENING_MISMATCH',
                   prefix + 'OTHER_OPENING_INTERSECTION'):
         return '蓋板與原開口不相符，請核對開口及各蓋板範圍後重新預覽。'
+    if detail == prefix + 'FIXED_OPENING_IDS_CHANGED':
+        return '所選配對孔開口已不存在或不相符，請重新選取已安裝蓋板的開口。'
+    if detail == prefix + 'FIXED_CONTACT_INSUFFICIENT':
+        return '配對孔所在位置的接觸面不足，請核對蓋板範圍與孔位後重新預覽。'
+    if detail == prefix + 'FIXED_MATERIAL_OR_MARKING_CONFLICT':
+        return '配對孔與板料範圍或既有打標有衝突，請核對板料及孔位後重新預覽。'
     if detail == prefix + 'SEAT_CONTACT_UNVERIFIED':
         return '蓋板接觸面未通過檢查，請核對蓋板範圍和板厚後重新預覽。'
     if isinstance(error, OSError):
