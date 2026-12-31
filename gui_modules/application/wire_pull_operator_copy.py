@@ -263,6 +263,41 @@ def rear_corner_error_text(error: Exception, *, part: str) -> str:
 
 
 
+
+def head_tail_fastener_band_preview_text(warning_code: str) -> str:
+    _LOG.warning('Wire-pull head/tail fastener band preview: %s', warning_code)
+    return '固定帶僅供檢查；兩張 2D 與 × 標記僅供核對，未新增孔或修改專案。'
+
+
+def head_tail_fastener_band_error_text(error: Exception) -> str:
+    """The saved fixed-band receipt keeps its exact diagnostics in the log."""
+    detail = str(error)
+    _LOG.warning('Wire-pull head/tail fastener band operation rejected: %s', detail)
+    prefix = 'WIRE_PULL_HEAD_TAIL_FASTENER_BAND_'
+    if detail in (prefix + 'SOURCE_CHANGED', prefix + 'CHECK_SOURCE_CHANGED',
+                  prefix + 'REPLAY_CHANGED', prefix + 'RECORD_CHANGED',
+                  'WIRE_PULL_SAVED_SOURCE_CHANGED', 'WIRE_PULL_PROJECT_SOURCE_CHANGED',
+                  'WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_CHANGED'):
+        return '固定帶的專案來源已變更，請重新開啟原專案並重新預覽。'
+    if detail == 'WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_STALE':
+        return '目前有未確認的設定或預覽，請先確認或取消，再預覽固定帶。'
+    if detail in (prefix + 'PROJECT_REQUIRED', 'WIRE_PULL_HEAD_TAIL_FLAT_COVER_SAVED_PROJECT_REQUIRED'):
+        return '請先儲存封頭／封尾蓋板專案，再預覽固定帶。'
+    if detail == prefix + 'ASSEMBLY_COVER_MODE_REQUIRED':
+        return '請回到 3D 組合體，使用套蓋選面選取封頭或封尾外皮。'
+    if detail in (prefix + 'FACE_REQUIRED', prefix + 'SAVED_COVER_REQUIRED', prefix + 'V16_SOURCE_REQUIRED'):
+        return '所選外皮與已存封頭／封尾蓋板不符，請重新選取對應的實體外皮。'
+    if detail in (prefix + 'OVERLAY_REQUIRED', prefix + 'OVERLAY_JOINT_REQUIRED',
+                  prefix + 'OVERLAY_JOINT_CHANGED', prefix + 'FORM_UNSUPPORTED'):
+        return '目前蓋板的裝配來源未通過固定帶檢查，請核對已存蓋板及接觸面。'
+    if (detail in (prefix + 'INPUT_REQUIRED', prefix + 'INPUT_INVALID', prefix + 'ID_REQUIRED')
+            or detail.startswith('could not convert string to float:')):
+        return '固定帶識別碼、範圍或中心線座標不合法，請核對輸入後重新預覽。'
+    if isinstance(error, OSError):
+        return '無法讀取原專案，請核對檔案位置並重新開啟。'
+    return '固定帶未能完成檢查，請核對原蓋板、所選外皮與固定帶輸入後重新預覽。'
+
+
 def dual_fastener_check_export_text(error: Exception) -> str | None:
     """Describe the next operator action only for the saved dual-pair CHECK."""
     if error.args != ('WIRE_PULL_DUAL_ENDCAP_FASTENER_CUT_CHECK_ONLY',):

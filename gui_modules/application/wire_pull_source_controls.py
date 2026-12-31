@@ -17,6 +17,7 @@ from gui_modules.application.wire_pull_operator_copy import (
     strip_error_text, withdrawal_error_text, part_fold_error_text,
     three_cover_source_error_text, side_anchor_error_text, manual_hole_error_text,
     head_tail_cover_preview_text, head_tail_cover_error_text, rear_corner_error_text,
+    head_tail_fastener_band_preview_text, head_tail_fastener_band_error_text,
     three_cover_preview_text, three_cover_preview_error_text, independent_cover_error_text,
 )
 
@@ -5026,13 +5027,11 @@ class WirePullSourceControls:
             )
             self._update_head_tail_fastener_band_markers()
             self.axis.figure.canvas.draw_idle()
-            self.status.set(
-                check.warning_code + '；兩張 2D 與 × 標記僅供 CHECK，未新增孔或修改專案。'
-            )
+            self.status.set(head_tail_fastener_band_preview_text(check.warning_code))
             return True
         except (OSError, ValueError, TypeError, OverflowError, KeyError, RuntimeError) as exc:
             self.cancel_head_tail_fastener_band_check(announce=False)
-            self.status.set(str(exc))
+            self.status.set(head_tail_fastener_band_error_text(exc))
             return False
 
     def confirm_head_tail_fastener_band_check(self):
@@ -5083,7 +5082,7 @@ class WirePullSourceControls:
         except (OSError, ValueError, TypeError, OverflowError, KeyError, RuntimeError) as exc:
             if self._head_tail_fastener_band_pending is not None:
                 self.cancel_head_tail_fastener_band_check(announce=False)
-            self.status.set(str(exc))
+            self.status.set(head_tail_fastener_band_error_text(exc))
             return False
 
     def cancel_head_tail_fastener_band_check(self, *, announce=True):

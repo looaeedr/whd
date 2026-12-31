@@ -554,7 +554,7 @@ def test_main_confirm_save_open_withdraw_head_tail_flat_cover_check(tmp_path, mo
 
 @pytest.mark.requires_tk_display
 def test_main_head_tail_explicit_fastener_band_check_preview_cancel_drift_and_wrong_face(
-        tmp_path, monkeypatch):
+        tmp_path, monkeypatch, caplog):
     """The assembly Main only presents the Engine's detached CHECK receipt."""
     import gui
     from tests.test_issue3508_head_tail_fastener_band_check import _saved_v16_cover
@@ -644,6 +644,19 @@ def test_main_head_tail_explicit_fastener_band_check_preview_cancel_drift_and_wr
             )
             controls.head_tail_fastener_band_centerline.set('100,130;355,130')
             before_result = designer._phase6_committed_source_result
+            if side == 'head':
+                controls.head_tail_fastener_band_polygon.set('bad,115;365,115;365,145;90,145')
+                caplog.clear()
+                controls.head_tail_fastener_band_preview_button.invoke()
+                root.update()
+                assert controls._head_tail_fastener_band_pending is None
+                assert '座標不合法' in controls.status.get() and 'could not convert' not in controls.status.get()
+                assert 'could not convert string to float' in caplog.text
+                assert controls.controller.committed_snapshot() == installed
+                assert (path.read_bytes(), path.stat().st_mtime_ns) == (original_bytes, original_mtime)
+                assert _fingerprints(old_dxf) == old_dxfs
+                controls.head_tail_fastener_band_polygon.set('90,115;365,115;365,145;90,145')
+            caplog.clear()
             controls.head_tail_fastener_band_preview_button.invoke()
             root.update()
 
@@ -667,9 +680,9 @@ def test_main_head_tail_explicit_fastener_band_check_preview_cancel_drift_and_wr
                               for marker in controls._head_tail_fastener_band_markers]
             import numpy as np
             assert np.linalg.norm(marker_centers[0] - marker_centers[1]) > 6
-            assert controls.status.get().startswith(
-                'WIRE_PULL_HEAD_TAIL_FASTENER_BAND_CHECK_ONLY',
-            )
+            assert '固定帶僅供檢查' in controls.status.get()
+            assert 'WIRE_PULL_' not in controls.status.get()
+            assert 'WIRE_PULL_HEAD_TAIL_FASTENER_BAND_CHECK_ONLY' in caplog.text
             assert controls.controller.committed_snapshot() == installed
             assert designer._phase6_committed_source_result is before_result
             assert path.read_bytes() == original_bytes
@@ -723,11 +736,12 @@ def test_main_head_tail_explicit_fastener_band_check_preview_cancel_drift_and_wr
             api, 'preview_wire_pull_head_tail_fastener_band_check',
             lambda *a, **k: engine_calls.append((a, k)),
         )
+        caplog.clear()
         assert not controls.preview_head_tail_fastener_band_check()
-        assert controls.status.get() in {
-            'WIRE_PULL_HEAD_TAIL_FASTENER_BAND_FACE_REQUIRED',
-            'WIRE_PULL_HEAD_TAIL_FASTENER_BAND_SAVED_COVER_REQUIRED',
-        }
+        assert '所選外皮與已存封頭／封尾蓋板不符' in controls.status.get()
+        assert 'WIRE_PULL_' not in controls.status.get()
+        assert ('WIRE_PULL_HEAD_TAIL_FASTENER_BAND_FACE_REQUIRED' in caplog.text
+                or 'WIRE_PULL_HEAD_TAIL_FASTENER_BAND_SAVED_COVER_REQUIRED' in caplog.text)
         assert not engine_calls
         assert cases['head'][1].read_bytes() == wrong_face_bytes
         assert cases['head'][1].stat().st_mtime_ns == wrong_face_mtime
@@ -758,18 +772,48 @@ def test_main_head_tail_explicit_fastener_band_check_preview_cancel_drift_and_wr
         path.write_bytes(path.read_bytes() + b'\n')
         changed_bytes = path.read_bytes()
         changed_mtime = path.stat().st_mtime_ns
+        caplog.clear()
         controls.head_tail_fastener_band_preview_button.invoke()
         root.update()
         assert controls._head_tail_fastener_band_pending is None
         assert controls._head_tail_fastener_band_markers == []
         assert controls._head_tail_fastener_host_canvas.find_all() == ()
         assert controls._head_tail_fastener_cover_canvas.find_all() == ()
-        assert 'SOURCE_CHANGED' in controls.status.get()
+        assert '專案來源已變更' in controls.status.get()
+        assert 'WIRE_PULL_' not in controls.status.get() and 'WIRE_PULL_SAVED_SOURCE_CHANGED' in caplog.text
         assert path.read_bytes() == changed_bytes
         assert path.stat().st_mtime_ns == changed_mtime
         assert _fingerprints(old_dxf) == old_dxfs
         assert screenshot_sides == {'head', 'tail'}
         assert not errors
+
+        # The actual Confirm callback must refuse a stale saved receipt as well.
+        path.write_bytes(cases['tail'][3])
+        designer.project_file_menu.invoke(0)
+        root.update()
+        controls = designer._wire_pull_source_controls
+        controls.assembly_cover_mode_button.invoke()
+        root.update()
+        isolate_visible(designer._phase6_assembly_panel_owner, 'tail')
+        click_cover(controls, 'tail')
+        controls.head_tail_fastener_band_id.set('operator-tail-band-A')
+        controls.head_tail_fastener_band_polygon.set('90,115;365,115;365,145;90,145')
+        controls.head_tail_fastener_band_centerline.set('100,130;355,130')
+        controls.head_tail_fastener_band_preview_button.invoke()
+        root.update()
+        assert controls._head_tail_fastener_band_pending is not None
+        path.write_bytes(path.read_bytes() + b'\n')
+        changed_bytes, changed_mtime = path.read_bytes(), path.stat().st_mtime_ns
+        caplog.clear()
+        controls.head_tail_fastener_band_confirm_button.invoke()
+        root.update()
+        assert '專案來源已變更' in controls.status.get() and 'WIRE_PULL_' not in controls.status.get()
+        assert 'WIRE_PULL_HEAD_TAIL_FASTENER_BAND_SOURCE_CHANGED' in caplog.text
+        assert controls._head_tail_fastener_band_pending is None
+        assert controls._head_tail_fastener_band_markers == []
+        assert host.project_controller.committed_snapshot() == cases['tail'][0]
+        assert (path.read_bytes(), path.stat().st_mtime_ns) == (changed_bytes, changed_mtime)
+        assert _fingerprints(old_dxf) == old_dxfs and not errors
     finally:
         root.destroy()
 
