@@ -270,7 +270,7 @@ def test_c_native_select_draw_confirm_save_open_and_replacement(actual_sources,t
         root.destroy()
 
 
-def test_c_hole_editor_does_not_grant_saved_marking_receipt(tmp_path, monkeypatch):
+def test_c_hole_editor_does_not_grant_saved_marking_receipt(tmp_path, monkeypatch, caplog):
     """Opening a regular C hole editor must not acquire a saved stock receipt."""
     import tkinter as tk
     import gui
@@ -292,21 +292,45 @@ def test_c_hole_editor_does_not_grant_saved_marking_receipt(tmp_path, monkeypatc
     host = gui.Phase6PrimaryApplication(root)
     try:
         designer = host.load_phase6_project(path)
-        before = path.read_bytes()
+        before = path.read_bytes(), path.stat().st_mtime_ns
         before_workspace = designer.designer_workspace.snapshot()
         host.open_part_hole_editor(KEY)
         root.update()
         window = host.last_unified_hole_editor
         assert window.winfo_exists() and not errors
         assert not hasattr(window, '_manual_marking_place')
+        caplog.clear()
         window._saved_c_marking_open_button.invoke()
         root.update()
-        assert errors and 'C_DIVIDER_SAVED_CORNER_SOURCE_REQUIRED' in str(errors)
+        assert errors == [('打標失敗','中隔板缺少已儲存的封頭與封尾完整截角設定。請先確認設定並儲存、重開專案，再開啟打標。')]
+        assert 'C_DIVIDER_SAVED_CORNER_SOURCE_REQUIRED' not in str(errors)
+        assert 'C_DIVIDER_SAVED_CORNER_SOURCE_REQUIRED' in caplog.text
         assert window.winfo_exists() and host.last_unified_hole_editor is window
         assert designer.designer_workspace.snapshot() == before_workspace
-        assert path.read_bytes() == before
+        assert (path.read_bytes(), path.stat().st_mtime_ns) == before
         assert not api.normalize_workspace_root_marking_store(
             before_workspace.get(api.ROOT_MARKING_STORE_KEY))['records']
         print('ordinary C opened; explicit saved MARKING rejected; unchanged project and ledger')
     finally:
         root.destroy()
+
+
+def test_c_saved_incomplete_workspace_warning_keeps_original_source(tmp_path, caplog):
+    """Headless real saved project rejects before granting the C stock receipt."""
+    from gui_modules.editors.hole_editor_composition import _physical_marking_error_text
+    from phase6_project_file import PROJECT_SCHEMA_V2
+    from phase6_receiving_modes import fresh_receiving_mode
+
+    snapshot = fresh_receiving_mode('set_bay', {'w':800,'h':1600,'d':350,'t':2})
+    path = write_project(tmp_path/'incomplete-c.p6fold',
+                         {'schema':PROJECT_SCHEMA_V2,'snapshot':snapshot})
+    original = path.read_bytes(),path.stat().st_mtime_ns
+    opened = read_project(path)['snapshot']
+    with pytest.raises(ValueError,match='^C_DIVIDER_SAVED_WORKSPACE_REQUIRED$') as rejected:
+        api.resolve_saved_receiving_c_divider_source(opened,KEY)
+    message = _physical_marking_error_text(rejected.value)
+    assert '缺少已儲存的板件工作區或設定' in message and '重新開啟' in message
+    assert 'C_DIVIDER_' not in message and str(rejected.value) in caplog.text
+    assert not api.normalize_workspace_root_marking_store(opened.get(api.ROOT_MARKING_STORE_KEY))['records']
+    assert (path.read_bytes(),path.stat().st_mtime_ns)==original
+    assert not tuple(tmp_path.glob('*.dxf'))

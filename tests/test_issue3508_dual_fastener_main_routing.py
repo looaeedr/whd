@@ -237,3 +237,266 @@ def test_saved_independent_and_endcap_check_export_uses_operator_chinese(tmp_pat
         doc=ezdxf.readfile(p);assert doc.units==4 and not doc.audit().errors
     assert all(guide in message and '不可正式出圖' in message and 'WIRE_PULL_' not in message and logged
                for raw,guide,message,logged in observed),observed
+    # Actual disk source drift, not a mocked error. The original v14 owner refuses
+    # a damaged persisted receipt before any chooser or replacement DXF.
+    import json
+    from ae_engine.project_feature_codec import _encode
+    from ae_engine.cabinet_types import wire_pull_independent_cover_project as owner
+    path=cases[1][0]
+    _,routed=controller.load(path)
+    view,_=_source_view_result(host,routed)
+    committed,_,_=controller.load_wire_pull_preview(path,snapshot=routed)
+    designer._phase6_input_snapshot=committed;designer._phase6_committed_source_result=view
+    controls._source_snapshot=committed;controls._source_epoch=controller.project_load_epoch
+    tampered=deepcopy(committed)
+    tampered['wire_pull_standard'][owner.RECORD]['base_sha256']='0'*64
+    path.write_text(json.dumps(_encode({'schema':PROJECT_SCHEMA,'snapshot':tampered})),encoding='utf-8')
+    changed=path.read_bytes(),path.stat().st_mtime_ns
+    with pytest.raises(ValueError,match='SOURCE_CHANGED') as rejected:
+        api.inspect_wire_pull_saved_export(path,expected_snapshot=committed)
+    caplog.clear();messages.clear()
+    assert export_actions._export_primary_wire_pull_saved_dxf(host,designer,view) is None
+    assert controller.committed_snapshot()==committed and fingerprint()==prior
+    assert (path.read_bytes(),path.stat().st_mtime_ns)==changed
+    assert len(messages)==1 and '來源已變更' in messages[0] and '重新開啟' in messages[0]
+    assert 'SOURCE_CHANGED' not in messages[0] and str(rejected.value) in caplog.text
+
+
+
+def test_endcap_cover_preview_status_and_stale_confirmation_are_chinese(tmp_path, monkeypatch, caplog):
+    """Real selected-cover callback, Tcl status and saved receipt; render capture only."""
+    from types import SimpleNamespace
+    import tkinter as tk
+    import ezdxf
+    import fold_designer_bridge as bridge
+    from gui_modules.application.wire_pull_source_controls import WirePullSourceControls
+    from gui_modules.project_actions import _source_view_result
+    from phase6_project_controller import Phase6ProjectController
+
+    spec=WirePullBoxSpec(637,411,223,3)
+    proposal=api.propose_wire_pull_holes(spec)
+    source=api.build_wire_pull_project_snapshot(spec,proposal)
+    path=Path(write_project(tmp_path/'plain.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':source}))
+    receipt=api.inspect_wire_pull_saved_export(path)
+    folder=tmp_path/'formal';folder.mkdir()
+    api.save_wire_pull_saved_project_dxf(path,folder,expected_source_sha256=receipt.source_sha256)
+    prior={p.name:(p.read_bytes(),p.stat().st_mtime_ns) for p in folder.iterdir()}
+    raw=path.read_bytes()
+    controller=Phase6ProjectController(read_project=read_project,write_project=write_project,
+                                      schema=PROJECT_SCHEMA,route_wire_pull=True)
+    designer=SimpleNamespace(_phase6_3d_display_mode='assembly')
+    host=SimpleNamespace(project_controller=controller,fold_designer_app=designer,root=None)
+    ctl=WirePullSourceControls.__new__(WirePullSourceControls)
+    ctl.controller=controller;ctl.designer=designer;ctl.host=host
+    designer._wire_pull_source_controls=ctl
+    _,routed=controller.load(path)
+    view,_=_source_view_result(host,routed)
+    committed,_,_=controller.load_wire_pull_preview(path,snapshot=routed)
+    designer._phase6_input_snapshot=committed;designer._phase6_committed_source_result=view
+    ctl._source_snapshot=committed;ctl._source_epoch=controller.project_load_epoch
+    ctl._dirty=False;ctl._dirty_fields=set();ctl._preview=None
+    ctl._pending_part_fold_edit=None;ctl._head_tail_check_pending=None
+    tcl=tk.Tcl();ctl.status=tk.StringVar(tcl);ctl._assembly_face_mode=tk.StringVar(tcl,value='cover')
+    ctl._mesh_selected_face=('head','outer')
+    rendered=[];restored=[]
+    ctl._sync_assembly_cover_actions=lambda:None
+    ctl._render_head_tail_flat_cover_candidate=lambda result,dimensions,**kw:rendered.append((result,dimensions,kw))
+    ctl._select=lambda selected:setattr(ctl,'_mesh_selected_face',selected)
+    monkeypatch.setattr(bridge,'_phase6_render_committed_view',lambda obj: restored.append(obj))
+    caplog.clear()
+    assert ctl._preview_assembly_cover()
+    pending=ctl._head_tail_check_pending
+    assert pending['check'].warning_code=='WIRE_PULL_HEAD_TAIL_FLAT_COVER_CHECK_ONLY'
+    assert pending['candidate']==api.edit_wire_pull_head_tail_flat_cover_source(
+        source,expected_snapshot=source,identity=('head','outer'),enabled=True)
+    assert rendered[0][0]==pending['result']
+    assert rendered[0][1]==(637,414,223,3)
+    assert pending['result'].geometry.part('head_flat_cover') is not None
+    assert controller.committed_snapshot()==source and path.read_bytes()==raw
+    first=ctl.status.get(), 'WIRE_PULL_HEAD_TAIL_FLAT_COVER_CHECK_ONLY' in caplog.text
+    caplog.clear()
+    path.write_bytes(raw+b' ')
+    changed=path.read_bytes(),path.stat().st_mtime_ns
+    assert not ctl._confirm_head_tail_flat_cover_project()
+    assert ctl._head_tail_check_pending is None and restored==[designer]
+    assert controller.committed_snapshot()==source
+    assert (path.read_bytes(),path.stat().st_mtime_ns)==changed
+    second=ctl.status.get(), 'WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_CHANGED' in caplog.text
+    assert {p.name:(p.read_bytes(),p.stat().st_mtime_ns) for p in folder.iterdir()}==prior
+    for p in folder.glob('*.dxf'):
+        doc=ezdxf.readfile(p);assert doc.units==4 and not doc.audit().errors
+    assert '封頭／封尾' in first[0] and '未確認' in first[0] and '未授權正式出圖' in first[0]
+    assert 'WIRE_PULL_' not in first[0] and first[1]
+    assert '來源已變更' in second[0] and '重新' in second[0]
+    assert 'WIRE_PULL_' not in second[0] and second[1]
+
+
+def test_detached_three_cover_preview_status_and_real_collision_are_chinese(tmp_path, monkeypatch, caplog):
+    """Three real independent cover meshes, actual Tcl entry and preview callback."""
+    from types import SimpleNamespace
+    from hashlib import sha256
+    import tkinter as tk
+    import ezdxf
+    import fold_designer_bridge as bridge
+    from gui_modules.application.wire_pull_source_controls import WirePullSourceControls
+    from gui_modules.project_actions import _source_view_result
+    from phase6_project_controller import Phase6ProjectController
+    from tests.test_issue3509_three_cover_check_main import ROWS, OPENINGS, FACE, _text
+    from tests.test_issue3509_wire_pull_split_main import _source
+
+    base,_=_source()
+    plain=Path(write_project(tmp_path/'plain.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':base}))
+    folder=tmp_path/'formal';folder.mkdir()
+    api.save_wire_pull_saved_project_dxf(plain,folder,
+        expected_source_sha256=api.inspect_wire_pull_saved_export(plain).source_sha256)
+    prior={p.name:(p.read_bytes(),p.stat().st_mtime_ns) for p in folder.iterdir()}
+    source=api.edit_wire_pull_left_split_openings_source(base,identity=FACE,openings=OPENINGS,expected_snapshot=base)
+    path=Path(write_project(tmp_path/'three.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':source}))
+    raw=path.read_bytes(),path.stat().st_mtime_ns
+    expected=api.resolve_wire_pull_left_independent_flat_covers_check(path,
+        expected_source_sha256=sha256(raw[0]).hexdigest(),identity=FACE,placements=ROWS)
+    controller=Phase6ProjectController(read_project=read_project,write_project=write_project,
+        schema=PROJECT_SCHEMA,route_wire_pull=True)
+    designer=SimpleNamespace(_phase6_3d_display_mode='assembly',
+        final_scene_view=SimpleNamespace(cutting_mesh_error=None))
+    host=SimpleNamespace(project_controller=controller,fold_designer_app=designer,root=None)
+    ctl=WirePullSourceControls.__new__(WirePullSourceControls)
+    ctl.controller=controller;ctl.designer=designer;ctl.host=host
+    designer._wire_pull_source_controls=ctl
+    _,routed=controller.load(path)
+    view,dimensions=_source_view_result(host,routed)
+    committed,_,_=controller.load_wire_pull_preview(path,snapshot=routed)
+    designer._phase6_input_snapshot=committed;designer._phase6_committed_source_result=view
+    designer._phase6_committed_source_dimensions=dimensions
+    ctl.proposal,_=api.restore_wire_pull_project_snapshot(source)
+    ctl._source_snapshot=committed;ctl._source_epoch=controller.project_load_epoch
+    ctl._dirty=False;ctl._dirty_fields=set();ctl._preview=None
+    ctl._pending_part_fold_edit=None;ctl._independent_detached_pending=None
+    ctl._independent_detached_timer=None
+    tcl=tk.Tcl();ctl.status=tk.StringVar(tcl);ctl._assembly_face_mode=tk.StringVar(tcl,value='cover')
+    ctl.independent_cover_placements=tk.StringVar(tcl,value=_text(ROWS))
+    ctl._mesh_selected_face=FACE
+    # Display adapters only: genuine Engine shapes and Tcl source inputs are not substituted.
+    ctl.confirm_button=SimpleNamespace(instate=lambda states:False,state=lambda states:None)
+    ctl.independent_cover_confirm_button=SimpleNamespace(state=lambda states:None)
+    ctl.independent_cover_cancel_button=SimpleNamespace(state=lambda states:None)
+    ctl._independent_detached_picker=SimpleNamespace(configure=lambda **kw:None)
+    ctl._independent_detached_part=tk.StringVar(tcl)
+    ctl._independent_detached_view=SimpleNamespace(pack=lambda **kw:None,pack_forget=lambda:None)
+    ctl._independent_detached_canvas=SimpleNamespace(delete=lambda *a:None)
+    ctl._independent_frame=SimpleNamespace(after=tcl.after,after_cancel=tcl.after_cancel)
+    ctl._sync_assembly_cover_actions=lambda:None
+    ctl._draw_independent_detached_part=lambda:None
+    rendered=[];restored=[]
+    ctl._render_head_tail_flat_cover_candidate=lambda result,dimensions,**kw:rendered.append((result,dimensions,kw))
+    monkeypatch.setattr(bridge,'_phase6_render_committed_view',lambda obj:restored.append(obj))
+    caplog.clear()
+    assert ctl.preview_independent_covers()
+    assert ctl._independent_detached_pending['check']==expected
+    assert rendered[0][0].geometry==expected.geometry and len(expected.geometry.parts)==7
+    assert controller.committed_snapshot()==source
+    first=ctl.status.get(), 'WIRE_PULL_LEFT_INDEPENDENT_COVERS_CHECK_ONLY' in caplog.text
+    assert ctl.cancel_independent_covers() and ctl._preview is None
+    bad=(ROWS[0],('slice-b',(78,258,114,332),4),ROWS[2])
+    ctl.independent_cover_placements.set(_text(bad))
+    with pytest.raises(ValueError,match='PAIR_PENETRATION') as actual:
+        api.resolve_wire_pull_left_independent_flat_covers_check(path,
+            expected_source_sha256=sha256(raw[0]).hexdigest(),identity=FACE,placements=bad)
+    caplog.clear()
+    assert not ctl.preview_independent_covers()
+    second=ctl.status.get(),str(actual.value) in caplog.text
+    assert ctl._independent_detached_pending is None and ctl._preview is None
+    assert controller.committed_snapshot()==source and restored==[designer]
+    assert (path.read_bytes(),path.stat().st_mtime_ns)==raw
+    assert {p.name:(p.read_bytes(),p.stat().st_mtime_ns) for p in folder.iterdir()}==prior
+    for p in folder.glob('*.dxf'):
+        doc=ezdxf.readfile(p);assert doc.units==4 and not doc.audit().errors
+    assert '三片' in first[0] and '確認' in first[0] and '不可正式出圖' in first[0]
+    assert 'WIRE_PULL_' not in first[0] and first[1]
+    assert '重疊' in second[0] and '調整' in second[0] and 'mm³' in second[0]
+    assert 'WIRE_PULL_' not in second[0] and second[1]
+
+
+def test_two_independent_cover_preview_and_stale_cancel_are_chinese(tmp_path, monkeypatch, caplog):
+    """Actual two-cover Engine refusals, Tcl controls, and persisted controller."""
+    from types import SimpleNamespace
+    import tkinter as tk
+    import ezdxf
+    from gui_modules.application.wire_pull_source_controls import WirePullSourceControls
+    from gui_modules.project_actions import _source_view_result
+    from phase6_project_controller import Phase6ProjectController
+    from tests.test_issue3509_three_cover_check_main import ROWS, OPENINGS, FACE, _text
+    from tests.test_issue3509_wire_pull_split_main import _source
+
+    base, _ = _source()
+    plain = Path(write_project(tmp_path/'plain.p6fold', {'schema':PROJECT_SCHEMA,'snapshot':base}))
+    folder = tmp_path/'formal'; folder.mkdir()
+    api.save_wire_pull_saved_project_dxf(plain, folder,
+        expected_source_sha256=api.inspect_wire_pull_saved_export(plain).source_sha256)
+    prior = {p.name:(p.read_bytes(),p.stat().st_mtime_ns) for p in folder.iterdir()}
+    source = api.edit_wire_pull_left_split_openings_source(
+        base, identity=FACE, openings=OPENINGS[:2], expected_snapshot=base)
+    path = Path(write_project(tmp_path/'two.p6fold', {'schema':PROJECT_SCHEMA,'snapshot':source}))
+    raw = path.read_bytes(),path.stat().st_mtime_ns
+    controller = Phase6ProjectController(read_project=read_project,write_project=write_project,
+        schema=PROJECT_SCHEMA,route_wire_pull=True)
+    designer = SimpleNamespace(_phase6_3d_display_mode='assembly')
+    host = SimpleNamespace(project_controller=controller,fold_designer_app=designer,root=None)
+    ctl = WirePullSourceControls.__new__(WirePullSourceControls)
+    ctl.controller=controller; ctl.designer=designer; ctl.host=host
+    designer._wire_pull_source_controls=ctl
+    _,routed=controller.load(path)
+    view,_=_source_view_result(host,routed)
+    committed,_,_=controller.load_wire_pull_preview(path,snapshot=routed)
+    designer._phase6_input_snapshot=committed; designer._phase6_committed_source_result=view
+    ctl._source_snapshot=committed; ctl._source_epoch=controller.project_load_epoch
+    ctl._dirty=False; ctl._preview=None; ctl._independent_detached_pending=None
+    ctl._independent_pending=None
+    tcl=tk.Tcl(); ctl.status=tk.StringVar(tcl); ctl._assembly_face_mode=tk.StringVar(tcl,value='cover')
+    ctl.independent_cover_placements=tk.StringVar(tcl,value=_text(ROWS[:2]))
+    ctl._mesh_selected_face=FACE
+    rendered=[]
+    ctl._display=lambda proposal,result,**kw:rendered.append(result)
+    ctl.independent_cover_confirm_button=SimpleNamespace(state=lambda states:None)
+    ctl.independent_cover_cancel_button=SimpleNamespace(state=lambda states:None)
+    ctl._check_banner=SimpleNamespace(configure=lambda **kw:None,grid=lambda **kw:None)
+
+    observed=[]
+    for left,right,token,phrase in ((81,79,'PAIR_PENETRATION','重疊'),(80,80,'PAIR_CLEARANCE_UNVERIFIED','間隙')):
+        bad=(('slice-a',(37,258,left,332),3),('slice-b',(right,258,114,332),3))
+        with pytest.raises(ValueError,match=token) as actual:
+            api.confirm_wire_pull_left_independent_covers_check_source(
+                source,expected_snapshot=source,identity=FACE,placements=bad)
+        ctl.independent_cover_placements.set(_text(bad))
+        caplog.clear()
+        assert not ctl.preview_independent_covers()
+        observed.append((ctl.status.get(),phrase,str(actual.value) in caplog.text))
+        assert ctl._preview is None and ctl._independent_pending is None and not rendered
+        assert controller.committed_snapshot()==source
+    caplog.clear()
+    ctl.independent_cover_placements.set(_text(ROWS[:2]))
+    assert ctl.preview_independent_covers()
+    expected=api.confirm_wire_pull_left_independent_covers_check_source(
+        source,expected_snapshot=source,identity=FACE,placements=ROWS[:2])
+    assert ctl._independent_pending[1]==expected
+    assert len(rendered[-1].geometry.parts)==6
+    assert controller.committed_snapshot()==source
+    # Actual project switch invalidates the old cancel callback before state mutation.
+    _,other=controller.load(plain)
+    controller.load_wire_pull_preview(plain,snapshot=other)
+    assert other!=source and controller.committed_snapshot()==base
+    stale=[]
+    for callback in (ctl.confirm_independent_covers, ctl.cancel_independent_covers):
+        caplog.clear()
+        assert not callback()
+        stale.append((ctl.status.get(), 'WIRE_PULL_FIXED_GROUP_SOURCE_STALE' in caplog.text))
+    assert controller.committed_snapshot()==base
+    assert len(rendered)==1 and designer._phase6_committed_source_result is view
+    assert (path.read_bytes(),path.stat().st_mtime_ns)==raw
+    assert {p.name:(p.read_bytes(),p.stat().st_mtime_ns) for p in folder.iterdir()}==prior
+    for p in folder.glob('*.dxf'):
+        doc=ezdxf.readfile(p); assert doc.units==4 and not doc.audit().errors
+    assert all(phrase in status and '重新' in status and 'WIRE_PULL_' not in status and logged
+               for status,phrase,logged in observed),observed
+    assert all('來源已變更' in status and '重新' in status and 'WIRE_PULL_' not in status and logged
+               for status,logged in stale),stale

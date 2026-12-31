@@ -101,6 +101,8 @@ _MARKING_ERROR_TEXT = {
     "STRAIGHT_MARKING_SELECTED_SOURCE_REQUIRED": "請先選擇可編輯的線打標。",
     "STRAIGHT_MARKING_DISPLACEMENT_REQUIRED": "請重新選取線打標與移動位置。",
     "ROUND_MARKING_PHYSICAL_OWNER_MISMATCH": "圓打標與目前板件不一致，請重新開啟繪圖區。",
+    "C_DIVIDER_SAVED_CORNER_SOURCE_REQUIRED": "中隔板缺少已儲存的封頭與封尾完整截角設定。請先確認設定並儲存、重開專案，再開啟打標。",
+    "C_DIVIDER_SAVED_WORKSPACE_REQUIRED": "中隔板缺少已儲存的板件工作區或設定。請先儲存完整專案並重新開啟，再開啟打標。",
     "C_DIVIDER_MARKING_ONLY": "此板件目前只接受打標，不可新增孔位。",
     "SCOPED_MARK_LEDGER_LINE_OR_CIRCLE_REQUIRED": "此板件目前只接受線打標或圓打標。",
     "手動打標不可沿 CUTTING 邊界": "手動打標不可沿切割邊界。",

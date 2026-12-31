@@ -73,7 +73,7 @@ def _click_cover_outer_skin(root, controls, side):
 
 
 @pytest.mark.requires_tk_display
-def test_main_assembly_head_tail_cover_preview_cancel_and_stale_source(tmp_path, monkeypatch):
+def test_main_assembly_head_tail_cover_preview_cancel_and_stale_source(tmp_path, monkeypatch, caplog):
     import gui
 
     spec = WirePullBoxSpec(637, 411, 223, 3)
@@ -163,9 +163,12 @@ def test_main_assembly_head_tail_cover_preview_cancel_and_stale_source(tmp_path,
                                else controls.tail_opening_enabled)
             assert bool(opening_enabled.get()) is opened
 
+            caplog.clear()
             controls.assembly_cover_preview_button.invoke()
             root.update()
-            assert controls.status.get().startswith("WIRE_PULL_HEAD_TAIL_FLAT_COVER_CHECK_ONLY"), controls.status.get()
+            status = controls.status.get()
+            assert "封頭／封尾" in status and "未確認" in status and "未授權正式出圖" in status
+            assert "WIRE_PULL_" not in status and "WIRE_PULL_HEAD_TAIL_FLAT_COVER_CHECK_ONLY" in caplog.text
             preview_title = _assembly_dimension_title(designer)
             assert "預覽包外（未確認）" in preview_title
             assert "637 × 414 × 223 mm" in preview_title
@@ -249,10 +252,12 @@ def test_main_assembly_head_tail_cover_preview_cancel_and_stale_source(tmp_path,
         changed_bytes = path.read_bytes()
         # The preview button is disabled while a pending transaction owns the
         # actions. Confirm must recheck and discard the stale transaction.
+        caplog.clear()
         controls.assembly_cover_confirm_button.invoke()
         root.update()
         assert controls._head_tail_check_pending is None
-        assert "SOURCE_CHANGED" in controls.status.get()
+        assert "來源已變更" in controls.status.get() and "重新" in controls.status.get()
+        assert "WIRE_PULL_" not in controls.status.get() and "WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_CHANGED" in caplog.text
         assert path.read_bytes() == changed_bytes
         assert controls.controller.committed_snapshot() == snapshot
         assert _fingerprints(old_dxf) == old_dxfs

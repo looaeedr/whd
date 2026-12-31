@@ -102,12 +102,19 @@ def test_primary_main_independent_saved_export_diagnostics(tmp_path, monkeypatch
         assert controls.cancel_independent_covers()
         assert controls._check_banner.cget('text') == banner
         assert controller.committed_snapshot() == both
+        single_witness = single.read_bytes(), single.stat().st_mtime_ns
         for name in ('old', 'one', 'remaining'):
             controls = load(paths[name])
             assert owner.BLOCKER in designer._phase6_committed_source_result.diagnostics.warnings
             assert '不可正式出圖' in controls._check_banner.cget('text')
+            before = paths[name].read_bytes(), paths[name].stat().st_mtime_ns
+            caplog.clear()
             designer.output_export_button.invoke()
-            assert owner.BLOCKER in str(messages[-1]) and len(choosers) == 1
+            assert '獨立蓋板' in str(messages[-1]) and '不可正式出圖' in str(messages[-1])
+            assert '配對孔' in str(messages[-1]) and owner.BLOCKER not in str(messages[-1])
+            assert owner.BLOCKER in caplog.text and len(choosers) == 1
+            assert (paths[name].read_bytes(), paths[name].stat().st_mtime_ns) == before
+            assert (single.read_bytes(), single.stat().st_mtime_ns) == single_witness
             print(name, 'blocked:', controls._check_banner.cget('text'), flush=True)
         controls = load(paths['both'])
         tampered = deepcopy(both)
@@ -115,8 +122,13 @@ def test_primary_main_independent_saved_export_diagnostics(tmp_path, monkeypatch
         with pytest.raises(ValueError, match='SOURCE_CHANGED'):
             api.project_wire_pull_left_independent_covers_workspace(tampered)
         paths['both'].write_text(json.dumps(_encode({'schema':PROJECT_SCHEMA,'snapshot':tampered})), encoding='utf-8')
+        caplog.clear()
+        tampered_witness = paths['both'].read_bytes(), paths['both'].stat().st_mtime_ns
         designer.output_export_button.invoke()
-        assert 'SOURCE_CHANGED' in str(messages[-1]) and len(choosers) == 1
+        assert '來源已變更' in str(messages[-1]) and '重新開啟' in str(messages[-1])
+        assert 'SOURCE_CHANGED' not in str(messages[-1]) and 'SOURCE_CHANGED' in caplog.text
+        assert len(choosers) == 1 and (paths['both'].read_bytes(), paths['both'].stat().st_mtime_ns) == tampered_witness
+        assert (single.read_bytes(), single.stat().st_mtime_ns) == single_witness
         paths['both'].write_bytes(raw[paths['both']])
         assert all(p.read_bytes() == data for p,data in raw.items())
         if supplied:

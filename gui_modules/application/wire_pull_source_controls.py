@@ -16,6 +16,8 @@ from gui_modules.application.wire_pull_operator_copy import (
     folded_pair_withdrawal_error_text, opposed_seal_error_text,
     strip_error_text, withdrawal_error_text, part_fold_error_text,
     three_cover_source_error_text, side_anchor_error_text, manual_hole_error_text,
+    head_tail_cover_preview_text, head_tail_cover_error_text,
+    three_cover_preview_text, three_cover_preview_error_text, independent_cover_error_text,
 )
 
 
@@ -3460,7 +3462,8 @@ class WirePullSourceControls:
             if three_source and not formal_removal and str(exc) in ('WIRE_PULL_SAVED_SOURCE_CHANGED', 'WIRE_PULL_PROJECT_SOURCE_CHANGED', 'WIRE_PULL_FIXED_GROUP_SOURCE_STALE'):
                 self.status.set(three_cover_source_error_text(exc))
                 return False
-            self.status.set(withdrawal_error_text(exc) if formal_removal else str(exc))
+            self.status.set(withdrawal_error_text(exc) if formal_removal
+                            else independent_cover_error_text(exc, three=three_source))
             return False
 
     def confirm_independent_covers(self):
@@ -3495,7 +3498,7 @@ class WirePullSourceControls:
                 if str(exc) in ('WIRE_PULL_SAVED_SOURCE_CHANGED', 'WIRE_PULL_PROJECT_SOURCE_CHANGED', 'WIRE_PULL_FIXED_GROUP_SOURCE_STALE'):
                     self.status.set(three_cover_source_error_text(exc))
                     return False
-                self.status.set(str(exc))
+                self.status.set(independent_cover_error_text(exc, three=True))
                 return False
         formal_removal = False
         three_source = (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') in (19, 21, 22)
@@ -3551,7 +3554,8 @@ class WirePullSourceControls:
             if three_source and not formal_removal and str(exc) in ('WIRE_PULL_SAVED_SOURCE_CHANGED', 'WIRE_PULL_PROJECT_SOURCE_CHANGED', 'WIRE_PULL_FIXED_GROUP_SOURCE_STALE'):
                 self.status.set(three_cover_source_error_text(exc))
                 return False
-            self.status.set(withdrawal_error_text(exc) if formal_removal else str(exc))
+            self.status.set(withdrawal_error_text(exc) if formal_removal
+                            else independent_cover_error_text(exc, three=three_source))
             return False
 
     def cancel_independent_covers(self):
@@ -3573,7 +3577,8 @@ class WirePullSourceControls:
             self.status.set('已取消獨立蓋板預覽，原專案未變更。')
             return True
         except (ValueError, TypeError, KeyError) as exc:
-            self.status.set(str(exc))
+            three_source = (self._source_snapshot or {}).get('wire_pull_standard', {}).get('version') in (19, 21, 22)
+            self.status.set(independent_cover_error_text(exc, three=three_source))
             return False
 
     def _preview_independent_detached(self, inputs, face):
@@ -3615,15 +3620,12 @@ class WirePullSourceControls:
             self.independent_cover_confirm_button.state(('!disabled',))
             self.independent_cover_cancel_button.state(('!disabled',))
             self._sync_assembly_cover_actions()
-            self.status.set(check.warning_code + '；確認後可保存 CHECK，不可正式出圖。')
+            self.status.set(three_cover_preview_text(check.warning_code))
             self._independent_detached_timer = self._independent_frame.after(250, self._watch_independent_detached)
             return True
         except (OSError, ValueError, TypeError, KeyError, OverflowError, RuntimeError, IndexError) as exc:
             self._cancel_independent_detached(announce=False)
-            if str(exc) in ('WIRE_PULL_SAVED_SOURCE_CHANGED', 'WIRE_PULL_PROJECT_SOURCE_CHANGED', 'WIRE_PULL_FIXED_GROUP_SOURCE_STALE'):
-                self.status.set(three_cover_source_error_text(exc))
-                return False
-            self.status.set(str(exc))
+            self.status.set(three_cover_preview_error_text(exc))
             return False
 
     def _draw_independent_detached_part(self):
@@ -5419,14 +5421,14 @@ class WirePullSourceControls:
             self._render_head_tail_flat_cover_candidate(result, dimensions, scope=scope)
             self._select(identity)
             if operation == 'install':
-                self.status.set(check.warning_code + '；預覽尚未確認或存檔，未授權正式出圖。')
+                self.status.set(head_tail_cover_preview_text(check.warning_code))
             else:
                 self.status.set('封頭／封尾外貼蓋撤除預覽；尚未確認，來源未變。')
             return True
         except (OSError, ValueError, TypeError, OverflowError, KeyError, RuntimeError) as exc:
             if self._head_tail_check_pending is not None:
                 self.cancel_head_tail_flat_cover_check(announce=False)
-            self.status.set(str(exc))
+            self.status.set(head_tail_cover_error_text(exc))
             return False
 
     def cancel_head_tail_flat_cover_check(self, *, announce=True):
@@ -5485,7 +5487,7 @@ class WirePullSourceControls:
         except (OSError, ValueError, TypeError, OverflowError, KeyError, RuntimeError) as exc:
             if self._head_tail_check_pending is not None:
                 self.cancel_head_tail_flat_cover_check(announce=False)
-            self.status.set(str(exc))
+            self.status.set(head_tail_cover_error_text(exc))
             return False
 
     def _preview_assembly_cover(self):

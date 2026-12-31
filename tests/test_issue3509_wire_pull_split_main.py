@@ -459,6 +459,17 @@ def test_primary_main_independent_covers_select_preview_save_and_withdraw(tmp_pa
         assert controls._mesh_selected_face == face
 
         good = 'slice-a,37,258,79.5,332,1;slice-b,80.5,258,114,332,4'
+        for left,right,token,phrase in ((81,79,'PAIR_PENETRATION','重疊'),(80,80,'PAIR_CLEARANCE_UNVERIFIED','間隙')):
+            controls.independent_cover_placements.set(
+                f'slice-a,37,258,{left},332,3;slice-b,{right},258,114,332,3')
+            caplog.clear()
+            controls.independent_cover_preview_button.invoke()
+            root.update()
+            assert controls._preview is None and controller.committed_snapshot() == source
+            status=controls.status.get()
+            assert phrase in status and '重新' in status and 'WIRE_PULL_' not in status
+            assert 'WIRE_PULL_INDEPENDENT_COVER_'+token in caplog.text
+            assert source_path.read_bytes()==raw and _dxf_files(output)==existing_dxf
         controls.independent_cover_placements.set(good)
         controls.assembly_cover_preview_button.invoke()
         root.update()
