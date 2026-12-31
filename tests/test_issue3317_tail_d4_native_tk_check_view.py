@@ -925,33 +925,32 @@ def test_real_tk_w620_d4_check_button_uses_exact_preplaced_lower_v_solid(
             from shapely.ops import unary_union
             classified = assembly.classified_surface_pairs
             original = assembly.original_classified_surface_pairs
-            # Diagnostic only; keep the original strict baseline assertions below.
-            from hashlib import sha256
-            from collections import Counter
-            import warnings
-            import shapely
-            def fingerprint(mesh):
-                return sha256(repr(mesh).encode()).hexdigest()
-            warnings.warn("D4_BASELINE_NATIVE_COMPARE " + repr((
-                first_axis, shapely.__version__, len(body), len(placed),
-                fingerprint(body), fingerprint(placed), len(classified),
-                len(original), Counter(row.kind for row in classified),
-                Counter(row.kind for row in original),
-            )), RuntimeWarning)
-            assert len(classified) == assembly.crossing_pair_count == 318
-            assert len(original) == 131
-            rear = tuple(
-                row for row in classified
-                if all(abs(p[2] + 90.5) <= 1e-6
-                       for p in body[row.body_triangle_index])
-            )
-            assert len(rear) == 267
-            assert {row.kind for row in rear} == {"TAIL_TRIANGLE_EDGE"}
+            # 2ed895c04 corrected four integral return-skin faces from
+            # outward-radial X=+/-285 to material-continuous X=+/-281.
+            # Native replay of the *old* same inner mesh recovered 318/131
+            # exactly; current counts 327/148 reflect that physical side
+            # correction, not a change in the V tail (PR #3738 evidence).
+            assert len(classified) == assembly.crossing_pair_count == 327
+            assert len(original) == 148
 
-            def strict_support(rows):
+            def rear_pairs(rows):
+                return tuple(
+                    row for row in rows
+                    if all(abs(p[2] + 90.5) <= 1e-6
+                           for p in body[row.body_triangle_index])
+                )
+
+            for rows, count in ((classified, 267), (original, 83)):
+                rear = rear_pairs(rows)
+                assert len(rear) == count
+                assert {row.kind for row in rear} == {"TAIL_TRIANGLE_EDGE"}
+
+            def plane_support(rows, *, strict=False, faces=None):
                 groups = defaultdict(list)
                 for row in rows:
-                    if row.kind != "STRICT_TRIANGLE_INTERIOR":
+                    if strict and row.kind != "STRICT_TRIANGLE_INTERIOR":
+                        continue
+                    if faces is not None and row.body_triangle_index not in faces:
                         continue
                     x = body[row.body_triangle_index][0][0]
                     assert all(abs(p[0] - x) <= 1e-6
@@ -959,15 +958,60 @@ def test_real_tk_w620_d4_check_button_uses_exact_preplaced_lower_v_solid(
                     groups[round(x, 6)].append(LineString([p[1:] for p in row.segment]))
                 return {x: unary_union(segments) for x, segments in groups.items()}
 
-            old, new = strict_support(original), strict_support(classified)
-            assert set(old) == set(new) == {-285., -283., 283., 285.}
-            for x in old:
+            def same_support(old, new):
+                assert old.hausdorff_distance(new) <= 1e-6
+                assert new.difference(old.buffer(1e-6)).is_empty
+                assert old.difference(new.buffer(1e-6)).is_empty
+
+            old, new = plane_support(original, strict=True), plane_support(classified, strict=True)
+            inner_planes = {-283., 283.}
+            outer_planes = {-281., 281.}
+            assert set(old) == inner_planes
+            assert set(new) == inner_planes | outer_planes
+            # The original inner skin has exactly the same two axes and full
+            # 3 mm physical intersection support as before.
+            for x in inner_planes:
                 assert old[x].length == pytest.approx(3., abs=1e-6)
                 assert new[x].length == pytest.approx(3., abs=1e-6)
+                assert old[x].bounds == pytest.approx((-298., 88.5, -297., 90.5))
                 assert new[x].bounds == pytest.approx((-298., 88.5, -297., 90.5))
-                assert old[x].hausdorff_distance(new[x]) <= 1e-6
-                assert new[x].difference(old[x].buffer(1e-6)).is_empty
-                assert old[x].difference(new[x].buffer(1e-6)).is_empty
+                same_support(old[x], new[x])
+
+            # The corrected return-fold outer skin is two mm toward the W
+            # core (not the old radial two mm away). Confirm actual paired
+            # triangle planes and preserve all geometric intersection
+            # support independently of the Strict/Edge classification.
+            assert len(body) == 308
+            return_faces = set()
+            for i in range(0, len(body), 2):
+                inner, outer = body[i:i+2]
+                x = inner[0][0]
+                if round(x, 6) not in inner_planes or not all(
+                    abs(p[0] - x) <= 1e-6 for p in inner
+                ):
+                    continue
+                shift = 2. if x < 0 else -2.
+                for p, q in zip(inner, outer):
+                    assert tuple(q[k]-p[k] for k in range(3)) == pytest.approx(
+                        (shift, 0., 0.), abs=1e-6,
+                    )
+                return_faces.add(i+1)
+            assert len(return_faces) == 4
+            original_outer = plane_support(original, faces=return_faces)
+            candidate_outer = plane_support(classified, faces=return_faces)
+            assert set(original_outer) == set(candidate_outer) == outer_planes
+            for x in outer_planes:
+                assert original_outer[x].length == pytest.approx(105.828427124746, abs=1e-6)
+                assert candidate_outer[x].length == pytest.approx(105.828427124746, abs=1e-6)
+                assert original_outer[x].bounds == pytest.approx((-298., 70.5, -273., 90.5))
+                assert candidate_outer[x].bounds == pytest.approx((-298., 70.5, -273., 90.5))
+                same_support(original_outer[x], candidate_outer[x])
+                # On the corrected outer plane the V tessellation classifies
+                # a pre-existing 1 mm edge segment as strict; its physical
+                # support is already present in the original, not new material.
+                assert new[x].length == pytest.approx(1., abs=1e-6)
+                assert new[x].bounds == pytest.approx((-298., 88.5, -297., 88.5))
+                assert new[x].difference(original_outer[x].buffer(1e-6)).is_empty
             assert any(
                 "灰：原偵測交線；橘：兩三角片內部穿越" in text.get_text()
                 for text in fig.texts
