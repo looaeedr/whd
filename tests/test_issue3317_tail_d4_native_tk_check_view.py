@@ -925,6 +925,19 @@ def test_real_tk_w620_d4_check_button_uses_exact_preplaced_lower_v_solid(
             from shapely.ops import unary_union
             classified = assembly.classified_surface_pairs
             original = assembly.original_classified_surface_pairs
+            # Diagnostic only; keep the original strict baseline assertions below.
+            from hashlib import sha256
+            from collections import Counter
+            import warnings
+            import shapely
+            def fingerprint(mesh):
+                return sha256(repr(mesh).encode()).hexdigest()
+            warnings.warn("D4_BASELINE_NATIVE_COMPARE " + repr((
+                first_axis, shapely.__version__, len(body), len(placed),
+                fingerprint(body), fingerprint(placed), len(classified),
+                len(original), Counter(row.kind for row in classified),
+                Counter(row.kind for row in original),
+            )), RuntimeWarning)
             assert len(classified) == assembly.crossing_pair_count == 318
             assert len(original) == 131
             rear = tuple(
