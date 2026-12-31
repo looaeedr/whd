@@ -685,6 +685,12 @@ def test_primary_scoped_receiving_external_scoped_base_plate_copy(tmp_path, monk
     test_external_box_piece_source_picker_scoped_receiving_save_reopen(tmp_path, monkeypatch, "scoped-base-plate")
 
 @pytest.mark.requires_tk_display
+def test_primary_scoped_body_piece_donor_to_selected_receiving_base_plate(tmp_path, monkeypatch):
+    from tests.test_issue3414_scoped_marking_proto import test_external_box_piece_source_picker_scoped_receiving_save_reopen
+    test_external_box_piece_source_picker_scoped_receiving_save_reopen(tmp_path, monkeypatch, "scoped-body-piece")
+
+
+@pytest.mark.requires_tk_display
 def test_primary_scoped_receiving_donor_to_vault_head(tmp_path,monkeypatch):
     from tests.test_issue3414_scoped_marking_proto import test_true_main_scoped_donor_to_vault_head
     test_true_main_scoped_donor_to_vault_head(tmp_path,monkeypatch)

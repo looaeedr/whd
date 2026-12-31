@@ -2106,30 +2106,21 @@ def _scoped_body_donor_may_alias_ordinary_target(target, current, part, occupanc
     return current.owner_id is None
 
 
-def _saved_scoped_body_donor_to_ordinary_rows(*, source, target, vault_only=False):
-    """Existing verified scoped physical piece -> independent ordinary stock.
-
-    Use the saved receiving occupant and its stock seal, never the global
-    role or a Bay base-plate alias. The target already has normal authority.
-    """
+def _iter_verified_saved_scoped_body_donors(saved):
+    """Enumerate only persisted Receiving physical occupants with replayed stock."""
     from .cabinet_types.policy import canonical_family_name
     from .receiving_layout import normalize_receiving_layout
     from .receiving_box_body_piece_owner import OCCUPANCY, open_receiving_body_piece_marking_draft
-    target_path, current, binding = _open_scoped_donor_ordinary_target(target, vault_only=vault_only)
-    path, saved = _read_external_scoped_owner_source(source, target_path)
+
     if (canonical_family_name(saved) != "受電箱"
             or saved.get("active_mode", "set_bay") != "set_bay"
             or saved.get("receiving_quantity_box")
             or not saved.get("receiving_layout")):
-        return (), current
-    rows = []
+        return
     for si, group in enumerate(normalize_receiving_layout(saved["receiving_layout"])["sets"]):
         for bi, bay in enumerate(group["bays"]):
             for part, occupancy in bay.get(OCCUPANCY, {}).items():
                 if part not in _BOX_BODY_COPY_PIECES:
-                    continue
-                if _scoped_body_donor_may_alias_ordinary_target(
-                        target, current, part, occupancy, (group["stable_id"], bay["stable_id"])):
                     continue
                 try:
                     donor = open_receiving_body_piece_marking_draft(
@@ -2137,16 +2128,27 @@ def _saved_scoped_body_donor_to_ordinary_rows(*, source, target, vault_only=Fals
                 except (ValueError, TypeError, KeyError):
                     continue
                 if (not donor.owner_id or donor.owner_id != occupancy["owner_id"]
-                        or donor.owner_id == current.owner_id
                         or (donor.set_id, donor.bay_id) != (group["stable_id"], bay["stable_id"])):
                     continue
-                for mark in donor.saved_marks:
-                    token = _scoped_body_copy_selection_key(
-                        path, source["source_project_sha256"], si, bi, part, donor.owner_id,
-                        donor.source_sha256, mark, binding)
-                    option = _scoped_body_mark_option(mark, token, current)
-                    if option is not None:
-                        rows.append(((donor.owner_id, si, bi, part, *option), mark))
+                yield si, bi, part, occupancy, donor
+
+
+def _saved_scoped_body_donor_to_ordinary_rows(*, source, target, vault_only=False):
+    """Existing verified scoped physical piece -> independent ordinary stock."""
+    target_path, current, binding = _open_scoped_donor_ordinary_target(target, vault_only=vault_only)
+    path, saved = _read_external_scoped_owner_source(source, target_path)
+    rows = []
+    for si, bi, part, occupancy, donor in _iter_verified_saved_scoped_body_donors(saved):
+        if (donor.owner_id == current.owner_id or _scoped_body_donor_may_alias_ordinary_target(
+                target, current, part, occupancy, (donor.set_id, donor.bay_id))):
+            continue
+        for mark in donor.saved_marks:
+            token = _scoped_body_copy_selection_key(
+                path, source["source_project_sha256"], si, bi, part, donor.owner_id,
+                donor.source_sha256, mark, binding)
+            option = _scoped_body_mark_option(mark, token, current)
+            if option is not None:
+                rows.append(((donor.owner_id, si, bi, part, *option), mark))
     if len({row[4] for row, _ in rows}) != len(rows):
         raise ValueError("MANUAL_COPY_SOURCE_GROUP_AMBIGUOUS")
     _file_identity(path, source["source_project_sha256"], "SOURCE")
@@ -2251,15 +2253,60 @@ def list_external_box_piece_scoped_copy_candidates(*, source, target):
     return tuple(rows)
 
 
+def _external_scoped_body_literal_rows(path, saved, file_sha, current, binding):
+    """The scoped bottom-plate editor permits only its original literal tools."""
+    rows = []
+    for si, bi, part, _, donor in _iter_verified_saved_scoped_body_donors(saved):
+        if donor.owner_id == current.owner_id:
+            continue
+        for mark in donor.saved_marks:
+            token = _external_bound_literal_key(
+                mark, path, file_sha, part, donor.owner_id, donor.source_sha256, binding,
+                source_location=(si, bi, donor.set_id, donor.bay_id),
+            )
+            option = _external_literal_option(mark, token, current)
+            if option is not None:
+                rows.append(((donor.owner_id, si, bi, part, *option), mark))
+    if len({row[4] for row, _ in rows}) != len(rows):
+        raise ValueError("MANUAL_COPY_SOURCE_GROUP_AMBIGUOUS")
+    return tuple(rows)
+
+
+def list_external_scoped_body_piece_copy_candidates(*, source, target):
+    """Saved literal marks on explicit per-Bay body pieces, not base-plate aliases."""
+    target_path, current, target_seal = _open_external_box_piece_scoped_target(**target)
+    binding = (target_path, target["target_project_sha256"], current.owner_id, target_seal,
+               tuple(current._selection.location))
+    path, saved = _read_external_scoped_owner_source(source, target_path)
+    rows = _external_scoped_body_literal_rows(
+        path, saved, source["source_project_sha256"], current, binding,
+    )
+    _file_identity(path, source["source_project_sha256"], "SOURCE")
+    _file_identity(target_path, target["target_project_sha256"], "TARGET")
+    return tuple(row for row, _ in rows)
+
+
 def verify_external_box_piece_scoped_copy(*, source, target, source_group_id,
-                                          source_part_key=None, source_owner_id=None):
+                                          source_part_key=None, source_owner_id=None,
+                                          source_scoped_part_key=None):
     """Recheck exact external donor, explicit selected Bay, and literal selection without writes."""
     target_path, current, target_seal = _open_external_box_piece_scoped_target(**target)
     target_binding = (target_path, target["target_project_sha256"], current.owner_id, target_seal,
                       tuple(current._selection.location))
-    if (source_part_key is None) == (source_owner_id is None):
+    if ((source_part_key is None) == (source_owner_id is None)
+            or (source_scoped_part_key is not None
+                and (source_owner_id is None or source_scoped_part_key not in _BOX_BODY_COPY_PIECES))):
         raise ValueError("MANUAL_COPY_EXPLICIT_PHYSICAL_SOURCE_REQUIRED")
-    if source_owner_id is not None:
+    if source_scoped_part_key is not None:
+        path, saved = _read_external_scoped_owner_source(source, target_path)
+        if source_owner_id == current.owner_id:
+            raise ValueError("MANUAL_COPY_SAME_PHYSICAL_OWNER")
+        rows = _external_scoped_body_literal_rows(
+            path, saved, source["source_project_sha256"], current, target_binding,
+        )
+        matches = [mark for row, mark in rows if row[0] == source_owner_id
+                   and row[3] == source_scoped_part_key and row[4] == source_group_id]
+    elif source_owner_id is not None:
         from .cabinet_types.policy import canonical_family_name
         path, saved = _read_external_scoped_owner_source(source, target_path)
         if canonical_family_name(saved) != "受電箱":

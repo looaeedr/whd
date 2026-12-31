@@ -54,6 +54,9 @@ _COPY_ERROR_TEXT = {
     "PHYSICAL_SHEET_MARKING_TOOL_UNSUPPORTED": "目標板件不支援這種打標形態。請選擇支援的打標或板件。",
     "PHYSICAL_SHEET_MARKING_SOURCE_STALE": "板件來源已變更。請重新開啟繪圖區。",
     "PHYSICAL_SHEET_MARKING_OWNER_STALE": "實體板件已變更。請重新選擇板件。",
+    "SCOPED_MARK_EDITOR_OWNER_STALE": "所選連的底板實體已變更。請重新選擇板件並開啟繪圖區。",
+    "SCOPED_MARK_EDITOR_SOURCE_STALE": "所選底板的板料或打標來源已變更。請重新開啟繪圖區。",
+    "PHYSICAL_MARK_PROJECT_SESSION_STALE": "目前專案已切換。請重新選擇板件並開啟繪圖區。",
 }
 # Exact existing Engine messages that describe real placement failures;
 # arbitrary exception text (including mixed Chinese and technical IDs) is not displayed.
@@ -2007,7 +2010,8 @@ def _install_manual_marking_actions(s):
                       opened_target=s.manual_marking_draft)
         pieces = api.list_external_box_piece_scoped_copy_candidates(source=source, target=target)
         scoped_sources = api.list_external_scoped_marking_copy_candidates(source=source, target=target)
-        if not (pieces or scoped_sources):
+        scoped_body_sources = api.list_external_scoped_body_piece_copy_candidates(source=source, target=target)
+        if not (pieces or scoped_sources or scoped_body_sources):
             raise ValueError("MANUAL_COPY_SOURCE_GROUP_MISSING")
         piece_labels = {"box_body:left_side": "箱身左側片", "box_body:back": "箱身後片",
                         "box_body:right_side": "箱身右側片",
@@ -2017,6 +2021,10 @@ def _install_manual_marking_actions(s):
                    for piece, key, kind, x, y, size in pieces]
         options.extend((f"第{si+1}套／第{bi+1}連底板", {"source_owner_id": owner, "source_group_id": key}, kind, x, y, size)
                        for owner, si, bi, key, kind, x, y, size in scoped_sources)
+        options.extend((f"第{si+1}套／第{bi+1}連{piece_labels[part]}",
+                        {"source_owner_id": owner, "source_scoped_part_key": part, "source_group_id": key},
+                        kind, x, y, size)
+                       for owner, si, bi, part, key, kind, x, y, size in scoped_body_sources)
         labels = [f"{i}. {label} {'圓徑' if kind == 'circle' else '直線'} {size:.2f} mm，X={x:.2f}, Y={y:.2f}"
                   for i, (label, _, kind, x, y, size) in enumerate(options, 1)]
         picked = simpledialog.askinteger("選擇箱身實體打標／普通金庫型板件／受電箱底板", "\n".join(labels),

@@ -79,7 +79,7 @@ def test_two_real_scoped_selection_receipts_share_existing_tk_actions(tmp_path):
         root.destroy()
 
 
-def test_same_geometry_other_project_rejects_stale_scoped_modal(tmp_path, monkeypatch):
+def test_same_geometry_other_project_rejects_stale_scoped_modal(tmp_path, monkeypatch, caplog):
     from gui import Phase6PrimaryApplication
     from gui_modules.application.physical_part_hole_editor import (
         open_scoped_receiving_base_plate_editor,
@@ -109,7 +109,8 @@ def test_same_geometry_other_project_rejects_stale_scoped_modal(tmp_path, monkey
             monkeypatch.setattr(messagebox, "showerror", lambda title, text, **kw: errors.append(text))
             _actual_editor_confirm(opened)
             root.update()
-            assert errors == ["PHYSICAL_MARK_PROJECT_SESSION_STALE"]
+            assert errors == ["目前專案已切換。請重新選擇板件並開啟繪圖區。"]
+            assert "PHYSICAL_MARK_PROJECT_SESSION_STALE" in caplog.text
         # An already destroyed old modal is also unable to publish.
         assert normalize_scoped_base_plate_marks(current) == baseline
     finally:
