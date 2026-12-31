@@ -249,7 +249,7 @@ class ChangeLaneDenied(ValueError):
     """A PR does not satisfy the chosen X publication route."""
 
 
-def _valid_path(raw: str) -> bool:
+def _valid_path(raw: str, *, diff_status: str | None = None) -> bool:
     if not isinstance(raw, str) or not raw or "\x00" in raw or "\\" in raw:
         return False
     path = PurePosixPath(raw)
@@ -260,7 +260,13 @@ def _valid_path(raw: str) -> bool:
     ):
         return False
     if raw.startswith(".") and not raw.startswith((".agents/", ".github/")):
-        return False
+        # Repository hygiene (#3711): only a literal modification of the root
+        # ignore file and removal of tracked runtime scratch entries are valid
+        # diff paths. Neither is a direct-X governance classification, and
+        # evaluate_pr still requires exact localX + owner /推推 approval.
+        # No new hidden file, scratch write, copy, rename or type change.
+        return ((raw == ".gitignore" and diff_status == "M")
+                or (raw.startswith(".scratch/") and diff_status == "D"))
     return True
 
 
@@ -311,7 +317,7 @@ def parse_name_status_zero(blob: bytes) -> list[str]:
             raise ChangeLaneDenied("TRUNCATED_GIT_NAME_STATUS")
         for encoded in fields[index:index + n]:
             path = encoded.decode("utf-8", "strict")
-            if not _valid_path(path):
+            if not _valid_path(path, diff_status=status):
                 raise ChangeLaneDenied(f"INVALID_DIFF_PATH:{path!r}")
             paths.append(path)
         index += n
