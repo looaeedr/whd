@@ -43,7 +43,7 @@ def test_project_snapshot_rejects_failed_live_part_before_reading_saved_workspac
     ValueError("CURRENT_PART_FOLD_SOURCE_INVALID"),
     RuntimeError("CURRENT_PART_HOLE_SOURCE_INVALID"),
 ))
-def test_existing_project_bytes_unchanged_on_failed_part_commit(tmp_path, monkeypatch, error):
+def test_existing_project_bytes_unchanged_on_failed_part_commit(tmp_path, monkeypatch, caplog, error):
     path = tmp_path / "existing.p6fold"
     original = b'{"schema":"phase6-fold-project-v1","source":"confirmed"}'
     path.write_bytes(original)
@@ -65,7 +65,11 @@ def test_existing_project_bytes_unchanged_on_failed_part_commit(tmp_path, monkey
     assert host.commits == [False]
     assert path.read_bytes() == original
     assert errors and errors[-1][0] == "存檔失敗"
-    assert str(error) in errors[-1][1]
+    expected = "折彎來源" if "FOLD" in str(error) else "孔位來源"
+    assert expected in errors[-1][1]
+    assert "原存檔不變" in errors[-1][1]
+    assert str(error) not in errors[-1][1]
+    assert str(error) in caplog.text
 
 
 def test_gui_composition_does_not_suppress_current_part_commit_error():

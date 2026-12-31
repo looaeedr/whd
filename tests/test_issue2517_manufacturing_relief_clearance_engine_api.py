@@ -48,7 +48,7 @@ def test_gui_only_reads_tk_and_delegates_to_public_engine():
 
 
 @pytest.mark.requires_tk_display
-def test_native_main_clearance_save_transaction(tmp_path, monkeypatch):
+def test_native_main_clearance_save_transaction(tmp_path, monkeypatch, caplog):
     """Invalid live A cannot be published or saved; legal A survives fresh Open."""
     from hashlib import sha256
     import tkinter as tk
@@ -122,13 +122,16 @@ def test_native_main_clearance_save_transaction(tmp_path, monkeypatch):
             new = tmp_path / f"invalid-{i}.p6fold"
             for target in (None, new, good):
                 errors.clear()
+                caplog.clear()
                 result = (host.save_phase6_project() if target is None
                           else save_as(host, target))
                 assert result is None, (raw, target, result)
                 assert fingerprint(good) == before
                 assert not new.exists()
                 assert host.project_controller.project_path == current
-                assert any("MANUFACTURING_RELIEF_CLEARANCE_INVALID" in str(e) for e in errors)
+                assert any("淨空" in str(e) and "有效數值" in str(e) for e in errors)
+                assert all("MANUFACTURING_RELIEF_CLEARANCE_INVALID" not in str(e) for e in errors)
+                assert "MANUFACTURING_RELIEF_CLEARANCE_INVALID" in caplog.text
             assert host.assembly_relief_state["clearance"] == 0.75
             assert designer._phase6_input_snapshot["assembly_relief"]["clearance"] == 0.75
         errors.clear()
@@ -159,3 +162,82 @@ def test_native_main_clearance_save_transaction(tmp_path, monkeypatch):
         assert source.read_bytes() == source_bytes
     finally:
         root.destroy()
+
+
+@pytest.mark.parametrize("entry", ["save", "save_as", "main_directory", "designer_directory"])
+def test_actual_project_save_refusal_keeps_original_and_localizes(
+    tmp_path, monkeypatch, caplog, entry,
+):
+    from hashlib import sha256
+    from pathlib import Path
+    from copy import deepcopy
+    import tkinter as tk
+    import ezdxf
+    import phase6_project_file as file_owner
+    from phase6_project_controller import Phase6ProjectController
+    from gui_modules import project_actions
+    from gui_modules.application import fold_designer_composition_state as composition
+
+    original = tmp_path / "original.p6fold"
+    original.write_bytes((Path(__file__).parent / "fixtures/vault_overlay_w400_t2_fw25.p6fold").read_bytes())
+    controller = Phase6ProjectController(read_project=file_owner.read_project,
+                                         write_project=file_owner.write_project,
+                                         schema=file_owner.PROJECT_SCHEMA)
+    payload, snapshot = controller.load(original)
+    normal_path = tmp_path / "original-head.dxf"
+    render = api.resolve_saved_ordinary_copy_geometry(snapshot, "head").part("head").render_data
+    api.save_part_render_data_dxf(render, normal_path, verify_reopen=True)
+    assert ezdxf.readfile(normal_path).units == 4 and not ezdxf.readfile(normal_path).audit().errors
+    def fingerprint(path):
+        return sha256(path.read_bytes()).hexdigest(), path.stat().st_mtime_ns
+
+    before = {p: fingerprint(p) for p in (original, normal_path)}
+    committed = controller.committed_snapshot()
+    root = tk.Tcl()
+    raw = tk.StringVar(root, value="NaN" if entry in ("save", "save_as") else "0.75")
+    target = tmp_path / "not-a-file.p6fold"
+    if entry.endswith("directory"):
+        target.mkdir()
+    messages, flush = [], []
+    host = SimpleNamespace(
+        root=root, baseline_var=tk.StringVar(root, value="金庫型"),
+        project_controller=controller,
+        fold_designer_app=SimpleNamespace(assembly_relief_clearance_var=raw),
+        _flush_phase6_authoritative_state=lambda: flush.append(True),
+        _compose_phase6_project_snapshot_from_main_gui=lambda: deepcopy(snapshot),
+    )
+    monkeypatch.setattr(project_actions.filedialog, "asksaveasfilename", lambda **kw: str(target))
+    monkeypatch.setattr(project_actions.messagebox, "showerror", lambda title, msg, **kw: messages.append((title,msg)))
+    if entry == "save":
+        assert project_actions.save_phase6_project(host) is None
+    elif entry == "designer_directory":
+        app=SimpleNamespace(root=root, _phase6_current_project_path=str(original),
+                            _phase6_pending_settings={})
+        holder=SimpleNamespace(app=app, _required=lambda ns,key:ns[key],
+                               build_project_snapshot=lambda _:deepcopy(payload))
+        assert composition.save_project_file(holder, {"_phase6_project_file":file_owner},save_as=True) is None
+        assert app._phase6_current_project_path==str(original)
+    else:
+        assert project_actions.save_phase6_project_as(host) is None
+
+    assert len(messages)==1 and messages[0][0]=="存檔失敗"
+    guidance=messages[0][1]
+    if entry in ("save", "save_as"):
+        assert "淨空" in guidance and "有效數值" in guidance and "MANUFACTURING_RELIEF_CLEARANCE_INVALID" not in guidance
+        assert "MANUFACTURING_RELIEF_CLEARANCE_INVALID" in caplog.text
+        assert not target.exists() and not flush
+    else:
+        assert "資料夾" in guidance and "請重新選擇" in guidance
+        assert "Is a directory" not in guidance and str(target) not in guidance
+        assert str(target) in caplog.text
+        assert target.is_dir() and not tuple(target.iterdir())
+    assert controller.committed_snapshot()==committed and controller.project_path==str(original)
+    assert {p:fingerprint(p) for p in before}==before
+    assert not tuple(tmp_path.glob(".*.tmp"))
+    assert api.verify_saved_part_render_data_dxf(render, normal_path).ok
+    # The same real controller/writer must still save successfully after correcting the input.
+    raw.set("0.75")
+    good=tmp_path/"corrected.p6fold"
+    monkeypatch.setattr(project_actions.filedialog, "asksaveasfilename", lambda **kw: str(good))
+    assert project_actions.save_phase6_project_as(host)==str(good)
+    assert file_owner.read_project(good)["snapshot"]==committed

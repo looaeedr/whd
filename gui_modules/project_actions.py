@@ -37,6 +37,27 @@ def _block_head_corner_preview_save(host):
     return True
 
 
+def project_save_error_text(error: Exception, *, pending_settings=False) -> str:
+    """Report actionable save refusals; preserve the diagnostic only in logs."""
+    detail = str(error)
+    logging.getLogger(__name__).warning("Project save rejected: %s", detail, exc_info=True)
+    if detail == "MANUFACTURING_RELIEF_CLEARANCE_INVALID":
+        return "淨空距離必須輸入有效數值，請修正淨空設定後再儲存；原存檔不變。"
+    if detail == "CURRENT_PART_FOLD_SOURCE_INVALID":
+        return "目前板件折彎來源無效，請核對尺寸及折彎設定後再儲存；原存檔不變。"
+    if detail == "CURRENT_PART_HOLE_SOURCE_INVALID":
+        return "目前板件孔位來源無效，請核對孔位及板件來源後再儲存；原存檔不變。"
+    if isinstance(error, (IsADirectoryError, NotADirectoryError, FileExistsError)):
+        return "儲存路徑與現有資料夾或檔案衝突，請重新選擇儲存位置或檔名。"
+    if isinstance(error, PermissionError):
+        return "儲存位置沒有寫入權限，請選擇可寫入的資料夾。"
+    if isinstance(error, OSError):
+        return "無法完成專案儲存，請核對儲存位置、可用空間及裝置連線後再試。"
+    if pending_settings:
+        return "尚有設定未能完成同步，請核對目前參數並確認後再儲存；原存檔不變。"
+    return "無法完成專案儲存，請核對目前板件、設定及目標檔案，必要時查看診斷紀錄。"
+
+
 def save_phase6_project_as(self, *, _active_part_hint=None):
         """把 committed 全專案另存到使用者選擇的 .p6fold 路徑。"""
         if _block_head_corner_preview_save(self):
@@ -63,7 +84,7 @@ def save_phase6_project_as(self, *, _active_part_hint=None):
                 active_part_hint=_active_part_hint,
             )
         except Exception as exc:
-            messagebox.showerror("存檔失敗", f"無法儲存 Phase6 專案：\n{exc}", parent=self.root)
+            messagebox.showerror("存檔失敗", project_save_error_text(exc), parent=self.root)
             return None
 
 def save_phase6_project(self, *, _active_part_hint=None):
@@ -83,7 +104,7 @@ def save_phase6_project(self, *, _active_part_hint=None):
                 active_part_hint=_active_part_hint,
             )
         except Exception as exc:
-            messagebox.showerror("存檔失敗", f"無法儲存 Phase6 專案：\n{exc}", parent=self.root)
+            messagebox.showerror("存檔失敗", project_save_error_text(exc), parent=self.root)
             return None
 
 def project_load_error_text(error: Exception) -> str:
