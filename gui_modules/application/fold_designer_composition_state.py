@@ -663,9 +663,10 @@ def load_project_file(self, namespace):
         return str(path)
     except Exception as exc:
         try:
+            from gui_modules.project_actions import project_load_error_text
             messagebox.showerror(
                 "讀檔失敗",
-                f"無法讀取 Phase6 專案：\n{exc}",
+                project_load_error_text(exc),
                 parent=app.root,
             )
         except Exception:

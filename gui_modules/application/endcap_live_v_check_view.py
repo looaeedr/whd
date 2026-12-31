@@ -2,6 +2,7 @@
 """Read-only saved EndCap live CHECK viewer; no new CAD or manufacturing owner."""
 from __future__ import annotations
 
+import logging
 import tkinter as tk
 from tkinter import ttk
 
@@ -9,6 +10,56 @@ from tkinter import ttk
 from gui_modules.drawing import render_drawing_scene
 
 WINDOW_ATTR = "_endcap_live_saved_check_window"
+
+
+def saved_endcap_check_error_text(error: Exception, *, operation="replay") -> str:
+    """Operator copy only; the original physical reason stays in the log."""
+    detail = str(error)
+    logging.getLogger(__name__).warning("Saved EndCap CHECK rejected: %s", detail, exc_info=True)
+    known = {
+        "V_MITER_LIVE_SOURCE_CHANGED": "原板或折彎來源已變更，請重新確認原板並保存 V 型試算來源。",
+        "V_MITER_EXISTING_HOLE_SOURCE_UNVERIFIED": "原有開孔來源尚未驗證，請重新核對原板孔位、折彎及所選角落。",
+        "ENDCAP_LIVE_V_SOURCE_NOT_SAVED_FOR_SELECTION": "所選角落尚未保存試算來源，請先選取該角落並保存來源。",
+        "V_MITER_TAIL_PAIR_SAVED_BOTH_SOURCES_REQUIRED": "封尾左右兩角的已存來源不完整，請重新確認並保存兩角來源。",
+        "V_MITER_TAIL_PAIR_SAVED_SELECTION_CHANGED": "左右兩角的選取或第一折已變更，請重新確認並保存來源。",
+        "V_MITER_TAIL_PAIR_2D_ROUND_R_SOURCE_REQUIRED": "同片雙 V 整片試算目前須有已驗證的避裂圓角 R 來源；避空孔仍可查看左右各自的試算，不可合成加工圖。",
+        "請先指定目前角落的實體第一折": "尚未指定目前角落的實體第一折，請先選擇第一折。",
+        "V 型 CHECK 試算來源只適用於封頭／封尾": "V 型試算只適用於封頭或封尾，請重新選擇板件。",
+        "請選單一實體角；只有自訂封尾下方可同片選左右兩角": "請重新選擇單一實體角；只有自訂封尾下方可同片選左右兩角。",
+    }
+    if detail in known:
+        return known[detail]
+    if operation == "pair":
+        return "同片雙 V 的物理來源尚未通過驗證，請核對兩角原板與折線；目前只可查看各自的試算。"
+    return "V 型試算來源未通過驗證，請核對選取板件、角落、第一折及保存來源後重試。"
+
+
+def whole_sheet_check_export_error_text(error: Exception, *, saving=False) -> str:
+    """Translate diagnostic-only export failures without modifying qualification."""
+    detail = str(error)
+    logging.getLogger(__name__).warning("V whole-sheet CHECK export rejected: %s", detail, exc_info=True)
+    code = detail.partition(":")[0]
+    known = {
+        "V_MITER_GUI_FIRST_BEND_REQUIRED": "尚未指定此角的第一折，請先選擇 X 或 Y 折線。",
+        "V_MITER_CHECK_SELECTION_CHANGED_DURING_SAVE": "選取的 V 型角落已變更，請重新確認角落後再另存試算圖。",
+        "V_MITER_CHECK_SOURCE_CHANGED": "原板或折彎來源已變更，請重新核對試算圖後再另存。",
+        "V_MITER_CHECK_SOURCE_CHANGED_DURING_SAVE": "原板或折彎來源已變更，請重新核對試算圖後再另存。",
+        "V_MITER_CHECK_DXF_PATH_INVALID": "另存路徑無效，請重新選擇目的資料夾與檔名。",
+        "V_MITER_CHECK_DXF_PATH_MUST_END_DXF": "試算圖須使用 DXF 副檔名，請重新輸入檔名。",
+        "V_MITER_CHECK_DXF_DIRECTORY_MISSING": "另存資料夾不存在，請重新選擇可用資料夾。",
+        "V_MITER_CHECK_DXF_FULL_SHEET_SOURCE_REQUIRED": "試算圖未具有完整原板來源，請重新確認板件及角落。",
+        "V_MITER_FULL_SHEET_MANUFACTURING_LAYER_FORBIDDEN": "試算圖含非試算圖層，不可另存；請重新核對原板來源。",
+        "真實板料來源不足": "真實板料來源不足，請重新核對原板、所選角落及實際折線。",
+    }
+    if code in known:
+        return known[code]
+    if isinstance(error, FileExistsError):
+        return "目的檔案已存在，原檔未被覆寫；請另存新檔。"
+    if code.startswith("V_MITER_CHECK_DXF_REOPEN_"):
+        return "試算圖重開核對未通過，原檔未被覆寫；請重新產生試算圖後另存。"
+    if saving:
+        return "試算圖無法儲存，請核對來源及另存路徑後重試；必要時查看診斷紀錄。"
+    return "整片試算圖的來源未通過驗證，請核對板件、角落及第一折後重試。"
 
 
 def close_saved_live_check_window(host):
@@ -164,7 +215,7 @@ def show_saved_endcap_live_check_window(host, replayed, saved_record):
             axis.set_ylabel("Y mm")
             axis.set_zlabel("Z mm")
             axis.view_init(elev=25, azim=-55)
-            axis.set_title("Pre-relief 3D | NO selected R / relief hole | CHECK")
+            axis.set_title("避空前 3D｜不含所選圓角／避空孔｜僅試算，不可加工")
             figure.tight_layout()
             canvas = FigureCanvasTkAgg(figure, master=body)
             canvas.get_tk_widget().grid(row=1, column=1, sticky="nsew", padx=6)

@@ -5,6 +5,8 @@ These functions remain methods of Phase6ApplicationHost through explicit aliasin
 authority; this module owns only the existing GUI action wrappers.
 """
 from pathlib import Path
+import logging
+import json
 from tkinter import filedialog, messagebox
 
 from phase6_project_file import PROJECT_EXTENSION as PHASE6_PROJECT_EXTENSION
@@ -84,6 +86,25 @@ def save_phase6_project(self, *, _active_part_hint=None):
             messagebox.showerror("存檔失敗", f"無法儲存 Phase6 專案：\n{exc}", parent=self.root)
             return None
 
+def project_load_error_text(error: Exception) -> str:
+    """Keep project read reasons actionable in the UI, exact details in logs."""
+    detail = str(error)
+    logging.getLogger(__name__).warning("Project load rejected: %s", detail, exc_info=True)
+    if detail == "WIRE_PULL_REAR_COVER_PROJECT_OWNER_INVALID":
+        return "後蓋的板件來源與原專案不一致，請重新選擇有效的原始存檔。"
+    if detail == "WIRE_PULL_FOLD_CHECK_SOURCE_CHANGED":
+        return "折蓋的來源已變更，請重新開啟原始存檔並核對板件。"
+    if isinstance(error, FileNotFoundError):
+        return "找不到專案檔案，請重新選擇存在的存檔。"
+    if isinstance(error, (json.JSONDecodeError, UnicodeError)):
+        return "專案檔案內容不完整或格式損毀，請重新選擇有效的存檔或備份。"
+    if isinstance(error, OSError):
+        return "無法讀取專案檔案，請確認檔案權限及儲存裝置後重新開啟。"
+    if detail.startswith("不支援的 Phase6 專案格式"):
+        return "目前不支援此專案格式，請重新選擇相容的 Phase6 專案。"
+    return "專案資料未通過驗證，請核對來源並重新選擇有效的原始存檔；必要時查看診斷紀錄。"
+
+
 def open_phase6_project(self):
         """把完整專案載入 committed 主 GUI，不強制開啟 3D。"""
         path = filedialog.askopenfilename(
@@ -96,7 +117,7 @@ def open_phase6_project(self):
             self.load_phase6_project(path, open_designer=False)
             return str(Path(path))
         except Exception as exc:
-            messagebox.showerror("讀檔失敗", f"無法讀取 Phase6 專案：\n{exc}", parent=self.root)
+            messagebox.showerror("讀檔失敗", project_load_error_text(exc), parent=self.root)
             return None
 
 def _discard_previous_project_designer_caches(designer):

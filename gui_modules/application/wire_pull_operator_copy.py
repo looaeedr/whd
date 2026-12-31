@@ -146,6 +146,8 @@ _PART_FOLD_ERRORS = {
     'WIRE_PULL_PART_FOLD_ROWS_INVALID': '折彎欄位格式無效，請逐列核對料長及角度。',
     'WIRE_PULL_PART_FOLD_TOPOLOGY_UNSUPPORTED': '目前不能增加、刪除或改變原折彎分段，請恢復原板件折彎資料。',
     'WIRE_PULL_REAR_COVER_PROJECT_SOURCE_REQUIRED': '目前已有蓋板來源，請先處理蓋板變更，再編輯原板件。',
+    'WIRE_PULL_REAR_FIXED_HOLES_SOURCE_CHANGED': '折彎變更會影響已確認的後壁蓋配對來源，請恢復原尺寸或先處理配對孔。',
+    'WIRE_PULL_REAR_COVER_FOLD_OPENINGS_CHANGED': '編輯原板尺寸時不得同時變更後壁蓋的已儲存開口，請恢復原開口後再預覽。',
     'WIRE_PULL_LEFT_PAIR_PROJECT_EDIT_REQUIRED': '左折邊蓋已有配對孔來源，請先處理蓋板配對孔。',
 }
 _PART_FOLD_INSTRUCTIONS = frozenset((

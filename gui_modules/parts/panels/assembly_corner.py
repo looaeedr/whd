@@ -1,5 +1,7 @@
 """Assembly/corner presentation and routing helpers only."""
 
+import logging
+
 from ae_engine import manufacturing_api
 from ae_engine.sheetmetal_geometry import (
     CornerTypeId,
@@ -369,6 +371,32 @@ def draw_v_miter_gui_live_check(host, result):
                       fill=host.COLOR_TEXT_MUTED, font=("Microsoft JhengHei", 8))
 
 
+def v_miter_panel_diagnostic(reason, fallback):
+    """Present a read-only Engine reason without fabricating physical evidence."""
+    detail = str(reason) if reason is not None else ""
+    if detail:
+        logging.getLogger(__name__).warning("V CHECK panel diagnostic: %s", detail)
+    code = detail.partition(":")[0]
+    known = {
+        "V_MITER_GUI_FIRST_BEND_REQUIRED": "請先指定此角第一折為 X 或 Y 折線",
+        "V_MITER_SHARP_T_ORIGINAL_BEND_HAS_PHYSICAL_GAP": "原有限折線與理想交點有缺段，局部厚度剖面尚無證據",
+        "V_MITER_SHARP_T_REQUIRES_VERIFIED_SOURCE_STOCK": "原板料來源尚未驗證，請核對原始輪廓",
+        "V_MITER_LIVE_EXISTING_CUTTING_HOLE_3D_UNSUPPORTED": "原板含實際穿孔，現有來源不足以提供含孔厚板三維檢查",
+        "V_MITER_FACTORY_T_CUT_FACE_LINEAGE_UNPROVEN": "原切面實體來源尚未證明",
+        "V_MITER_FACTORY_R_BA_SOURCE_RELIEF_REQUIRED": "避裂剩料來源尚未驗證",
+        "V_MITER_FACTORY_R_BA_REQUIRES_SOURCE_TRUE_T": "真板厚網格來源尚未驗證",
+        "V_MITER_FACTORY_RELIEF_VERIFIED_MOTHER_REQUIRED": "避裂需要已驗證原板母材",
+        "V_MITER_FACTORY_R_BA_VERIFIED_MOTHER_REQUIRED": "曲面試算需要已驗證原板母材",
+        "V_MITER_FACTORY_R_BA_SURFACE_INTERFERENCE_PRESENT_UNCERTIFIED": "偵測到表面相交，尚未確認完整實體干涉",
+        "V_MITER_FACTORY_R_BA_ENCLOSED_VOLUME_INTERFERENCE_UNCERTIFIED": "偵測到實體重疊證據，尚未認證",
+        "V_MITER_FACTORY_R_BA_NO_DETECTED_VOLUME_WITNESS_UNCERTIFIED": "未偵測到實體穿透證據，仍未認證",
+        "V_MITER_FACTORY_R_BA_VOLUME_UNKNOWN_UNCERTIFIED": "實體干涉狀態未知，仍未認證",
+        "V_MITER_RELIEF_FORMED_CONTACT_UNCERTIFIED": "避裂及折後接合試算未認證",
+        "V_MITER_RADIUS_BA_INTERFACE_UNCERTIFIED": "折彎補償及斜接試算未認證",
+    }
+    return known.get(code, fallback)
+
+
 def refresh_corner_type_panel(self):
     if self.corner_type_panel is None:
         return
@@ -516,8 +544,9 @@ def refresh_corner_type_panel(self):
                 ),
             )
         except (TypeError, ValueError) as exc:
+            guidance = v_miter_panel_diagnostic(exc, "請核對所選板件、角落及第一折來源")
             self.manual_corner_param_summary.configure(
-                text=f"V 型斜接 CHECK：{exc}\\n尚未取得真實折彎來源，禁止加工。"
+                text=f"V 型斜接 CHECK：{guidance}\\n尚未取得真實折彎來源，禁止加工。"
             )
             for canvas in (self.corner_type_preview_canvas, three):
                 canvas.delete("all")
@@ -530,7 +559,7 @@ def refresh_corner_type_panel(self):
             if live.material_check is None:
                 material_note = (
                     f"無法用已截角的 CUTTING 推回原始板料："
-                    f"{live.material_check_failure}。"
+                    f"{v_miter_panel_diagnostic(live.material_check_failure, '請核對原板輪廓及折線來源')}。"
                     "目前只有理想 V 線，沒有可確認的實際扣料輪廓。"
                 )
             else:
@@ -554,7 +583,7 @@ def refresh_corner_type_panel(self):
             else:
                 section_note = (
                     f"現有板厚 T 的局部剖面來源不足："
-                    f"{live.sharp_t_failure}；不補不存在的 BEND。"
+                    f"{v_miter_panel_diagnostic(live.sharp_t_failure, '原有限折線及厚度剖面尚未驗證')}；不補不存在的 BEND。"
                 )
             if live.source_bend_marking_check is not None:
                 marks = live.source_bend_marking_check
@@ -582,7 +611,7 @@ def refresh_corner_type_panel(self):
             else:
                 fold_note = (
                     "原 Factory 折線補段尚無獨立可確認來源："
-                    f"{live.factory_precut_fold_failure or '未取得 V 原料'}。"
+                    f"{v_miter_panel_diagnostic(live.factory_precut_fold_failure, '原板料或原折線來源尚未驗證')}。"
                 )
             if live.factory_true_t_check is not None:
                 physical = live.factory_true_t_check
@@ -611,7 +640,7 @@ def refresh_corner_type_panel(self):
                 else:
                     gap_text = (
                         "真實 V 厚度側面仍無連續間隙證據："
-                        f"{physical.source_cut_face_continuity_failure}。"
+                        f"{v_miter_panel_diagnostic(physical.source_cut_face_continuity_failure, '兩側切面連續性尚未驗證')}。"
                     )
                 surface_note = (
                     f"實際 T={physical.thickness_mm:g} mm 的 Factory V 零R厚板網格："
@@ -631,7 +660,7 @@ def refresh_corner_type_panel(self):
             else:
                 surface_note = (
                     "有限 T 真板料 3D 網格檢查尚不能成立："
-                    f"{live.factory_true_t_failure or '原 Factory 折線／V 剩料不足'}。"
+                    f"{v_miter_panel_diagnostic(live.factory_true_t_failure, '原廠折線或 V 剩料來源不足')}。"
                 )
             relief_trial = live.factory_bottom_relief_check
             if relief_trial is not None:
@@ -648,7 +677,7 @@ def refresh_corner_type_panel(self):
             else:
                 relief_note = (
                     "Factory V 底部避裂遭 Engine 拒絕："
-                    f"{live.factory_bottom_relief_failure or '來源不完整'}。"
+                    f"{v_miter_panel_diagnostic(live.factory_bottom_relief_failure, '原料及避裂來源不完整')}。"
                     "不能把尖 V 當成已完成避裂。"
                 )
             preset = live.trial_defaults
@@ -670,7 +699,7 @@ def refresh_corner_type_panel(self):
                 if faces is None:
                     contact_note = (
                         "R/BA 成形 V 斜接切面無法證明連續："
-                        f"{radius_check.source_cut_face_continuity_failure or '來源不足'}；"
+                        f"{v_miter_panel_diagnostic(radius_check.source_cut_face_continuity_failure, '斜接切面來源不足')}；"
                         "接合間隙仍為未知，不得當作零間隙。"
                     )
                 else:
@@ -700,7 +729,7 @@ def refresh_corner_type_panel(self):
                     f"零 R 表面相交 {radius_check.sharp_t_surface_interference_pairs} 組、"
                     f"實際預設 R/BA/T 表面相交 "
                     f"{radius_check.curved_t_surface_interference_pairs} 組；"
-                    f"實體檢查 {radius_check.curved_t_volume_status}。"
+                    f"實體檢查：{v_miter_panel_diagnostic(radius_check.curved_t_volume_status, '實體干涉狀態尚未確認')}。"
                     "3D 曲面有限 T 網格與 2D 紅色 R/孔避裂輪廓"
                     "已使用同一份 Factory 真剩料；"
                     "切面已使用同一 Engine 來源做連續間隙檢查，"
@@ -710,7 +739,7 @@ def refresh_corner_type_panel(self):
             elif live.factory_radius_ba_failure is not None:
                 radius_note = (
                     "預設 R/BA 真實曲面試算遭 Engine 拒絕："
-                    f"{live.factory_radius_ba_failure}。"
+                    f"{v_miter_panel_diagnostic(live.factory_radius_ba_failure, '真板料或避裂來源尚未驗證')}。"
                     "不可把零 R 的 3D 圖當成已通過補償。"
                 )
             else:
@@ -796,7 +825,7 @@ def v_miter_check_source_summary(source_snapshot):
         f"兩側折高：{params['first_flange_height_mm']:g} / "
         f"{params['second_flange_height_mm']:g} mm\n"
         f"避裂：{relief}，比率 {params['relief_t_factor']:g}T\n"
-        f"Engine 狀態：{row['manufacturing_status']}\n"
+        f"試算狀態：{v_miter_panel_diagnostic(row['manufacturing_status'], '未認證')}\n"
         "這些是舊 CHECK 試算的已保存數值，不會覆寫板件目前折彎設定。\n"
         "未認證，不能作正式截角或加工出圖。"
     )

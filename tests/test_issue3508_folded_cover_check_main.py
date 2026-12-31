@@ -11,7 +11,7 @@ from tests.test_issue3508_wire_pull_part_fold_inputs import _source
 
 @pytest.mark.requires_tk_display
 @pytest.mark.skipif(sys.platform.startswith('linux') and not os.environ.get('DISPLAY'),reason='requires Tk display')
-def test_main_open_fold_check_replay_export_denied_and_bad_source(tmp_path,monkeypatch):
+def test_main_open_fold_check_replay_export_denied_and_bad_source(tmp_path,monkeypatch,caplog):
     import gui
     base=_source();basepath=write_project(tmp_path/'base.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':base})
     joint=AssemblyJoint('check-cover-left','check-cover','box_body','inner','left',AssemblyJointRelation.OVERLAY,source=AssemblyJointSource.USER_ADDED,direction='-X')
@@ -55,7 +55,11 @@ def test_main_open_fold_check_replay_export_denied_and_bad_source(tmp_path,monke
         before=c.committed_snapshot(); geometry=d._phase6_committed_source_result
         payload=json.loads(original);payload['snapshot']['wire_pull_standard']['spec']['width']+=1
         bad=tmp_path/'bad.p6fold';bad.write_text(json.dumps(payload,ensure_ascii=False),encoding='utf-8');badbytes=bad.read_bytes()
-        open_(bad);assert errors and 'WIRE_PULL_FOLD_CHECK_SOURCE_CHANGED' in errors[-1][1]
+        caplog.clear()
+        open_(bad)
+        assert errors and "折蓋的來源已變更" in errors[-1][1] and "重新開啟原始存檔" in errors[-1][1]
+        assert "WIRE_PULL_FOLD_CHECK_SOURCE_CHANGED" not in errors[-1][1]
+        assert "WIRE_PULL_FOLD_CHECK_SOURCE_CHANGED" in caplog.text
         assert c.committed_snapshot()==before and d._phase6_committed_source_result is geometry
         assert bad.read_bytes()==badbytes and path.read_bytes()==original and fp()==old and not callbacks
         left=api.edit_wire_pull_left_flat_cover_source(base,enabled=True,cover_thickness_mm=4)

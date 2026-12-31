@@ -50,7 +50,7 @@ def _make_tail_pair(app, mode):
 
 @pytest.mark.parametrize("mode", ("ROUND_R", "RELIEF_HOLE"))
 def test_custom_tail_native_pair_save_new_main_gui_open_view_and_fail_closed(
-    tmp_path, monkeypatch, mode,
+    tmp_path, monkeypatch, mode, caplog,
 ):
     messages = []
     monkeypatch.setattr(messagebox, "showinfo", lambda *args, **kw: messages.append(("info", args)))
@@ -172,18 +172,22 @@ def test_custom_tail_native_pair_save_new_main_gui_open_view_and_fail_closed(
         changed_mode = "RELIEF_HOLE" if mode == "ROUND_R" else "ROUND_R"
         fresh.v_miter_gui_relief_modes["tail"]["bottom_right"] = changed_mode
         messages.clear()
+        caplog.clear()
         fresh.v_miter_check_source_button.invoke()
-        assert any(kind == "error" and "SELECTION_CHANGED" in args[1]
-                   for kind, args in messages)
+        assert any(kind == "error" and "選取或第一折已變更" in args[1] and "重新確認" in args[1]
+                   and "SELECTION_CHANGED" not in args[1] for kind, args in messages)
+        assert "V_MITER_TAIL_PAIR_SAVED_SELECTION_CHANGED" in caplog.text
         assert getattr(fresh, "_endcap_live_saved_check_window", None) is None
         fresh.v_miter_gui_relief_modes["tail"]["bottom_right"] = mode
 
         # A changed original physical Tail W/BEND invalidates both views.
         fresh.w_var.set("410")
         messages.clear()
+        caplog.clear()
         fresh.v_miter_check_source_button.invoke()
-        assert any(kind == "error" and "V_MITER_LIVE_SOURCE_CHANGED" in args[1]
-                   for kind, args in messages), messages
+        assert any(kind == "error" and "來源已變更" in args[1] and "重新確認原板" in args[1]
+                   and "V_MITER_LIVE_SOURCE_CHANGED" not in args[1] for kind, args in messages), messages
+        assert "V_MITER_LIVE_SOURCE_CHANGED" in caplog.text
         assert getattr(fresh, "_endcap_live_saved_check_window", None) is None
         assert getattr(fresh, ATTR)["tail"] == records
         assert project.read_bytes() == original_bytes
@@ -211,9 +215,11 @@ def test_custom_tail_native_pair_save_new_main_gui_open_view_and_fail_closed(
         assert any(row.phase6_key == "ybottom1" and row.angle == -75.5
                    for row in modified_spec.fold_profile_y)
         messages.clear()
+        caplog.clear()
         fresh.v_miter_check_source_button.invoke()
-        assert any(kind == "error" and "V_MITER_LIVE_SOURCE_CHANGED" in args[1]
-                   for kind, args in messages), messages
+        assert any(kind == "error" and "來源已變更" in args[1] and "重新確認原板" in args[1]
+                   and "V_MITER_LIVE_SOURCE_CHANGED" not in args[1] for kind, args in messages), messages
+        assert "V_MITER_LIVE_SOURCE_CHANGED" in caplog.text
         assert getattr(fresh, "_endcap_live_saved_check_window", None) is None
         assert getattr(fresh, ATTR)["tail"] == records
         assert project.read_bytes() == original_bytes

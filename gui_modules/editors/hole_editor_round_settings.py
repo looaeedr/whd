@@ -7,6 +7,7 @@ remain in their existing AE modules.
 
 from __future__ import annotations
 
+import logging
 from math import isfinite
 import tkinter as tk
 from tkinter import messagebox, ttk
@@ -15,6 +16,24 @@ from ae_engine import manufacturing_api
 from ae_engine.sheetmetal_features import CircleFeature, RectFeature
 from phase6_hole_editor_session import HoleEditorAction
 from phase6_hole_editor_canvas_view import Phase6HoleEditorCanvasView
+
+def _round_pattern_error_text(error: ValueError, driver: str) -> str:
+    """Keep the Engine reason in logs, not the operator-facing modal."""
+    logging.getLogger(__name__).warning("Round-hole preview rejected: %s", error, exc_info=True)
+    detail = str(error)
+    if detail.startswith("round-hole pitch must be"):
+        if driver == "center":
+            return "孔心距必須為正有限數值，請重新輸入大於 0 的孔心距。"
+        if driver == "gap":
+            return "孔間距必須為有限數值且不得小於 0，請重新輸入孔間距。"
+    if detail == "間距不可小於 0":
+        return "孔間距不得小於 0，請重新輸入合法孔間距。"
+    if detail in ("選取的圓孔索引無效", "選取的板件特徵不是圓孔", "鄰近圓孔索引無效"):
+        return "圓孔來源或鄰孔選取無效，請重新選取原圓孔後再預覽。"
+    if detail == "目前設定無法在合法板面內產生圓孔排列":
+        return "目前設定無法在合法板面內排列圓孔，請調整方向、孔心距或孔間距。"
+    return "圓孔排列設定未通過驗證，請核對原孔、方向、孔心距、孔間距及對齊設定後重試。"
+
 
 class HoleEditorRoundSettingsLauncher:
     """Launch round-hole settings against the current live editor context."""
@@ -311,7 +330,7 @@ class _RoundHoleSettingsDialog:
                 neighbor_index=self.neighbor_index, refill=refill,
             )
         except ValueError as exc:
-            messagebox.showerror("圓孔排列", str(exc), parent=self.dialog)
+            messagebox.showerror("圓孔排列", _round_pattern_error_text(exc, self.round_driver.get()), parent=self.dialog)
             return
         self.hole_session.execute(HoleEditorAction.preview_all(
             plan.features, selected_index=plan.selected_index,
