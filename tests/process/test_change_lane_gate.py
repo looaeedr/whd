@@ -426,6 +426,33 @@ class ChangeLaneTests(unittest.TestCase):
                     parse_name_status_zero(blob)
 
 
+    def test_repository_artifact_cleanup_still_requires_exact_localx_publish_approval(self):
+        paths = parse_name_status_zero(
+            b"M\x00.gitignore\x00D\x00.scratch/run/state.json\x00D\x00logs/run.log\x00"
+        )
+        self.assertEqual(paths, [".gitignore", ".scratch/run/state.json", "logs/run.log"])
+        self.assertEqual(classify_changes(paths), "PRODUCT_LOCALX_ONLY")
+        with self.assertRaisesRegex(ChangeLaneDenied, "ALL_X_CHANGES_REQUIRE_LOCALX"):
+            evaluate_pr(event=pr_event(), changed_paths=paths, comments=publish_comment())
+        with self.assertRaisesRegex(ChangeLaneDenied, "EXPLICIT_USER_SLASH_PUSH"):
+            evaluate_pr(event=pr_event(branch="localX"), changed_paths=paths, comments=[])
+        approved = evaluate_pr(event=pr_event(branch="localX"), changed_paths=paths,
+                               comments=publish_comment())
+        self.assertEqual(approved["reason"], "EXACT_OWNER_SLASH_PUSH_ACCEPTANCE_VERIFIED")
+
+    def test_hidden_cleanup_does_not_allow_other_hidden_writes_or_renames(self):
+        for blob in (
+            b"A\x00.scratch/new.json\x00", b"M\x00.scratch/state.json\x00",
+            b"T\x00.scratch/state.json\x00", b"R100\x00.scratch/state.json\x00safe.txt\x00",
+            b"C100\x00safe.txt\x00.scratch/state.json\x00",
+            b"D\x00.scratch/../.env\x00", b"D\x00.scratch//state.json\x00",
+            b"M\x00.env\x00", b"D\x00.env\x00", b"A\x00.gitignore\x00",
+            b"D\x00.gitignore\x00", b"M\x00.git/config\x00",
+        ):
+            with self.subTest(blob=blob):
+                with self.assertRaises(ChangeLaneDenied):
+                    parse_name_status_zero(blob)
+
     def test_policy_distinguishes_localx_work_pr_from_x_publish_pr(self):
         policy = (
             Path(__file__).resolve().parents[2]
