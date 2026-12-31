@@ -976,6 +976,31 @@ def test_real_tk_w620_d4_check_button_uses_exact_preplaced_lower_v_solid(
                 pair_summary(old_side.original_classified_surface_pairs,historical),
                 pair_summary(classified,body),pair_summary(original,body),
             )), RuntimeWarning)
+            # All geometric contact support on the four corrected skin faces,
+            # regardless of triangulation edge classification. Exact coordinates
+            # (not just lengths) are required before interpreting the legacy
+            # strict-triangle-count references.
+            changed_ids = {row[0] for row in changed_outer}
+            def outer_support(rows, mesh):
+                groups = defaultdict(list)
+                for row in rows:
+                    if row.body_triangle_index not in changed_ids:
+                        continue
+                    x = mesh[row.body_triangle_index][0][0]
+                    assert all(abs(p[0]-x)<1e-6 for p in mesh[row.body_triangle_index]+row.segment)
+                    groups[round(x,6)].append(LineString([p[1:] for p in row.segment]))
+                return {x:unary_union(lines) for x,lines in groups.items()}
+            old_all = outer_support(original,body)
+            new_all = outer_support(classified,body)
+            warnings.warn("D4_CORRECTED_OUTER_SUPPORT " + repr((
+                first_axis,changed_outer,
+                {x:(g.length,g.bounds,g.wkt) for x,g in old_all.items()},
+                {x:(g.length,g.bounds,g.wkt) for x,g in new_all.items()},
+                {x:(old_all[x].hausdorff_distance(new_all[x]),
+                    old_all[x].difference(new_all[x].buffer(1e-6)).length,
+                    new_all[x].difference(old_all[x].buffer(1e-6)).length)
+                 for x in old_all.keys() & new_all.keys()},
+            )), RuntimeWarning)
             assert len(classified) == assembly.crossing_pair_count == 318
             assert len(original) == 131
             rear = tuple(
