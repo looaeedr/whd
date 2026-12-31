@@ -147,7 +147,7 @@ def test_primary_native_open_source_workspace(tmp_path, monkeypatch):
 
 @pytest.mark.requires_tk_display
 @pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="requires Tk display")
-def test_native_side_wall_anchor_uv_add_move_and_reopen(tmp_path, monkeypatch):
+def test_native_side_wall_anchor_uv_add_move_and_reopen(tmp_path, monkeypatch, caplog):
     from collections import Counter
     from hashlib import sha256
     from ezdxf.lldxf.tagwriter import TagCollector
@@ -185,7 +185,11 @@ def test_native_side_wall_anchor_uv_add_move_and_reopen(tmp_path, monkeypatch):
             assert controller.committed_snapshot()==initial and source.read_bytes()==before
         direct=api.propose_wire_pull_holes(spec,original.options,additions=tuple(made));assert controls._preview[0]==direct
         monkeypatch.setattr(filedialog,'askdirectory',lambda **kw:pytest.fail('未確認壁虎孔不可到選檔'))
-        app.output_export_button.invoke();root.update();assert errors and 'UNSAVED_EDIT' in str(errors[-1])
+        caplog.clear()
+        app.output_export_button.invoke();root.update()
+        assert errors and "確認或取消" in str(errors[-1]) and "儲存專案後再出圖" in str(errors[-1])
+        assert "WIRE_PULL_PRIMARY_UNSAVED_EDIT" not in str(errors[-1])
+        assert "WIRE_PULL_PRIMARY_UNSAVED_EDIT" in caplog.text
         errors.clear();assert source.read_bytes()==before
         controls.side_anchor_group.set(made[0].group_id);controls.side_anchor_group_picker.event_generate('<<ComboboxSelected>>');root.update()
         controls.side_anchor_fields['V'].set(str(points['left'][1]+20.));controls.side_anchor_move_button.invoke();root.update()
@@ -209,7 +213,7 @@ def test_native_side_wall_anchor_uv_add_move_and_reopen(tmp_path, monkeypatch):
 
 @pytest.mark.requires_tk_display
 @pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="requires Tk display")
-def test_three_outer_anchors_real_main(tmp_path,monkeypatch):
+def test_three_outer_anchors_real_main(tmp_path, monkeypatch, caplog):
     from collections import Counter
     from dataclasses import replace
     from hashlib import sha256
@@ -271,8 +275,12 @@ def test_three_outer_anchors_real_main(tmp_path,monkeypatch):
             assert controller.committed_snapshot()==snapshot and source.read_bytes()==before
         assert p.members[:len(original.members)]==original.members and p.manual==original.manual
         monkeypatch.setattr(filedialog,'askdirectory',lambda **kw:pytest.fail('unsaved preview opened DXF chooser'))
+        caplog.clear()
         app.output_export_button.invoke();root.update()
-        assert errors and 'UNSAVED_EDIT' in str(errors[-1]);errors.clear()
+        assert errors and "確認或取消" in str(errors[-1]) and "儲存專案後再出圖" in str(errors[-1])
+        assert "WIRE_PULL_PRIMARY_UNSAVED_EDIT" not in str(errors[-1])
+        assert "WIRE_PULL_PRIMARY_UNSAVED_EDIT" in caplog.text
+        errors.clear()
         assert source.read_bytes()==before
         for owner,a in zip(points,made):
             controls.side_anchor_group.set(a.group_id)
@@ -330,7 +338,7 @@ def test_anchor_owner_error_is_localized_and_specific(caplog):
 
 @pytest.mark.requires_tk_display
 @pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="requires Tk display")
-def test_rear_world_xy_real_main(tmp_path,monkeypatch):
+def test_rear_world_xy_real_main(tmp_path, monkeypatch, caplog):
     from collections import Counter
     from hashlib import sha256
     import ezdxf,gui
@@ -392,7 +400,12 @@ def test_rear_world_xy_real_main(tmp_path,monkeypatch):
             additions=(*original.additions,a),overrides=(*original.overrides,('anchor:bl',(-198.5,-430.)),('added:mixed-rear',(20.,30.))),removed=(*original.removed,'anchor:tr'),sizes=original.sizes)
         assert c._preview[0]==direct and source.read_bytes()==old_bytes and controller.committed_snapshot()==initial
         monkeypatch.setattr(filedialog,'askdirectory',lambda **kw:pytest.fail('unconfirmed preview touched export chooser'))
-        app.output_export_button.invoke();root.update();assert errors and 'UNSAVED_EDIT' in str(errors[-1]);errors.clear()
+        caplog.clear()
+        app.output_export_button.invoke();root.update()
+        assert errors and "確認或取消" in str(errors[-1]) and "儲存專案後再出圖" in str(errors[-1])
+        assert "WIRE_PULL_PRIMARY_UNSAVED_EDIT" not in str(errors[-1])
+        assert "WIRE_PULL_PRIMARY_UNSAVED_EDIT" in caplog.text
+        errors.clear()
         c.confirm_button.invoke();root.update()
         s=controller.committed_snapshot();assert s==api.build_wire_pull_project_snapshot(direct.spec,direct)
         assert s['wire_pull_standard']['additions'][:len(original.additions)]==initial['wire_pull_standard']['additions']

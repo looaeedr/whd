@@ -22,7 +22,7 @@ def fingerprints(paths):
     return {str(p): (sha256(p.read_bytes()).hexdigest(), p.stat().st_mtime_ns) for p in paths}
 
 
-def exercise_main(source, original, opened, old_dxfs, tmp_path, monkeypatch):
+def exercise_main(source, original, opened, old_dxfs, tmp_path, monkeypatch, caplog):
     import gui
     from mpl_toolkits.mplot3d import proj3d
     from shapely.geometry import Polygon
@@ -147,8 +147,12 @@ def exercise_main(source, original, opened, old_dxfs, tmp_path, monkeypatch):
         assert Path(controller.project_path)==saved
         view(4,four)
         assert fingerprints((source,saved,bad))==files_before
+        caplog.clear()
         designer.output_export_button.invoke();root.update()
-        assert messages[-1][1]==BLOCKER,messages
+        message = messages[-1][1]
+        assert "配對孔尚未確認" in message and "確認後蓋配對孔並儲存專案" in message, messages
+        assert BLOCKER not in message
+        assert BLOCKER in caplog.text
         assert not picker and fingerprints(old_dxfs.glob('*.dxf'))==old
         print('MAIN SAVE SAVE_AS REOPEN WRONG_OWNER DXF_BLOCK PASS',flush=True)
         # Withdraw the confirmed cover through the same controls; no v1 migration.
@@ -204,7 +208,7 @@ def exercise_main(source, original, opened, old_dxfs, tmp_path, monkeypatch):
 
 @pytest.mark.skipif(sys.platform.startswith('linux') and not os.environ.get('DISPLAY'),
                     reason='requires native Tk or X display')
-def test_main_rear_flat_cover_source_roundtrip(tmp_path, monkeypatch):
+def test_main_rear_flat_cover_source_roundtrip(tmp_path, monkeypatch, caplog):
     from test_issue3508_wire_pull_physical_face_selection_engine_api import _rear_project_source
     bare, opening = _rear_project_source()
     two = api.edit_wire_pull_rear_flat_cover_source(opening, enabled=True, cover_thickness_mm=2)
@@ -213,4 +217,4 @@ def test_main_rear_flat_cover_source_roundtrip(tmp_path, monkeypatch):
     old = tmp_path/'old-dxfs';old.mkdir()
     receipt=api.inspect_wire_pull_saved_export(paths[1])
     api.save_wire_pull_saved_project_dxf(paths[1],old,expected_source_sha256=receipt.source_sha256)
-    exercise_main(*paths, old, tmp_path, monkeypatch)
+    exercise_main(*paths, old, tmp_path, monkeypatch, caplog)
