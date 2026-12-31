@@ -103,6 +103,10 @@ _MARKING_ERROR_TEXT = {
     "ROUND_MARKING_PHYSICAL_OWNER_MISMATCH": "圓打標與目前板件不一致，請重新開啟繪圖區。",
     "C_DIVIDER_SAVED_CORNER_SOURCE_REQUIRED": "中隔板缺少已儲存的封頭與封尾完整截角設定。請先確認設定並儲存、重開專案，再開啟打標。",
     "C_DIVIDER_SAVED_WORKSPACE_REQUIRED": "中隔板缺少已儲存的板件工作區或設定。請先儲存完整專案並重新開啟，再開啟打標。",
+    "ROOT_MARKING_WORKSPACE_STALE": "目前工作區的打標來源已變更。請重新開啟板件繪圖區並核對來源。",
+    "ROOT_MARKING_SOURCE_STALE": "已存實體板料來源已變更。請重開專案並重新選擇板件。",
+    "ROOT_MARKING_DRAFT_STALE": "打標編輯來源已變更。請重新選擇板件並開啟繪圖區。",
+    "ROOT_MARKING_STOCK_RECEIPT_REQUIRED": "尚未取得實體板件的打標來源驗證。請重新開啟正確板件。",
     "C_DIVIDER_MARKING_ONLY": "此板件目前只接受打標，不可新增孔位。",
     "SCOPED_MARK_LEDGER_LINE_OR_CIRCLE_REQUIRED": "此板件目前只接受線打標或圓打標。",
     "手動打標不可沿 CUTTING 邊界": "手動打標不可沿切割邊界。",
@@ -147,6 +151,16 @@ class _ManualCopyConfirmRejected(ValueError):
 def _copy_confirm_error_message(error):
     if isinstance(error, _ManualCopyConfirmRejected):
         return ("跨板打標無法確認", str(error))
+    return None
+
+
+def _operator_editor_confirm_error_message(error, *, marking_draft=None):
+    """Present an existing marking refusal without closing/committing the editor."""
+    copy_message = _copy_confirm_error_message(error)
+    if copy_message is not None:
+        return copy_message
+    if marking_draft is not None:
+        return ("打標／孔位無法確認", _physical_marking_error_text(error))
     return None
 
 
@@ -999,7 +1013,8 @@ def _build_navigation_and_lifecycle(s):
         set_insert_mode=s.set_insert_mode,
         cancel_active_edit=s.cancel_active_edit,
         sync_on_cancel=not getattr(s, "skip_cancel_sync", False),
-        before_commit_error_message=_copy_confirm_error_message,
+        before_commit_error_message=lambda error: _operator_editor_confirm_error_message(
+            error, marking_draft=getattr(s, "manual_marking_draft", None)),
     )
     if str(s.part_key).startswith("inner_door:"):
         def accept_verified_openings(verified):

@@ -122,8 +122,8 @@ def _button(window,text):
     return next(w for w in descendants(window) if isinstance(w,tk.Button) and w.cget('text')==text)
 
 
-def test_upper_native_main_mark_cancel_save_open_and_dxf(actual_sources,tmp_path,monkeypatch):
-    _native_upper_marking(actual_sources[0][0], tmp_path, monkeypatch, cutting=1)
+def test_upper_native_main_mark_cancel_save_open_and_dxf(actual_sources,tmp_path,monkeypatch,caplog):
+    _native_upper_marking(actual_sources[0][0], tmp_path, monkeypatch, caplog=caplog, cutting=1)
 
 
 def _holed_upper(source):
@@ -136,12 +136,12 @@ def _holed_upper(source):
     return holed
 
 
-def test_upper_native_holed_panel_mark_cancel_save_open_and_dxf(actual_sources,tmp_path,monkeypatch):
-    _native_upper_marking(_holed_upper(actual_sources[0][0]), tmp_path, monkeypatch, cutting=2,
+def test_upper_native_holed_panel_mark_cancel_save_open_and_dxf(actual_sources,tmp_path,monkeypatch,caplog):
+    _native_upper_marking(_holed_upper(actual_sources[0][0]), tmp_path, monkeypatch, caplog=caplog, cutting=2,
                           foreign_geometry=actual_sources[0][2])
 
 
-def test_upper_native_pipe_blind_hole_mark_cancel_save_open_and_dxf(actual_sources,tmp_path,monkeypatch):
+def test_upper_native_pipe_blind_hole_mark_cancel_save_open_and_dxf(actual_sources,tmp_path,monkeypatch,caplog):
     source, _, geometry = actual_sources[0]
     pipe = next(
         definition for definition in api.operator_load_pipe_catalog(api.operator_hole_catalog_root_path())
@@ -175,7 +175,7 @@ def test_upper_native_pipe_blind_hole_mark_cancel_save_open_and_dxf(actual_sourc
     holed.setdefault('part_features', {})[KEY] = [feature]
     holed['workspace'].setdefault('part_features', {})[KEY] = [feature]
 
-    _native_upper_marking(holed, tmp_path, monkeypatch, cutting=1, blind_hole=1, datum=1,
+    _native_upper_marking(holed, tmp_path, monkeypatch, caplog=caplog, cutting=1, blind_hole=1, datum=1,
                           foreign_geometry=geometry)
 
     marked = read_project(tmp_path / 'marked.p6fold')['snapshot']
@@ -197,7 +197,7 @@ def test_upper_native_pipe_blind_hole_mark_cancel_save_open_and_dxf(actual_sourc
     print('official pipe *D10 BLIND_HOLE=1 + DATUM centerline preserved; ordinary CUTTING/BEND unchanged; Main cancel/confirm/Save/Open and DXF reopen passed')
 
 
-def _native_upper_marking(source,tmp_path,monkeypatch,*,cutting,blind_hole=0,datum=0,foreign_geometry=None):
+def _native_upper_marking(source,tmp_path,monkeypatch,*,caplog,cutting,blind_hole=0,datum=0,foreign_geometry=None):
     from gui import Phase6PrimaryApplication
     from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
     errors=_dialogs(monkeypatch)
@@ -313,8 +313,11 @@ def _native_upper_marking(source,tmp_path,monkeypatch,*,cutting,blind_hole=0,dat
         print('native late Main replacement after all destination moves; rollback',len(moved),errors)
         errors.clear();load(marked_path)
         w,state=marking();replace_now()
+        caplog.clear()
         _actual_editor_confirm(w)
-        assert errors and ('ROOT_MARKING_OWNER_STALE' in str(errors) or 'ROOT_MARKING_SELECTION_STALE' in str(errors)),errors
+        assert errors and '已變更' in str(errors) and '重新選擇' in str(errors), errors
+        assert 'ROOT_MARKING_' not in str(errors)
+        assert 'ROOT_MARKING_OWNER_STALE' in caplog.text or 'ROOT_MARKING_SELECTION_STALE' in caplog.text
         assert w.winfo_exists() and _bytes(folder)==old
         errors.clear();_button(w,'取消全部').invoke();root.update()
         new_path,new=save('new_owner')

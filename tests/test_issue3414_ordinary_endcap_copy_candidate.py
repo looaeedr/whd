@@ -2450,3 +2450,81 @@ def test_saved_scoped_body_donor_to_independent_ordinary_receiving_piece(tmp_pat
         base,marking=_raw(old,{'MARKING'}),_raw(new,{'MARKING'})
         assert marking[:len(base)]==base and len(marking)==len(base)+(part==draft.physical_key)
     assert all(fp(p)==value for p,value in protected.items())
+
+
+def test_real_marking_confirm_rejects_stale_stock_with_chinese_modal_and_stays_open(tmp_path, monkeypatch, caplog):
+    """Actual composition/lifecycle, saved physical stock and a real Engine stale owner."""
+    from types import SimpleNamespace
+    from pathlib import Path
+    from copy import deepcopy
+    from gui_modules.editors.hole_editor import HoleEditorContextSwitcher, HoleEditorModalLifecycle, messagebox
+    from gui_modules.editors.hole_editor_controls import HoleEditorIndicatorContextRefresh, HoleEditorPageNavigation
+    from gui_modules.editors.hole_editor_composition import _build_navigation_and_lifecycle
+    from phase6_hole_editor_session import Phase6HoleEditorSession
+
+    path=tmp_path/'marked.p6fold'
+    path.write_bytes((Path(__file__).parent/'fixtures/issue3414_saved_box_body_piece_marking_donor.p6fold').read_bytes())
+    saved=read_project(path)['snapshot'];key='box_body:left_side'
+    live={**saved,'box_body_structure':saved['workspace']['box_body_structure']}
+    g=api.resolve_saved_ordinary_copy_geometry(saved,key)
+    draft,receipt=api.open_box_body_piece_marking_modal_source(live,g,key)
+    assert draft.owner_id and receipt.owner_id==draft.owner_id and draft.saved_marks
+    old=path.read_bytes(),path.stat().st_mtime_ns
+    folder=tmp_path/'original-dxf'
+    outputs=api.save_selected_resolved_manufacturing_dxf(live,g,{'box_body':True},folder,
+        read_current_owner_source=lambda:(live,g))
+    protected={p:(Path(p).read_bytes(),Path(p).stat().st_mtime_ns) for p in outputs.values()}
+    from phase6_designer_workspace import Phase6DesignerWorkspace
+    workspace=Phase6DesignerWorkspace.from_snapshot(saved)
+    workspace.set_box_body_structure_state(api.activate_structure_with_defaults(workspace.box_body_structure_state(),'integral',800))
+    workspace.set_box_body_structure_state(api.activate_structure_with_defaults(workspace.box_body_structure_state(),'three_piece_side_back_split',800))
+    changed=deepcopy(live)
+    changed['box_body_structure']=workspace.box_body_structure_state()
+    replacement=workspace.snapshot()
+    with pytest.raises(ValueError,match='ROOT_MARKING_OWNER_STALE') as actual:
+        workspace.commit_box_body_piece_marking(draft,draft.saved_marks,read_current=lambda:(changed,g))
+    events=[];errors=[]
+    features=list(draft.saved_marks)
+    session=Phase6HoleEditorSession(key,features)
+
+    class Port:
+        def __init__(self):self.values={}
+        def configure(self,**kw):self.values.update(kw)
+        def invoke(self):return self.values['command']()
+    class Window:
+        def destroy(self):events.append('destroy')
+    state=SimpleNamespace(
+        d=SimpleNamespace(_HoleEditorContextSwitcher=HoleEditorContextSwitcher,
+                          _HoleEditorIndicatorContextRefresh=HoleEditorIndicatorContextRefresh,
+                          _HoleEditorPageNavigation=HoleEditorPageNavigation,_HoleEditorModalLifecycle=HoleEditorModalLifecycle),
+        part_key=key,manual_marking_draft=receipt,hole_session=session,
+        live_context=SimpleNamespace(feature_list=features),door_editor_context=None,indicator_component_contexts={},
+        cancel_active_edit=lambda:None,insert_mode=[False],insert_btn=Port(),active_part_key=[key],
+        position_authority=[None],baseline_status_var=None,baseline_status_label=None,
+        refresh_created=lambda:None,refresh_reference_fields=lambda:None,redraw=lambda:None,
+        indicator_component_context_provider=None,indicator_mode_var=None,collect_indicator_state=lambda:None,
+        set_indicator_page_visible=lambda _:None,editor_tabs=None,indicator_page=None,component_tabs=None,
+        toolbar=None,main_page=None,indicator_door_page=None,commit_active_edit=lambda **kw:None,
+        sync_all=lambda:events.append('sync'),validate_current_indicator_fit=lambda **kw:True,
+        door_indicator_state=None,door_indicator_commit=None,editor_closed=[False],editor=Window(),
+        on_close=lambda:events.append('close'),on_confirm=None,set_insert_mode=lambda _:None,
+        undo_last_action=lambda:None,
+    )
+    for name in ('confirm_ref_btn','cancel_ref_btn','undo_btn','confirm_all_btn','cancel_all_btn'):
+        setattr(state,name,Port())
+    def commit(rows):
+        # No mocked exception: the original public Engine must reject this
+        # actual replaced structural source before the modal can finish.
+        workspace.commit_box_body_piece_marking(draft,tuple(rows),read_current=lambda:(changed,g))
+        events.append('commit')
+    state.on_confirm_features=commit
+    monkeypatch.setattr(messagebox,'showerror',lambda title,msg,**kw:errors.append((title,msg)))
+    _build_navigation_and_lifecycle(state)
+    caplog.clear()
+    state.confirm_all_btn.invoke()
+    assert not state.editor_closed[0] and not events
+    assert tuple(features)==draft.saved_marks and workspace.snapshot()==replacement
+    assert (path.read_bytes(),path.stat().st_mtime_ns)==old
+    assert all((Path(p).read_bytes(),Path(p).stat().st_mtime_ns)==v for p,v in protected.items())
+    assert len(errors)==1 and '實體板件' in errors[0][1] and '重新選擇' in errors[0][1]
+    assert 'ROOT_MARKING_' not in str(errors) and str(actual.value) in caplog.text
