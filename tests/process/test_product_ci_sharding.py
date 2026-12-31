@@ -252,6 +252,12 @@ def test_measured_rebalance_keeps_all_exact_selectors_unchanged_and_whole():
         ("tests/test_issue3508_wire_pull_part_fold_inputs.py", 15),
         # Run 52873026050: lane 10 timeout; measured headroom on lane 6.
         ("tests/test_issue3508_rear_fixed_pairs_project_persistence.py", 6),
+        # Run 52963208512: exact lane 13 at 99% exit 124, move four
+        # measured complete files to lanes 2/12 with confirmed headroom.
+        ("tests/test_issue3509_three_cover_check_main.py", 12),
+        ("tests/test_issue3509_change_direction_main.py", 2),
+        ("tests/test_issue3414_receiving_bay_export_identity.py", 2),
+        ("tests/test_issue3509_three_cover_main_transaction.py", 12),
     ):
         assert one.count(selector) == 1
         assert [i for i in range(18) if selector in shard_paths(i, 18)] == [owner]

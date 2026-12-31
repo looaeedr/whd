@@ -893,3 +893,130 @@ def test_primary_two_bay_body_piece_marking_save_reopen_original_dxf(tmp_path, m
         assert changed==5
     finally:
         root.destroy()
+
+
+@pytest.mark.requires_tk_display
+def test_primary_vault_donor_to_explicit_receiving_body_piece(tmp_path, monkeypatch):
+    """Actual Main selected Bay, ordinary donor chooser, stale/Cancel, original writer."""
+    from tkinter import simpledialog
+    from gui import Phase6PrimaryApplication
+    from tests.test_issue3414_door_to_custom_target import make_saved_vault_endcap_donor
+    from tests.test_issue3414_ordinary_endcap_copy_candidate import _saved_two_bay_scoped_body_copy_target
+    from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
+    from tests.test_issue3414_selected_side_frame_marking import _select_main_bay
+    from tests.test_issue3414_box_body_piece_marking_export import _raw
+    import fold_designer_bridge as bridge
+
+    donor, mark=make_saved_vault_endcap_donor(tmp_path,"head")
+    donor_path=Path(donor["source_project_path"]); original=donor_path.read_bytes()
+    target,saved=_saved_two_bay_scoped_body_copy_target(tmp_path)
+    target_bytes=target.read_bytes()
+    key="box_body:right_side"
+    def fp(p): return sha256(p.read_bytes()).hexdigest(),p.stat().st_mtime_ns
+    protected={target:fp(target)}
+    flags={"box_body":True}
+    errors=[]; choices=[]
+    monkeypatch.setattr(messagebox,"showerror",lambda *a,**kw:errors.append(a))
+    monkeypatch.setattr(messagebox,"showwarning",lambda *a,**kw:errors.append(a))
+    monkeypatch.setattr(messagebox,"showinfo",lambda *a,**kw:None)
+    monkeypatch.setattr(messagebox,"askyesno",lambda *a,**kw:True)
+    root=tk.Tk();root.geometry("1400x900+0+0")
+    try:
+        host=Phase6PrimaryApplication(root);app=host.fold_designer_app
+        def load(path):
+            monkeypatch.setattr(filedialog,"askopenfilename",lambda **kw:str(path))
+            app.project_file_menu.invoke(0);root.update()
+            assert Path(host.project_controller.project_path)==path and not errors,errors
+            _select_main_bay(host,root,1)
+        def export_main(folder, *, scoped=False):
+            folder.mkdir()
+            for part in ("z","head","tail","door","base_plate","ib","ib_door"):
+                getattr(host,f"export_{part}_var").set(part=="z")
+            mode=getattr(host,"receiving_dxf_group_mode_var",None)
+            if scoped and mode is not None:
+                mode.set(api.SCOPED_BODY_PIECE_PHYSICAL_EXPORT_MODE)
+            monkeypatch.setattr(filedialog,"askdirectory",lambda **kw:str(folder))
+            bridge._phase6_composition(host.fold_designer_app).export_selected_dxf_from_3d();root.update()
+            assert not errors,errors
+            result={p.name:p for p in folder.glob("*.dxf")}
+            assert len(result)==12
+            return result
+        load(target)
+        # Baseline includes Main's original actual auto-joint/paired ink and
+        # original saved preview-layout source, not a different factory test DTO.
+        prior=export_main(tmp_path/"before-main")
+        protected.update({p:fp(p) for p in prior.values()})
+        def pick(title,prompt,**kw):
+            choices.append(prompt)
+            if title=="選擇來源板件":
+                assert "選擇其他已儲存" in prompt
+                return kw["maxvalue"]
+            assert title=="選擇其他專案來源板件"
+            rows=[line for line in prompt.splitlines() if "金庫型封頭" in line]
+            assert len(rows)==1 and "套／第" not in rows[0]
+            return int(rows[0].split(".",1)[0])
+        monkeypatch.setattr(simpledialog,"askinteger",pick)
+        monkeypatch.setattr(filedialog,"askopenfilename",lambda **kw:str(donor_path))
+        def place():
+            host.open_part_hole_editor(key);root.update()
+            modal=host.last_unified_hole_editor
+            callback=modal._manual_marking_place
+            state=dict(zip(callback.__code__.co_freevars,(c.cell_contents for c in callback.__closure__)))["s"]
+            receipt=state.manual_marking_draft
+            assert receipt.part_key==key and receipt.receiving_body_piece_scope[:2]==(0,1)
+            assert state.manual_mark_copy_button.winfo_ismapped()
+            state.manual_mark_copy_button.invoke();root.update()
+            pt=receipt.context.render_data.material.representative_point()
+            x,y=state.canvas_view.transform.world_to_canvas(Vec2(pt.x,pt.y))
+            state.canvas.event_generate("<ButtonPress-1>",x=round(x),y=round(y))
+            state.canvas.event_generate("<ButtonRelease-1>",x=round(x),y=round(y));root.update()
+            assert not errors,errors
+            clone,=state.live_context.feature_list
+            return modal,state,clone
+        modal,state,_=place();state.cancel_all_btn.invoke();root.update()
+        assert not modal.winfo_exists() and not errors and target.read_bytes()==target_bytes
+        modal,state,clone=place()
+        donor_path.write_bytes(original+b"\n")
+        _actual_editor_confirm(modal);root.update()
+        assert modal.winfo_exists() and errors
+        assert target.read_bytes()==target_bytes and all(fp(Path(p))==v for p,v in protected.items())
+        donor_path.write_bytes(original);errors.clear()
+        _actual_editor_confirm(modal);root.update()
+        assert not modal.winfo_exists() and not errors,errors
+        final=tmp_path/"confirmed.p6fold"
+        monkeypatch.setattr(filedialog,"asksaveasfilename",lambda **kw:str(final))
+        app.project_file_menu.invoke(2);root.update()
+        assert final.is_file() and not errors
+        final_saved=read_project(final)["snapshot"]
+        marked=api.open_receiving_body_piece_marking_draft(final_saved,key,set_index=0,bay_index=1)
+        assert marked.saved_marks==(clone,) and not api.open_receiving_body_piece_marking_draft(final_saved,key,set_index=0,bay_index=0).saved_marks
+        load(final)
+        actual=export_main(tmp_path/"main",scoped=True)
+        # Direct public Engine writer over identical real bound Bay inputs.
+        # The separate factory test also independently verifies stock/ink
+        # invariance, but is not the same auto-marking request as this Main.
+        live=current_workspace_marking_source(app,host=host,include_scoped_body=True)
+        plan=api.plan_receiving_multibay_export_source(live,flags,None)
+        composition=bridge._phase6_composition(app)
+        def provider(si,bi):
+            preview=plan.preview_layout_for_bay(si,bi)
+            request=composition.receiving_bay_preview_request(vars(bridge),si,bi,
+                preview_layout=preview,selected_export_flags=flags) if preview is not None else (
+                composition.receiving_bay_preview_request(vars(bridge),si,bi,selected_export_flags=flags))
+            return api.resolve_receiving_bound_bay_export_geometry(request,plan.layout,set_index=si,bay_index=bi)
+        direct=api.export_current_receiving_multibay_dxf(live,physical_bay_geometry_provider=provider,
+            require_bay_identity=True,flags=flags,output_dir=tmp_path/"after-direct",pre_commit_guard=lambda:None)
+        assert len(actual)==len(direct)==len(prior)==12 and set(actual)==set(prior)=={Path(p).name for p in direct.values()}
+        for part,p in direct.items():
+            name=Path(p).name
+            d=ezdxf.readfile(p);m=ezdxf.readfile(actual[name]);old=ezdxf.readfile(prior[name])
+            assert d.units==m.units==old.units==4 and not d.audit().errors and not m.audit().errors and not old.audit().errors
+            layers={e.dxf.layer for e in d.modelspace()}|{e.dxf.layer for e in old.modelspace()}|{e.dxf.layer for e in m.modelspace()}
+            assert _raw(p,layers)==_raw(actual[name],layers)
+            assert _raw(actual[name],layers-{"MARKING"})==_raw(prior[name],layers-{"MARKING"})
+            before,after=_raw(prior[name],{"MARKING"}),_raw(actual[name],{"MARKING"})
+            assert after[:len(before)]==before
+            assert len(after)==len(before)+(1 if "bay_2" in part and part.endswith("box_body_right_side") else 0)
+        assert donor_path.read_bytes()==original and target.read_bytes()==target_bytes
+        assert all(fp(Path(p))==v for p,v in protected.items())
+    finally:root.destroy()

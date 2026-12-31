@@ -14,7 +14,7 @@ from tests.test_issue3414_root_owner_native_modal import _actual_editor_confirm
 from tests.test_issue3414_scoped_marking_proto import _raw_write
 from tests.test_issue2517_direct_door_partspec_original_source_engine_gate import _row
 
-def test_saved_ordinary_vault_tail_button_matches_designer(tmp_path, monkeypatch):
+def test_saved_ordinary_vault_tail_button_matches_designer(tmp_path, monkeypatch, caplog):
     row = _row()
     row.update(multi_door_enabled=False, existing_parts=['box_body','base_plate','tail'])
     ini = _raw_write(tmp_path/'original.p6fold',row)
@@ -98,7 +98,9 @@ def test_saved_ordinary_vault_tail_button_matches_designer(tmp_path, monkeypatch
         try:
             legacy.export_selected_dxf()
             root.update()
-            assert any("VAULT_SAVED_TAIL_EXPORT_SOURCE_CHANGED" in text for _, text in errors)
+            assert any("\u5b58\u6a94\u4f86\u6e90\u5df2\u8b8a\u66f4" in text for _, text in errors)
+            assert "VAULT_SAVED_TAIL_EXPORT_SOURCE_CHANGED" not in str(errors)
+            assert "VAULT_SAVED_TAIL_EXPORT_SOURCE_CHANGED" in caplog.text
             assert (hashlib.sha256(target.read_bytes()).hexdigest(), target.stat().st_mtime_ns) == before
             assert list(legit.iterdir()) == [target]
         finally:

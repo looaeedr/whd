@@ -37,7 +37,7 @@ def _head_request(app):
     return raw, resolved, solution, result.geometry
 
 
-def test_primary_head_marking_uses_verified_relief_and_rejects_real_relief_change(tmp_path, monkeypatch):
+def test_primary_head_marking_uses_verified_relief_and_rejects_real_relief_change(tmp_path, monkeypatch, caplog):
     row = _row()
     row.update(zl1=15.0, zl2=20.0, zr1=15.0, zr2=20.0, z_comp=-10.0,
                multi_door_enabled=False, existing_parts=["box_body", "head", "door"])
@@ -185,7 +185,10 @@ def test_primary_head_marking_uses_verified_relief_and_rejects_real_relief_chang
                 return True
             monkeypatch.setattr(messagebox, "askyesno", change_saved_file)
             export_selected_dxf(legacy)
-            assert any("VAULT_SAVED_HEAD_EXPORT_SOURCE_CHANGED" in text for _, text in failures)
+            assert any("\u5b58\u6a94\u4f86\u6e90\u5df2\u8b8a\u66f4" in text for _, text in failures)
+            assert "VAULT_SAVED_HEAD_EXPORT_SOURCE_CHANGED" not in str(failures)
+            assert "VAULT_SAVED_HEAD_EXPORT_SOURCE_CHANGED" in caplog.text
+            caplog.clear()
             assert state(formal_path) == old_formal
             failures.clear()
             saved.write_bytes(original_saved)
@@ -198,7 +201,10 @@ def test_primary_head_marking_uses_verified_relief_and_rejects_real_relief_chang
                 return True
             monkeypatch.setattr(messagebox, "askyesno", replace_approved_target)
             export_selected_dxf(legacy)
-            assert any("WHD_DXF_DESTINATION_CHANGED" in text for _, text in failures)
+            assert any("\u76ee\u7684\u6a94\u6848\u5df2\u8b8a\u66f4" in text for _, text in failures)
+            assert "WHD_DXF_DESTINATION_CHANGED" not in str(failures)
+            assert "WHD_DXF_DESTINATION_CHANGED" in caplog.text
+            caplog.clear()
             assert changed == [state(formal_path)]
             failures.clear()
 
@@ -229,7 +235,10 @@ def test_primary_head_marking_uses_verified_relief_and_rejects_real_relief_chang
             monkeypatch.setattr(messagebox, "askyesno", lambda *a, **kw: True)
             export_selected_dxf(legacy)
             assert len(requested) == previous_count, "unsaved corner must not reach chooser"
-            assert any("VAULT_SAVED_HEAD_EXPORT_SOURCE_CHANGED" in text for _, text in failures)
+            assert any("\u5b58\u6a94\u4f86\u6e90\u5df2\u8b8a\u66f4" in text for _, text in failures)
+            assert "VAULT_SAVED_HEAD_EXPORT_SOURCE_CHANGED" not in str(failures)
+            assert "VAULT_SAVED_HEAD_EXPORT_SOURCE_CHANGED" in caplog.text
+            caplog.clear()
             assert changed == [state(formal_path)]
             print("unsaved head corner changed to 0.75T; rejected before chooser, old DXF intact", flush=True)
             failures.clear()
@@ -243,7 +252,10 @@ def test_primary_head_marking_uses_verified_relief_and_rejects_real_relief_chang
             monkeypatch.setattr(messagebox, "askyesno", change_corner_after_approval)
             export_selected_dxf(legacy)
             assert late_calls == [True]
-            assert any("VAULT_SAVED_HEAD_EXPORT_SOURCE_CHANGED" in text for _, text in failures)
+            assert any("\u5b58\u6a94\u4f86\u6e90\u5df2\u8b8a\u66f4" in text for _, text in failures)
+            assert "VAULT_SAVED_HEAD_EXPORT_SOURCE_CHANGED" not in str(failures)
+            assert "VAULT_SAVED_HEAD_EXPORT_SOURCE_CHANGED" in caplog.text
+            caplog.clear()
             assert changed == [state(formal_path)]
             print("head corner changed during overwrite approval; rejected, old DXF intact", flush=True)
             failures.clear()
@@ -256,7 +268,10 @@ def test_primary_head_marking_uses_verified_relief_and_rejects_real_relief_chang
             previous_count = len(requested)
             export_selected_dxf(legacy)
             assert len(requested) == previous_count
-            assert any("VAULT_SAVED_HEAD_EXPORT_CONTROLS_CHANGED" in text for _, text in failures)
+            assert any("\u51fa\u5716\u8a2d\u5b9a\u5df2\u8b8a\u66f4" in text for _, text in failures)
+            assert "VAULT_SAVED_HEAD_EXPORT_CONTROLS_CHANGED" not in str(failures)
+            assert "VAULT_SAVED_HEAD_EXPORT_CONTROLS_CHANGED" in caplog.text
+            caplog.clear()
             assert changed == [state(formal_path)]
             failures.clear()
             legacy.assembly_relief_state = prior_relief
@@ -265,7 +280,10 @@ def test_primary_head_marking_uses_verified_relief_and_rejects_real_relief_chang
             previous_count = len(requested)
             export_selected_dxf(legacy)
             assert len(requested) == previous_count
-            assert any("ROOT_MARKING_EXISTING_NORMAL_ROUTE_REQUIRED" in text for _, text in failures)
+            assert any("\u4e0d\u7b26\u5408\u539f\u677f\u4ef6\u7684\u6b63\u5f0f\u51fa\u5716\u689d\u4ef6" in text for _, text in failures)
+            assert "ROOT_MARKING_EXISTING_NORMAL_ROUTE_REQUIRED" not in str(failures)
+            assert "ROOT_MARKING_EXISTING_NORMAL_ROUTE_REQUIRED" in caplog.text
+            caplog.clear()
             assert changed == [state(formal_path)]
             assert state(legacy_path) == before
             assert hashlib.sha256(saved.read_bytes()).hexdigest() == saved_sha

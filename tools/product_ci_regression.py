@@ -588,7 +588,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_independent_cover_fixed_pairs.py": 11,
     "tests/test_issue3509_wire_pull_split_main.py": 11,
     "tests/test_issue3509_wire_pull_fixed_pairs_main.py": 0,
-    "tests/test_issue3509_three_cover_check_main.py": 13,
+    # Run 52963208512: lane 13 at 99% hit 2100s; this whole suite ~102s, lane 12 853.71s.
+    "tests/test_issue3509_three_cover_check_main.py": 12,
     # Run 52641956877: lane 12 timeout, whole module 261.72s, lane 7 871.59s.
     "tests/test_issue3509_wire_pull_saved_diagnostics_main.py": 7,
     "tests/test_issue3509_independent_cover_saved_export.py": 17,
@@ -615,7 +616,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_left_mixed_strip_junction.py": 9,
     # Run 52739255573: lane 9 1979.23s; this whole suite ~571s; lane 3 1011.05s.
     "tests/test_issue3509_left_mixed_strip_project.py": 3,
-    "tests/test_issue3509_change_direction_main.py": 13,
+    # Same run: whole suite ~95s; lane 2 918.67s.
+    "tests/test_issue3509_change_direction_main.py": 2,
     # Same run: lane 8 timed out at 2100s, 99%; this whole Main suite ~808s; lane 2 836.48s.
     "tests/test_issue3509_left_mixed_strip_main.py": 2,
     # Same run: lane 6 timed out; whole suite 601.90s, lane 10 799.71s.
@@ -668,7 +670,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3414_saved_c_divider_source.py": 11,
     "tests/test_issue3414_ordinary_endcap_copy_candidate.py": 14,
     "tests/test_issue3414_nfb_endcap_dependencies.py": 14,
-    "tests/test_issue3414_receiving_bay_export_identity.py": 13,
+    # Same run: full suite ~76s; together with change-direction ~171s to lane 2.
+    "tests/test_issue3414_receiving_bay_export_identity.py": 2,
     "tests/test_endcap_insert_world_height_native.py": 12,
     "tests/test_issue3508_front_rear_live_combined.py": 2,
     "tests/test_issue3508_front_seal_option_main.py": 2,
@@ -744,7 +747,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # 522s and 593s for lanes 16, 3 and 2. Main measured 84s locally;
     # the source replay and physical selection files measured about 19s together.
     # #3662 run 50509541667: existing Main exhausted lane 16 twice; retain the whole file.
-    "tests/test_issue3509_three_cover_main_transaction.py": 13,
+    # Run 52954115703: complete suite ~116s; move with three-cover CHECK (~102s) to lane 12.
+    "tests/test_issue3509_three_cover_main_transaction.py": 12,
     "tests/test_issue3509_three_cover_pick.py": 3,
     "tests/test_issue3509_three_cover_persistence.py": 2,
     "tests/test_issue3509_three_cover_reattach.py": 10,

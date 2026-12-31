@@ -2412,12 +2412,6 @@ def _scoped_body_piece_copy_rows(*, project_path,project_sha256,saved_snapshot,
         donor_path, saved = _read_external_scoped_owner_source(external_source, path)
         donor_file_sha = external_source["source_project_sha256"]
         binding = (path, project_sha256, *binding)
-        if (canonical_family_name(saved) != "受電箱"
-                or saved.get("active_mode", "set_bay") != "set_bay"
-                or saved.get("receiving_quantity_box")):
-            _file_identity(donor_path,donor_file_sha,"SOURCE")
-            _file_identity(path,project_sha256,"TARGET")
-            return (), current.receipt
     rows=[]
     def append(si,bi,part,owner,seal,marks):
         if owner==current.owner_id:
@@ -2428,6 +2422,35 @@ def _scoped_body_piece_copy_rows(*, project_path,project_sha256,saved_snapshot,
             option = _scoped_body_mark_option(mark, token, current.receipt)
             if option is not None:
                 rows.append(((si,bi,part,owner,*option),mark))
+
+    def finish():
+        if len({row[4] for row, _ in rows}) != len(rows):
+            raise ValueError("MANUAL_COPY_SOURCE_GROUP_AMBIGUOUS")
+        if external:
+            _file_identity(donor_path, donor_file_sha, "SOURCE")
+        _file_identity(path, project_sha256, "TARGET")
+        return tuple(rows), current.receipt
+
+    if external and canonical_family_name(saved) == "金庫型":
+        # Reuse the original independently verified ordinary Vault donor.
+        # A single ordinary plate has no scoped Bay address. Its persisted
+        # physical owner and stock seal bind the literal to this selected target.
+        from .operator_physical_sheet_marking import is_manual_straight_mark
+        for part in _EXTERNAL_SCOPED_ORDINARY_VAULT_KEYS:
+            try:
+                _, receipt, marks = _open_external_scoped_box_piece(
+                    **external_source, source_part_key=part,
+                )
+            except ValueError:
+                continue
+            for mark in marks:
+                if receipt.owner_id and (is_manual_straight_mark(mark) or is_manual_round_mark(mark)):
+                    append(None, None, part, receipt.owner_id, receipt.source_sha256, (mark,))
+        return finish()
+    if external and (canonical_family_name(saved) != "受電箱"
+                     or saved.get("active_mode", "set_bay") != "set_bay"
+                     or saved.get("receiving_quantity_box")):
+        return finish()
     ledger=normalize_scoped_base_plate_marks(saved)
     for (si,bi),owner in _current_owners(saved).items():
         if owner is None or owner not in ledger:
@@ -2467,12 +2490,7 @@ def _scoped_body_piece_copy_rows(*, project_path,project_sha256,saved_snapshot,
                 except (ValueError,TypeError,KeyError):
                     continue
                 append(si,bi,part,donor.owner_id,donor.source_sha256,donor.saved_marks)
-    if len({row[4] for row,_ in rows})!=len(rows):
-        raise ValueError("MANUAL_COPY_SOURCE_GROUP_AMBIGUOUS")
-    if external:
-        _file_identity(donor_path,donor_file_sha,"SOURCE")
-    _file_identity(path,project_sha256,"TARGET")
-    return tuple(rows),current.receipt
+    return finish()
 
 
 def list_saved_scoped_body_piece_copy_candidates(**ports):

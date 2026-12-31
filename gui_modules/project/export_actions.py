@@ -1421,6 +1421,38 @@ def _export_saved_tail_v_2d_review(host, designer, runtime, guard):
     return result
 
 
+def _saved_vault_endcap_export_error_text(exc):
+    """Translate the existing saved-endcap refusal, not the export decision."""
+    detail = str(exc)
+    logging.getLogger(__name__).warning("Saved Vault endcap export rejected: %s", detail, exc_info=True)
+    code = detail.partition(":")[0]
+    for scope, label in (("HEAD", "封頭"), ("TAIL", "封尾"), ("ENDCAPS", "封頭與封尾")):
+        prefix = f"VAULT_SAVED_{scope}_EXPORT_"
+        if not code.startswith(prefix):
+            continue
+        suffix = code[len(prefix):]
+        if suffix == "SOURCE_CHANGED":
+            return f"{label}的存檔來源已變更，請重新開啟原專案並確認選取板件。本次不覆寫既有圖檔。"
+        if suffix == "SOURCE_REQUIRED":
+            return f"{label}缺少有效的原始存檔，請先儲存並重新開啟原專案後再出圖。"
+        if suffix == "DIMENSIONS_CHANGED":
+            return f"{label}的出圖尺寸已變更，請確認尺寸、儲存並重新開啟原專案後再出圖。"
+        if suffix == "CONTROLS_CHANGED":
+            return f"{label}的出圖設定已變更，請核對折彎、淨空、接合設定及原存檔後再出圖。"
+        break
+    if code == "ROOT_MARKING_EXISTING_NORMAL_ROUTE_REQUIRED":
+        return "所選板件不符合原板件的正式出圖條件。請重新確認已保存打標的封頭或封尾與出圖選取。"
+    if code == "WHD_DXF_DESTINATION_CHANGED":
+        return "目的檔案已變更，本次已停止覆寫；請重新確認目的檔案後再出圖。"
+    if code in ("WHD_STAGED_DXF_VERIFIED_BYTES_CHANGED", "WHD_STAGED_DXF_MANIFEST_MISMATCH"):
+        return "暫存出圖內容未通過完整性核對，本批不發布；請重新執行出圖。"
+    if isinstance(exc, FileNotFoundError):
+        return "找不到原存檔或出圖位置，請核對檔案及資料夾後再出圖。"
+    if isinstance(exc, PermissionError):
+        return "出圖位置沒有存取權限，請核對路徑後再出圖。"
+    return "封頭／封尾正式出圖未通過驗證，請核對原存檔、選取板件及出圖位置，必要時查看診斷紀錄。"
+
+
 def export_selected_dxf(self, *, tail_trial=False):
     """Batch export selected existing parts through authoritative manufacturing APIs."""
     designer = getattr(self, "fold_designer_app", None)
@@ -1545,7 +1577,7 @@ def export_selected_dxf(self, *, tail_trial=False):
                     live_endcap_controls=_live_vault_saved_endcap_controls(self),
                 )
             except (OSError, ValueError, TypeError, KeyError) as exc:
-                messagebox.showerror("DXF", str(exc))
+                messagebox.showerror("封頭／封尾無法輸出", _saved_vault_endcap_export_error_text(exc))
                 return
     if saved_endcap is not None:
         epoch = controller.project_load_epoch
@@ -1731,7 +1763,7 @@ def export_selected_dxf(self, *, tail_trial=False):
                 )
                 exported, errors = [os.path.basename(file) for file in outputs.values()], []
             except (OSError, ValueError, TypeError, KeyError) as exc:
-                messagebox.showerror("DXF", str(exc))
+                messagebox.showerror("封頭／封尾無法輸出", _saved_vault_endcap_export_error_text(exc))
                 return
         else:
             exported, errors = _export_selected_parts(
@@ -1796,7 +1828,10 @@ def export_selected_dxf(self, *, tail_trial=False):
                 if verified != staged_manifest:
                     raise ValueError(_STAGED_DXF_MANIFEST_MISMATCH)
         except (ValueError, TypeError, OSError) as exc:
-            messagebox.showerror("輸出失敗", str(exc))
+            messagebox.showerror(
+                "輸出失敗",
+                _saved_vault_endcap_export_error_text(exc) if saved_endcap is not None else str(exc),
+            )
             return
         partial_report = getattr(self, "_phase6_nfb_partial_export_report", None)
         if partial_report is not None:
@@ -1827,7 +1862,10 @@ def export_selected_dxf(self, *, tail_trial=False):
                     folder, exported,
                 )
             except (OSError, ValueError) as ex:
-                messagebox.showerror("輸出失敗", f"無法確認既有 DXF：{ex}")
+                messagebox.showerror(
+                    "輸出失敗", _saved_vault_endcap_export_error_text(ex) if saved_endcap is not None
+                    else f"無法確認既有 DXF：{ex}",
+                )
                 return
             if approved_destinations and not messagebox.askyesno(
                 "DXF 檔名已存在",
@@ -1848,7 +1886,10 @@ def export_selected_dxf(self, *, tail_trial=False):
                 approved_destinations=approved_destinations,
             )
         except Exception as ex:
-            messagebox.showerror("輸出失敗", f"批次提交失敗：{ex}")
+            messagebox.showerror(
+                "輸出失敗", _saved_vault_endcap_export_error_text(ex) if saved_endcap is not None
+                else f"批次提交失敗：{ex}",
+            )
             return
 
     messagebox.showinfo(
