@@ -14,6 +14,7 @@ from matplotlib.figure import Figure
 from matplotlib.patches import Circle, Polygon, Rectangle
 
 from ae_engine import manufacturing_api as api
+from gui_modules.application.wire_pull_operator_copy import split_opening_error_text
 
 
 _LEFT_FACE = ("box_body", "left")
@@ -30,17 +31,17 @@ class WirePullSplitControls:
         self.source_controls = source_controls
         self.frame = ttk.LabelFrame(
             source_controls.frame,
-            text="同一左側面分割開口（Engine CUTTING／僅 CHECK）",
+            text="同一左側面分割開口（切割輪廓，僅供檢查）",
             padding=(4, 3),
         )
         self.frame.pack(fill="x", expand=False, pady=(5, 0))
         ttk.Label(
             self.frame,
-            text="只輸入 ID 與 MountFace U/V 邊界；留白不補尺寸，也不新增固定條。",
+            text="只輸入開口識別碼與板面 U/V 邊界；留白不補尺寸，也不新增固定條。",
             wraplength=490,
         ).grid(row=0, column=0, columnspan=6, sticky="w")
         self.rows = []
-        ttk.Label(self.frame, text="穩定 ID").grid(row=1, column=0, sticky="w")
+        ttk.Label(self.frame, text="開口識別碼").grid(row=1, column=0, sticky="w")
         for column, title in enumerate(("U 起", "V 起", "U 止", "V 止"), 1):
             ttk.Label(self.frame, text=title).grid(row=1, column=column, sticky="w")
         for index in range(2):
@@ -59,7 +60,7 @@ class WirePullSplitControls:
         self.preview_button = ttk.Button(actions, text="預覽", command=self.preview)
         self.confirm_button = ttk.Button(actions, text="確認", command=self.confirm)
         self.cancel_button = ttk.Button(actions, text="取消預覽", command=self.cancel)
-        self.remove_button = ttk.Button(actions, text="預覽撤除所選 ID", command=self.remove_selected)
+        self.remove_button = ttk.Button(actions, text="預覽撤除所選開口", command=self.remove_selected)
         for button in (self.preview_button, self.confirm_button,
                        self.cancel_button, self.remove_button):
             button.pack(side="left", padx=(0, 3))
@@ -138,11 +139,11 @@ class WirePullSplitControls:
             self._draw_engine_scene(render_data, face_bounds, opening_rows)
             if self._applicable:
                 self.status.set(
-                    "左側 box_body/left MountFace；來源來自目前專案，可預覽、確認或撤除單一 ID。"
+                    "箱身左側實體板面；來源來自目前專案，可預覽、確認或撤除單一開口。"
                 )
             else:
                 self.status.set(
-                    "此專案有超過本元件兩列範圍的來源；只顯示 Engine 圖面並停用編輯。"
+                    "此專案包含兩個以上開口；目前僅顯示原圖面，停用編輯。"
                 )
         except (ValueError, TypeError, KeyError, AttributeError, StopIteration) as exc:
             self._applicable = False
@@ -155,7 +156,7 @@ class WirePullSplitControls:
                 self._draw_engine_scene(render_data, face_bounds, ())
             except (ValueError, TypeError, KeyError, AttributeError, StopIteration):
                 self._clear_scene()
-            self.status.set(f"此專案來源不適用分割開口編輯：{exc}；目前圖面只讀。")
+            self.status.set(split_opening_error_text(exc) + "目前圖面僅供檢視。")
 
     @staticmethod
     def _left_mount_face_bounds(spec):
@@ -264,9 +265,9 @@ class WirePullSplitControls:
             if self._preview is not None:
                 raise ValueError("WIRE_PULL_LEFT_SPLIT_OPENING_PREVIEW_ALREADY_ACTIVE")
             rows = self._read_openings()
-            return self._stage(source, rows, "Engine 預覽；未確認，不寫入專案。")
+            return self._stage(source, rows, "分割開口預覽；尚未確認，不寫入專案。")
         except (ValueError, TypeError, KeyError, OverflowError, RuntimeError) as exc:
-            self.status.set(str(exc))
+            self.status.set(split_opening_error_text(exc))
             return False
 
     def remove_selected(self):
@@ -285,7 +286,7 @@ class WirePullSplitControls:
                 f"預覽撤除 {opening_id}；尚未確認，不寫入專案。",
             )
         except (ValueError, TypeError, KeyError, OverflowError, IndexError, RuntimeError) as exc:
-            self.status.set(str(exc))
+            self.status.set(split_opening_error_text(exc))
             return False
 
     def _stage(self, source, openings, message):
@@ -404,7 +405,7 @@ class WirePullSplitControls:
     def confirm(self):
         preview = self._preview
         if preview is None:
-            self.status.set("WIRE_PULL_LEFT_SPLIT_OPENING_PREVIEW_REQUIRED")
+            self.status.set(split_opening_error_text(ValueError("WIRE_PULL_LEFT_SPLIT_OPENING_PREVIEW_REQUIRED")))
             return False
         try:
             current = self._require_current_source(allow_own_preview=True)
@@ -424,10 +425,13 @@ class WirePullSplitControls:
             self._source_snapshot = deepcopy(committed)
             self._source_epoch = self.controller.project_load_epoch
             self._refresh_committed(committed, preview["proposal"], preview["result"])
-            self.status.set("已確認左側分割開口；來源仍為 CHECK ONLY，需另行 Save As。")
+            if self._opening_rows:
+                self.status.set("已確認左側分割開口；僅供檢查，不可正式出圖，請另存專案。")
+            else:
+                self.status.set("已撤除全部左側分割開口；請儲存專案，再依正式出圖檢查確認。")
             return True
         except (ValueError, TypeError, KeyError, OverflowError, RuntimeError) as exc:
-            self.status.set(str(exc))
+            self.status.set(split_opening_error_text(exc))
             return False
 
     def cancel(self):
@@ -451,7 +455,7 @@ class WirePullSplitControls:
             self.status.set("已取消預覽；已確認專案來源未變。")
             return True
         except (ValueError, TypeError, KeyError, OverflowError, RuntimeError) as exc:
-            self.status.set(str(exc))
+            self.status.set(split_opening_error_text(exc))
             return False
 
     def _present_result(self, proposal, result):
@@ -605,10 +609,10 @@ class WirePullSplitControls:
         axis.set_xlim(left - xpad, right + xpad)
         axis.set_ylim(bottom - ypad, top + ypad)
         axis.set_aspect("equal", adjustable="box")
-        axis.set_xlabel("Engine Scene U (mm)", fontsize=7)
-        axis.set_ylabel("Engine Scene V (mm)", fontsize=7)
+        axis.set_xlabel("板面 U（mm）", fontsize=7)
+        axis.set_ylabel("板面 V（mm）", fontsize=7)
         axis.set_title(
-            "box_body/left MountFace | Engine Scene | CHECK ONLY | not DXF",
+            "箱身左側展開圖｜僅供檢查，不可正式出圖",
             fontsize=8,
         )
         axis.tick_params(labelsize=6)
@@ -618,7 +622,7 @@ class WirePullSplitControls:
 
     def _clear_scene(self):
         self.axis.clear()
-        self.axis.set_title("Engine 2D Scene 不可用", fontsize=8)
+        self.axis.set_title("目前無法顯示原板件展開圖", fontsize=8)
         self.opening_artists = {}
         self._scene_primitives = ()
         self._render_data = None

@@ -2075,8 +2075,39 @@ def _scoped_body_mark_option(mark, token, receipt):
     return _external_literal_option(mark, token, receipt)
 
 
-def _saved_scoped_body_donor_to_vault_rows(*, source, target):
-    """Existing verified scoped physical piece -> independent Vault stock.
+def _ordinary_split_scope(snapshot):
+    """Read a sole existing scope for identity comparison, never create one."""
+    from .receiving_layout import normalize_receiving_layout
+    if not snapshot.get("receiving_layout"):
+        return None
+    layout = normalize_receiving_layout(snapshot["receiving_layout"])
+    cells = tuple((group["stable_id"], bay["stable_id"])
+                  for group in layout["sets"] for bay in group["bays"])
+    return cells[0] if len(cells) == 1 else None
+
+
+def _scoped_body_donor_may_alias_ordinary_target(target, current, part, occupancy, scope):
+    """A scoped Save As must not turn the same ordinary piece into a donor."""
+    if part != current.part_key or not supports_saved_box_body_piece_copy_target(current):
+        return False
+    saved_scope = _ordinary_split_scope(target["target_snapshot"])
+    live_scope = _ordinary_split_scope(target["target_live_snapshot"])
+    # The ordinary root receipt is not a per-Bay owner. A matching durable
+    # structure anchor remains an alias even if a Save As changes Bay labels.
+    if current.owner_id is not None and occupancy["structure_owner_id"] == current.owner_id:
+        return True
+    # A stable different scope is useful only when both saved/live sources agree.
+    if saved_scope != live_scope:
+        return True
+    if saved_scope is not None and saved_scope != scope:
+        return False
+    # Same/unknown scope plus an absent root owner cannot prove two pieces.
+    # Distinct durable root stock owners can.
+    return current.owner_id is None
+
+
+def _saved_scoped_body_donor_to_ordinary_rows(*, source, target, vault_only=False):
+    """Existing verified scoped physical piece -> independent ordinary stock.
 
     Use the saved receiving occupant and its stock seal, never the global
     role or a Bay base-plate alias. The target already has normal authority.
@@ -2084,7 +2115,7 @@ def _saved_scoped_body_donor_to_vault_rows(*, source, target):
     from .cabinet_types.policy import canonical_family_name
     from .receiving_layout import normalize_receiving_layout
     from .receiving_box_body_piece_owner import OCCUPANCY, open_receiving_body_piece_marking_draft
-    target_path, current, binding = _open_scoped_donor_ordinary_target(target, vault_only=True)
+    target_path, current, binding = _open_scoped_donor_ordinary_target(target, vault_only=vault_only)
     path, saved = _read_external_scoped_owner_source(source, target_path)
     if (canonical_family_name(saved) != "受電箱"
             or saved.get("active_mode", "set_bay") != "set_bay"
@@ -2096,6 +2127,9 @@ def _saved_scoped_body_donor_to_vault_rows(*, source, target):
         for bi, bay in enumerate(group["bays"]):
             for part, occupancy in bay.get(OCCUPANCY, {}).items():
                 if part not in _BOX_BODY_COPY_PIECES:
+                    continue
+                if _scoped_body_donor_may_alias_ordinary_target(
+                        target, current, part, occupancy, (group["stable_id"], bay["stable_id"])):
                     continue
                 try:
                     donor = open_receiving_body_piece_marking_draft(
@@ -2129,7 +2163,20 @@ def list_saved_scoped_body_donor_to_vault_copy_candidates(*, source, target):
                 version_id=target.get("target_version_id"))
                 for snapshot in (target["target_snapshot"], target["target_live_snapshot"]))):
         return ()
-    rows, _ = _saved_scoped_body_donor_to_vault_rows(source=source, target=target)
+    rows, _ = _saved_scoped_body_donor_to_ordinary_rows(source=source, target=target, vault_only=True)
+    return tuple(row for row, _ in rows)
+
+
+def list_saved_scoped_body_donor_to_ordinary_copy_candidates(*, source, target):
+    """Scoped Receiving physical pieces for independent ordinary Vault or split targets."""
+    from .cabinet_types.policy import canonical_family_name
+    if (canonical_family_name(source["source_snapshot"]) != "受電箱"
+            or not all(supports_saved_scoped_donor_to_ordinary_target(
+                snapshot, target.get("target_opened_receipt"), target["target_part_key"],
+                version_id=target.get("target_version_id"))
+                for snapshot in (target["target_snapshot"], target["target_live_snapshot"]))):
+        return ()
+    rows, _ = _saved_scoped_body_donor_to_ordinary_rows(source=source, target=target)
     return tuple(row for row, _ in rows)
 
 
@@ -2140,7 +2187,7 @@ def _verify_scoped_donor_to_ordinary_copy(*, source_group_id, source, target):
             or source.get("source_owner_receipt") is not None or source.get("source_version_id") is not None):
         raise ValueError("MANUAL_COPY_EXPLICIT_PHYSICAL_SOURCE_REQUIRED")
     if part in _BOX_BODY_COPY_PIECES:
-        rows, receipt = _saved_scoped_body_donor_to_vault_rows(source=source, target=target)
+        rows, receipt = _saved_scoped_body_donor_to_ordinary_rows(source=source, target=target)
         matches = [mark for row, mark in rows
                    if row[0] == owner and row[3] == part and row[4] == source_group_id]
         if len(matches) != 1:

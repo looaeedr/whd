@@ -46,8 +46,11 @@ def test_head_corner_parameter_unlock_previews_engine_2d_3d_without_committing(t
         root.update()
         assert controls._head_corner_frame.winfo_ismapped()
         controls.head_corner_amount.set('.25')
+        caplog.clear()
         controls.head_corner_preview_button.invoke()
-        assert 'ADDS_MATERIAL' in controls.status.get()
+        assert '封頭尺寸不能小於目前截角' in controls.status.get()
+        assert '重新預覽' in controls.status.get() and 'WIRE_PULL_' not in controls.status.get()
+        assert 'WIRE_PULL_HEAD_REAR_CORNER_CHECK_ADDS_MATERIAL' in caplog.text
         assert designer._phase6_committed_source_result.geometry is baseline
 
         controls.head_corner_amount.set('.75')

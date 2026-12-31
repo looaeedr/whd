@@ -16,7 +16,7 @@ from gui_modules.application.wire_pull_operator_copy import (
     folded_pair_withdrawal_error_text, opposed_seal_error_text,
     strip_error_text, withdrawal_error_text, part_fold_error_text,
     three_cover_source_error_text, side_anchor_error_text, manual_hole_error_text,
-    head_tail_cover_preview_text, head_tail_cover_error_text,
+    head_tail_cover_preview_text, head_tail_cover_error_text, rear_corner_error_text,
     three_cover_preview_text, three_cover_preview_error_text, independent_cover_error_text,
 )
 
@@ -901,27 +901,7 @@ class WirePullSourceControls:
 
     @staticmethod
     def _tail_corner_error_text(exc):
-        message = str(exc)
-        if message in (
-            '請先選取封尾。',
-            '請先確認或取消目前變更。',
-            '請先對目前封尾重新預覽截角。',
-            '截角尺寸已變更，請先重新預覽。',
-        ):
-            return message
-        if 'CHECK_ADDS_MATERIAL' in message:
-            return '尺寸不能小於目前截角；這個值會補回材料，原專案未修改。'
-        if 'CHECK_PART_REQUIRED' in message:
-            return '請選取有折邊的封尾；平板封尾不適用此項檢查。'
-        if 'CHECK_SOURCE_CHANGED' in message:
-            return '專案來源已變更，請重新預覽封尾截角。'
-        if 'AMOUNT_REQUIRED' in message or 'could not convert string' in message:
-            return '請輸入有效的封尾截角尺寸；原專案未修改。'
-        if 'feature outside feature surface: tail' in message:
-            return '這個尺寸會碰到封尾現有孔或切出板材範圍；原專案未修改。'
-        if 'corner reliefs consume blank height' in message:
-            return '這個截角尺寸超出封尾可用板材範圍；原專案未修改。'
-        return '封尾截角檢查失敗；原專案未修改。'
+        return rear_corner_error_text(exc, part='tail')
 
     def preview_head_corner(self, *, withdraw=False):
         try:
@@ -939,12 +919,12 @@ class WirePullSourceControls:
             self._corner_preview_active = True
             self._display(proposal, result, render=False)
             self._bind_active_part_profiles('head', result)
-            self._check_banner.configure(text='截角 CHECK：僅預覽，未授權正式 DXF 出圖。')
+            self._check_banner.configure(text='封頭截角僅供預覽，未授權正式 DXF 出圖。')
             self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
             self.status.set('截角預覽已更新；未修改已確認的專案。')
             return True
         except (ValueError, TypeError, KeyError, OverflowError) as exc:
-            self.status.set(str(exc))
+            self.status.set(rear_corner_error_text(exc, part='head'))
             return False
 
     def _solve_head_corner(self, snapshot, amount):
@@ -976,11 +956,11 @@ class WirePullSourceControls:
             self.restore(again)
             self._display(proposal, result, confirmed=True, render=False)
             self._bind_active_part_profiles('head', result)
-            self.status.set('已確認並可存檔；截角 CHECK 未授權正式出圖。' if amount is not None
+            self.status.set('已確認並可存檔；封頭截角僅供檢查，未授權正式出圖。' if amount is not None
                             else '已還原原截角；可儲存原製造來源。')
             return True
         except (ValueError, TypeError, KeyError, OverflowError) as exc:
-            self.status.set(str(exc))
+            self.status.set(rear_corner_error_text(exc, part='head'))
             return False
 
     def cancel_head_corner(self):
@@ -1004,7 +984,7 @@ class WirePullSourceControls:
             self._corner_preview_active = True
             self._display(proposal, result, render=False)
             self._bind_active_part_profiles('tail', result)
-            self._check_banner.configure(text='封尾截角 CHECK：僅預覽，未授權正式 DXF 出圖。')
+            self._check_banner.configure(text='封尾截角僅供預覽，未授權正式 DXF 出圖。')
             self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
             self.status.set('封尾截角預覽已更新；未修改已確認的專案。')
             return True
@@ -1041,7 +1021,7 @@ class WirePullSourceControls:
             self.restore(again)
             self._display(proposal, result, confirmed=True, render=False)
             self._bind_active_part_profiles('tail', result)
-            self.status.set('已確認並可存檔；封尾截角 CHECK 未授權正式出圖。' if amount is not None
+            self.status.set('已確認並可存檔；封尾截角僅供檢查，未授權正式出圖。' if amount is not None
                             else '已還原原截角；可儲存原製造來源。')
             return True
         except (ValueError, TypeError, KeyError, OverflowError) as exc:

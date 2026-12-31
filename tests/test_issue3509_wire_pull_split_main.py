@@ -160,11 +160,14 @@ def test_primary_main_split_preview_cancel_confirm_save_open_2d_3d_and_export_ga
         assert u0_entry.get() == "45"
         # A programmatic draft update may arrive despite the UI lock.
         split_controls.rows[0]["u0"].set("49")
+        caplog.clear()
         split_controls.confirm_button.invoke()
         root.update()
         assert controller.committed_snapshot() == source
         assert split_controls.preview_pending
-        assert "WIRE_PULL_LEFT_SPLIT_OPENING_DRAFT_CHANGED" in split_controls.status.get()
+        assert "輸入已變更" in split_controls.status.get() and "重新預覽" in split_controls.status.get()
+        assert "WIRE_PULL_" not in split_controls.status.get()
+        assert "WIRE_PULL_LEFT_SPLIT_OPENING_DRAFT_CHANGED" in caplog.text
         split_controls.rows[0]["u0"].set("45")
         assert _opening_path(split_controls.opening_artists["main-slice-a"]) == (
             (45.0, 75.0, 75.0, 45.0, 45.0), (270.0, 270.0, 320.0, 320.0, 270.0),
@@ -397,6 +400,13 @@ def test_primary_main_split_preview_cancel_confirm_save_open_2d_3d_and_export_ga
         assert "WIRE_PULL_" not in str(messages[-1])
         assert "WIRE_PULL_LEFT_SPLIT_OPENINGS_CHECK_ONLY" in caplog.text
         assert _dxf_files(output) == old_files
+        old_controls.opening_list.selection_set(0)
+        old_controls.remove_button.invoke()
+        old_controls.confirm_button.invoke()
+        root.update()
+        assert not api.project_wire_pull_left_split_openings(controller.committed_snapshot())
+        assert "已撤除全部" in old_controls.status.get() and "不可正式出圖" not in old_controls.status.get()
+        assert _dxf_files(output) == old_files and not errors
     finally:
         root.destroy()
 

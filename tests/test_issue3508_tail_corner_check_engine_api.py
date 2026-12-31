@@ -207,3 +207,89 @@ def test_fresh_controller_opens_only_verified_head_tail_corner_checks(tmp_path):
         with pytest.raises(ValueError,match=blocker):
             api.inspect_wire_pull_saved_export(path)
         assert (path.read_bytes(),path.stat().st_mtime_ns)==old
+
+
+def test_shared_rear_corner_controller_refusals_use_chinese_and_keep_physical_source(tmp_path, monkeypatch, caplog):
+    """Same UI translation rule for the two existing physical Engine owners."""
+    import tkinter as tk
+    from types import SimpleNamespace
+    import ezdxf
+    from gui_modules.application.wire_pull_source_controls import WirePullSourceControls
+    from gui_modules.project_actions import _source_view_result
+    from phase6_project_controller import Phase6ProjectController
+
+    spec=WirePullBoxSpec(637,411,223,3)
+    mark=CircleFeature(2,FeatureAnchor.ABSOLUTE_FINISHED_FACE,Vec2(85,75),layer='MARKING')
+    source=api.build_wire_pull_project_snapshot(spec,api.propose_wire_pull_holes(
+        spec,manual=(('head',(mark,)),('tail',(mark,)))))
+    path=Path(write_project(tmp_path/'base.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':source}))
+    original=path.read_bytes(),path.stat().st_mtime_ns
+    folder=tmp_path/'formal';folder.mkdir()
+    api.save_wire_pull_saved_project_dxf(path,folder,
+        expected_source_sha256=api.inspect_wire_pull_saved_export(path).source_sha256)
+    old={p.name:(p.read_bytes(),p.stat().st_mtime_ns) for p in folder.iterdir()}
+    observed=[]
+
+    for part,label,version in (('head','封頭',10),('tail','封尾',36)):
+        controller=Phase6ProjectController(read_project=read_project,write_project=write_project,
+                                          schema=PROJECT_SCHEMA,route_wire_pull=True)
+        designer=SimpleNamespace(designer_workspace=SimpleNamespace(active_part=part))
+        host=SimpleNamespace(fold_designer_app=designer,project_controller=controller)
+        ctl=WirePullSourceControls.__new__(WirePullSourceControls)
+        ctl.host=host;ctl.designer=designer;ctl.controller=controller
+        designer._wire_pull_source_controls=ctl
+        _,routed=controller.load(path)
+        baseline,_=_source_view_result(host,routed)
+        committed,_,_=controller.load_wire_pull_preview(path,snapshot=routed)
+        designer._phase6_input_snapshot=deepcopy(committed)
+        designer._phase6_committed_source_result=baseline
+        ctl._source_snapshot=deepcopy(committed);ctl._source_epoch=controller.project_load_epoch
+        ctl._dirty=False;ctl._preview=None;ctl._corner_preview_active=False
+        ctl._head_corner_pending=None;ctl._tail_corner_pending=None
+        tcl=tk.Tcl();ctl.status=tk.StringVar(tcl)
+        amount=tk.StringVar(tcl)
+        setattr(ctl,part+'_corner_amount',amount)
+        ctl._check_banner=SimpleNamespace(configure=lambda **kw:None,grid=lambda **kw:None)
+        render=[]
+        ctl._display=lambda proposal,result,**kw:render.append(result)
+        ctl._bind_active_part_profiles=lambda part,result:None
+        ctl.restore=lambda snapshot:None
+        preview=getattr(ctl,'preview_'+part+'_corner')
+        confirm=getattr(ctl,'confirm_'+part+'_corner')
+        public=getattr(api,'confirm_wire_pull_'+part+'_rear_corner_check')
+        rawcode='WIRE_PULL_'+part.upper()+'_REAR_CORNER_CHECK_ADDS_MATERIAL'
+        for value,needle,phrase in (('.25',rawcode,'不能小於目前截角'),
+                                   ('100','corner reliefs consume blank height','超出'),
+                                   ('nan','WIRE_PULL_'+part.upper()+'_REAR_CORNER_AMOUNT_REQUIRED','有效')):
+            with pytest.raises(ValueError,match=needle) as actual:
+                public(source,amount_t=float(value))
+            amount.set(value);caplog.clear()
+            assert not preview()
+            observed.append((ctl.status.get(),label,phrase,str(actual.value) in caplog.text))
+            assert ctl._preview is None and not render
+            assert controller.committed_snapshot()==source
+        amount.set('.75')
+        assert preview()
+        expected,_,result=public(source,amount_t=.75)
+        assert ctl._preview[1]==expected
+        assert render[-1].geometry==result.geometry
+        assert result.geometry.part(part).render_data.material.area < baseline.geometry.part(part).render_data.material.area
+        assert _marks(result.geometry.part(part))==_marks(baseline.geometry.part(part))
+        for other in ('head','tail','box_body','lid'):
+            if other!=part:
+                assert result.geometry.part(other).formed_world_triangles==baseline.geometry.part(other).formed_world_triangles
+        assert controller.committed_snapshot()==source
+        # A real stale controller epoch, even reloading identical saved bytes,
+        # may not be used to confirm the preview from the previous session.
+        _,same=controller.load(path);controller.load_wire_pull_preview(path,snapshot=same)
+        caplog.clear()
+        assert not confirm()
+        observed.append((ctl.status.get(),label,'重新', 'WIRE_PULL_FIXED_GROUP_SOURCE_STALE' in caplog.text))
+        assert controller.committed_snapshot()==source
+        assert (path.read_bytes(),path.stat().st_mtime_ns)==original
+        assert {p.name:(p.read_bytes(),p.stat().st_mtime_ns) for p in folder.iterdir()}==old
+
+    for p in folder.glob('*.dxf'):
+        doc=ezdxf.readfile(p);assert doc.units==4 and not doc.audit().errors
+    assert all(label in msg and phrase in msg and 'WIRE_PULL_' not in msg and logged
+               for msg,label,phrase,logged in observed), observed

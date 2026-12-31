@@ -2299,3 +2299,143 @@ def test_manual_marking_controller_rejections_use_operator_chinese(tmp_path, cap
     for file in (old,new):
         dx = ezdxf.readfile(file)
         assert dx.header["$INSUNITS"] == 4 and not dx.audit().errors
+
+
+def test_saved_scoped_body_donor_to_independent_ordinary_receiving_piece(tmp_path):
+    """External scoped donor to an existing independent ordinary receiving split receipt."""
+    from pathlib import Path
+    from hashlib import sha256
+    from dataclasses import replace
+    from copy import deepcopy
+    import ezdxf
+    from phase6_project_file import PROJECT_SCHEMA, write_project
+    from phase6_designer_workspace import Phase6DesignerWorkspace
+    from tests.test_issue3414_box_body_piece_marking_export import _raw
+    from ae_engine.operator_manual_marking_copy import _scoped_body_copy_selection_key
+
+    donor_path,donor_saved,donor,mark=_saved_scoped_body_donor_fixture(tmp_path,'line','box_body:left_side')
+    target_path=tmp_path/'ordinary-target.p6fold'
+    target_path.write_bytes((Path(__file__).parent/'fixtures/issue3414_saved_box_body_piece_marking_donor.p6fold').read_bytes())
+    target_saved=read_project(target_path)['snapshot']
+    key='box_body:right_side'
+    live={**target_saved,'box_body_structure':target_saved['workspace']['box_body_structure']}
+    g=api.resolve_saved_ordinary_copy_geometry(target_saved,key)
+    draft,opened=api.open_box_body_piece_marking_modal_source(live,g,key)
+    assert api.supports_saved_box_body_piece_copy_target(opened)
+    fp=lambda p:(sha256(Path(p).read_bytes()).hexdigest(),Path(p).stat().st_mtime_ns)
+    source_ports=dict(source_snapshot=donor_saved,source_project_path=donor_path,
+        source_project_sha256=fp(donor_path)[0],source_part_key=donor.part_key,
+        source_scoped_owner_id=donor.owner_id,resolve_saved_geometry=api.resolve_saved_ordinary_copy_geometry)
+    target=dict(target_snapshot=target_saved,target_project_path=target_path,target_project_sha256=fp(target_path)[0],
+        target_part_key=key,target_live_snapshot=live,target_live_geometry=g,target_opened_receipt=opened,
+        resolve_saved_geometry=api.resolve_saved_ordinary_copy_geometry)
+    assert api.supports_saved_scoped_donor_to_ordinary_target(live,opened,key)
+    assert not api.list_saved_scoped_body_donor_to_vault_copy_candidates(source=source_ports,target=target)
+    # Use the existing token binding (the product's new picker must emit this exact identity).
+    binding=(str(target_path.resolve()),target['target_project_sha256'],opened.part_key,opened.owner_id,opened.source_sha256)
+    token=_scoped_body_copy_selection_key(str(Path(donor_path).resolve()),source_ports['source_project_sha256'],
+        0,0,donor.part_key,donor.owner_id,donor.source_sha256,mark,binding)
+    ports=dict(source_group_id=token,source=source_ports,target=target)
+    actual,current=api.verify_saved_endcap_marking_copy(**ports)
+    assert actual==mark and current.owner_id==opened.owner_id
+    rows=api.list_saved_scoped_body_donor_to_ordinary_copy_candidates(source=source_ports,target=target)
+    chosen,=tuple(row for row in rows if row[0]==donor.owner_id)
+    assert chosen[:5]==(donor.owner_id,0,0,donor.part_key,token)
+    # Real Save As predecessor: single-Bay seed before the donor was scoped.
+    # Same role/scope and unassigned ordinary root stock is not an independent donor.
+    alias_path=tmp_path/'seed.p6fold'
+    alias=read_project(alias_path)['snapshot']
+    alias_live={**alias,'box_body_structure':alias['workspace']['box_body_structure']}
+    alias_g=api.resolve_saved_ordinary_copy_geometry(alias,donor.part_key)
+    _,alias_receipt=api.open_box_body_piece_marking_modal_source(alias_live,alias_g,donor.part_key)
+    assert alias_receipt.owner_id is None and api.supports_saved_box_body_piece_copy_target(alias_receipt)
+    alias_target={**target,'target_snapshot':alias,'target_project_path':alias_path,
+        'target_project_sha256':fp(alias_path)[0],'target_part_key':donor.part_key,
+        'target_live_snapshot':alias_live,'target_live_geometry':alias_g,'target_opened_receipt':alias_receipt}
+    assert not api.list_saved_scoped_body_donor_to_ordinary_copy_candidates(source=source_ports,target=alias_target)
+    alias_binding=(str(alias_path.resolve()),fp(alias_path)[0],alias_receipt.part_key,
+                   alias_receipt.owner_id,alias_receipt.source_sha256)
+    alias_token=_scoped_body_copy_selection_key(str(Path(donor_path).resolve()),source_ports['source_project_sha256'],
+        0,0,donor.part_key,donor.owner_id,donor.source_sha256,mark,alias_binding)
+    with pytest.raises(ValueError,match='MANUAL_COPY_SOURCE_GROUP_AMBIGUOUS'):
+        api.verify_saved_endcap_marking_copy(source_group_id=alias_token,source=source_ports,target=alias_target)
+
+    # Reopen a root-only copy of the actual donor structure (the scoped ledger
+    # is not copied). Its durable root stock anchor is the same physical
+    # identity, not the separate scoped mark owner UUID.
+    from ae_engine.box_body_structure_state import read_box_body_piece_marking_owner
+    anchor_copy=deepcopy(alias)
+    anchor_copy['workspace']['box_body_structure']=deepcopy(donor.structure)
+    if 'box_body_structure' in anchor_copy:
+        anchor_copy['box_body_structure']=deepcopy(donor.structure)
+    anchor_path=write_project(tmp_path/'same-root-stock.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':anchor_copy})
+    anchor_saved=read_project(anchor_path)['snapshot']
+    anchor_live={**anchor_saved,'box_body_structure':anchor_saved['workspace']['box_body_structure']}
+    anchor_g=api.resolve_saved_ordinary_copy_geometry(anchor_saved,donor.part_key)
+    _,anchor_receipt=api.open_box_body_piece_marking_modal_source(anchor_live,anchor_g,donor.part_key)
+    assert anchor_receipt.owner_id==read_box_body_piece_marking_owner(donor.structure,donor.part_key)
+    assert anchor_receipt.owner_id!=donor.owner_id
+    anchor_target={**alias_target,'target_snapshot':anchor_saved,'target_project_path':anchor_path,
+        'target_project_sha256':fp(anchor_path)[0],'target_live_snapshot':anchor_live,
+        'target_live_geometry':anchor_g,'target_opened_receipt':anchor_receipt}
+    assert not api.list_saved_scoped_body_donor_to_ordinary_copy_candidates(source=source_ports,target=anchor_target)
+    anchor_binding=(str(anchor_path.resolve()),fp(anchor_path)[0],anchor_receipt.part_key,
+                    anchor_receipt.owner_id,anchor_receipt.source_sha256)
+    anchor_token=_scoped_body_copy_selection_key(str(Path(donor_path).resolve()),source_ports['source_project_sha256'],
+        0,0,donor.part_key,donor.owner_id,donor.source_sha256,mark,anchor_binding)
+    with pytest.raises(ValueError,match='MANUAL_COPY_SOURCE_GROUP_AMBIGUOUS'):
+        api.verify_saved_endcap_marking_copy(source_group_id=anchor_token,source=source_ports,target=anchor_target)
+
+    # A same-role root target with a different durable stock owner is not
+    # ambiguous, even though default set/bay labels happen to match.
+    left_g=api.resolve_saved_ordinary_copy_geometry(target_saved,donor.part_key)
+    _,left_receipt=api.open_box_body_piece_marking_modal_source(live,left_g,donor.part_key)
+    assert left_receipt.owner_id and left_receipt.owner_id!=donor.owner_id
+    left_target={**target,'target_part_key':donor.part_key,'target_live_geometry':left_g,
+                 'target_opened_receipt':left_receipt}
+    left_row,=api.list_saved_scoped_body_donor_to_ordinary_copy_candidates(source=source_ports,target=left_target)
+    assert left_row[:4]==(donor.owner_id,0,0,donor.part_key)
+    assert api.verify_saved_endcap_marking_copy(source_group_id=left_row[4],source=source_ports,target=left_target)[0]==mark
+    with pytest.raises(ValueError):
+        api.verify_saved_endcap_marking_copy(**{**ports,'target':left_target})
+    for overrides in (dict(source_scoped_owner_id='wrong'),dict(source_part_key='box_body:back'),
+                      dict(source_project_sha256='0'*64),
+                      dict(source_project_path=target_path,source_snapshot=target_saved,source_project_sha256=fp(target_path)[0])):
+        with pytest.raises(ValueError):
+            api.verify_saved_endcap_marking_copy(**{**ports,'source':{**source_ports,**overrides}})
+    for overrides in (dict(target_opened_receipt=None),dict(target_opened_receipt=replace(opened,source_sha256='0'*64)),
+                      dict(target_version_id='wrong'),dict(target_live_snapshot={**live,'model':'金庫型'})):
+        with pytest.raises(ValueError):
+            api.verify_saved_endcap_marking_copy(**{**ports,'target':{**target,**overrides}})
+    wrong=deepcopy(live)
+    wrong['box_body_structure']=api.activate_structure_with_defaults(live['box_body_structure'],'integral',800)
+    with pytest.raises(ValueError,match='TARGET_LIVE_OWNER_CHANGED'):
+        api.verify_saved_endcap_marking_copy(**{**ports,'target':{**target,'target_live_snapshot':wrong}})
+    before=api.save_selected_resolved_manufacturing_dxf(live,g,{'box_body':True},tmp_path/'before',
+        read_current_owner_source=lambda:(live,g))
+    protected={p:fp(p) for p in (donor_path,target_path,*before.values())}
+    with pytest.raises(api.ManualCopyPlacementRejected):
+        api.place_saved_endcap_marking_copy(**ports,target_features=draft.saved_marks,target_position=Vec2(-1000,-1000))
+    center=opened.context.render_data.material.representative_point()
+    clone=api.place_saved_endcap_marking_copy(**ports,target_features=draft.saved_marks,
+        target_position=Vec2(center.x,center.y+30))
+    workspace=Phase6DesignerWorkspace.from_snapshot(target_saved)
+    assert workspace.commit_box_body_piece_marking(draft,(*draft.saved_marks,clone),read_current=lambda:(live,g))
+    ws=workspace.snapshot()
+    final=read_project(write_project(tmp_path/'copied.p6fold',{'schema':PROJECT_SCHEMA,
+        'snapshot':{**target_saved,'workspace':ws,api.ROOT_MARKING_STORE_KEY:ws[api.ROOT_MARKING_STORE_KEY]}}))['snapshot']
+    final={**final,'box_body_structure':final['workspace']['box_body_structure']}
+    finalg=api.resolve_saved_ordinary_copy_geometry(final,key)
+    final_draft,_=api.open_box_body_piece_marking_modal_source(final,finalg,key)
+    assert final_draft.saved_marks==(*draft.saved_marks,clone)
+    after=api.save_selected_resolved_manufacturing_dxf(final,finalg,{'box_body':True},tmp_path/'after',
+        read_current_owner_source=lambda:(final,finalg))
+    assert len(before)==len(after)==3
+    for part in before:
+        old,new=before[part],after[part]
+        for f in old,new:
+            doc=ezdxf.readfile(f);assert doc.units==4 and not doc.audit().errors
+        assert _raw(old,{'CUTTING','BEND','BLIND_HOLE'})==_raw(new,{'CUTTING','BEND','BLIND_HOLE'})
+        base,marking=_raw(old,{'MARKING'}),_raw(new,{'MARKING'})
+        assert marking[:len(base)]==base and len(marking)==len(base)+(part==draft.physical_key)
+    assert all(fp(p)==value for p,value in protected.items())

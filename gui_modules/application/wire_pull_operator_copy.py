@@ -181,6 +181,82 @@ def independent_cover_error_text(error: Exception, *, three=False) -> str:
             else '獨立蓋板未能完成操作，請核對原開口、所選面、蓋板範圍及板厚後重新預覽。')
 
 
+
+def split_opening_error_text(error: Exception) -> str:
+    """Translate split-opening status only; source and physical validation stay in Engine."""
+    detail = str(error)
+    _LOG.warning('Wire-pull split opening operation rejected: %s', detail)
+    prefix = 'WIRE_PULL_LEFT_SPLIT_OPENING_'
+    messages = {
+        prefix + 'PREVIEW_REQUIRED': '請先預覽分割開口，再確認變更。',
+        prefix + 'PREVIEW_ALREADY_ACTIVE': '已有分割開口預覽，請先確認或取消。',
+        prefix + 'DRAFT_CHANGED': '開口輸入已變更，請取消目前預覽並重新預覽後確認。',
+        prefix + 'SOURCE_CHANGED': '專案來源已變更，請重新開啟原專案並重新預覽。',
+        'WIRE_PULL_PROJECT_SOURCE_CHANGED': '專案來源已變更，請重新開啟原專案並重新預覽。',
+        prefix + 'EXPECTED_SOURCE_REQUIRED': '缺少已確認的專案來源，請重新開啟專案後再預覽。',
+        prefix + 'OTHER_EDIT_ACTIVE': '有其他未確認的操作，請先確認或取消，再編輯分割開口。',
+        prefix + 'PROJECT_VERSION_UNSUPPORTED': '目前保存的蓋板或專案狀態不支援分割開口編輯，請核對原板件來源。',
+        prefix + 'FACE_REQUIRED': '請選取箱身左側實體板面，再重新預覽。',
+        prefix + 'FACE_SOURCE_INVALID': '左側開口的實體板面來源不符，請重新開啟專案並核對選面。',
+        prefix + 'OWNER_INVALID': '開口所屬實體板件不符，請重新選取箱身左側。',
+        prefix + 'SELECT_ONE_ID': '請先在清單選取一個要撤除的開口。',
+        prefix + 'ID_INVALID': '開口識別碼不合法，請重新輸入。',
+        prefix + 'ID_DUPLICATE': '開口識別碼重複，請為兩個開口輸入不同識別碼。',
+        prefix + 'NOT_FOUND': '所選開口已不存在，請重新選取。',
+        prefix + 'PROFILE_INVALID': '開口範圍不合法，請核對 U/V 起訖座標。',
+        prefix + 'SOURCE_INVALID': '開口來源不合法，請核對識別碼及 U/V 座標。',
+        prefix + 'MATERIAL_CONFLICT': '開口超出可用板料或與既有開口、孔位或打標重疊，請調整 U/V 範圍。',
+        'WIRE_PULL_LEFT_SPLIT_OPENINGS_REQUIRED': '請至少輸入一個開口及完整 U/V 座標。',
+    }
+    if detail in messages:
+        return messages[detail]
+    for row in (1, 2):
+        if detail == f'{prefix}ROW_{row}_INCOMPLETE':
+            return f'第{row}列開口資料不完整，請輸入識別碼與全部 U/V 座標。'
+        if detail == f'{prefix}ROW_{row}_NUMBER_INVALID':
+            return f'第{row}列開口的 U/V 座標必須是有效數字，請修正後重新預覽。'
+    if detail.startswith(prefix + 'PREVIEW_FAILED:'):
+        return '分割開口預覽失敗；已還原原確認來源，請重新預覽。'
+    return '分割開口操作未完成，請核對目前專案、開口識別碼及 U/V 座標後重新預覽。'
+
+
+
+
+def rear_corner_error_text(error: Exception, *, part: str) -> str:
+    """One operator-facing translation for the existing head and tail CHECKs."""
+    label = {'head': '封頭', 'tail': '封尾'}[part]
+    detail = str(error)
+    _LOG.warning("Wire-pull %s rear corner operation rejected: %s", part, detail)
+    prefix = 'WIRE_PULL_' + part.upper() + '_REAR_CORNER_'
+    if detail in (
+        f'請先選取{label}。',
+        '請先確認或取消目前變更。',
+        f'請先對目前{label}重新預覽截角。',
+        '截角尺寸已變更，請先重新預覽。',
+    ):
+        return detail
+    if detail == prefix + 'CHECK_ADDS_MATERIAL':
+        return f'{label}尺寸不能小於目前截角；這個值會補回材料，請調整尺寸後重新預覽。'
+    if detail == prefix + 'CHECK_PART_REQUIRED':
+        return f'請選取有折邊的{label}；平板{label}不適用此項檢查。'
+    if detail in (prefix + 'CHECK_SOURCE_CHANGED', 'WIRE_PULL_FIXED_GROUP_SOURCE_STALE',
+                  'WIRE_PULL_PROJECT_SOURCE_CHANGED', 'WIRE_PULL_SAVED_SOURCE_CHANGED'):
+        return f'{label}截角的專案來源已變更，請重新開啟原專案並重新預覽。'
+    if detail == prefix + 'CHECK_SOURCE_REQUIRED':
+        return f'目前專案缺少可驗證的{label}截角來源，請核對保存專案後重新預覽。'
+    if detail == 'WIRE_PULL_HOLE_DEFAULTS_UNSAVED_PREVIEW':
+        return f'請先確認或取消壁虎孔預設變更，再預覽{label}截角。'
+    if detail in (prefix + 'AMOUNT_REQUIRED', 'WIRE_PULL_INVALID_DIMENSION: rear_corner_amount_t',
+                  'WIRE_PULL_SOURCE_REQUIRED: rear_corner_amount_t') or detail.startswith('could not convert string to float:'):
+        return f'請輸入有效的{label}截角尺寸，再重新預覽。'
+    if detail == f'feature outside feature surface: {part}':
+        return f'這個尺寸會碰到{label}現有孔位或超出板材範圍，請調整截角後重新預覽。'
+    if detail in ('corner reliefs consume blank height', 'corner reliefs consume blank width'):
+        return f'這個截角尺寸超出{label}可用板材範圍，請調整尺寸後重新預覽。'
+    return f'{label}截角操作未完成；請核對目前專案及截角尺寸，必要時重新開啟已存專案。'
+
+
+
 def dual_fastener_check_export_text(error: Exception) -> str | None:
     """Describe the next operator action only for the saved dual-pair CHECK."""
     if error.args != ('WIRE_PULL_DUAL_ENDCAP_FASTENER_CUT_CHECK_ONLY',):

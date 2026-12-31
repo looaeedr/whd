@@ -618,3 +618,129 @@ def test_three_independent_detached_rechecks_disk_after_solving(three_saved, mon
     assert reads == [raw,raw+b'\n']
     assert three_saved.read_bytes() == raw+b'\n'
     print('source drift between initial read and final fingerprint rejected')
+
+
+def test_split_opening_actual_tcl_preview_rejections_and_draft_drift_are_chinese(tmp_path, monkeypatch, caplog):
+    """Public Engine source + Main controller + actual Tcl inputs; display ports only."""
+    from types import SimpleNamespace
+    import tkinter as tk
+    import ezdxf
+    import fold_designer_bridge as bridge
+    from gui_modules.application.wire_pull_split_controls import WirePullSplitControls, _FIELDS
+    from gui_modules.project_actions import _source_view_result
+    from phase6_project_controller import Phase6ProjectController
+
+    spec,proposal,_,_=_source()
+    source=api.build_wire_pull_project_snapshot(spec,proposal)
+    path=write_project(tmp_path/'split.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':source})
+    raw=path.read_bytes(),path.stat().st_mtime_ns
+    folder=tmp_path/'formal';folder.mkdir()
+    api.save_wire_pull_saved_project_dxf(path,folder,
+        expected_source_sha256=api.inspect_wire_pull_saved_export(path).source_sha256)
+    prior={p.name:(p.read_bytes(),p.stat().st_mtime_ns) for p in folder.iterdir()}
+    controller=Phase6ProjectController(read_project=read_project,write_project=write_project,
+        schema=PROJECT_SCHEMA,route_wire_pull=True)
+    designer=SimpleNamespace()
+    host=SimpleNamespace(fold_designer_app=designer,project_controller=controller)
+    _,routed=controller.load(path)
+    result,dimensions=_source_view_result(host,routed)
+    committed,_,_=controller.load_wire_pull_preview(path,snapshot=routed)
+    designer._phase6_input_snapshot=committed
+    designer._phase6_committed_source_result=result
+    designer._phase6_committed_source_dimensions=dimensions
+    source_ctl=SimpleNamespace(_preview=None,_dirty=False,_split_preview_owner=None,
+        preview_button=SimpleNamespace(state=lambda states:None),
+        confirm_button=SimpleNamespace(state=lambda states:None),
+        cancel_button=SimpleNamespace(state=lambda states:None))
+    designer._wire_pull_source_controls=source_ctl
+    ctl=WirePullSplitControls.__new__(WirePullSplitControls)
+    ctl.host=host;ctl.designer=designer;ctl.controller=controller;ctl.source_controls=source_ctl
+    designer._wire_pull_split_controls=ctl
+    ctl._source_snapshot=committed;ctl._source_epoch=controller.project_load_epoch
+    ctl._preview=None;ctl._applicable=True;ctl._source_controls_locked=False
+    ctl._render_data=result.geometry.part('box_body').render_data
+    ctl._face_bounds=ctl._left_mount_face_bounds(spec);ctl._opening_rows=()
+    tcl=tk.Tcl();ctl.status=tk.StringVar(tcl)
+    ctl.rows=[{key:tk.StringVar(tcl) for key in ('id',*_FIELDS)} for _ in range(2)]
+    ctl.opening_list=SimpleNamespace(configure=lambda **kw:None,delete=lambda *a:None,insert=lambda *a:None)
+    ctl.frame=SimpleNamespace(grid_slaves=lambda **kw:())
+    rendered=[]
+    ctl._draw_engine_scene=lambda render,bounds,rows:rendered.append((render,bounds,tuple(rows)))
+    monkeypatch.setattr(bridge,'_phase6_show_assembly',lambda designer:None)
+    ctl._fill_opening_rows(OPENINGS)
+
+    observed=[]
+    def rejected(call,code,words):
+        caplog.clear();assert not call()
+        observed.append((ctl.status.get(),words,code in caplog.text))
+    rejected(ctl.confirm,'WIRE_PULL_LEFT_SPLIT_OPENING_PREVIEW_REQUIRED',('先','預覽'))
+    ctl.rows[0]['u0'].set('abc')
+    rejected(ctl.preview,'WIRE_PULL_LEFT_SPLIT_OPENING_ROW_1_NUMBER_INVALID',('第1列','數字'))
+    ctl._fill_opening_rows(OPENINGS)
+    duplicate=(OPENINGS[0],(OPENINGS[0][0],OPENINGS[1][1]))
+    ctl._fill_opening_rows(duplicate)
+    with pytest.raises(ValueError,match='WIRE_PULL_LEFT_SPLIT_OPENING_ID_DUPLICATE'):
+        api.edit_wire_pull_left_split_openings_source(source,identity=('box_body','left'),
+            openings=duplicate,expected_snapshot=source)
+    rejected(ctl.preview,'WIRE_PULL_LEFT_SPLIT_OPENING_ID_DUPLICATE',('重複','識別'))
+    overlap=(OPENINGS[0],(OPENINGS[1][0],(70,270,105,320)))
+    ctl._fill_opening_rows(overlap)
+    with pytest.raises(ValueError,match='WIRE_PULL_LEFT_SPLIT_OPENING_MATERIAL_CONFLICT'):
+        api.edit_wire_pull_left_split_openings_source(source,identity=('box_body','left'),
+            openings=overlap,expected_snapshot=source)
+    rejected(ctl.preview,'WIRE_PULL_LEFT_SPLIT_OPENING_MATERIAL_CONFLICT',('重疊','調整'))
+    assert ctl._preview is None and not rendered and source_ctl._preview is None
+    ctl._fill_opening_rows(OPENINGS)
+    assert ctl.preview()
+    candidate=api.edit_wire_pull_left_split_openings_source(source,identity=('box_body','left'),
+        openings=OPENINGS,expected_snapshot=source)
+    assert ctl._preview['snapshot']==candidate and source_ctl._split_preview_owner is ctl
+    assert api.project_wire_pull_left_split_openings(candidate)==OPENINGS
+    assert rendered[-1][0]==ctl._preview['result'].geometry.part('box_body').render_data
+    assert controller.committed_snapshot()==source
+    ctl.rows[0]['u0'].set('49')
+    rejected(ctl.confirm,'WIRE_PULL_LEFT_SPLIT_OPENING_DRAFT_CHANGED',('輸入已變更','重新預覽'))
+    assert ctl.preview_pending and source_ctl._dirty and controller.committed_snapshot()==source
+    assert (path.read_bytes(),path.stat().st_mtime_ns)==raw
+    assert {p.name:(p.read_bytes(),p.stat().st_mtime_ns) for p in folder.iterdir()}==prior
+    for p in folder.glob('*.dxf'):
+        doc=ezdxf.readfile(p); assert doc.units==4 and not doc.audit().errors
+    assert all(all(word in status for word in words) and 'WIRE_PULL_' not in status and logged
+               for status,words,logged in observed),observed
+    # The same actual public result is rendered by the real Matplotlib view.
+    from matplotlib.figure import Figure
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    scene=WirePullSplitControls.__new__(WirePullSplitControls)
+    scene.figure=Figure()
+    scene.axis=scene.figure.add_subplot(111)
+    scene.canvas=FigureCanvasAgg(scene.figure)
+    scene._draw_engine_scene(rendered[-1][0],rendered[-1][1],OPENINGS)
+    assert scene.axis.get_title()=="箱身左側展開圖｜僅供檢查，不可正式出圖"
+    assert scene.axis.get_xlabel()=="板面 U（mm）" and scene.axis.get_ylabel()=="板面 V（mm）"
+    assert set(scene.opening_artists)=={key for key,_ in OPENINGS}
+    assert tuple(scene._scene_primitives)==tuple(rendered[-1][0].scene.primitives)
+    scene._clear_scene()
+    assert scene.axis.get_title()=="目前無法顯示原板件展開圖" and not scene.opening_artists
+
+    # A legitimate final withdrawal is not CHECK-only. The public controller
+    # commits both operations and the real writer receipt verifies qualification.
+    for name in ('preview_button','confirm_button','cancel_button','remove_button'):
+        setattr(ctl,name,SimpleNamespace(state=lambda states:None))
+    source_ctl.restore=lambda snapshot:None  # display port only
+    ctl.rows[0]['u0'].set('45')
+    assert ctl.confirm()
+    assert controller.committed_snapshot()==candidate
+    assert '不可正式出圖' in ctl.status.get()
+    ctl.opening_list.curselection=lambda:(0,)
+    assert ctl.remove_selected() and ctl.confirm()
+    assert api.project_wire_pull_left_split_openings(controller.committed_snapshot())==(OPENINGS[1],)
+    assert '不可正式出圖' in ctl.status.get()
+    assert ctl.remove_selected() and ctl.confirm()
+    final=controller.committed_snapshot()
+    assert not api.project_wire_pull_left_split_openings(final)
+    assert '已撤除全部' in ctl.status.get() and '正式出圖檢查' in ctl.status.get()
+    assert '不可正式出圖' not in ctl.status.get()
+    saved=write_project(tmp_path/'withdrawn.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':final})
+    assert api.inspect_wire_pull_saved_export(saved).manufacturing_blocker is None
+    assert (path.read_bytes(),path.stat().st_mtime_ns)==raw
+    assert {p.name:(p.read_bytes(),p.stat().st_mtime_ns) for p in folder.iterdir()}==prior

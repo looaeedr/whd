@@ -2161,7 +2161,7 @@ def _install_manual_marking_actions(s):
                     if api.scoped_base_plate_mark_status(source_data):
                         scoped_ordinary_rows = api.list_saved_scoped_donor_to_ordinary_copy_candidates(
                             source=scoped_source, target=scoped_target)
-                    scoped_body_rows = api.list_saved_scoped_body_donor_to_vault_copy_candidates(
+                    scoped_body_rows = api.list_saved_scoped_body_donor_to_ordinary_copy_candidates(
                         source=scoped_source, target=scoped_target)
                 # Normalize display tuples only; the Engine owns every selection token.
                 scoped_choices = tuple((owner, si, bi, "base_plate", *option)
