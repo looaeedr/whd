@@ -477,6 +477,52 @@ def part_fold_error_text(error: Exception) -> str:
     return '無法預覽板件折彎變更，請核對原板件、尺寸與角度後再試。'
 
 
+def ordinary_source_error_text(error: Exception) -> str:
+    """Present ordinary opening/dimension/flat-cover refusals, not geometry rules."""
+    detail = str(error)
+    _LOG.warning('Wire-pull ordinary input rejected: %s', detail)
+    if detail in _PART_FOLD_INSTRUCTIONS or detail in (
+        '請先確認、取消或撤除蓋板封印設定，再編輯箱體。',
+        '請先確認或取消外蓋變更，再調整標準前蓋封印孔。',
+    ):
+        return detail
+    for face, label in (('REAR', '後面'), ('RIGHT', '右側'), ('LEFT', '左側'),
+                        ('HEAD', '封頭上面'), ('TAIL', '封尾下面')):
+        prefix = f'WIRE_PULL_{face}_OPENING_'
+        if detail == prefix + 'BOUNDS_REQUIRED':
+            return f'{label}手動開口須完整輸入四個 U/V 起訖座標；或清空四欄使用預設開口。'
+        if detail in (prefix + 'BOUNDS_INVALID', prefix + 'PROFILE_INVALID'):
+            return f'{label}開口範圍無效，請核對 U/V 起訖座標後重新預覽。'
+        if detail == prefix + 'MATERIAL_CONFLICT':
+            return f'{label}開口與可用板料或既有加工衝突，請調整範圍後重新預覽。'
+        if detail == prefix + 'OWNER_INVALID':
+            return f'{label}開口的實體板件來源不符，請重新選取板面。'
+    dimension_labels = {
+        'width': '箱寬', 'height': '箱高', 'depth': '箱深', 'thickness': '箱身板厚',
+        'rear_cover_thickness': '後蓋板厚', 'left_cover_thickness': '左蓋板厚',
+        'right_cover_thickness': '右蓋板厚',
+    }
+    if detail.startswith('WIRE_PULL_INVALID_DIMENSION: '):
+        label = dimension_labels.get(detail.partition(': ')[2], '尺寸或板厚')
+        return f'{label}無效，請輸入大於零的有效數值並核對原板件。'
+    if detail.startswith(('could not convert string to float:', 'invalid literal for int()')):
+        return '輸入格式無效，請核對尺寸、板厚及開口座標是否為有效數字。'
+    if detail.startswith('WIRE_PULL_HOLE_CONFLICT:'):
+        return '所選孔位與板料或既有加工衝突，請核對開口與孔位後重新預覽。'
+    messages = {
+        'WIRE_PULL_INVALID_DIMENSION': '尺寸或板厚無效，請核對原板件並輸入有效數值。',
+        'WIRE_PULL_DEFAULT_OPENING_SOURCE_UNSUPPORTED': '此已確認組合不支援直接套用預設開口，請使用原組合的變更操作。',
+        'WIRE_PULL_HOLE_DEFAULTS_UNSAVED_PREVIEW': '孔位距離仍在預覽，請先確認或取消。',
+        'WIRE_PULL_MULTIPLE_FLAT_COVERS_UNSUPPORTED': '目前的組合不支援同時安裝所選平蓋，請核對蓋板設定。',
+        'WIRE_PULL_SIDE_COVER_PROJECT_SOURCE_REQUIRED': '側蓋僅能從已確認原板件來源變更，請先取消或確認開口與其他變更。',
+        'WIRE_PULL_REAR_LEFT_PROJECT_EDIT_REQUIRED': '後蓋與左蓋已有組合來源，請使用原組合變更操作。',
+        'WIRE_PULL_REAR_FIXED_HOLES_PROJECT_EDIT_REQUIRED': '後蓋已有配對孔來源，請先處理原配對孔後再修改蓋板。',
+        'WIRE_PULL_OPENING_BLOCKED_BY_RETURNS': '箱體寬度不足，兩側折邊擋住前方開口；請調整箱寬或板厚。',
+        'WIRE_PULL_ENDCAPS_OVERLAP': '箱體高度不足，封頭與封尾相互重疊；請調整箱高。',
+    }
+    return messages.get(detail, '無法預覽拉線箱設定，請核對原板件、開口範圍、尺寸與蓋板設定後重試。')
+
+
 def strip_error_text(error: Exception) -> str:
     """Keep the original rejection in diagnostics without exposing it as text."""
     detail = str(error)
