@@ -2436,6 +2436,7 @@ def _scoped_body_piece_copy_rows(*, project_path,project_sha256,saved_snapshot,
         # A single ordinary plate has no scoped Bay address. Its persisted
         # physical owner and stock seal bind the literal to this selected target.
         from .operator_physical_sheet_marking import is_manual_straight_mark
+        from .operator_manual_marking_groups import is_manual_group
         for part in _EXTERNAL_SCOPED_ORDINARY_VAULT_KEYS:
             try:
                 _, receipt, marks = _open_external_scoped_box_piece(
@@ -2444,13 +2445,43 @@ def _scoped_body_piece_copy_rows(*, project_path,project_sha256,saved_snapshot,
             except ValueError:
                 continue
             for mark in marks:
-                if receipt.owner_id and (is_manual_straight_mark(mark) or is_manual_round_mark(mark)):
+                if receipt.owner_id and (is_manual_straight_mark(mark) or is_manual_round_mark(mark)
+                                         or is_manual_group(mark)):
+                    # The selected split-body receipt already owns group tools
+                    # and the shared placement validator, including every member.
                     append(None, None, part, receipt.owner_id, receipt.source_sha256, (mark,))
         return finish()
     if external and (canonical_family_name(saved) != "受電箱"
                      or saved.get("active_mode", "set_bay") != "set_bay"
                      or saved.get("receiving_quantity_box")):
         return finish()
+    # A verified ordinary Receiving split plate in a separate single-Bay
+    # project has its own root owner, not a scoped occupant. Read it through
+    # the same source witness used by ordinary cross-board copy; never reuse
+    # an unresolved root on a multi-Bay source or on a scoped incarnation.
+    if external:
+        source_scope = _ordinary_split_scope(saved)
+        if source_scope is not None:
+            source_bay = normalize_receiving_layout(saved["receiving_layout"])["sets"][0]["bays"][0]
+            if not source_bay.get(OCCUPANCY):
+                for part in _BOX_BODY_COPY_PIECES:
+                    try:
+                        _, receipt, marks = _open_external_scoped_box_piece(
+                            **external_source, source_part_key=part,
+                        )
+                    except ValueError:
+                        continue
+                    if not receipt.owner_id:
+                        continue
+                    # Same source stock through Save As is not an external
+                    # donor. Before owner allocation, the same scope+part
+                    # also cannot prove a distinct physical board.
+                    if part == current.part_key and (
+                        receipt.owner_id == read_box_body_piece_marking_owner(current.structure, part)
+                        or (source_scope == (current.set_id, current.bay_id) and current.owner_id is None)
+                    ):
+                        continue
+                    append(0, 0, part, receipt.owner_id, receipt.source_sha256, marks)
     ledger=normalize_scoped_base_plate_marks(saved)
     for (si,bi),owner in _current_owners(saved).items():
         if owner is None or owner not in ledger:

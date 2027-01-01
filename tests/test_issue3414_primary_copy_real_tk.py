@@ -897,18 +897,44 @@ def test_primary_two_bay_body_piece_marking_save_reopen_original_dxf(tmp_path, m
 
 @pytest.mark.requires_tk_display
 def test_primary_vault_donor_to_explicit_receiving_body_piece(tmp_path, monkeypatch):
+    _run_primary_vault_donor_to_explicit_receiving_body_piece(tmp_path, monkeypatch, "line")
+
+
+@pytest.mark.requires_tk_display
+def test_primary_vault_group_donor_to_explicit_receiving_body_piece(tmp_path, monkeypatch):
+    _run_primary_vault_donor_to_explicit_receiving_body_piece(tmp_path, monkeypatch, "quad_l")
+
+
+@pytest.mark.requires_tk_display
+def test_primary_ordinary_receiving_donor_to_explicit_receiving_body_piece(tmp_path, monkeypatch):
+    _run_primary_vault_donor_to_explicit_receiving_body_piece(tmp_path, monkeypatch, "ordinary_receiving")
+
+
+def _run_primary_vault_donor_to_explicit_receiving_body_piece(tmp_path, monkeypatch, tool):
     """Actual Main selected Bay, ordinary donor chooser, stale/Cancel, original writer."""
     from tkinter import simpledialog
     from gui import Phase6PrimaryApplication
-    from tests.test_issue3414_door_to_custom_target import make_saved_vault_endcap_donor
-    from tests.test_issue3414_ordinary_endcap_copy_candidate import _saved_two_bay_scoped_body_copy_target
+    from tests.test_issue3414_ordinary_endcap_copy_candidate import (
+        _saved_two_bay_scoped_body_copy_target, _make_saved_vault_scoped_body_copy_donor,
+    )
     from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
     from tests.test_issue3414_selected_side_frame_marking import _select_main_bay
     from tests.test_issue3414_box_body_piece_marking_export import _raw
     import fold_designer_bridge as bridge
 
-    donor, mark=make_saved_vault_endcap_donor(tmp_path,"head")
-    donor_path=Path(donor["source_project_path"]); original=donor_path.read_bytes()
+    if tool == "ordinary_receiving":
+        donor_path = tmp_path / "ordinary-receiving-source.p6fold"
+        donor_path.write_bytes((Path(__file__).parent / "fixtures/issue3414_saved_box_body_piece_marking_donor.p6fold").read_bytes())
+        source = read_project(donor_path)["snapshot"]
+        stock = {**source, "box_body_structure": source["workspace"]["box_body_structure"]}
+        geometry = api.resolve_saved_ordinary_copy_geometry(stock, "box_body:left_side")
+        donor, receipt = api.open_box_body_piece_marking_modal_source(stock, geometry, "box_body:left_side")
+        assert receipt.output_capability == "verified_normal"
+        mark, = donor.saved_marks
+    else:
+        donor, mark=_make_saved_vault_scoped_body_copy_donor(tmp_path,"head",tool)
+        donor_path=Path(donor["source_project_path"])
+    original=donor_path.read_bytes()
     target,saved=_saved_two_bay_scoped_body_copy_target(tmp_path)
     target_bytes=target.read_bytes()
     key="box_body:right_side"
@@ -952,8 +978,14 @@ def test_primary_vault_donor_to_explicit_receiving_body_piece(tmp_path, monkeypa
                 assert "選擇其他已儲存" in prompt
                 return kw["maxvalue"]
             assert title=="選擇其他專案來源板件"
-            rows=[line for line in prompt.splitlines() if "金庫型封頭" in line]
-            assert len(rows)==1 and "套／第" not in rows[0]
+            if tool == "ordinary_receiving":
+                rows=[line for line in prompt.splitlines() if "第1套／第1連箱身左側片" in line]
+                assert len(rows)==1 and "金庫型" not in rows[0]
+            else:
+                rows=[line for line in prompt.splitlines() if "金庫型封頭" in line]
+                assert len(rows)==1 and "套／第" not in rows[0]
+            if tool=="quad_l":
+                assert "四角 L 形" in rows[0] and "quad_l" not in rows[0]
             return int(rows[0].split(".",1)[0])
         monkeypatch.setattr(simpledialog,"askinteger",pick)
         monkeypatch.setattr(filedialog,"askopenfilename",lambda **kw:str(donor_path))
@@ -976,6 +1008,10 @@ def test_primary_vault_donor_to_explicit_receiving_body_piece(tmp_path, monkeypa
         modal,state,_=place();state.cancel_all_btn.invoke();root.update()
         assert not modal.winfo_exists() and not errors and target.read_bytes()==target_bytes
         modal,state,clone=place()
+        if tool=="quad_l":
+            a=api.group_parameters(mark); b=api.group_parameters(clone)
+            assert a["group_id"]!=b["group_id"]
+            assert {k:v for k,v in a.items() if k!="group_id"}=={k:v for k,v in b.items() if k!="group_id"}
         donor_path.write_bytes(original+b"\n")
         _actual_editor_confirm(modal);root.update()
         assert modal.winfo_exists() and errors
@@ -1016,7 +1052,8 @@ def test_primary_vault_donor_to_explicit_receiving_body_piece(tmp_path, monkeypa
             assert _raw(actual[name],layers-{"MARKING"})==_raw(prior[name],layers-{"MARKING"})
             before,after=_raw(prior[name],{"MARKING"}),_raw(actual[name],{"MARKING"})
             assert after[:len(before)]==before
-            assert len(after)==len(before)+(1 if "bay_2" in part and part.endswith("box_body_right_side") else 0)
+            added_count=len(clone.layered_profiles) if tool=="quad_l" else 1
+            assert len(after)==len(before)+(added_count if "bay_2" in part and part.endswith("box_body_right_side") else 0)
         assert donor_path.read_bytes()==original and target.read_bytes()==target_bytes
         assert all(fp(Path(p))==v for p,v in protected.items())
     finally:root.destroy()

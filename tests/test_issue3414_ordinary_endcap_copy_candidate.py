@@ -2658,17 +2658,11 @@ def _saved_two_bay_scoped_body_copy_target(tmp_path):
     return target_path,read_project(target_path)["snapshot"]
 
 
-@pytest.mark.parametrize(("source_key","tool","key"), [
-    ("head","line","box_body:right_side"), ("door","circle","box_body:back"),
-])
-def test_saved_vault_literal_to_explicit_receiving_body_piece(tmp_path, source_key, tool, key):
-    """Verified ordinary physical donor and explicit selected per-Bay stock."""
-    from copy import deepcopy
+def _make_saved_vault_scoped_body_copy_donor(tmp_path, source_key, tool):
     from hashlib import sha256
     from pathlib import Path
     from phase6_project_file import PROJECT_SCHEMA, write_project
     from phase6_designer_workspace import Phase6DesignerWorkspace
-    from tests.test_issue3414_box_body_piece_marking_export import _raw
     from tests.test_issue3414_door_to_custom_target import make_saved_vault_endcap_donor
 
     if tool == "line":
@@ -2677,16 +2671,39 @@ def test_saved_vault_literal_to_explicit_receiving_body_piece(tmp_path, source_k
         raw = read_project(Path(__file__).parent/"fixtures"/"vault_overlay_w400_t2_fw25.p6fold")["snapshot"]
         g=api.resolve_saved_ordinary_copy_geometry(raw,source_key)
         receipt=api.open_selected_ordinary_marking_modal_source(raw,g,source_key)
-        assert receipt.output_capability=="verified_normal" and "circle" in receipt.allowed_tools
+        assert receipt.output_capability=="verified_normal" and tool in receipt.allowed_tools
         p=receipt.context.render_data.material.representative_point()
-        original=api.create_physical_sheet_mark(receipt,(),tool="circle",centre=Vec2(p.x,p.y),diameter=5.)
+        if tool == "circle":
+            original=api.create_physical_sheet_mark(receipt,(),tool="circle",centre=Vec2(p.x,p.y),diameter=5.)
+        else:
+            original=api.create_physical_sheet_mark(receipt,(),tool=tool,center=Vec2(p.x,p.y),
+                arm_x=4.,arm_y=6.,spacing_x=20.,spacing_y=18.)
+            original=api.edit_physical_manual_group(original,part_key=source_key,
+                marking_draft=receipt,existing_features=(original,),member_id="top_right",offset_x=2.,offset_y=1.)
+            assert api.is_manual_group(original)
         ws=Phase6DesignerWorkspace.from_snapshot(raw)
         update=api.prepare_workspace_initial_owner_marking_commit(raw,receipt,receipt,(original,))
         assert ws.commit_owner_marking_update(update,model=raw["model"],read_current_receipt=lambda:receipt)
-        donor_path=write_project(tmp_path/"circle-vault.p6fold",{"schema":PROJECT_SCHEMA,"snapshot":{**raw,"workspace":ws.snapshot()}})
+        donor_path=write_project(tmp_path/f"{tool}-vault.p6fold",{"schema":PROJECT_SCHEMA,"snapshot":{**raw,"workspace":ws.snapshot()}})
         donor=dict(source_snapshot=read_project(donor_path)["snapshot"],source_project_path=donor_path,
                    source_project_sha256=sha256(donor_path.read_bytes()).hexdigest(),source_part_key=source_key,
                    resolve_saved_geometry=api.resolve_saved_ordinary_copy_geometry)
+    return donor, original
+
+
+@pytest.mark.parametrize(("source_key","tool","key"), [
+    ("head","line","box_body:right_side"), ("door","circle","box_body:back"),
+    ("head","quad_l","box_body:right_side"),
+])
+def test_saved_vault_literal_to_explicit_receiving_body_piece(tmp_path, source_key, tool, key):
+    """Verified ordinary physical donor and explicit selected per-Bay stock."""
+    from copy import deepcopy
+    from hashlib import sha256
+    from pathlib import Path
+    from phase6_project_file import PROJECT_SCHEMA, write_project
+    from tests.test_issue3414_box_body_piece_marking_export import _raw
+
+    donor, original = _make_saved_vault_scoped_body_copy_donor(tmp_path, source_key, tool)
     donor_path=Path(donor["source_project_path"])
     donor_owner=api.resolve_workspace_physical_root_owner(donor["source_snapshot"],source_key)
     assert donor_owner
@@ -2729,6 +2746,11 @@ def test_saved_vault_literal_to_explicit_receiving_body_piece(tmp_path, source_k
         api.place_saved_scoped_body_piece_copy(source_group_id=row[4],**ports,target_features=(),target_position=Vec2(-1e7,-1e7))
     centre=current.context.render_data.material.representative_point()
     clone=api.place_saved_scoped_body_piece_copy(source_group_id=row[4],**ports,target_features=(),target_position=Vec2(centre.x,centre.y))
+    if tool == "quad_l":
+        a=api.group_parameters(original); b=api.group_parameters(clone)
+        assert a["group_id"]!=b["group_id"]
+        assert {k:v for k,v in a.items() if k!="group_id"}=={k:v for k,v in b.items() if k!="group_id"}
+        assert clone.offset==Vec2(centre.x,centre.y)
     prior=api.export_current_receiving_multibay_dxf(saved,physical_bay_geometry_provider=_bound_body_mark_test_provider(saved),
         require_bay_identity=True,flags={"box_body":True},output_dir=tmp_path/"prior",pre_commit_guard=lambda:None)
     candidate=api.prepare_receiving_body_piece_marking_commit(live,opened,(clone,),set_index=0,bay_index=1)
@@ -2741,6 +2763,88 @@ def test_saved_vault_literal_to_explicit_receiving_body_piece(tmp_path, source_k
     assert len(prior)==len(out)==12 and set(prior)==set(out)
     for part,path in out.items():
         old,doc=ezdxf.readfile(prior[part]),ezdxf.readfile(path)
+        assert old.units==doc.units==4 and not old.audit().errors and not doc.audit().errors
+        layers={e.dxf.layer for e in doc.modelspace()}|{e.dxf.layer for e in old.modelspace()}
+        assert _raw(path,layers-{"MARKING"})==_raw(prior[part],layers-{"MARKING"})
+        before,after=_raw(prior[part],{"MARKING"}),_raw(path,{"MARKING"})
+        assert after[:len(before)]==before
+        added_count = len(clone.layered_profiles) if tool == "quad_l" else 1
+        assert len(after)==len(before)+(added_count if "bay_2" in part and part.endswith(key.replace(":","_")) else 0)
+    assert {p:fp(p) for p in protected}==protected
+
+
+def test_saved_ordinary_receiving_root_donor_to_explicit_receiving_body_piece(tmp_path):
+    """A verified ordinary single-Bay split donor is not a scoped occupant alias."""
+    from pathlib import Path
+    from hashlib import sha256
+    from phase6_project_file import PROJECT_SCHEMA, write_project
+    from tests.test_issue3414_box_body_piece_marking_export import _raw
+
+    donor_path = tmp_path / "ordinary-source.p6fold"
+    donor_path.write_bytes((Path(__file__).parent / "fixtures/issue3414_saved_box_body_piece_marking_donor.p6fold").read_bytes())
+    source = read_project(donor_path)["snapshot"]
+    def fp(p): return sha256(p.read_bytes()).hexdigest(), p.stat().st_mtime_ns
+    external = dict(source_project_path=donor_path, source_project_sha256=fp(donor_path)[0], source_snapshot=source)
+    assert api.list_saved_box_body_piece_marking_copy_parts(**external, target_part_key="head") == ("box_body:left_side", "box_body:back")
+    stock = {**source, "box_body_structure": source["workspace"]["box_body_structure"]}
+    source_key, key = "box_body:left_side", "box_body:right_side"
+    geometry = api.resolve_saved_ordinary_copy_geometry(stock, source_key)
+    donor, receipt = api.open_box_body_piece_marking_modal_source(stock, geometry, source_key)
+    original, = donor.saved_marks
+    assert receipt.output_capability == "verified_normal" and receipt.owner_id == donor.owner_id
+    target_path, saved = _saved_two_bay_scoped_body_copy_target(tmp_path)
+    protected = {p:fp(p) for p in (donor_path, target_path)}
+    def selected_ports(bi, part):
+        live = api.project_receiving_bay_legacy_aliases(saved, set_index=0, bay_index=bi)
+        scope = api.selected_receiving_body_piece_marking_scope(live, part, current_workspace=live)
+        bound = _bound_body_mark_test_provider(live)(0, bi)
+        opened = api.open_selected_receiving_body_piece_marking_draft(live, part, scope, bound_geometry=bound, current_workspace=live)
+        return dict(project_path=target_path, project_sha256=fp(target_path)[0], saved_snapshot=saved,
+                    live_snapshot=live, opened_target=opened.receipt, bound_geometry=bound,
+                    current_workspace=live, external_source=external), opened
+    ports, opened = selected_ports(1, key)
+    rows = api.list_saved_scoped_body_piece_copy_candidates(**ports)
+    assert {r[2] for r in rows} == {source_key, "box_body:back"}
+    row, = (r for r in rows if r[2] == source_key)
+    assert row[:4] == (0, 0, source_key, receipt.owner_id)
+    mark, current = api.verify_saved_scoped_body_piece_copy(source_group_id=row[4], **ports)
+    assert mark == original and current.part_key == key
+    # Former same physical part+scope without an allocated target owner is not a donor.
+    same_scope, _ = selected_ports(0, source_key)
+    assert not any(r[3] == receipt.owner_id for r in api.list_saved_scoped_body_piece_copy_candidates(**same_scope))
+    with pytest.raises(ValueError):
+        api.verify_saved_scoped_body_piece_copy(source_group_id=row[4], **same_scope)
+    with pytest.raises(ValueError):
+        api.verify_saved_scoped_body_piece_copy(source_group_id=row[4], **{**ports, "external_source":{**external,"source_project_sha256":"0"*64}})
+    alias = tmp_path / "alias.p6fold"; alias.write_bytes(donor_path.read_bytes())
+    with pytest.raises(ValueError):
+        api.verify_saved_scoped_body_piece_copy(source_group_id=row[4], **{**ports, "external_source":{**external,"source_project_path":alias}})
+    # Real multi-Bay Save/Open preserves the old root ledger but cannot
+    # assign it to a new Bay. It must not become a selectable donor.
+    ambiguous_path = write_project(tmp_path/"ambiguous-root.p6fold", {"schema":PROJECT_SCHEMA,"snapshot":_resize(source,2)})
+    ambiguous = read_project(ambiguous_path)["snapshot"]
+    assert receipt.owner_id in ambiguous[api.ROOT_MARKING_STORE_KEY]["records"]
+    ambiguous_ports = {**ports,"external_source":dict(source_project_path=ambiguous_path,
+        source_project_sha256=fp(ambiguous_path)[0],source_snapshot=ambiguous)}
+    assert not any(r[3]==receipt.owner_id for r in api.list_saved_scoped_body_piece_copy_candidates(**ambiguous_ports))
+    with pytest.raises(ValueError):
+        api.verify_saved_scoped_body_piece_copy(source_group_id=row[4], **ambiguous_ports)
+    with pytest.raises(api.ManualCopyPlacementRejected):
+        api.place_saved_scoped_body_piece_copy(source_group_id=row[4], **ports, target_features=(), target_position=Vec2(-1e7,-1e7))
+    centre = current.context.render_data.material.representative_point()
+    clone = api.place_saved_scoped_body_piece_copy(source_group_id=row[4], **ports, target_features=(), target_position=Vec2(centre.x,centre.y))
+    prior = api.export_current_receiving_multibay_dxf(saved,physical_bay_geometry_provider=_bound_body_mark_test_provider(saved),
+        require_bay_identity=True,flags={"box_body":True},output_dir=tmp_path/"prior",pre_commit_guard=lambda:None)
+    candidate = api.prepare_receiving_body_piece_marking_commit(ports["live_snapshot"],opened,(clone,),set_index=0,bay_index=1)
+    final = read_project(write_project(tmp_path/"copied.p6fold",{"schema":PROJECT_SCHEMA,"snapshot":candidate}))["snapshot"]
+    result = api.open_receiving_body_piece_marking_draft(final,key,set_index=0,bay_index=1)
+    assert result.saved_marks == (clone,) and result.owner_id != receipt.owner_id
+    assert not api.open_receiving_body_piece_marking_draft(final,key,set_index=0,bay_index=0).saved_marks
+    out = api.export_current_receiving_multibay_dxf(final,physical_bay_geometry_provider=_bound_body_mark_test_provider(final),
+        require_bay_identity=True,flags={"box_body":True},output_dir=tmp_path/"after",pre_commit_guard=lambda:None)
+    assert len(prior)==len(out)==12 and set(prior)==set(out)
+    for part,path in out.items():
+        old,doc = ezdxf.readfile(prior[part]),ezdxf.readfile(path)
         assert old.units==doc.units==4 and not old.audit().errors and not doc.audit().errors
         layers={e.dxf.layer for e in doc.modelspace()}|{e.dxf.layer for e in old.modelspace()}
         assert _raw(path,layers-{"MARKING"})==_raw(prior[part],layers-{"MARKING"})
