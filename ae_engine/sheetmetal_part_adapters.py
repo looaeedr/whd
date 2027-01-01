@@ -212,12 +212,30 @@ def door_layout_cell_source_features(cell: DoorLayoutCell, source) -> list:
     return list((source[key] if key in source else source.get(tuple_key, ())) or ())
 
 
+def require_door_layout_feature_sources_current(cells, source):
+    """Whole-grid save/export must not silently omit an authored, absent cell."""
+    keys = {door_layout_source_key(cell) for cell in cells}
+    coordinates = {(cell.column_index, cell.row_index) for cell in cells}
+    for key, features in source.items():
+        if not features:
+            continue
+        valid = (
+            isinstance(key, str) and key in keys
+            or isinstance(key, tuple) and len(key) == 2
+            and all(type(value) is int for value in key) and key in coordinates
+        )
+        if not valid:
+            raise ValueError("門片加工資料的實體來源已不存在，請重新核對門格及原加工資料；不可直接遺棄來源。")
+
+
 def door_layout_feature_map_to_part_features(columns, feature_map) -> dict[str, list]:
     """Project both saved Door-cell key forms through one physical ID owner."""
     source = dict(feature_map or {})
+    cells = derive_door_layout_cells(columns)
+    require_door_layout_feature_sources_current(cells, source)
     return {
         door_layout_part_key(cell): door_layout_cell_source_features(cell, source)
-        for cell in derive_door_layout_cells(columns)
+        for cell in cells
     }
 
 

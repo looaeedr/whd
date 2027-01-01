@@ -3028,12 +3028,12 @@ def remap_receiving_door_layout_after_delete(
         physical_sources=physical_sources, cell_transitions=cell_transitions,
     )
 
-def recompute_door_layout(columns, *, total_width, total_height, selected_key):
+def recompute_door_layout(columns, *, total_width, total_height, selected_key, owner_sources=None):
     """Public Engine operator Door W/H partition/remainder transaction."""
     from .door_layout_numeric_transitions import recompute_door_layout as compute
     return compute(
         columns, total_width=total_width, total_height=total_height,
-        selected_key=selected_key,
+        selected_key=selected_key, owner_sources=owner_sources,
     )
 
 
@@ -3050,18 +3050,19 @@ def door_layout_cells(columns, *, total_width, total_height):
     return project(columns, total_width=total_width, total_height=total_height)
 
 
-def validate_door_layout_width_commit(columns, column_index, total_width, current):
+def validate_door_layout_width_commit(columns, column_index, total_width, current, *, total_height=None, owner_sources=None):
     """Public Engine guard for Door column W operator edits."""
     from .door_layout_numeric_transitions import validate_width_commit as validate
-    return validate(columns, column_index, total_width, current)
+    return validate(columns, column_index, total_width, current, total_height=total_height, owner_sources=owner_sources)
 
 
 def validate_door_layout_height_commit(
-    columns, column_index, row_index, total_height, current,
+    columns, column_index, row_index, total_height, current, *, total_width=None, owner_sources=None,
 ):
     """Public Engine guard for Door row H operator edits."""
     from .door_layout_numeric_transitions import validate_height_commit as validate
-    return validate(columns, column_index, row_index, total_height, current)
+    return validate(columns, column_index, row_index, total_height, current,
+                    total_width=total_width, owner_sources=owner_sources)
 
 def validate_receiving_base_plate_settings(
     *, input_snapshot, settings_values, config,

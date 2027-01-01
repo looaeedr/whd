@@ -7,7 +7,7 @@ capability is introduced. GUI never owns partition/remainder arithmetic.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import isfinite
 from typing import Sequence
 
@@ -15,7 +15,7 @@ from .operator_settings_transactions import normalize_operator_settings_boolean
 from .sheetmetal_part_adapters import (
     complete_partition,
     validate_door_layout_dimensions,
-    door_layout_part_key,
+    door_layout_part_key, door_layout_source_key, derive_door_layout_cells,
 )
 
 
@@ -187,12 +187,75 @@ def _authored_auto_width_column(columns):
     return authored[0] if authored else None
 
 
+def _require_retained_owned_cells(columns, resolved, owner_sources):
+    """Refuse an implicit dimension edit that removes an authored physical cell.
+
+    Explicit row/column deletion still uses the existing detached remap API.
+    A remainder is a real Door whenever it contains authored data; its
+    positional key must not silently disappear and later attach to a new cell.
+    """
+    if owner_sources is None:
+        return
+    from collections.abc import Mapping
+    from .door_layout_physical_remap import (
+        _canonical_remap_cell_key, receiving_inner_door_stable_id_for_cell,
+    )
+    if not isinstance(owner_sources, Mapping):
+        raise ValueError("門格來源無效，請重新開啟專案")
+    cell_sources = owner_sources.get("cell_sources") or {}
+    physical_sources = owner_sources.get("physical_sources") or {}
+    inner_doors = owner_sources.get("inner_doors") or ()
+    if not cell_sources and not physical_sources and not inner_doors:
+        return
+    if not any(cell_sources.values()) and not any(physical_sources.values()) and not inner_doors:
+        return
+    # Existing topology functions own cell identity; no index-based material
+    # calculation or inference from a display selection.
+    prior = derive_door_layout_cells(tuple((c.width, c.heights) for c in columns))
+    remaining = {
+        door_layout_source_key(c) for c in derive_door_layout_cells(
+            tuple((c.width, c.heights) for c in resolved)
+        )
+    }
+    disappeared = {door_layout_source_key(c): c for c in prior
+                   if door_layout_source_key(c) not in remaining}
+    if not disappeared:
+        return
+
+    owned = set()
+    for store in cell_sources.values():
+        for key, value in dict(store or {}).items():
+            if value:
+                owned.add(_canonical_remap_cell_key(key))
+    for row in inner_doors:
+        if isinstance(row, Mapping):
+            owned.add(_canonical_remap_cell_key(row.get("cell_key")))
+    for key, cell in disappeared.items():
+        part = door_layout_part_key(cell)
+        inner_prefix = "inner_door:" + receiving_inner_door_stable_id_for_cell(key) + ":"
+        for store in physical_sources.values():
+            for part_key, value in dict(store or {}).items():
+                if isinstance(value, Mapping):
+                    present = any(value.values())
+                else:
+                    present = bool(value)
+                if present and (part_key == part or
+                                (isinstance(part_key, str) and part_key.startswith(inner_prefix))):
+                    owned.add(key)
+        if key in owned:
+            raise ValueError(
+                f"第 {cell.column_index + 1} 欄第 {cell.row_index + 1} 層門片已有加工或設定資料，"
+                "不可透過尺寸變更讓門片消失；請先處理原資料或使用明確刪除操作。"
+            )
+
+
 def recompute_door_layout(
     columns: Sequence[DoorLayoutColumnState],
     *,
     total_width: float,
     total_height: float,
     selected_key: str,
+    owner_sources=None,
 ) -> DoorLayoutRecomputeResult:
     columns = _normalized_auto_columns(columns)
     total_width = _positive_total("W", total_width)
@@ -216,6 +279,7 @@ def recompute_door_layout(
 
     if not resolved:
         raise ValueError("門配置至少需要一欄")
+    _require_retained_owned_cells(columns, resolved, owner_sources)
 
     try:
         c_text, r_text = str(selected_key or "").split(":", 1)
@@ -286,6 +350,7 @@ def validate_width_commit(
     column_index: int,
     total_width: float,
     current: float,
+    *, total_height=None, owner_sources=None,
 ) -> DoorLayoutCommitValidation:
     columns = _normalized_auto_columns(columns)
     total_width = _positive_total("W", total_width)
@@ -314,6 +379,11 @@ def validate_width_commit(
         )
         if completion.auto_index is None:
             raise ValueError("自動欄已有固定高度，不能消除剩餘欄寬")
+    if owner_sources is not None and current <= maximum + 0.01:
+        proposed = list(columns)
+        proposed[column_index] = replace(column, width=current, width_auto=keep_auto)
+        recompute_door_layout(proposed, total_width=total_width, total_height=total_height,
+                              selected_key="0:0", owner_sources=owner_sources)
     return DoorLayoutCommitValidation(
         valid=current <= maximum + 0.01,
         maximum=maximum,
@@ -328,6 +398,7 @@ def validate_height_commit(
     row_index: int,
     total_height: float,
     current: float,
+    *, total_width=None, owner_sources=None,
 ) -> DoorLayoutCommitValidation:
     columns = _normalized_auto_columns(columns)
     total_height = _positive_total("H", total_height)
@@ -343,6 +414,14 @@ def validate_height_commit(
     maximum = total_height - other_fixed
     expected = total_height - other_fixed
     keep_auto = bool(column.height_auto[row_index] and abs(current - expected) <= 0.01)
+    if owner_sources is not None and current <= maximum + 0.01:
+        proposed = list(columns)
+        heights = list(column.heights)
+        flags = list(column.height_auto)
+        heights[row_index], flags[row_index] = current, keep_auto
+        proposed[column_index] = replace(column, heights=tuple(heights), height_auto=tuple(flags))
+        recompute_door_layout(proposed, total_width=total_width, total_height=total_height,
+                              selected_key="0:0", owner_sources=owner_sources)
     return DoorLayoutCommitValidation(
         valid=current <= maximum + 0.01,
         maximum=maximum,

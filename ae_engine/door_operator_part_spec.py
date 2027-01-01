@@ -22,7 +22,7 @@ from .operator_settings_transactions import (
 )
 from .sheetmetal_part_adapters import (
     DoorFrameEdges,
-    door_layout_cell_source_features,
+    door_layout_cell_source_features, require_door_layout_feature_sources_current,
     door_layout_export_filename,
     door_layout_source_key,
     door_part_features_to_layout_feature_map,
@@ -268,6 +268,7 @@ def plan_operator_multi_door_layout_export(
     This plan never reads or invents persisted part rows, nor stages files.
     The saved-project resolver remains responsible for saved-row reconciliation.
     """
+    cells = tuple(cells)
     base = dict(values)
     features = dict(door_layout_features)
     indicators = door_layout_indicator_states
@@ -290,6 +291,7 @@ def plan_operator_multi_door_layout_export(
             nameplate_center_datum_top=nameplate_center_datum_top,
         )
         plan.append((filename, spec))
+    require_door_layout_feature_sources_current(cells, features)
     return tuple(plan)
 
 

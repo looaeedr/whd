@@ -94,3 +94,50 @@ def test_gui_keeps_only_cell_presentation_mapping_no_partition_formula():
     assert "validate_door_layout_dimensions(" not in module
     assert "from .sheetmetal_part_adapters" not in module
     assert "manufacturing_api.recompute_door_layout(" in module
+
+
+
+def test_public_numeric_edits_protect_disappearing_owned_cells():
+    from ae_engine.sheetmetal_features import CircleFeature, FeatureAnchor, Vec2
+    hole = CircleFeature(7., FeatureAnchor.PANEL_CENTER, Vec2(0, 0))
+    columns = (
+        DoorLayoutColumnState(160., False, (250.,350.), (False,True)),
+        DoorLayoutColumnState(240., True, (600.,), (True,)),
+    )
+    owner_cases = (
+        ({"cell_sources": {"door_layout_features": {"1:0": [hole]}}}, "width"),
+        ({"cell_sources": {"door_layout_features": {(0,1): [hole]}}}, "height"),
+        ({"physical_sources": {"designer": {"door_c2_r1": [hole]}}}, "width"),
+        ({"physical_sources": {"workspace_face": {"door_c1_r2": {"outer": [hole]}}}}, "height"),
+        ({"inner_doors": [{"cell_key": "1:0", "stable_id": "c2r1"}]}, "width"),
+        ({"cell_sources": {"door_layout_handle_edges": {"0:1": "left"}}}, "height"),
+    )
+    for owners, axis in owner_cases:
+        before = repr(owners)
+        if axis == "width":
+            with pytest.raises(ValueError, match="門片已有.*刪除"):
+                manufacturing_api.validate_door_layout_width_commit(
+                    columns, 0, 400, 400, total_height=600, owner_sources=owners)
+            with pytest.raises(ValueError, match="門片已有.*刪除"):
+                manufacturing_api.recompute_door_layout(
+                    columns, total_width=160, total_height=600, selected_key="0:0", owner_sources=owners)
+            assert manufacturing_api.validate_door_layout_width_commit(
+                columns, 0, 400, 170, total_height=600, owner_sources=owners).valid
+        else:
+            with pytest.raises(ValueError, match="門片已有.*刪除"):
+                manufacturing_api.validate_door_layout_height_commit(
+                    columns, 0, 0, 600, 600, total_width=400, owner_sources=owners)
+            with pytest.raises(ValueError, match="門片已有.*刪除"):
+                manufacturing_api.recompute_door_layout(
+                    columns, total_width=400, total_height=250, selected_key="0:0", owner_sources=owners)
+            assert manufacturing_api.validate_door_layout_height_commit(
+                columns, 0, 0, 600, 260, total_width=400, owner_sources=owners).valid
+        assert repr(owners)==before
+    # A deliberately empty remainder is still consumed normally; no phantom
+    # owner is created, and an unrelated real source does not block the edit.
+    empty = {"cell_sources": {"door_layout_features": {"0:0": [hole], "1:0": [], "0:1": []}},
+             "physical_sources": {"workspace_face": {"door_c2_r1": {"outer": []}}}}
+    assert manufacturing_api.validate_door_layout_width_commit(
+        columns, 0, 400, 400, total_height=600, owner_sources=empty).valid
+    assert manufacturing_api.validate_door_layout_height_commit(
+        columns, 0, 0, 600, 600, total_width=400, owner_sources=empty).valid

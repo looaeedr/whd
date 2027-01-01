@@ -16,11 +16,11 @@ from ae_engine import manufacturing_api
 
 def recompute_door_layout(
     columns: Sequence[DoorLayoutColumnState], *,
-    total_width: float, total_height: float, selected_key: str,
+    total_width: float, total_height: float, selected_key: str, owner_sources=None,
 ) -> DoorLayoutRecomputeResult:
     return manufacturing_api.recompute_door_layout(
         columns, total_width=total_width, total_height=total_height,
-        selected_key=selected_key,
+        selected_key=selected_key, owner_sources=owner_sources,
     )
 
 
@@ -32,19 +32,19 @@ def door_layout_cells(columns, *, total_width: float, total_height: float):
 
 def validate_width_commit(
     columns: Sequence[DoorLayoutColumnState],
-    column_index: int, total_width: float, current: float,
+    column_index: int, total_width: float, current: float, *, total_height=None, owner_sources=None,
 ) -> DoorLayoutCommitValidation:
     return manufacturing_api.validate_door_layout_width_commit(
-        columns, column_index, total_width, current,
+        columns, column_index, total_width, current, total_height=total_height, owner_sources=owner_sources,
     )
 
 
 def validate_height_commit(
     columns: Sequence[DoorLayoutColumnState],
-    column_index: int, row_index: int, total_height: float, current: float,
+    column_index: int, row_index: int, total_height: float, current: float, *, total_width=None, owner_sources=None,
 ) -> DoorLayoutCommitValidation:
     return manufacturing_api.validate_door_layout_height_commit(
-        columns, column_index, row_index, total_height, current,
+        columns, column_index, row_index, total_height, current, total_width=total_width, owner_sources=owner_sources,
     )
 
 
