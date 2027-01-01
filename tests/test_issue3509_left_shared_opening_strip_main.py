@@ -484,7 +484,7 @@ def test_main_saved_single_seam_parent_fold_preview_cancel_save_open(tmp_path,mo
 @pytest.mark.skipif(sys.platform.startswith('linux') and not os.environ.get('DISPLAY'),
                     reason='requires native Tk display')
 @pytest.mark.parametrize('explicit',[False,True],ids=['formal-u','check-l'])
-def test_main_saved_shared_strip_defaults_keep_owner(tmp_path, monkeypatch, explicit):
+def test_main_saved_shared_strip_defaults_keep_owner(tmp_path, monkeypatch, explicit, caplog):
     import gui
     import ezdxf
     from ae_engine.contracts import FoldProfileSegment as Segment
@@ -543,7 +543,8 @@ def test_main_saved_shared_strip_defaults_keep_owner(tmp_path, monkeypatch, expl
             monkeypatch.setattr(filedialog,'asksaveasfilename',lambda **kw:pytest.fail('CHECK reached DXF chooser'))
             monkeypatch.setattr(filedialog,'askdirectory',lambda **kw:pytest.fail('CHECK reached DXF chooser'))
             app.output_export_button.invoke();root.update()
-            assert 'WIRE_PULL_SHARED_OPENING_STRIP_PROFILE_CHECK_ONLY' in str(errors[-1])
+            assert errors[-1] == ("正式 DXF 出圖來源不可用", "這種共開口固定條形狀目前只供檢查，不可正式出圖；請保留檢查專案或先撤除固定條。")
+            assert "WIRE_PULL_SHARED_OPENING_STRIP_PROFILE_CHECK_ONLY" in caplog.text
         else:
             output=tmp_path/'one.dxf'
             monkeypatch.setattr(filedialog,'asksaveasfilename',lambda **kw:str(output))

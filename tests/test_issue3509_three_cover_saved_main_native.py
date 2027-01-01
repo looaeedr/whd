@@ -91,7 +91,7 @@ def test_three_cover_saved_main_native_composed(tmp_path, source, monkeypatch, c
 
 
 @pytest.mark.requires_tk_display
-def test_main_three_cover_default_edit_keeps_checked_and_withdrawn_scope(tmp_path, monkeypatch):
+def test_main_three_cover_default_edit_keeps_checked_and_withdrawn_scope(tmp_path, monkeypatch, caplog):
     from tests.test_issue3509_three_cover_formal_composed import _anchored_three_sources
     _, checked, _, withdrawn = _anchored_three_sources()
     active = [None]
@@ -154,7 +154,8 @@ def test_main_three_cover_default_edit_keeps_checked_and_withdrawn_scope(tmp_pat
             designer.output_export_button.invoke()
             root.update()
             if v == 21:
-                assert len(errors) == 1 and 'CHECK_ONLY' in errors.pop()
+                assert len(errors)==1 and errors.pop()=="三片獨立蓋板的配對孔目前只供檢查，不可正式出圖；請保留檢查專案，勿將試配當成正式加工。"
+                assert "WIRE_PULL_LEFT_THREE_INDEPENDENT_COVER_FIXED_PAIRS_CHECK_ONLY" in caplog.text
                 assert not output.exists()
             else:
                 doc = ezdxf.readfile(output)

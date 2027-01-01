@@ -275,7 +275,7 @@ def test_primary_main_independent_cover_fixed_pairs(tmp_path, monkeypatch, caplo
         root.destroy()
 
 
-def test_main_two_cover_default_edit_keeps_partial_and_formal_scope(tmp_path, monkeypatch):
+def test_main_two_cover_default_edit_keeps_partial_and_formal_scope(tmp_path, monkeypatch, caplog):
     import ezdxf
     import pytest
     from gui import Phase6PrimaryApplication
@@ -339,7 +339,8 @@ def test_main_two_cover_default_edit_keeps_partial_and_formal_scope(tmp_path, mo
             designer.output_export_button.invoke()
             root.update()
             if index==0:
-                assert len(errors)==1 and 'CHECK_ONLY' in errors.pop()
+                assert len(errors)==1 and errors.pop()=="左側獨立蓋板目前只供檢查，不可正式出圖；請核對蓋板及其配對孔的正式出圖條件。"
+                assert "WIRE_PULL_LEFT_INDEPENDENT_COVERS_CHECK_ONLY" in caplog.text
                 assert not output.exists() and choices==[saved[0]]
             else:
                 doc=ezdxf.readfile(output)

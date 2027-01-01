@@ -82,6 +82,8 @@ def saved_export_error_text(error: Exception, *, project_path=None) -> str | Non
         "WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED": "後蓋與箱身的配對孔尚未確認，請先確認後蓋配對孔並儲存專案，再輸出正式 DXF。",
         "WIRE_PULL_LEFT_PAIR_CHECK_ONLY": "左蓋圓孔配對僅供檢查，不可正式出圖；請保留檢查專案，或撤除原配對後再出圖。",
         "WIRE_PULL_LEFT_PAIR_FORMAL_SLOT_REQUIRED": "左蓋配對孔尚未符合正式長條孔出圖條件；請核對配對孔型、位置及已存來源。",
+        "WIRE_PULL_FOLDED_COVER_PAIR_CHECK_ONLY": "折邊蓋配對孔僅供檢查，不可正式出圖。",
+        "WIRE_PULL_TAIL_REAR_CORNER_CHECK_ONLY": "封尾後側兩角截角 CHECK 僅供檢查，不可正式出圖。",
         "WIRE_PULL_FOLDED_COVER_CHECK_ONLY": "折邊蓋目前只供檢查，不可正式出圖；請確認符合正式配對條件，或先撤除檢查蓋板。",
         "WIRE_PULL_HEAD_REAR_CORNER_CHECK_ONLY": "封頭截角目前只供檢查，不可正式出圖；請先撤除截角試算後再出圖。",
         "WIRE_PULL_HEAD_TAIL_FASTENER_BAND_CHECK_ONLY": "封頭／封尾固定帶配對目前只供檢查，不可正式出圖；請完成該面正式配對驗證並儲存專案。",

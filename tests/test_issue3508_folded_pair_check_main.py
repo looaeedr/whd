@@ -258,7 +258,7 @@ def test_main_confirms_saved_folded_pair_for_one_dxf_and_can_revoke(tmp_path, mo
 @pytest.mark.requires_tk_display
 @pytest.mark.skipif(sys.platform.startswith('linux') and not os.environ.get('DISPLAY'),
                     reason='requires native Tk display')
-def test_main_folded_cover_default_edit_keeps_check_and_formal_scope(tmp_path, monkeypatch):
+def test_main_folded_cover_default_edit_keeps_check_and_formal_scope(tmp_path, monkeypatch, caplog):
     import ezdxf
     from gui import Phase6PrimaryApplication
     from tests.test_issue3508_folded_pair_check_project import _anchored_folded_sources
@@ -321,7 +321,8 @@ def test_main_folded_cover_default_edit_keeps_check_and_formal_scope(tmp_path, m
             designer.output_export_button.invoke()
             root.update()
             if v==34:
-                assert len(errors)==1 and 'CHECK_ONLY' in errors.pop()
+                assert len(errors)==1 and errors.pop()=="折邊蓋配對孔僅供檢查，不可正式出圖。"
+                assert "WIRE_PULL_FOLDED_COVER_PAIR_CHECK_ONLY" in caplog.text
                 assert not output.exists() and choices==[saved[0]]
             else:
                 doc=ezdxf.readfile(output)

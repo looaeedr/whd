@@ -198,7 +198,7 @@ def test_fresh_main_open_saved_tail_corner_check(tmp_path,monkeypatch):
 @pytest.mark.requires_tk_display
 @pytest.mark.skipif(__import__('sys').platform.startswith('linux') and not os.environ.get('DISPLAY'),
                     reason='requires a real Tk display')
-def test_main_saved_corner_defaults_keep_check_only(tmp_path, monkeypatch):
+def test_main_saved_corner_defaults_keep_check_only(tmp_path, monkeypatch, caplog):
     import gui
     spec = WirePullBoxSpec(637, 411, 223, 3)
     base = api.build_wire_pull_project_snapshot(spec, api.propose_wire_pull_holes(spec))
@@ -250,7 +250,8 @@ def test_main_saved_corner_defaults_keep_check_only(tmp_path, monkeypatch):
         assert controller.committed_snapshot() == candidate
         assert not errors, errors
         app.output_export_button.invoke()
-        assert 'WIRE_PULL_TAIL_REAR_CORNER_CHECK_ONLY' in str(errors[-1])
+        assert errors[-1] == ("正式 DXF 出圖來源不可用", "封尾後側兩角截角 CHECK 僅供檢查，不可正式出圖。")
+        assert "WIRE_PULL_TAIL_REAR_CORNER_CHECK_ONLY" in caplog.text
         assert path.read_bytes() == original
     finally:
         root.destroy()

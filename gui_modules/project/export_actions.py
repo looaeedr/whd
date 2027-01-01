@@ -1171,14 +1171,10 @@ def _export_primary_wire_pull_saved_dxf(self, designer, source):
             messagebox.showerror("正式 DXF 出圖來源不可用", opposed_seal_error_text(exc), parent=parent)
         elif version in (26, 30, 31, 32, 33) or exc.args == ("WIRE_PULL_MIXED_U_STRIP_CHECK_ONLY",):
             messagebox.showerror("正式 DXF 出圖來源不可用", strip_error_text(exc), parent=parent)
-        elif exc.args == ("WIRE_PULL_FOLDED_COVER_PAIR_CHECK_ONLY",):
-            messagebox.showerror("正式 DXF 出圖來源不可用", "折邊蓋配對孔僅供檢查，不可正式出圖。", parent=parent)
         elif version == 38 and exc.args == ("WIRE_PULL_RIGHT_SHARED_CORNERS_CHECK_ONLY",):
             messagebox.showerror("正式 DXF 出圖來源不可用", "右側雙蓋四角配對僅供檢查，不可正式出圖。", parent=parent)
         elif version == 37 and exc.args == ("WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY",):
             messagebox.showerror("正式 DXF 出圖來源不可用", "右側雙蓋與固定條僅供檢查，不可正式出圖。", parent=parent)
-        elif exc.args == ("WIRE_PULL_TAIL_REAR_CORNER_CHECK_ONLY",):
-            messagebox.showerror("正式 DXF 出圖來源不可用", "封尾後側兩角截角 CHECK 僅供檢查，不可正式出圖。", parent=parent)
         elif (exc.args == ("WIRE_PULL_PRIMARY_UNSAVED_EDIT",)
               and getattr(controls, "_right_strip_pending", None) is not None):
             messagebox.showerror(
