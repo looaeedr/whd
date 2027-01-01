@@ -233,13 +233,13 @@ def test_measured_rebalance_keeps_all_exact_selectors_unchanged_and_whole():
         ("tests/test_issue3509_left_mixed_strip_project.py", 3),
         # Run 52764249321: three original lanes timed out; move complete files.
         ("tests/test_issue3509_right_full_pairs_withdrawal_main.py", 4),
-        ("tests/test_issue3508_left_cover_seal_pairs_check.py", 15),
+        ("tests/test_issue3508_left_cover_seal_pairs_check.py", 14),
         ("tests/test_issue3509_left_shared_opening_strip_project.py", 10),
         ("tests/test_issue3508_primary_part_dimensions_and_angles.py", 13),
         # Run 52818190962: exact lane 13 timeout at 99%, lane 3 above
         # 1989s. Measured complete suites move to lanes with headroom.
         ("tests/test_issue3508_head_tail_flat_cover_check_main.py", 8),
-        ("tests/test_issue3508_manual_hole_editor_source.py", 11),
+        ("tests/test_issue3508_manual_hole_editor_source.py", 5),
         ("tests/test_issue3508_opposed_right_seal_composed.py", 15),
         ("tests/test_issue3508_left_fixed_pair_main.py", 5),
         # Run 52859566892 lane 4 timeout at 99%, reallocate two complete suites.
@@ -264,10 +264,13 @@ def test_measured_rebalance_keeps_all_exact_selectors_unchanged_and_whole():
         # Run 52980616392: lane 7 timed out at 99%; whole suite to lane 17.
         ("tests/test_issue3508_opposed_side_covers_main.py", 17),
         # Run 53059999891: lane 17 timed out; smaller whole-file moves.
-        ("tests/test_issue3508_left_fixed_pair_formal_main.py", 7),
+        ("tests/test_issue3508_left_fixed_pair_formal_main.py", 17),
         ("tests/test_issue3508_rear_left_export.py", 4),
         ("tests/test_issue3414_selected_side_frame_marking.py", 4),
         ("tests/test_issue3508_head_tail_fastener_detached_cut.py", 4),
+        ("tests/test_issue3508_rear_fixed_pairs_main_gui.py", 13),
+        ("tests/test_issue3509_wire_pull_fixed_pairs_main.py", 3),
+        ("tests/test_issue3509_mixed_saved_v26_main.py", 9),
     ):
         assert one.count(selector) == 1
         assert [i for i in range(18) if selector in shard_paths(i, 18)] == [owner]

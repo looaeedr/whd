@@ -587,7 +587,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_wire_pull_split_openings.py": 5,
     "tests/test_issue3509_independent_cover_fixed_pairs.py": 11,
     "tests/test_issue3509_wire_pull_split_main.py": 11,
-    "tests/test_issue3509_wire_pull_fixed_pairs_main.py": 0,
+    # Run 53158014621: lane 0 passed at 35.07m, whole file 306.0s; lane 3 passed 26.78m.
+    "tests/test_issue3509_wire_pull_fixed_pairs_main.py": 3,
     # Run 52963208512: lane 13 at 99% hit 2100s; this whole suite ~102s, lane 12 853.71s.
     "tests/test_issue3509_three_cover_check_main.py": 12,
     # Run 52641956877: lane 12 timeout, whole module 261.72s, lane 7 871.59s.
@@ -632,7 +633,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_left_shared_opening_strip_main.py": 9,
     "tests/test_issue3508_left_fixed_pair_check.py": 3,
     # Run 52830717541: whole suite 519.20s; lane 15 773.80s (1152.22s on 52821778387).
-    "tests/test_issue3508_left_cover_seal_pairs_check.py": 15,
+    # Run 53158014621: lane 15 timeout, whole file 656.0s; lane 14 passed 19.02m.
+    "tests/test_issue3508_left_cover_seal_pairs_check.py": 14,
     "tests/test_issue3508_left_cover_seal_main.py": 3,
     "tests/test_issue3508_left_cover_auto_seal_main.py": 11,
     "tests/test_issue3508_right_cover_seal_pairs.py": 17,
@@ -650,7 +652,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_left_fixed_pair_main.py": 5,
     # Run 53059999891: lane 17 timeout; this suite took 310.82s.
     # Lane 7 passed in 1045.18s after the prior whole-file move.
-    "tests/test_issue3508_left_fixed_pair_formal_main.py": 7,
+    # Run 53158014621: lane 7 timeout, whole file 500.1s; lane 17 passed 22.62m.
+    "tests/test_issue3508_left_fixed_pair_formal_main.py": 17,
     "tests/test_issue3508_fw_opening_defaults.py": 11,
     "tests/test_issue3508_fixed_screw_thresholds.py": 6,
     # Successful run 52653612600 measured complete suite 186.07s; lane 1 1342.26s, lane 14 915.47s.
@@ -705,7 +708,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_wire_pull_front_face_selection.py": 10,
     "tests/test_issue3508_common_resolved_source.py": 1,
     # Run 52818190962: lane 13 exit 124 at 2100s, 99%; whole suite 422.67s; lane 11 844.76s.
-    "tests/test_issue3508_manual_hole_editor_source.py": 11,
+    # Run 53158014621: lane 11 timeout, whole file 556.5s; lane 5 passed 20.18m.
+    "tests/test_issue3508_manual_hole_editor_source.py": 5,
     "tests/test_issue3508_primary_fixed_group_batch.py": 4,
     # Run 53120258894: lane 9 exit 124 at 96%, complete workspace suite
     # 251.85s; lane 13 passed in 1067.90s. Keep the whole suite intact.
@@ -736,7 +740,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_tail_opening_main.py": 17,
     "tests/test_issue3508_rear_flat_cover_main.py": 1,
     # Successful run 52653612600 measured complete suite 257.61s; lane 0 1396.34s, lane 4 815.79s.
-    "tests/test_issue3508_rear_fixed_pairs_main_gui.py": 4,
+    # Run 53158014621: lane 4 passed at 35.07m, whole file 385.0s; lane 13 passed 23.45m.
+    "tests/test_issue3508_rear_fixed_pairs_main_gui.py": 13,
     "tests/test_issue3508_rear_fixed_pairs_confirm_main.py": 3,
     "tests/test_issue3508_rear_fixed_pairs_left_after_main.py": 15,
     "tests/test_issue3414_upper_side_frame_owner.py": 9,
@@ -791,7 +796,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # #3509 four-cover source: run 48903476982 measured lanes 7/17/15/16/10
     # at 590/514/556/673/708 seconds. Separate the native Main paths;
     # local saved-source Main was 372s, input Main 115s before switch coverage.
-    "tests/test_issue3509_mixed_saved_v26_main.py": 12,
+    # Run 53158014621: lane 12 timeout, whole file 666.3s; lane 9 passed 21.88m.
+    "tests/test_issue3509_mixed_saved_v26_main.py": 9,
     # #3654: run 50494499465 timed out in lane 1; lane 5 took 806.54s.
     "tests/test_issue3509_mixed_body_pairs_main.py": 17,
     "tests/test_issue3509_mixed_composed.py": 6,
