@@ -19,7 +19,8 @@ from .wire_pull_holes import (
 KEY = 'wire_pull_standard'
 FAMILY = '拉線箱'
 _UNSET_ANCHOR_FACES = object()
-_HOLE_DEFAULT_EDIT_VERSIONS = frozenset((1, 3, 4, 5, 6, 15))
+_UNPAIRED_OVERLAY_VERSIONS = frozenset((2, 4, 5, 6))
+_HOLE_DEFAULT_EDIT_VERSIONS = frozenset((1, 3, 15)) | _UNPAIRED_OVERLAY_VERSIONS
 
 
 def is_wire_pull_project_snapshot(snapshot):
@@ -244,8 +245,8 @@ def propose_wire_pull_hole_defaults(snapshot, *, expected_snapshot, defaults,
     has_rear_pairs = row['version'] == 3
     if has_rear_pairs != (physical is not None and saved_fixed is not None):
         raise ValueError('WIRE_PULL_HOLE_DEFAULTS_PROJECT_VERSION_UNSUPPORTED')
-    has_side_overlays = row['version'] in (4, 5, 6)
-    if not has_rear_pairs and (physical is not None) != has_side_overlays:
+    has_unpaired_overlay = row['version'] in _UNPAIRED_OVERLAY_VERSIONS
+    if not has_rear_pairs and (physical is not None) != has_unpaired_overlay:
         raise ValueError('WIRE_PULL_HOLE_DEFAULTS_PROJECT_VERSION_UNSUPPORTED')
     if isinstance(defaults, HoleDefaults):
         checked_defaults = defaults
@@ -272,8 +273,9 @@ def propose_wire_pull_hole_defaults(snapshot, *, expected_snapshot, defaults,
     )
     if proposal.conflicts:
         raise ValueError('WIRE_PULL_HOLE_DEFAULTS_CONFLICT:' + '|'.join(proposal.conflicts))
-    if has_side_overlays:
-        # Reuse the validated installed-overlay source and canonical owner.
+    if has_unpaired_overlay:
+        # Replay the original installed-overlay stock; the unchanged writer
+        # still refuses a rear cover without confirmed paired fastener holes.
         proposal = replace(proposal, spec=original.spec)
         return proposal, _source_snapshot(original.spec, proposal)
     if not has_rear_pairs:

@@ -213,12 +213,12 @@ def test_saved_side_overlay_hole_defaults_preserve_physical_cover_sources(tmp_pa
         api.propose_wire_pull_hole_defaults(wrong, expected_snapshot=wrong, defaults=defaults)
     with pytest.raises(ValueError):
         api.propose_wire_pull_hole_defaults(source, expected_snapshot=source, defaults=dict(defaults,anchor_near=float('nan')))
-    # An unconfirmed rear-cover source still cannot use the side-overlay edit.
+    # Unpaired rear cover shares the same defaults operation, but the dedicated
+    # real rear-cover CHECK regression verifies it remains ineligible for DXF.
     check_bare = api.build_wire_pull_project_snapshot(spec, api.set_wire_pull_rear_opening(api.propose_wire_pull_holes(spec), flat_bounds=(400,150,500,210)))
     check_only = api.edit_wire_pull_rear_flat_cover_source(check_bare, enabled=True, cover_thickness_mm=4)
     assert check_only['wire_pull_standard']['version'] == 2
-    with pytest.raises(ValueError, match='WIRE_PULL_HOLE_DEFAULTS_PROJECT_VERSION_UNSUPPORTED'):
-        api.propose_wire_pull_hole_defaults(check_only, expected_snapshot=check_only, defaults=defaults)
+    assert api.supports_wire_pull_hole_defaults_source(check_only)
     # A covered side can still be selected in the editor, but the original
     # physical contact guard must reject an incompatible automatic anchor.
     for face in (('left',) if both is None else ('right', 'left') if both else ('right',)):

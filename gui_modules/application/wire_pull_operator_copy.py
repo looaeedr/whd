@@ -1,5 +1,6 @@
 """Traditional Chinese operator messages for wire-pull workflows."""
 import logging
+import os
 
 _LOG = logging.getLogger(__name__)
 
@@ -62,14 +63,22 @@ def side_anchor_error_text(error: Exception, *, coordinate_space='UV') -> str:
     return f'壁虎孔預覽未完成，請核對來源、孔組及 {coordinate_label} 座標。'
 
 
-def saved_export_error_text(error: Exception) -> str | None:
+def saved_export_error_text(error: Exception, *, project_path=None) -> str | None:
     """Translate verified saved-export refusals only at the UI boundary."""
     detail = str(error)
+    if (isinstance(error, FileNotFoundError) and error.filename is not None
+            and project_path is not None
+            and os.path.normcase(os.path.abspath(os.fsdecode(error.filename)))
+                == os.path.normcase(os.path.abspath(os.fsdecode(project_path)))):
+        _LOG.warning("Wire-pull saved export rejected: %s", detail)
+        return "找不到已儲存的專案檔案，不可正式出圖；請確認檔案位置，重新開啟原專案後再出圖。"
     messages = {
         "WIRE_PULL_PRIMARY_UNSAVED_EDIT": "請先確認或取消目前預覽或變更，儲存專案後再出圖。",
         "WIRE_PULL_PRIMARY_PROJECT_SWITCHED": "目前專案已切換，請回到要出圖的專案，重新確認後再出圖。",
         "WIRE_PULL_SAVED_SOURCE_CHANGED": "專案來源已變更，請重新開啟專案並核對板件後再出圖。",
         "WIRE_PULL_INDEPENDENT_COVER_SOURCE_CHANGED": "獨立蓋板的已存來源已變更，請重新開啟原專案，核對並重新確認蓋板後再出圖。",
+        "WIRE_PULL_LEFT_COVER_JOINT_UNVERIFIED": "左蓋與原箱身的配對孔或接合條件尚未確認，不可正式出圖；請核對原板孔位及左蓋配對後再出圖。",
+        "WIRE_PULL_LEFT_SIDE_OPENING_UNVERIFIED": "後蓋配對孔已確認，但獨立左側開口尚未取得正式出圖資格，不可正式出圖；請核對左側開口，保留原專案或撤除未確認的開口後再出圖。",
         "WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED": "後蓋與箱身的配對孔尚未確認，請先確認後蓋配對孔並儲存專案，再輸出正式 DXF。",
         "WIRE_PULL_LEFT_PAIR_CHECK_ONLY": "左蓋圓孔配對僅供檢查，不可正式出圖；請保留檢查專案，或撤除原配對後再出圖。",
         "WIRE_PULL_LEFT_PAIR_FORMAL_SLOT_REQUIRED": "左蓋配對孔尚未符合正式長條孔出圖條件；請核對配對孔型、位置及已存來源。",

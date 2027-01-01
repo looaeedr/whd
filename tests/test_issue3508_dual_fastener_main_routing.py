@@ -607,3 +607,147 @@ def test_multiple_cover_confirmation_source_and_input_refusals_are_chinese(
     assert controller.committed_snapshot()==three and fingerprints()==before
     assert all(guide in message and 'WIRE_PULL_' not in message and 'could not convert' not in message and logged
                for raw,guide,message,logged in observed),observed
+
+
+@pytest.fixture
+def saved_left_qualification_cases(tmp_path):
+    """Two genuine independent qualification errors and a previously written formal set."""
+    from hashlib import sha256
+    from ae_engine.sheetmetal_feature_core import CircleFeature, FeatureAnchor
+    from ae_engine.sheetmetal_geometry import Vec2
+    from tests.test_issue3508_rear_fixed_pairs_main_gui import V3_FIXTURE
+
+    def save(name, snapshot):
+        return Path(write_project(tmp_path / name, {'schema': PROJECT_SCHEMA, 'snapshot': snapshot}))
+
+    spec = WirePullBoxSpec(637, 411, 223, 3)
+    hole = CircleFeature(8, FeatureAnchor.ABSOLUTE_FINISHED_FACE, Vec2(132.5, 125.5))
+    proposal = api.propose_wire_pull_holes(spec, manual=(('box_body', (hole,)),))
+    bare = api.build_wire_pull_project_snapshot(spec, proposal)
+    legal = save('original.p6fold', bare)
+    left = api.edit_wire_pull_left_flat_cover_source(bare, enabled=True, cover_thickness_mm=4)
+    rear = read_project(V3_FIXTURE)['snapshot']
+    combined = api.edit_wire_pull_rear_fixed_left_opening_source(
+        rear, identity=('box_body', 'left'), bounds=(45, 270, 105, 320))
+    cases = (
+        (save('left-contact.p6fold', left), left, 'WIRE_PULL_LEFT_COVER_JOINT_UNVERIFIED', '左蓋'),
+        (save('rear-left.p6fold', combined), combined, 'WIRE_PULL_LEFT_SIDE_OPENING_UNVERIFIED', '左側開口'),
+    )
+    folder = tmp_path / 'formal'; folder.mkdir()
+    api.save_wire_pull_saved_project_dxf(legal, folder,
+        expected_source_sha256=api.inspect_wire_pull_saved_export(legal).source_sha256)
+    fingerprint = lambda: {p.name: (sha256(p.read_bytes()).hexdigest(), p.stat().st_mtime_ns)
+                           for p in folder.glob('*.dxf')}
+    return cases, folder, fingerprint, fingerprint()
+
+
+def test_saved_left_material_and_independent_opening_rejection_is_chinese(monkeypatch, caplog, saved_left_qualification_cases):
+    """Original material/contact and rear-pair qualification stay in Engine."""
+    from types import SimpleNamespace
+    import ezdxf
+    from gui_modules.application.wire_pull_source_controls import WirePullSourceControls
+    from gui_modules.project_actions import _source_view_result
+    from gui_modules.project import export_actions
+    from phase6_project_controller import Phase6ProjectController
+
+    cases, folder, fingerprint, before = saved_left_qualification_cases
+    ctl = Phase6ProjectController(read_project=read_project, write_project=write_project,
+                                 schema=PROJECT_SCHEMA, route_wire_pull=True)
+    designer = SimpleNamespace()
+    host = SimpleNamespace(project_controller=ctl, fold_designer_app=designer, root=None)
+    controls = WirePullSourceControls.__new__(WirePullSourceControls)
+    controls.controller = ctl; controls.designer = designer; controls.host = host
+    designer._wire_pull_source_controls = controls
+    messages = []
+    monkeypatch.setattr(export_actions.messagebox, 'showerror', lambda _title, msg, **_: messages.append(msg))
+    monkeypatch.setattr(export_actions.filedialog, 'askdirectory', lambda **_: pytest.fail('unqualified chooser'))
+    monkeypatch.setattr(export_actions.filedialog, 'asksaveasfilename', lambda **_: pytest.fail('unqualified chooser'))
+    observed = []
+    for path, expected, raw, guide in cases:
+        original = path.read_bytes(), path.stat().st_mtime_ns
+        _, routed = ctl.load(path)
+        view, _ = _source_view_result(host, routed)
+        committed, _, _ = ctl.load_wire_pull_preview(path, snapshot=routed)
+        assert committed == expected
+        designer._phase6_input_snapshot = committed; designer._phase6_committed_source_result = view
+        controls._source_snapshot = committed; controls._source_epoch = ctl.project_load_epoch
+        receipt = api.inspect_wire_pull_saved_export(path, expected_snapshot=committed)
+        assert receipt.manufacturing_blocker == raw
+        with pytest.raises(ValueError, match=raw):
+            api.save_wire_pull_saved_project_dxf(path, folder,
+                expected_source_sha256=receipt.source_sha256, overwrite=True)
+        caplog.clear(); messages.clear()
+        assert export_actions._export_primary_wire_pull_saved_dxf(host, designer, view) is None
+        assert len(messages) == 1
+        observed.append((raw, guide, messages[0], raw in caplog.text))
+        assert ctl.committed_snapshot() == expected
+        assert (path.read_bytes(), path.stat().st_mtime_ns) == original
+        assert fingerprint() == before
+    for p in folder.glob('*.dxf'):
+        doc = ezdxf.readfile(p); assert doc.units == 4 and not doc.audit().errors
+    assert all(guide in msg and '不可正式出圖' in msg and 'WIRE_PULL_' not in msg and logged
+               for raw, guide, msg, logged in observed), observed
+
+
+def test_saved_source_removed_during_export_is_operator_chinese(tmp_path, monkeypatch, caplog):
+    """Real file disappearance before/after folder selection must not alter prior DXFs."""
+    from hashlib import sha256
+    from types import SimpleNamespace
+    import ezdxf
+    from gui_modules.application.wire_pull_source_controls import WirePullSourceControls
+    from gui_modules.project_actions import _source_view_result
+    from gui_modules.project import export_actions
+    from phase6_project_controller import Phase6ProjectController
+
+    spec = WirePullBoxSpec(637, 411, 223, 3)
+    snapshot = api.build_wire_pull_project_snapshot(spec, api.propose_wire_pull_holes(spec))
+    path = Path(write_project(tmp_path/'source.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': snapshot}))
+    held = tmp_path/'held.p6fold'
+    folder = tmp_path/'existing'; folder.mkdir()
+    receipt = api.inspect_wire_pull_saved_export(path)
+    assert receipt.manufacturing_blocker is None
+    api.save_wire_pull_saved_project_dxf(path, folder, expected_source_sha256=receipt.source_sha256)
+    fingerprints = lambda: {p.name: (sha256(p.read_bytes()).hexdigest(), p.stat().st_mtime_ns)
+                            for p in folder.glob('*.dxf')}
+    before = fingerprints()
+    assert len(before) == 4
+    ctl = Phase6ProjectController(read_project=read_project, write_project=write_project,
+                                 schema=PROJECT_SCHEMA, route_wire_pull=True)
+    designer = SimpleNamespace()
+    host = SimpleNamespace(project_controller=ctl, fold_designer_app=designer, root=None)
+    controls = WirePullSourceControls.__new__(WirePullSourceControls)
+    controls.controller = ctl; controls.designer = designer; controls.host = host
+    designer._wire_pull_source_controls = controls
+    _, routed = ctl.load(path)
+    view, _ = _source_view_result(host, routed)
+    committed, _, _ = ctl.load_wire_pull_preview(path, snapshot=routed)
+    designer._phase6_input_snapshot = committed; designer._phase6_committed_source_result = view
+    controls._source_snapshot = committed; controls._source_epoch = ctl.project_load_epoch
+    messages = []
+    observed = []
+    monkeypatch.setattr(export_actions.messagebox, 'showerror', lambda title, msg, **_: messages.append((title, msg)))
+    monkeypatch.setattr(export_actions.messagebox, 'askyesno', lambda **_: pytest.fail('missing source attempted overwrite'))
+    monkeypatch.setattr(export_actions.filedialog, 'asksaveasfilename', lambda **_: pytest.fail('wrong chooser'))
+    for during_chooser in (False, True):
+        caplog.clear(); messages.clear()
+        def choose(**_):
+            assert during_chooser
+            path.rename(held)
+            return str(folder)
+        monkeypatch.setattr(export_actions.filedialog, 'askdirectory', choose)
+        if not during_chooser:
+            path.rename(held)
+            with pytest.raises(FileNotFoundError):
+                api.inspect_wire_pull_saved_export(path, expected_snapshot=committed)
+        try:
+            assert export_actions._export_primary_wire_pull_saved_dxf(host, designer, view) is None
+            assert len(messages) == 1
+            observed.append((messages[0], 'source.p6fold' in caplog.text))
+            assert ctl.committed_snapshot() == snapshot and fingerprints() == before
+        finally:
+            held.rename(path)
+    assert api.inspect_wire_pull_saved_export(path).source_sha256 == receipt.source_sha256
+    for p in folder.glob('*.dxf'):
+        doc = ezdxf.readfile(p); assert doc.units == 4 and not doc.audit().errors
+    assert all('專案' in msg and '重新' in msg and 'No such file' not in msg
+               and 'Errno' not in msg and logged for (_title, msg), logged in observed), observed
