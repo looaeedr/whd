@@ -1421,6 +1421,21 @@ def _export_saved_tail_v_2d_review(host, designer, runtime, guard):
     return result
 
 
+def _selected_marking_export_guidance(error):
+    """Present known existing owner refusals without changing the Engine decision."""
+    detail = str(error)
+    code = detail.removeprefix("canonical resolved export: ")
+    messages = {
+        "ROOT_MARKING_OWNER_STALE": "所選實體板件身分已變更。請重新選擇原打標板件及欄位後再出圖。",
+        "C_DIVIDER_MARKING_SOURCE_CHANGED": "中隔板的已保存打標來源已變更。請重新開啟原專案並確認板件後再出圖；本次不覆寫既有圖檔。",
+        "C_DIVIDER_MARKING_SCOPE_UNSUPPORTED": "目前選取的中隔板打標不支援此批次出圖方式。請重新核對欄位與出圖選取。",
+    }
+    text = messages.get(code)
+    if text is not None:
+        logging.getLogger(__name__).warning("Selected marking export rejected: %s", detail)
+    return text
+
+
 def _saved_vault_endcap_export_error_text(exc):
     """Translate the existing saved-endcap refusal, not the export decision."""
     detail = str(exc)
@@ -1724,7 +1739,7 @@ def export_selected_dxf(self, *, tail_trial=False):
             ):
                 owner_session_guard = final_publish_guard
         except (OSError, ValueError) as exc:
-            messagebox.showerror("DXF", str(exc))
+            messagebox.showerror("DXF", _selected_marking_export_guidance(exc) or str(exc))
             return
 
     def remember_owner_transport(guard, verified_bytes):
@@ -1803,7 +1818,7 @@ def export_selected_dxf(self, *, tail_trial=False):
                 if error == "canonical resolved export: RECEIVING_BAY_EXPORT_IDENTITY_MISMATCH":
                     logging.getLogger(__name__).warning("%s", error)
                     error = "受電箱選取的板件與欄位不符。請重新開啟專案，確認欄位與板件後再出圖。"
-                operator_errors.append(error)
+                operator_errors.append(_selected_marking_export_guidance(error) or error)
             messagebox.showerror("輸出失敗", "\n".join(operator_errors))
             return
         if not exported:
@@ -1888,7 +1903,7 @@ def export_selected_dxf(self, *, tail_trial=False):
         except Exception as ex:
             messagebox.showerror(
                 "輸出失敗", _saved_vault_endcap_export_error_text(ex) if saved_endcap is not None
-                else f"批次提交失敗：{ex}",
+                else (_selected_marking_export_guidance(ex) or f"批次提交失敗：{ex}"),
             )
             return
 

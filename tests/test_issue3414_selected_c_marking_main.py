@@ -14,7 +14,7 @@ from tests.test_issue3414_top_frame_marking import _button, _dialogs
 from tests.test_issue3415_primary_marking_menu_roundtrip import _actual_editor_confirm
 
 
-def test_selected_c_marking_editor_commits_only_current_bay_and_reopens(actual_sources, tmp_path, monkeypatch):
+def test_selected_c_marking_editor_commits_only_current_bay_and_reopens(actual_sources, tmp_path, monkeypatch, caplog):
     from gui import Phase6PrimaryApplication
 
     errors = _dialogs(monkeypatch)
@@ -99,7 +99,9 @@ def test_selected_c_marking_editor_commits_only_current_bay_and_reopens(actual_s
         # Selecting the other Bay must never silently omit the confirmed mark.
         _select_main_bay(host, root, 0)
         _main_export(host, root, monkeypatch, tmp_path / "marked-c")
-        assert errors and "ROOT_MARKING_OWNER_STALE" in errors.pop()[1]
+        assert errors and errors.pop()[1] == "所選實體板件身分已變更。請重新選擇原打標板件及欄位後再出圖。"
+        assert "ROOT_MARKING_OWNER_STALE" in caplog.text
+        caplog.clear()
         assert not errors and _bytes(tmp_path / "marked-c") == protected
         assert (marked.read_bytes(), marked.stat().st_mtime_ns) == source_before
 
@@ -109,7 +111,9 @@ def test_selected_c_marking_editor_commits_only_current_bay_and_reopens(actual_s
         before_replace = marked.stat()
         marked.write_bytes(plain.read_bytes())
         _main_export(host, root, monkeypatch, tmp_path / "marked-c")
-        assert errors and "C_DIVIDER_MARKING_SOURCE_CHANGED" in errors.pop()[1]
+        assert errors and errors.pop()[1] == "中隔板的已保存打標來源已變更。請重新開啟原專案並確認板件後再出圖；本次不覆寫既有圖檔。"
+        assert "C_DIVIDER_MARKING_SOURCE_CHANGED" in caplog.text
+        caplog.clear()
         assert not errors and _bytes(tmp_path / "marked-c") == protected
         marked.write_bytes(source_before[0])
         utime(marked, ns=(before_replace.st_atime_ns, before_replace.st_mtime_ns))
@@ -121,7 +125,30 @@ def test_selected_c_marking_editor_commits_only_current_bay_and_reopens(actual_s
         monkeypatch.setattr(filedialog, "askdirectory", pick_then_drift)
         _phase6_composition(host.fold_designer_app).export_selected_dxf_from_3d()
         root.update()
-        assert errors and "C_DIVIDER_MARKING_SOURCE_CHANGED" in errors.pop()[1]
+        assert errors and errors.pop()[1] == "中隔板的已保存打標來源已變更。請重新開啟原專案並確認板件後再出圖；本次不覆寫既有圖檔。"
+        assert "C_DIVIDER_MARKING_SOURCE_CHANGED" in caplog.text
+        caplog.clear()
+        assert not errors and _bytes(tmp_path / "marked-c") == protected
+        assert not tuple((tmp_path / "marked-c").glob(".whd-export-*"))
+
+        # Simulate a concurrent file replacement at the actual final
+        # publication boundary, after real Engine stages have been produced.
+        from pathlib import Path
+        from gui_modules.project import export_actions
+        marked.write_bytes(source_before[0])
+        utime(marked, ns=(before_replace.st_atime_ns, before_replace.st_mtime_ns))
+        confirmed = []
+        real_commit = export_actions._commit_staged_project_export
+        def commit_then_drift(stage_folder, output_folder, **kwargs):
+            assert len(tuple(Path(stage_folder).glob("*.dxf"))) == len(output)
+            confirmed.append(stage_folder)
+            marked.write_bytes(source_before[0] + b"\n")
+            return real_commit(stage_folder, output_folder, **kwargs)
+        monkeypatch.setattr(export_actions, "_commit_staged_project_export", commit_then_drift)
+        _main_export(host, root, monkeypatch, tmp_path / "marked-c")
+        assert confirmed
+        assert errors and errors.pop()[1] == "中隔板的已保存打標來源已變更。請重新開啟原專案並確認板件後再出圖；本次不覆寫既有圖檔。"
+        assert "C_DIVIDER_MARKING_SOURCE_CHANGED" in caplog.text
         assert not errors and _bytes(tmp_path / "marked-c") == protected
         assert not tuple((tmp_path / "marked-c").glob(".whd-export-*"))
 
