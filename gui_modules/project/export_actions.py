@@ -1122,6 +1122,7 @@ def _export_primary_wire_pull_saved_dxf(self, designer, source):
     controls = getattr(designer, "_wire_pull_source_controls", None)
     parent = getattr(self, "root", None)
     version = None
+    project_path = None
     selective_source = False
     opposed_seal_source = False
 
@@ -1187,7 +1188,7 @@ def _export_primary_wire_pull_saved_dxf(self, designer, source):
             )
         elif selective_source:
             messagebox.showerror("正式 DXF 出圖來源不可用", withdrawal_error_text(exc), parent=parent)
-        elif (saved_guidance := saved_export_error_text(exc)) is not None:
+        elif (saved_guidance := saved_export_error_text(exc, project_path=project_path)) is not None:
             messagebox.showerror("正式 DXF 出圖來源不可用", saved_guidance, parent=parent)
         else:
             messagebox.showerror("正式 DXF 出圖來源不可用", str(exc), parent=parent)
@@ -1260,7 +1261,7 @@ def _export_primary_wire_pull_saved_dxf(self, designer, source):
                   strip_error_text(exc) if version == 26 else
                   withdrawal_error_text(exc) if selective_source else str(exc))
         if not (opposed_seal_source or version == 26 or selective_source):
-            saved_guidance = saved_export_error_text(exc)
+            saved_guidance = saved_export_error_text(exc, project_path=project_path)
             if saved_guidance is not None:
                 detail = saved_guidance
         messagebox.showerror("正式 DXF 出圖失敗", detail, parent=parent)

@@ -546,6 +546,99 @@ def test_v3_hole_defaults_replays_rear_cover_pairs_and_owners(tmp_path):
         api.propose_wire_pull_hole_defaults(source, expected_snapshot=source,
                                             defaults=dict(defaults, anchor_break=float("nan")))
     unconfirmed = read_project(FIXTURE)["snapshot"]
-    with pytest.raises(ValueError, match="WIRE_PULL_HOLE_DEFAULTS_PROJECT_VERSION_UNSUPPORTED"):
-        api.propose_wire_pull_hole_defaults(unconfirmed, expected_snapshot=unconfirmed, defaults=defaults)
+    # Unpaired rear stock now shares the original overlay defaults edit, but
+    # its independent manufacturing guard still rejects the unconfirmed cover.
+    assert api.supports_wire_pull_hole_defaults_source(unconfirmed)
+    assert api.inspect_wire_pull_saved_export(FIXTURE).manufacturing_blocker == "WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED"
     assert V3_FIXTURE.read_bytes() == source_bytes
+
+
+def test_saved_unpaired_rear_overlay_uses_common_hole_defaults_without_qualification(tmp_path):
+    """Real v2 rear cover CHECK uses existing unpaired overlay replay, never formal release."""
+    from dataclasses import replace
+    import ezdxf
+    from ezdxf.lldxf.tagwriter import TagCollector
+
+    source_bytes = FIXTURE.read_bytes()
+    path = tmp_path / 'rear-original.p6fold'
+    path.write_bytes(source_bytes)
+    source = read_project(path)['snapshot']
+    row = source['wire_pull_standard']
+    assert row['version'] == 2
+    old, _ = api.restore_wire_pull_project_snapshot(source)
+    defaults = dict(row['options']['defaults'], fixed_pitch=510., seal_offset=115.,
+                    anchor_break=1050., anchor_near=110., anchor_far=155., anchor_extra=1850.)
+    original_receipt = api.inspect_wire_pull_saved_export(path, expected_snapshot=source)
+    blocker = 'WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED'
+    assert original_receipt.manufacturing_blocker == blocker
+    # Compare the real saved overlay with the original public bare proposal
+    # and original installed-cover transaction, not a second geometry solver.
+    bare_spec = replace(old.spec, rear_flat_cover_thickness_mm=None)
+    bare_proposal = api.propose_wire_pull_holes(bare_spec, old.options, manual=old.manual,
+        overrides=old.overrides, additions=old.additions, removed=old.removed, sizes=old.sizes)
+    original_bare = api.build_wire_pull_project_snapshot(bare_spec,bare_proposal)
+    _, changed_bare = api.propose_wire_pull_hole_defaults(
+        original_bare,expected_snapshot=original_bare,defaults=defaults)
+    expected = api.edit_wire_pull_rear_flat_cover_source(changed_bare, enabled=True,
+        cover_thickness_mm=old.spec.rear_flat_cover_thickness_mm)
+    assert api.supports_wire_pull_hole_defaults_source(source)
+    proposal, candidate=api.propose_wire_pull_hole_defaults(source,expected_snapshot=source,defaults=defaults)
+    assert candidate==expected
+    assert proposal == api.restore_wire_pull_project_snapshot(candidate)[0]
+    updated=candidate['wire_pull_standard']
+    for key in ('version','spec','manual','overrides','additions','removed','sizes','rear_flat_cover'):
+        assert row[key]==updated[key]
+    assert updated['options']['defaults']==defaults and 'rear_fixed_holes' not in updated
+    original_geometry=api.resolve_manufacturing_request(ManufacturingResolveRequest(input_snapshot=source)).geometry
+    new_geometry=api.resolve_manufacturing_request(ManufacturingResolveRequest(input_snapshot=candidate)).geometry
+    assert original_geometry.joints==new_geometry.joints
+    assert original_geometry.part('rear_flat_cover')==new_geometry.part('rear_flat_cover')
+    assert all(original_geometry.part(k).formed_world_triangles==new_geometry.part(k).formed_world_triangles for k in ('head','tail','rear_flat_cover'))
+    saved=write_project(tmp_path/'rear-edited.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':candidate})
+    reopened=read_project(saved)['snapshot']
+    assert reopened==candidate
+    receipt=api.inspect_wire_pull_saved_export(saved,expected_snapshot=reopened)
+    assert receipt.manufacturing_blocker==blocker
+    # Preserve a genuine previously certified five-piece job against both CHECK versions.
+    folder=tmp_path/'prior'
+    v3=api.inspect_wire_pull_saved_export(V3_FIXTURE)
+    assert v3.manufacturing_blocker is None
+    old_paths=api.save_wire_pull_saved_project_dxf(V3_FIXTURE,folder,expected_source_sha256=v3.source_sha256)
+    assert len(old_paths)==5
+    fingerprints=lambda:{p.name:(sha256(p.read_bytes()).hexdigest(),p.stat().st_mtime_ns) for p in folder.glob('*.dxf')}
+    before=fingerprints()
+    for p,r in ((path,original_receipt),(saved,receipt)):
+        with pytest.raises(ValueError,match=blocker):
+            api.save_wire_pull_saved_project_dxf(p,folder,expected_source_sha256=r.source_sha256,overwrite=True)
+        assert fingerprints()==before
+    for p in folder.glob('*.dxf'):
+        d=ezdxf.readfile(p); assert d.units==4 and not d.audit().errors
+    bad=deepcopy(source);bad['wire_pull_standard']['rear_flat_cover']['host_face']='left'
+    with pytest.raises(ValueError,match='WIRE_PULL_REAR_COVER_PROJECT_OWNER_INVALID'):
+        api.propose_wire_pull_hole_defaults(bad,expected_snapshot=bad,defaults=defaults)
+    with pytest.raises(ValueError,match='WIRE_PULL_PROJECT_SOURCE_CHANGED'):
+        api.propose_wire_pull_hole_defaults(source,expected_snapshot=candidate,defaults=defaults)
+    with pytest.raises(ValueError):
+        api.propose_wire_pull_hole_defaults(source,expected_snapshot=source,defaults=dict(defaults,anchor_break=float('nan')))
+    # Withdrawal uses the original source owner, preserving original manual
+    # marks; genuine four-board output remains eligible, and only edited holes
+    # may differ. The CHECK overlay has not gained formal manufacturing status.
+    def real_withdraw(s,name):
+        bare=api.edit_wire_pull_rear_flat_cover_source(s,enabled=False)
+        p=write_project(tmp_path/(name+'.p6fold'),{'schema':PROJECT_SCHEMA,'snapshot':bare})
+        r=api.inspect_wire_pull_saved_export(p)
+        assert r.manufacturing_blocker is None
+        paths=api.save_wire_pull_saved_project_dxf(p,tmp_path/name,expected_source_sha256=r.source_sha256)
+        tags={}
+        for key,output in paths.items():
+            d=ezdxf.readfile(output); a=d.audit()
+            assert d.units==4 and not a.errors and not a.fixes
+            tags[key]=[tuple((t.code,t.value) for t in TagCollector.dxftags(e) if t.code not in (5,330))
+                       for e in d.modelspace()]
+        return bare,tags
+    original_uncovered,original_tags=real_withdraw(source,'original-uncovered')
+    changed_uncovered,changed_tags=real_withdraw(candidate,'edited-uncovered')
+    assert original_uncovered['wire_pull_standard']['manual']==changed_uncovered['wire_pull_standard']['manual']
+    assert set(original_tags)==set(changed_tags)=={'box_body','head','tail','lid'}
+    assert original_tags['head']==changed_tags['head'] and original_tags['tail']==changed_tags['tail']
+    assert path.read_bytes()==source_bytes and FIXTURE.read_bytes()==source_bytes

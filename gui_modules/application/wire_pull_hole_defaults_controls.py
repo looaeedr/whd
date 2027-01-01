@@ -229,10 +229,16 @@ class WirePullHoleDefaultsControls:
         return True
 
     def reset_factory_defaults(self):
+        # Reset abandons this control's draft, not another source preview.
+        owns_preview = (self._pending is not None
+                        and self.designer._phase6_preview_source_result is self._pending[4])
         factory = api.wire_pull_default_hole_options().defaults
         for key, _label in _FIELDS:
             self.fields[key].set(str(getattr(factory, key)))
         self._pending = None
+        if owns_preview:
+            self.designer._phase6_preview_source_result = None
+            self._render_committed()
         self.confirm_button.configure(state="disabled")
         self.cancel_button.configure(state="disabled")
         self.status.set("已填入六項原廠數值，固定孔模式不變。請預覽後再確認。")

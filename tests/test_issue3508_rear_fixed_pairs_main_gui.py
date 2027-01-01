@@ -427,3 +427,81 @@ def test_saved_rear_export_refusal_operator_chinese_and_original_dxfs(
     else:
         assert controller.committed_snapshot() == designer._phase6_input_snapshot == snapshot
     assert _read_verified_v3_dxfs(out) == previous
+
+
+@pytest.mark.requires_tk_display
+@pytest.mark.skipif(not os.environ.get("DISPLAY") and os.name != "nt", reason="requires a live Tk display")
+def test_main_saved_unpaired_rear_defaults_reset_confirm_open_stays_check(tmp_path, monkeypatch):
+    from gui import Phase6PrimaryApplication
+    import ezdxf
+    source_bytes=FIXTURE.read_bytes()
+    source_path=tmp_path/'rear-unconfirmed.p6fold'; source_path.write_bytes(source_bytes)
+    source=read_project(source_path)['snapshot']
+    defaults=dict(source['wire_pull_standard']['options']['defaults'],fixed_pitch=510.,seal_offset=115.,
+                  anchor_break=1050.,anchor_near=110.,anchor_far=155.,anchor_extra=1850.)
+    old_dir=tmp_path/'prior'
+    old_receipt=api.inspect_wire_pull_saved_export(V3_FIXTURE)
+    assert old_receipt.manufacturing_blocker is None
+    api.save_wire_pull_saved_project_dxf(V3_FIXTURE,old_dir,expected_source_sha256=old_receipt.source_sha256)
+    fingerprints=lambda:{p.name:(sha256(p.read_bytes()).hexdigest(),p.stat().st_mtime_ns) for p in old_dir.glob('*.dxf')}
+    old_fps=fingerprints(); assert len(old_fps)==5
+    root=tk.Tk();root.geometry("1400x900+0+0")
+    errors=[];callback_errors=[]
+    root.report_callback_exception=lambda *args:callback_errors.append(args)
+    monkeypatch.setattr(messagebox,'showerror',lambda *args,**kw:errors.append(args))
+    monkeypatch.setattr(messagebox,'showinfo',lambda *a,**kw:None)
+    try:
+        host=Phase6PrimaryApplication(root);root.update()
+        app=host.fold_designer_app;controller=host.project_controller
+        _open_main_project(app,root,monkeypatch,source_path)
+        assert controller.committed_snapshot()==source and not errors and not callback_errors
+        if not app.parameter_settings_window.winfo_viewable():
+            app.parameter_lock_button.invoke();root.update()
+        controls=app._wire_pull_source_controls._hole_defaults_controls
+        assert controls.frame.winfo_viewable() and all(w.instate(('!disabled',)) for w in controls.entries.values())
+        original_result=app._phase6_committed_source_result
+        original_mesh=tuple(app.final_scene_view.last_cutting_mesh)
+        def preview():
+            for k,v in defaults.items():
+                controls.fields[k].set(str(v))
+            assert controls.preview_button.invoke()==1;root.update()
+            assert controls._pending and controller.committed_snapshot()==source
+            assert app._phase6_preview_source_result is controls._pending[4]
+            assert tuple(app.final_scene_view.last_cutting_mesh)!=original_mesh
+        preview()
+        controls.reset_button.invoke();root.update()
+        # Reset changes input values only. It must discard its abandoned
+        # geometry preview, not leave a stale assembly displayed as current.
+        assert controls._pending is None and app._phase6_preview_source_result is None
+        assert app._phase6_committed_source_result is original_result
+        assert tuple(app.final_scene_view.last_cutting_mesh)==original_mesh and controller.committed_snapshot()==source
+        assert all(float(controls.fields[k].get())==v for k,v in source['wire_pull_standard']['options']['defaults'].items())
+        preview()
+        controls.cancel_button.invoke();root.update()
+        assert not controls._pending and controller.committed_snapshot()==source
+        assert tuple(app.final_scene_view.last_cutting_mesh)==original_mesh
+        preview()
+        controls.confirm_button.invoke();root.update()
+        assert not errors and not callback_errors
+        candidate=controller.committed_snapshot()
+        assert candidate['wire_pull_standard']['version']==2
+        assert candidate['wire_pull_standard']['options']['defaults']==defaults
+        assert candidate['wire_pull_standard']['rear_flat_cover']==source['wire_pull_standard']['rear_flat_cover']
+        assert candidate['wire_pull_standard']['manual']==source['wire_pull_standard']['manual']
+        assert 'rear_fixed_holes' not in candidate['wire_pull_standard']
+        saved=tmp_path/'rear-edited.p6fold'
+        _save_as_main_project(app,root,monkeypatch,saved)
+        assert read_project(saved)['snapshot']==candidate
+        _open_main_project(app,root,monkeypatch,saved)
+        assert controller.committed_snapshot()==candidate and not errors and not callback_errors
+        assert {k:float(app._wire_pull_source_controls._hole_defaults_controls.fields[k].get()) for k in defaults}==defaults
+        assert api.inspect_wire_pull_saved_export(saved).manufacturing_blocker=='WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED'
+        monkeypatch.setattr(filedialog,'askdirectory',lambda **_:pytest.fail('unpaired source must not open formal chooser'))
+        monkeypatch.setattr(filedialog,'asksaveasfilename',lambda **_:pytest.fail('unpaired source must not open formal chooser'))
+        app.output_export_button.invoke();root.update()
+        assert len(errors)==1 and '後蓋' in str(errors[0]) and '配對孔' in str(errors[0])
+        assert not callback_errors and fingerprints()==old_fps and source_path.read_bytes()==source_bytes
+        for p in old_dir.glob('*.dxf'):
+            d=ezdxf.readfile(p); a=d.audit(); assert d.units==4 and not a.errors and not a.fixes
+    finally:
+        root.destroy()
