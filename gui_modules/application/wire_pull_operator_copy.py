@@ -637,6 +637,45 @@ def withdrawal_error_text(error: Exception) -> str:
 
 
 
+def single_cover_seal_error_text(error: Exception) -> str:
+    '''Display the existing left/right/rear seal rejection; never alter its decision.'''
+    detail = str(error)
+    if detail in (
+        '請先確認或取消目前變更。', '請先確認一片符合條件的平蓋。',
+        '請先預覽側蓋封印變更。', '封印孔輸入已變更；請重新預覽。',
+        '請選後蓋封印孔的水平或垂直留邊。', '封印孔距角端請輸入毫米數。',
+        '封印孔格式：識別,U,V；每列一組。',
+    ):
+        return detail
+    _LOG.warning('Wire-pull single cover seal rejected: %s', detail)
+    if detail == 'WIRE_PULL_HOLE_DEFAULTS_UNSAVED_PREVIEW':
+        return '請先確認或取消孔距預設的預覽，再設定封印孔。'
+    if detail == 'WIRE_PULL_FIXED_GROUP_SOURCE_STALE' or detail.endswith('SOURCE_CHANGED'):
+        return '封印孔專案來源已變更，請重新開啟專案後再預覽。'
+    if detail.endswith('RAIL_OFFSET_INVALID'):
+        return '封印孔距角端的數值無效，請輸入符合實際留邊的毫米數。'
+    if detail.endswith('RAIL_OFFSET_EXCEEDS_SPAN'):
+        return '封印孔距角端超出可用留邊長度，請縮短距離再預覽。'
+    if detail.endswith('RETAINED_RIM_REQUIRED'):
+        return '找不到合法的開口留邊，不能排封印孔。'
+    if detail.endswith(('GROUP_DUPLICATE', 'GROUP_CONFLICT')):
+        return '封印孔組識別重複或與原孔組衝突，請修改識別後再預覽。'
+    if detail.endswith(('CONTACT_INSUFFICIENT', 'MATERIAL_OR_MARKING_CONFLICT',
+                        'THROUGH_MATERIAL_UNVERIFIED', 'GROUPS_OVERLAP')):
+        return '封印孔與既有孔、開口、打標或可用板料衝突，請調整後再預覽。'
+    if detail.endswith(('POSITIONS_REQUIRED', 'POSITIONS_INVALID')):
+        return '封印孔位置未指定或格式無效，請輸入識別及有效 U/V 數值。'
+    if detail.endswith(('DIAGONAL_INVALID', 'DIRECTION_OR_DIAGONAL_INVALID')):
+        return '封印孔留邊或對角方向無效，請重新選擇。'
+    if detail.endswith(('PROJECT_REQUIRED', 'FACE_REQUIRED', 'SINGLE_LEFT_COVER_REQUIRED',
+                        'SINGLE_RIGHT_COVER_REQUIRED', 'SINGLE_CONFIRMED_REAR_REQUIRED',
+                        'JOINT_SOURCE_REQUIRED')):
+        return '封印孔缺少已確認的單一平蓋或原實體來源，請重新選取並確認。'
+    if isinstance(error, OSError):
+        return '無法讀取封印孔專案，請檢查檔案位置及存取權限。'
+    return '封印孔未變更，請核對已存來源、封印孔位置與留邊設定。'
+
+
 def opposed_seal_error_text(error: Exception) -> str:
     detail = str(error)
     if detail in ('請先確認或取消目前變更。', '請先預覽側蓋封印變更。',

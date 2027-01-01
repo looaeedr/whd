@@ -60,8 +60,23 @@ def test_main_rear_seal_confirm_cancel_open_formal_and_disabled(tmp_path, monkey
             control.left_seal_flip.set(True)
 
         set_recipe()
+        control.left_seal_offset.set('99999')
+        caplog.clear()
+        control.left_seal_preview_button.invoke()
+        assert not control._left_seal_pending and '封印' in control.status.get() and '距' in control.status.get()
+        assert 'WIRE_PULL_REAR_SEAL_RAIL_OFFSET_INVALID' in caplog.text
+        assert 'WIRE_PULL_' not in control.status.get() and signature()==old
+        set_recipe()
         control.left_seal_preview_button.invoke()
         assert control._left_seal_pending, control.status.get()
+        caplog.clear()
+        path.write_bytes(original_bytes+b'\n')
+        control.left_seal_confirm_button.invoke()
+        assert control._left_seal_pending and controller.committed_snapshot()==base
+        assert '來源已變更' in control.status.get() and '重新' in control.status.get()
+        assert 'WIRE_PULL_REAR_SEAL_SOURCE_CHANGED' in caplog.text and 'WIRE_PULL_' not in control.status.get()
+        assert path.read_bytes()==original_bytes+b'\n' and signature()==old
+        path.write_bytes(original_bytes)
         control.rear_seal_rail.set('垂直')
         control.left_seal_confirm_button.invoke()
         assert '重新預覽' in control.status.get(), control.status.get()
@@ -265,3 +280,90 @@ def test_main_saved_v15_defaults_preserve_seal_reopen_and_formal_dxf(tmp_path, m
         assert path.read_bytes() == original_bytes and fingerprint() == before
     finally:
         root.destroy()
+
+
+@pytest.mark.parametrize("side", ("rear", "left", "right"))
+def test_single_cover_seal_real_refusals_are_operator_chinese(tmp_path, side, caplog):
+    """Real persisted single-cover stocks and actual Engine preview/Confirm."""
+    from copy import deepcopy
+    from pathlib import Path
+    from types import SimpleNamespace
+    import ezdxf
+    from ae_engine import WirePullBoxSpec
+    from phase6_project_file import PROJECT_SCHEMA, write_project
+    from phase6_project_controller import Phase6ProjectController
+    from gui_modules.application.wire_pull_source_controls import WirePullSourceControls
+
+    if side == "rear":
+        base = read_project(V3_FIXTURE)["snapshot"]
+        valid_offset = "16"
+    else:
+        spec = WirePullBoxSpec(637,411,223,3)
+        proposal = api.propose_wire_pull_holes(spec)
+        if side == "left":
+            proposal = api.set_wire_pull_left_opening(proposal,flat_bounds=(80.,100.,185.,290.))
+            base = api.edit_wire_pull_left_flat_cover_source(
+                api.build_wire_pull_project_snapshot(spec,proposal),enabled=True,cover_thickness_mm=3)
+        else:
+            proposal = api.set_wire_pull_right_opening(proposal,flat_bounds=(900.,100.,960.,290.))
+            base = api.edit_wire_pull_right_flat_cover_source(
+                api.build_wire_pull_project_snapshot(spec,proposal),enabled=True,cover_thickness_mm=4)
+        valid_offset = "105"
+    path = Path(write_project(tmp_path/"base.p6fold",{"schema":PROJECT_SCHEMA,"snapshot":base}))
+    receipt = api.inspect_wire_pull_saved_export(path)
+    out = tmp_path/"original-dxf"
+    api.save_wire_pull_saved_project_dxf(path,out,expected_source_sha256=receipt.source_sha256)
+    files = list(out.glob("*.dxf"))
+    assert len(files) == 5
+    for f in files:
+        d=ezdxf.readfile(f)
+        assert d.units==4 and not d.audit().errors
+    def fp(f):
+        return sha256(f.read_bytes()).hexdigest(),f.stat().st_mtime_ns
+    old = {f:fp(f) for f in files}
+    raw = path.read_bytes()
+
+    control = WirePullSourceControls.__new__(WirePullSourceControls)
+    controller = Phase6ProjectController(read_project=read_project,write_project=write_project,
+                                            schema=PROJECT_SCHEMA,route_wire_pull=True)
+    controller.load_wire_pull_preview(path)
+    snapshot=controller.committed_snapshot()
+    designer = SimpleNamespace(_phase6_input_snapshot=deepcopy(snapshot),_wire_pull_source_controls=control)
+    control.controller=controller
+    control.designer=designer
+    control.host=SimpleNamespace(fold_designer_app=designer)
+    control._source_snapshot=deepcopy(snapshot)
+    control._source_epoch=controller.project_load_epoch
+    control._hole_defaults_controls=None
+    control._dirty=False
+    control._dirty_fields=set()
+    control._preview=control._left_seal_pending=None
+    control._seal_side=side
+    interp=tk.Tcl()
+    control.status=tk.StringVar(interp)
+    control.left_seal_enabled=tk.BooleanVar(interp,value=True)
+    control.left_seal_auto=tk.BooleanVar(interp,value=True)
+    control.left_seal_offset=tk.StringVar(interp,value="99999")
+    control.left_seal_flip=tk.BooleanVar(interp,value=True)
+    control.rear_seal_rail=tk.StringVar(interp,value="水平")
+    rendered=[]
+    control._display=lambda proposal,result,**kw: rendered.append((proposal,result))
+    caplog.clear()
+    assert not control.preview_left_seal()
+    prefix="WIRE_PULL_"+side.upper()+"_SEAL_"
+    expected_offset = prefix+("RAIL_OFFSET_INVALID" if side=="rear" else "RAIL_OFFSET_EXCEEDS_SPAN")
+    first=(control.status.get(),expected_offset in caplog.text)
+    assert not rendered and control._left_seal_pending is None and control._preview is None
+    assert controller.committed_snapshot()==snapshot
+    control.left_seal_offset.set(valid_offset)
+    assert control.preview_left_seal(),control.status.get()
+    assert control._left_seal_pending and control._preview and len(rendered)==1
+    caplog.clear()
+    path.write_bytes(raw+b"\n")
+    assert not control.confirm_left_seal()
+    second=(control.status.get(),prefix+"SOURCE_CHANGED" in caplog.text)
+    assert path.read_bytes()==raw+b"\n" and controller.committed_snapshot()==snapshot
+    assert {f:fp(f) for f in files}==old
+    path.write_bytes(raw)
+    assert "封印" in first[0] and "距" in first[0] and first[1] and "WIRE_PULL_" not in first[0],first
+    assert "來源已變更" in second[0] and "重新" in second[0] and second[1] and "WIRE_PULL_" not in second[0],second
