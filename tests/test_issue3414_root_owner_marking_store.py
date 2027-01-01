@@ -32,7 +32,7 @@ def test_strict_schema_and_scoped_read_through_without_migration():
             api.normalize_workspace_root_marking_store(raw)
 
 
-def test_native_same_store_two_boards_replay_edit_replace_and_legacy_clear(tmp_path, monkeypatch):
+def test_native_same_store_two_boards_replay_edit_replace_and_legacy_clear(tmp_path, monkeypatch, caplog):
     import tkinter as tk
     from tkinter import filedialog, messagebox
     import fold_designer_bridge as bridge
@@ -78,6 +78,7 @@ def test_native_same_store_two_boards_replay_edit_replace_and_legacy_clear(tmp_p
         def checked_ink(path, expected):
             doc = ezdxf.readfile(path)
             assert doc.header["$INSUNITS"] == 4
+            assert not doc.audit().errors
             assert len(doc.modelspace().query('*[layer=="CUTTING"]')) == 4
             assert len(doc.modelspace().query('*[layer=="BEND"]')) == 9
             ink = tuple(doc.modelspace().query('LWPOLYLINE[layer=="MARKING"]'))
@@ -152,7 +153,7 @@ def test_native_same_store_two_boards_replay_edit_replace_and_legacy_clear(tmp_p
         assert not errors, errors
         checked_ink(both / "head.dxf", marks["head"])
         checked_ink(both / "tail.dxf", marks["tail"])
-        old = {p.name: p.read_bytes() for p in both.iterdir()}
+        old = {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in both.iterdir()}
         assert len(old) == 2
 
         from ae_engine import manufacturing_verification
@@ -171,8 +172,11 @@ def test_native_same_store_two_boards_replay_edit_replace_and_legacy_clear(tmp_p
         with monkeypatch.context() as scoped:
             scoped.setattr(manufacturing_verification, "verify_saved_part_render_data_dxf", corrupt_after_readback)
             export_both(both)
-        assert damaged and "WHD_STAGED_DXF_VERIFIED_BYTES_CHANGED" in str(errors), errors
-        assert {p.name: p.read_bytes() for p in both.iterdir()} == old
+        assert damaged
+        assert {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in both.iterdir()} == old
+        assert len(errors) == 1 and "暫存檔案與引擎回報不一致" in errors[0][1], errors
+        assert "WHD_STAGED_DXF_VERIFIED_BYTES_CHANGED" not in errors[0][1]
+        assert "WHD_STAGED_DXF_VERIFIED_BYTES_CHANGED" in caplog.text
         errors.clear()
 
         # Same saved bytes and occupant IDs in a different physical project
@@ -197,7 +201,7 @@ def test_native_same_store_two_boards_replay_edit_replace_and_legacy_clear(tmp_p
         assert len(switch) == 1 and host.project_controller.project_load_epoch > active_epoch
         assert host.project_controller.project_path == str(other_path)
         assert "DXF 出圖專案已切換" in str(errors), errors
-        assert {p.name: p.read_bytes() for p in both.iterdir()} == old
+        assert {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in both.iterdir()} == old
         errors.clear()
         open_path(stored_path)
 

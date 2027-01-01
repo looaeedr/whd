@@ -126,3 +126,14 @@ def test_primary_marked_head_only(tmp_path, monkeypatch):
         assert before == {p.name:(sha256(p.read_bytes()).hexdigest(), p.stat().st_mtime_ns) for p in out.iterdir()}
     finally:
         root.destroy()
+
+
+@pytest.mark.requires_tk_display
+def test_primary_root_marking_stage_integrity_warning(tmp_path, monkeypatch, caplog):
+    """Protect two verified ordinary endcaps through the real selected-DXF path."""
+    from tests.test_issue3414_root_owner_marking_store import (
+        test_native_same_store_two_boards_replay_edit_replace_and_legacy_clear,
+    )
+    test_native_same_store_two_boards_replay_edit_replace_and_legacy_clear(
+        tmp_path, monkeypatch, caplog,
+    )
