@@ -519,7 +519,7 @@ def test_main_left_opening_save_open_and_formal_export(tmp_path, monkeypatch):
     reason="requires native Tk on Windows or an X display on Linux",
 )
 def test_main_left_face_cancel_same_round_replace_save_open_and_export_gate(
-    tmp_path, monkeypatch,
+    tmp_path, monkeypatch, caplog,
 ):
     import gui
     from tests.test_issue3508_wire_pull_front_face_selection import _click_face
@@ -586,7 +586,8 @@ def test_main_left_face_cancel_same_round_replace_save_open_and_export_gate(
         controls.preview_button.invoke()
         root.update()
         assert controls._preview is None
-        assert "WIRE_PULL_LEFT_OPENING_BOUNDS_REQUIRED" in controls.status.get()
+        assert '左側' in controls.status.get() and 'WIRE_PULL_' not in controls.status.get()
+        assert 'WIRE_PULL_LEFT_OPENING_BOUNDS_REQUIRED' in caplog.text
         assert controller.committed_snapshot() == initial
 
         # First commit attempt is previewed then canceled. Only this left draft
@@ -670,7 +671,7 @@ def test_main_left_face_cancel_same_round_replace_save_open_and_export_gate(
     sys.platform.startswith("linux") and not os.environ.get("DISPLAY"),
     reason="requires native Tk on Windows or an X display on Linux",
 )
-def test_main_right_3d_selection_cancel_confirm_save_open_and_formal_export(tmp_path, monkeypatch):
+def test_main_right_3d_selection_cancel_confirm_save_open_and_formal_export(tmp_path, monkeypatch, caplog):
     import gui
     from tests.test_issue3508_wire_pull_front_face_selection import _click_face
 
@@ -718,7 +719,8 @@ def test_main_right_3d_selection_cancel_confirm_save_open_and_formal_export(tmp_
         controls.preview_button.invoke()
         root.update()
         assert controls._preview is None
-        assert "WIRE_PULL_RIGHT_OPENING_BOUNDS_REQUIRED" in controls.status.get()
+        assert '右側' in controls.status.get() and 'WIRE_PULL_' not in controls.status.get()
+        assert 'WIRE_PULL_RIGHT_OPENING_BOUNDS_REQUIRED' in caplog.text
         assert controller.committed_snapshot() == snapshot
         for key, value in zip(("left", "bottom", "right", "top"), bounds):
             controls.right_opening_fields[key].set(str(value))
