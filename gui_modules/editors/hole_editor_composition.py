@@ -2090,7 +2090,8 @@ def _install_manual_marking_actions(s):
                 labels={"base_plate":"底板","box_body:left_side":"箱身左側片",
                         "box_body:back":"箱身後片","box_body:right_side":"箱身右側片"}
                 ordinary_labels={"head":"封頭","tail":"封尾","door":"門板","base_plate":"底板"}
-                kinds={"line":"直線","circle":"圓","l":"L","cross":"十字","pair_l":"雙L","four_l":"四角L"}
+                kinds={"line":"直線","circle":"圓","l":"L 形","cross":"十字",
+                       "pair_l":"一對 L 形","quad_l":"四角 L 形","four_l":"四角 L 形"}
 
                 def describe_rows(options):
                     lines=[]
