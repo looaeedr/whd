@@ -707,7 +707,9 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # Run 52818190962: lane 13 exit 124 at 2100s, 99%; whole suite 422.67s; lane 11 844.76s.
     "tests/test_issue3508_manual_hole_editor_source.py": 11,
     "tests/test_issue3508_primary_fixed_group_batch.py": 4,
-    "tests/test_issue3508_primary_source_workspace.py": 9,
+    # Run 53120258894: lane 9 exit 124 at 96%, complete workspace suite
+    # 251.85s; lane 13 passed in 1067.90s. Keep the whole suite intact.
+    "tests/test_issue3508_primary_source_workspace.py": 13,
     "tests/test_issue3508_wire_pull_physical_face_selection_engine_api.py": 11,
     # Run 52873026050: lane 10 timed out at 99%; whole suite ~325s, lane 6 920.44s.
     "tests/test_issue3508_rear_fixed_pairs_project_persistence.py": 6,
@@ -750,7 +752,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # pytest baselines were 666.61s and 457.29s, both below the 1200s limit.
     "tests/test_issue3508_head_fastener_v18_engine.py": 7,
     # #3653: lane 6 reached 1500s twice. Lane 15 observed max 1010s; node ~247–267s in hosted CI.
-    "tests/test_issue3508_head_fastener_v18_main.py": 9,
+    # Same run: complete v18 suite 265.41s; lane 8 passed in 982.40s.
+    "tests/test_issue3508_head_fastener_v18_main.py": 8,
     # #3508 tail v18: #3603 measured lanes 10=561s and 11=501s.
     "tests/test_issue3508_tail_fastener_v18_engine.py": 1,
     "tests/test_issue3508_tail_fastener_v18_main.py": 15,
