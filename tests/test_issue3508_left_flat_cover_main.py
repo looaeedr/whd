@@ -201,7 +201,7 @@ def test_engine_left_external_flat_cover_check_save_open_selection_and_export_ga
 @pytest.mark.skipif(sys.platform.startswith('linux') and not os.environ.get('DISPLAY'),
                     reason='requires native Tk or X display')
 def test_main_left_flat_cover_confirm_cancel_save_open_and_export_block(
-        tmp_path, monkeypatch):
+        tmp_path, monkeypatch, caplog):
     import gui
 
     source = _source()
@@ -272,7 +272,8 @@ def test_main_left_flat_cover_confirm_cancel_save_open_and_export_block(
         controls.confirm_button.invoke()
         root.update()
         assert controller.committed_snapshot() == source
-        assert 'WIRE_PULL_INVALID_DIMENSION' in controls.status.get()
+        assert '左蓋板厚' in controls.status.get() and 'WIRE_PULL_' not in controls.status.get()
+        assert 'WIRE_PULL_INVALID_DIMENSION' in caplog.text
         controls.left_cover_thickness.set('4')
         controls.preview_button.invoke()
         root.update()

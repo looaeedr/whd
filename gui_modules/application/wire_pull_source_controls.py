@@ -15,7 +15,7 @@ from gui_modules.application.wire_pull_operator_copy import (
     head_tail_fastener_manufacturing_source_error_text,
     folded_pair_withdrawal_error_text, opposed_seal_error_text, single_cover_seal_error_text,
     strip_error_text, withdrawal_error_text, part_fold_error_text,
-    rear_cover_transaction_error_text,
+    rear_cover_transaction_error_text, ordinary_source_error_text,
     three_cover_source_error_text, side_anchor_error_text, manual_hole_error_text,
     multiple_cover_operation_error_text,
     head_tail_cover_preview_text, head_tail_cover_error_text, rear_corner_error_text,
@@ -4298,7 +4298,7 @@ class WirePullSourceControls:
                 return False
             self.status.set(
                 fixed_group_error_text(exc)
-                if str(exc) == 'WIRE_PULL_FIXED_GROUP_SOURCE_STALE' else str(exc)
+                if str(exc) == 'WIRE_PULL_FIXED_GROUP_SOURCE_STALE' else ordinary_source_error_text(exc)
             )
             return False
 

@@ -165,7 +165,7 @@ def test_tail_opening_uses_canonical_outer_material_persists_and_exports(tmp_pat
     sys.platform.startswith("linux") and not os.environ.get("DISPLAY"),
     reason="requires native Tk on Windows or an X display on Linux",
 )
-def test_main_tail_opening_cancel_confirm_save_open_and_formal_export(tmp_path, monkeypatch):
+def test_main_tail_opening_cancel_confirm_save_open_and_formal_export(tmp_path, monkeypatch, caplog):
     import gui
     from phase6_project_file import read_project
 
@@ -219,7 +219,8 @@ def test_main_tail_opening_cancel_confirm_save_open_and_formal_export(tmp_path, 
         controls.tail_opening_fields["left"].set("40")
         controls.preview_button.invoke()
         root.update()
-        assert "WIRE_PULL_TAIL_OPENING_BOUNDS_REQUIRED" in controls.status.get()
+        assert '封尾下面' in controls.status.get() and 'WIRE_PULL_' not in controls.status.get()
+        assert 'WIRE_PULL_TAIL_OPENING_BOUNDS_REQUIRED' in caplog.text
         assert controller.committed_snapshot() == snapshot
 
         geometry = designer._phase6_committed_source_result.geometry

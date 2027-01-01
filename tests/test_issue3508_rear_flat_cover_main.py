@@ -123,7 +123,8 @@ def exercise_main(source, original, opened, old_dxfs, tmp_path, monkeypatch, cap
         # Invalid thickness cannot replace the prior source/result.
         controls.cover_thickness.set('0');controls.confirm_button.invoke();root.update()
         assert controller.committed_snapshot()==two and source.read_bytes()==before
-        assert 'rear_cover_thickness' in controls.status.get(), controls.status.get()
+        assert '後蓋板厚' in controls.status.get() and 'WIRE_PULL_' not in controls.status.get()
+        assert 'WIRE_PULL_INVALID_DIMENSION: rear_cover_thickness' in caplog.text
         controls.cover_thickness.set('4');controls.confirm_button.invoke();root.update()
         view(4,four)
         assert four['wire_pull_standard']['manual']==two['wire_pull_standard']['manual']
@@ -133,14 +134,14 @@ def exercise_main(source, original, opened, old_dxfs, tmp_path, monkeypatch, cap
         saved=tmp_path/'main-save-as-4.p6fold'
         monkeypatch.setattr(filedialog,'asksaveasfilename',lambda **kw:str(saved))
         designer.project_file_menu.invoke(2);root.update()
-        assert read_project(saved)['snapshot']==four and json.loads(saved.read_text())['final_geometry']=={}
+        assert read_project(saved)['snapshot']==four and json.loads(saved.read_text(encoding="utf-8"))['final_geometry']=={}
         controls=open_main(saved);view(4,four)
         assert float(controls.cover_thickness.get())==4
         assert not messages, messages
         # Corrupt a detached on-disk source. Original working source/path and files survive.
         bad=tmp_path/'wrong-owner.p6fold'
-        raw=json.loads(saved.read_text());raw['snapshot']['wire_pull_standard']['rear_flat_cover']['host_face']='right'
-        bad.write_text(json.dumps(raw,ensure_ascii=False))
+        raw=json.loads(saved.read_text(encoding="utf-8"));raw['snapshot']['wire_pull_standard']['rear_flat_cover']['host_face']='right'
+        bad.write_text(json.dumps(raw,ensure_ascii=False), encoding="utf-8")
         files_before=fingerprints((source,saved,bad))
         caplog.clear()
         open_main(bad)
@@ -257,9 +258,9 @@ def test_project_read_refusal_is_chinese_and_keeps_original_project(
     if reason == "rear_owner":
         cover = api.edit_wire_pull_rear_flat_cover_source(opening, enabled=True, cover_thickness_mm=2)
         write_project(bad, {"schema": PROJECT_SCHEMA, "snapshot": cover})
-        raw = json.loads(bad.read_text())
+        raw = json.loads(bad.read_text(encoding="utf-8"))
         raw["snapshot"]["wire_pull_standard"]["rear_flat_cover"]["host_face"] = "right"
-        bad.write_text(json.dumps(raw, ensure_ascii=False))
+        bad.write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
         expected = ("後蓋", "來源", "請重新")
         exc_type = ValueError
     elif reason == "folded_source":
@@ -274,9 +275,9 @@ def test_project_read_refusal_is_chinese_and_keeps_original_project(
             _source(), host_identity=("box_body", "left"), host_edge="u_min", fold_axis="X",
             profile=profile, span=100, thickness=4, joint=joint)
         write_project(bad, {"schema": PROJECT_SCHEMA, "snapshot": saved})
-        raw = json.loads(bad.read_text())
+        raw = json.loads(bad.read_text(encoding="utf-8"))
         raw["snapshot"]["wire_pull_standard"]["spec"]["width"] += 1
-        bad.write_text(json.dumps(raw, ensure_ascii=False))
+        bad.write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
         expected = ("折蓋", "來源", "請重新")
         exc_type = ValueError
     elif reason == "shared_strip":
@@ -289,9 +290,9 @@ def test_project_read_refusal_is_chinese_and_keeps_original_project(
             screws=(StripScrewPlacement("a", 0, 117., 180., 9., 13., 0, 5.1),
                     StripScrewPlacement("b", 1, 143., 180., 9., 13., 90, 5.1)))
         write_project(bad, {"schema": PROJECT_SCHEMA, "snapshot": saved})
-        raw = json.loads(bad.read_text())
+        raw = json.loads(bad.read_text(encoding="utf-8"))
         raw["snapshot"]["wire_pull_standard"]["left_shared_opening_strip_check"]["base_sha256"] = "0"*64
-        bad.write_text(json.dumps(raw, ensure_ascii=False))
+        bad.write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
         expected = ("共開口固定條", "板件來源與原專案不一致", "重新選擇有效的原始存檔")
         exc_type = ValueError
     elif reason == "invalid_json":
@@ -302,15 +303,15 @@ def test_project_read_refusal_is_chinese_and_keeps_original_project(
         expected = ("找不到", "專案檔案", "請重新")
         exc_type = FileNotFoundError
     elif reason == "schema":
-        raw = json.loads(source.read_text())
+        raw = json.loads(source.read_text(encoding="utf-8"))
         raw["schema"] = "unknown_schema"
-        bad.write_text(json.dumps(raw, ensure_ascii=False))
+        bad.write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
         expected = ("專案格式", "不支援", "請重新")
         exc_type = ValueError
     else:
-        raw = json.loads(source.read_text())
+        raw = json.loads(source.read_text(encoding="utf-8"))
         raw.pop("snapshot")
-        bad.write_text(json.dumps(raw, ensure_ascii=False))
+        bad.write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
         expected = ("專案資料未通過驗證", "重新選擇有效的原始存檔", "診斷紀錄")
         exc_type = ValueError
     originals = fingerprints(p for p in (source, bad) if p.exists())
@@ -409,3 +410,103 @@ def test_rear_cover_confirm_rejects_unconfirmed_dimensions_in_chinese(tmp_path, 
     assert "請先確認或取消" in ctl.status.get() and "原板" in ctl.status.get(), ctl.status.get()
     assert "WIRE_PULL_" not in ctl.status.get()
     assert "WIRE_PULL_REAR_COVER_PROJECT_SOURCE_REQUIRED" in caplog.text
+
+
+def test_shared_opening_and_flat_cover_refusals_are_chinese(tmp_path, caplog):
+    """Real Tcl inputs and shared Preview/Confirm; original source and four DXFs stay intact."""
+    from types import SimpleNamespace
+    import ezdxf
+    from ae_engine import WirePullBoxSpec
+    from gui_modules.application.wire_pull_source_controls import WirePullSourceControls
+    from phase6_project_controller import Phase6ProjectController
+
+    spec = WirePullBoxSpec(637, 411, 223, 3)
+    original = api.propose_wire_pull_holes(spec)
+    saved = api.build_wire_pull_project_snapshot(spec, original)
+    source = write_project(tmp_path / 'original.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': saved})
+    out = tmp_path / 'original-dxf'
+    receipt = api.inspect_wire_pull_saved_export(source)
+    assert receipt.manufacturing_blocker is None
+    assert len(api.save_wire_pull_saved_project_dxf(source, out, expected_source_sha256=receipt.source_sha256)) == 4
+    before = fingerprints([source, *out.glob('*.dxf')])
+
+    ctl = WirePullSourceControls.__new__(WirePullSourceControls)
+    ctl.controller = Phase6ProjectController(read_project=read_project, write_project=write_project,
+                                              schema=PROJECT_SCHEMA, route_wire_pull=True)
+    ctl.controller.load_wire_pull_preview(source)
+    ctl.designer = SimpleNamespace(_phase6_input_snapshot=deepcopy(saved))
+    ctl.designer._wire_pull_source_controls = ctl
+    ctl.host = SimpleNamespace(fold_designer_app=ctl.designer)
+    ctl._source_snapshot = deepcopy(saved)
+    ctl._source_epoch = ctl.controller.project_load_epoch
+    ctl._committed_proposal = original
+    ctl._draft_removed = tuple(original.removed)
+    ctl._source_opening_bounds = api.project_wire_pull_opening_controls(saved)[1]
+    ctl._dirty_fields = set()
+    for name in ('_preview', '_flat_cover_fold_edit', '_pending_part_fold_edit',
+                 '_independent_pending', '_independent_detached_pending', '_right_strip_pending',
+                 '_strip_pending', '_corner_preview_active', '_head_tail_check_pending',
+                 '_folded_pair_pending', '_left_pair_pending', '_fixed_pair_check',
+                 '_left_seal_pending', '_hole_defaults_controls', '_mesh_selected_face'):
+        setattr(ctl, name, None)
+    tcl = tk.Tcl()
+    ctl.status = tk.StringVar(tcl)
+    ctl._assembly_face_mode = tk.StringVar(tcl, value='opening')
+    ctl.front_seal_enabled = tk.BooleanVar(tcl, value=original.options.seal)
+    ctl.cover_enabled = tk.BooleanVar(tcl)
+    ctl.cover_thickness = tk.StringVar(tcl)
+    ctl.fields = {name: tk.StringVar(tcl, value=getattr(spec, name))
+                  for name in ('width', 'height', 'depth', 'thickness')}
+    for side in ('left', 'right'):
+        setattr(ctl, side + '_cover_enabled', tk.BooleanVar(tcl))
+        setattr(ctl, side + '_cover_thickness', tk.StringVar(tcl))
+    for name in ('rear', 'right', 'left', 'head', 'tail'):
+        setattr(ctl, name + '_opening_enabled', tk.BooleanVar(tcl))
+        setattr(ctl, name + '_opening_fields', {str(i): tk.StringVar(tcl) for i in range(4)})
+        setattr(ctl, name + '_face_bounds', tk.StringVar(tcl))
+    observed = []
+    def refused(callback, diagnostic, phrase):
+        caplog.clear()
+        assert not callback()
+        observed.append((ctl.status.get(), diagnostic, phrase, diagnostic in caplog.text))
+        assert ctl._preview is None and ctl.controller.committed_snapshot() == saved
+        assert fingerprints([source, *out.glob('*.dxf')]) == before
+
+    # One shared formatting/preview rule, not five different manufacturing formulas.
+    for name, label in (('rear', '後面'), ('right', '右側'), ('left', '左側'),
+                        ('head', '封頭上面'), ('tail', '封尾下面')):
+        enabled = getattr(ctl, name + '_opening_enabled')
+        fields = getattr(ctl, name + '_opening_fields')
+        enabled.set(True)
+        fields['0'].set('40')
+        refused(ctl.preview, f'WIRE_PULL_{name.upper()}_OPENING_BOUNDS_REQUIRED', label)
+        fields['0'].set('')
+        enabled.set(False)
+
+    ctl.rear_opening_enabled.set(True)
+    fields = ctl.rear_opening_fields
+    for var, value in zip(fields.values(), (500, 210, 400, 150)):
+        var.set(value)
+    with pytest.raises(ValueError) as engine:
+        api.propose_wire_pull_holes_with_openings(spec, original.options, rear_bounds=(500,210,400,150),
+                                                right_bounds=None, left_bounds=None, head_bounds=None, tail_bounds=None)
+    refused(ctl.preview, str(engine.value), '範圍')
+    fields['0'].set('invalid')
+    refused(ctl.preview, "could not convert string to float:", '數字')
+    ctl.rear_opening_enabled.set(False)
+
+    for side, label in (('left', '左蓋'), ('right', '右蓋')):
+        enabled = getattr(ctl, side + '_cover_enabled')
+        enabled.set(True)
+        getattr(ctl, side + '_cover_thickness').set('0')
+        with pytest.raises(ValueError) as engine:
+            getattr(api, 'edit_wire_pull_' + side + '_flat_cover_source')(
+                saved, enabled=True, cover_thickness_mm=0)
+        refused(ctl.confirm, str(engine.value), label + '板厚')
+        enabled.set(False)
+    for path in out.glob('*.dxf'):
+        doc = ezdxf.readfile(path)
+        assert doc.units == 4 and not doc.audit().errors
+    assert all(phrase in status and 'WIRE_PULL_' not in status
+               and 'could not convert' not in status and logged
+               for status, _diagnostic, phrase, logged in observed), observed
