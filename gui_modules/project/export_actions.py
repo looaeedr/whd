@@ -790,6 +790,25 @@ _STAGED_DXF_MANIFEST_MISMATCH = (
 )
 
 
+def _selected_export_integrity_guidance(error):
+    """Present existing staging integrity refusals without changing the guard."""
+    detail = str(error)
+    prefix = "canonical resolved export: "
+    diagnostic = detail[len(prefix):] if detail.startswith(prefix) else detail
+    code = diagnostic.partition(":")[0]
+    if code not in (
+        "WHD_STAGED_DXF_VERIFIED_BYTES_CHANGED",
+        "WHD_STAGED_DXF_VERIFIED_ROWS_CHANGED",
+        "WHD_STAGED_DXF_MANIFEST_MISMATCH",
+    ) and diagnostic != _STAGED_DXF_MANIFEST_MISMATCH:
+        return None
+    logging.getLogger(__name__).warning(
+        "Selected DXF staging rejected: %s", detail,
+        exc_info=isinstance(error, BaseException),
+    )
+    return _STAGED_DXF_MANIFEST_MISMATCH + "請重新執行出圖。"
+
+
 def _seal_staged_export_manifest(stage_folder, exported):
     """Capture exact Engine-reported file names and bytes for GUI publication.
 
@@ -1818,7 +1837,10 @@ def export_selected_dxf(self, *, tail_trial=False):
                 if error == "canonical resolved export: RECEIVING_BAY_EXPORT_IDENTITY_MISMATCH":
                     logging.getLogger(__name__).warning("%s", error)
                     error = "受電箱選取的板件與欄位不符。請重新開啟專案，確認欄位與板件後再出圖。"
-                operator_errors.append(_selected_marking_export_guidance(error) or error)
+                operator_errors.append(
+                    _selected_marking_export_guidance(error)
+                    or _selected_export_integrity_guidance(error) or error
+                )
             messagebox.showerror("輸出失敗", "\n".join(operator_errors))
             return
         if not exported:
@@ -1845,7 +1867,8 @@ def export_selected_dxf(self, *, tail_trial=False):
         except (ValueError, TypeError, OSError) as exc:
             messagebox.showerror(
                 "輸出失敗",
-                _saved_vault_endcap_export_error_text(exc) if saved_endcap is not None else str(exc),
+                _saved_vault_endcap_export_error_text(exc) if saved_endcap is not None
+                else (_selected_export_integrity_guidance(exc) or str(exc)),
             )
             return
         partial_report = getattr(self, "_phase6_nfb_partial_export_report", None)
@@ -1903,7 +1926,8 @@ def export_selected_dxf(self, *, tail_trial=False):
         except Exception as ex:
             messagebox.showerror(
                 "輸出失敗", _saved_vault_endcap_export_error_text(ex) if saved_endcap is not None
-                else (_selected_marking_export_guidance(ex) or f"批次提交失敗：{ex}"),
+                else (_selected_marking_export_guidance(ex)
+                      or _selected_export_integrity_guidance(ex) or f"批次提交失敗：{ex}"),
             )
             return
 

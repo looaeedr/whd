@@ -681,7 +681,10 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_right_cover_projection.py": 10,
     "tests/test_issue3508_opposed_side_covers.py": 10,
     "tests/test_issue3508_opposed_side_covers_openings.py": 1,
-    "tests/test_issue3508_opposed_side_covers_main.py": 7,
+    # Run 52980616392: lane 7 timed out at 99% (2100s); complete
+    # opposed-side Main suite ~766.6s, lane 17 1019.00s (prior 928.32s).
+    # Move the entire file; all original canonical selectors remain.
+    "tests/test_issue3508_opposed_side_covers_main.py": 17,
     "tests/test_issue3508_rear_left_project.py": 2,
     "tests/test_issue3508_rear_left_export.py": 17,
     # Run 52859566892: lane 4 hit 2100s at 99%; complete suite 267.34s, lane 1 898.78s.
