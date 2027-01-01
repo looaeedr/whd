@@ -2291,18 +2291,70 @@ def list_external_scoped_body_piece_copy_candidates(*, source, target):
     return tuple(row for row, _ in rows)
 
 
+def _external_receipted_literal_rows(source, path, saved, current, binding):
+    """Use the same saved derived/custom stock reader for a scoped literal target."""
+    from .cabinet_types.policy import canonical_family_name
+
+    family = canonical_family_name(saved)
+    if family == "金庫型":
+        donors = _external_custom_marking_donors(source, saved)
+    elif (family == "受電箱" and saved.get("active_mode", "set_bay") == "set_bay"
+          and not saved.get("receiving_quantity_box")):
+        donors = _external_receiving_derived_donors(source, saved)
+    else:
+        return ()
+    rows = []
+    for si, bi, part, receipt, marks in donors:
+        if receipt.owner_id == current.owner_id:
+            continue
+        for mark in marks:
+            if not _saved_copy_part_accepts_mark(part, mark):
+                continue
+            token = _external_bound_literal_key(
+                mark, path, source["source_project_sha256"], part, receipt.owner_id,
+                receipt.source_sha256, binding, source_location=(si, bi),
+            )
+            option = _external_literal_option(mark, token, current)
+            if option is not None:
+                rows.append(((receipt.owner_id, si, bi, part, *option), mark))
+    if len({row[4] for row, _ in rows}) != len(rows):
+        raise ValueError("MANUAL_COPY_SOURCE_GROUP_AMBIGUOUS")
+    return tuple(rows)
+
+
+def list_external_receipted_marking_copy_candidates(*, source, target):
+    """Saved derived Receiving or standalone Custom literals for an explicit Bay bottom plate."""
+    target_path, current, target_seal = _open_external_box_piece_scoped_target(**target)
+    binding = (target_path, target["target_project_sha256"], current.owner_id, target_seal,
+               tuple(current._selection.location))
+    path, saved = _read_external_scoped_owner_source(source, target_path)
+    rows = _external_receipted_literal_rows(source, path, saved, current, binding)
+    _file_identity(path, source["source_project_sha256"], "SOURCE")
+    _file_identity(target_path, target["target_project_sha256"], "TARGET")
+    return tuple(row for row, _ in rows)
+
+
 def verify_external_box_piece_scoped_copy(*, source, target, source_group_id,
                                           source_part_key=None, source_owner_id=None,
-                                          source_scoped_part_key=None):
+                                          source_scoped_part_key=None, source_receipted_part_key=None):
     """Recheck exact external donor, explicit selected Bay, and literal selection without writes."""
     target_path, current, target_seal = _open_external_box_piece_scoped_target(**target)
     target_binding = (target_path, target["target_project_sha256"], current.owner_id, target_seal,
                       tuple(current._selection.location))
     if ((source_part_key is None) == (source_owner_id is None)
             or (source_scoped_part_key is not None
-                and (source_owner_id is None or source_scoped_part_key not in _BOX_BODY_COPY_PIECES))):
+                and (source_owner_id is None or source_scoped_part_key not in _BOX_BODY_COPY_PIECES))
+            or (source_receipted_part_key is not None
+                and (source_owner_id is None or source_scoped_part_key is not None))):
         raise ValueError("MANUAL_COPY_EXPLICIT_PHYSICAL_SOURCE_REQUIRED")
-    if source_scoped_part_key is not None:
+    if source_receipted_part_key is not None:
+        path, saved = _read_external_scoped_owner_source(source, target_path)
+        if source_owner_id == current.owner_id:
+            raise ValueError("MANUAL_COPY_SAME_PHYSICAL_OWNER")
+        rows = _external_receipted_literal_rows(source, path, saved, current, target_binding)
+        matches = [mark for row, mark in rows if row[0] == source_owner_id
+                   and row[3] == source_receipted_part_key and row[4] == source_group_id]
+    elif source_scoped_part_key is not None:
         path, saved = _read_external_scoped_owner_source(source, target_path)
         if source_owner_id == current.owner_id:
             raise ValueError("MANUAL_COPY_SAME_PHYSICAL_OWNER")
@@ -2396,8 +2448,8 @@ def _scoped_body_piece_copy_target(*, project_path, project_sha256, saved_snapsh
     return path,saved,current
 
 
-def _external_receiving_derived_donors(source, saved):
-    """Read each existing derived physical donor through its established owner reader."""
+def _external_receiving_derived_donors(source, saved, *, live_snapshot=None):
+    """Read existing derived physical donors; same-project use also replays live ownership."""
     from .operator_saved_endcap_copy_inputs import resolve_saved_ordinary_copy_geometry
     from .receiving_layout import normalize_receiving_layout
     from .operator_root_marking_store import read_workspace_marking_owner_record
@@ -2411,7 +2463,7 @@ def _external_receiving_derived_donors(source, saved):
         KEYS, open_receiving_upper_side_frame_owner_receipt,
     )
 
-    def read(part, owner=None):
+    def read(part, owner=None, *, si=0, bi=0):
         _, receipt, marks = _open_ordinary_saved_copy_source(
             **source, source_part_key=part,
             resolve_saved_geometry=resolve_saved_ordinary_copy_geometry,
@@ -2421,6 +2473,22 @@ def _external_receiving_derived_donors(source, saved):
                 or receipt.output_capability != "verified_normal"
                 or (owner is not None and receipt.owner_id != owner.owner_id)):
             raise ValueError("MANUAL_COPY_PHYSICAL_OWNER_UNRESOLVED")
+        if live_snapshot is not None:
+            from .manufacturing_contracts import freeze_manufacturing_value
+            from .receiving_layout import project_receiving_bay_legacy_aliases
+            # Reproject the actual live source Bay, not the selected target's
+            # transient legacy aliases. The original receipt/stock reader still
+            # rejects an unsupported NFB or replaced source owner.
+            live = project_receiving_bay_legacy_aliases(live_snapshot, set_index=si, bay_index=bi)
+            geometry = _resolve_bound_saved_marking_geometry(live, part, resolve_saved_ordinary_copy_geometry,
+                source_owner_receipt=owner)
+            current, current_marks = _read_copy_source_owner(live, geometry, part, None,
+                source_owner_receipt=owner)
+            if (current.part_key != receipt.part_key or current.owner_id != receipt.owner_id
+                    or current.source_sha256 != receipt.source_sha256
+                    or current.output_capability != receipt.output_capability
+                    or freeze_manufacturing_value(current_marks) != freeze_manufacturing_value(marks)):
+                raise ValueError("MANUAL_COPY_LIVE_SOURCE_CHANGED")
         return receipt, marks
 
     # C stock still uses its existing single-Bay source contract. No multi-
@@ -2428,7 +2496,7 @@ def _external_receiving_derived_donors(source, saved):
     try:
         c_part = select_saved_c_marking_copy_part(saved)
         receipt, marks = read(c_part)
-    except ValueError:
+    except (ValueError, TypeError, KeyError):
         pass
     else:
         yield 0, 0, c_part, receipt, marks
@@ -2448,10 +2516,31 @@ def _external_receiving_derived_donors(source, saved):
                     owner = open_owner(saved, part, set_index=si, bay_index=bi)
                     if read_workspace_marking_owner_record(saved, owner.owner_id) is None:
                         continue
-                    receipt, marks = read(part, owner)
+                    receipt, marks = read(part, owner, si=si, bi=bi)
                 except (ValueError, TypeError, KeyError):
                     continue
                 yield si, bi, part, receipt, marks
+
+
+def _external_custom_marking_donors(source, saved):
+    """Read CHECK-only Custom ink without granting the donor a new writer."""
+    from .custom_part_catalog import resolve_custom_part_catalog
+    from .operator_root_marking_store import read_workspace_marking_owner_record
+    from .operator_saved_endcap_copy_inputs import resolve_saved_ordinary_copy_geometry
+    for part, item in resolve_custom_part_catalog(saved).snapshot()["items"].items():
+        owner = item.get("physical_owner_id")
+        if not owner or read_workspace_marking_owner_record(saved, owner) is None:
+            continue
+        try:
+            _, receipt, marks = _open_ordinary_saved_copy_source(
+                **source, source_part_key=part,
+                resolve_saved_geometry=resolve_saved_ordinary_copy_geometry,
+            )
+        except (ValueError, TypeError, KeyError):
+            continue
+        if (receipt.part_key == part and receipt.owner_id == owner
+                and receipt.output_capability == "check_only"):
+            yield None, None, part, receipt, marks
 
 
 def _scoped_body_piece_copy_rows(*, project_path,project_sha256,saved_snapshot,
@@ -2515,34 +2604,21 @@ def _scoped_body_piece_copy_rows(*, project_path,project_sha256,saved_snapshot,
                     # The selected split-body receipt already owns group tools
                     # and the shared placement validator, including every member.
                     append(None, None, part, receipt.owner_id, receipt.source_sha256, (mark,))
-        # Custom stock can prove saved literal ink through its original
-        # standalone CHECK-only reader. That never grants normal output to
-        # the donor; the independently verified target owns its own writer.
-        from .custom_part_catalog import resolve_custom_part_catalog
-        from .operator_root_marking_store import read_workspace_marking_owner_record
-        from .operator_saved_endcap_copy_inputs import resolve_saved_ordinary_copy_geometry
-        for part, item in resolve_custom_part_catalog(saved).snapshot()["items"].items():
-            owner = item.get("physical_owner_id")
-            if not owner or read_workspace_marking_owner_record(saved, owner) is None:
-                continue
-            try:
-                _, receipt, marks = _open_ordinary_saved_copy_source(
-                    **external_source, source_part_key=part,
-                    resolve_saved_geometry=resolve_saved_ordinary_copy_geometry,
-                )
-            except (ValueError, TypeError, KeyError):
-                continue
-            if (receipt.part_key == part and receipt.owner_id == owner
-                    and receipt.output_capability == "check_only"):
-                append(None, None, part, owner, receipt.source_sha256, marks)
+        for si, bi, part, receipt, marks in _external_custom_marking_donors(external_source, saved):
+            append(si, bi, part, receipt.owner_id, receipt.source_sha256, marks)
         return finish()
     if external and (canonical_family_name(saved) != "受電箱"
                      or saved.get("active_mode", "set_bay") != "set_bay"
                      or saved.get("receiving_quantity_box")):
         return finish()
     if external:
-        for si, bi, part, receipt, marks in _external_receiving_derived_donors(external_source, saved):
-            append(si, bi, part, receipt.owner_id, receipt.source_sha256, marks)
+        derived_source = external_source
+    else:
+        derived_source = dict(source_snapshot=saved, source_project_path=path,
+                              source_project_sha256=project_sha256)
+    for si, bi, part, receipt, marks in _external_receiving_derived_donors(
+            derived_source, saved, live_snapshot=None if external else live_snapshot):
+        append(si, bi, part, receipt.owner_id, receipt.source_sha256, marks)
     # A verified ordinary Receiving split plate in a separate single-Bay
     # project has its own root owner, not a scoped occupant. Read it through
     # the same source witness used by ordinary cross-board copy; never reuse

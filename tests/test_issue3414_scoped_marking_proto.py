@@ -846,6 +846,14 @@ def test_external_box_piece_source_picker_scoped_receiving_save_reopen(tmp_path,
         donor_dir = tmp_path / "scoped-body-source"
         donor_dir.mkdir()
         donor_path, _, _, _ = _saved_scoped_body_donor_fixture(donor_dir, "line", "box_body:left_side")
+    elif source_piece in ("receipted-top", "receipted-custom"):
+        if source_piece == "receipted-custom":
+            from tests.test_issue3414_ordinary_endcap_copy_candidate import _make_saved_two_named_custom_copy_donor
+            donor, _, second, _ = _make_saved_two_named_custom_copy_donor(tmp_path)
+        else:
+            from tests.test_issue3414_custom_source_owner import make_saved_receipted_copy_donor
+            donor, _ = make_saved_receipted_copy_donor(tmp_path, "top")
+        donor_path = donor["source_project_path"]
     donor_bytes = donor_path.read_bytes()
     donor_copy = tmp_path / "donor.p6fold"; donor_copy.write_bytes(donor_bytes)
     target = _raw_write(tmp_path / "target.p6fold", _real_source())
@@ -872,6 +880,15 @@ def test_external_box_piece_source_picker_scoped_receiving_save_reopen(tmp_path,
         opening_ledger=deepcopy(app._phase6_input_snapshot.get(store_key,{}))
         def choose(title,prompt,**kw):
             choices.append(prompt)
+            if title == "選擇來源實體板件打標":
+                if source_piece == "receipted-custom":
+                    assert "custom:1" in prompt and second in prompt
+                    row = next(row for row in prompt.splitlines() if second in row)
+                    assert "7.00 mm" in row
+                else:
+                    row, = prompt.splitlines()
+                    assert "第1套／第1連" in row and "5.00 mm" in row
+                return int(row.split(".",1)[0])
             if title == "選擇箱身實體打標／普通金庫型板件／受電箱底板":
                 label = {"box_body:left_side": "箱身左側片", "box_body:back": "箱身後片", "box_body:right_side": "箱身右側片",
                          "head": "金庫型封頭", "door": "金庫型門板", "scoped-base-plate": "第1套／第1連底板",
@@ -889,6 +906,10 @@ def test_external_box_piece_source_picker_scoped_receiving_save_reopen(tmp_path,
             x,y=state.canvas_view.transform.world_to_canvas(centre)
             state.canvas.event_generate("<ButtonPress-1>",x=round(x),y=round(y));state.canvas.event_generate("<ButtonRelease-1>",x=round(x),y=round(y));root.update()
             clone,=state.live_context.feature_list
+            if source_piece in ("receipted-top", "receipted-custom"):
+                from math import hypot
+                p, q = clone.points
+                assert hypot(q.x-p.x,q.y-p.y) == pytest.approx(7 if source_piece == "receipted-custom" else 5)
             assert app._phase6_input_snapshot.get(store_key,{})==opening_ledger
             return editor,state,clone
         editor,state,_=place();state.cancel_all_btn.invoke();root.update()
