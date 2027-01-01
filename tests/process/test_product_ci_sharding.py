@@ -229,7 +229,7 @@ def test_measured_rebalance_keeps_all_exact_selectors_unchanged_and_whole():
     # Product run 52739255573: lane 8 timed out at 99% and lane 9 had
     # only 121s of budget. Relocate two whole measured suites; no split.
     for selector, owner in (
-        ("tests/test_issue3509_left_mixed_strip_main.py", 2),
+        ("tests/test_issue3509_left_mixed_strip_main.py", 8),
         ("tests/test_issue3509_left_mixed_strip_project.py", 3),
         # Run 52764249321: three original lanes timed out; move complete files.
         ("tests/test_issue3509_right_full_pairs_withdrawal_main.py", 4),
@@ -254,7 +254,7 @@ def test_measured_rebalance_keeps_all_exact_selectors_unchanged_and_whole():
         ("tests/test_issue3509_flat_withdraw_main.py", 5),
         ("tests/test_issue3508_wire_pull_part_fold_inputs.py", 15),
         # Run 52873026050: lane 10 timeout; measured headroom on lane 6.
-        ("tests/test_issue3508_rear_fixed_pairs_project_persistence.py", 6),
+        ("tests/test_issue3508_rear_fixed_pairs_project_persistence.py", 2),
         # Run 52963208512: exact lane 13 at 99% exit 124, move four
         # measured complete files to lanes 2/12 with confirmed headroom.
         ("tests/test_issue3509_three_cover_check_main.py", 12),
@@ -268,9 +268,18 @@ def test_measured_rebalance_keeps_all_exact_selectors_unchanged_and_whole():
         ("tests/test_issue3508_rear_left_export.py", 4),
         ("tests/test_issue3414_selected_side_frame_marking.py", 4),
         ("tests/test_issue3508_head_tail_fastener_detached_cut.py", 4),
-        ("tests/test_issue3508_rear_fixed_pairs_main_gui.py", 13),
+        ("tests/test_issue3508_rear_fixed_pairs_main_gui.py", 1),
         ("tests/test_issue3509_wire_pull_fixed_pairs_main.py", 3),
         ("tests/test_issue3509_mixed_saved_v26_main.py", 9),
+        ("tests/test_issue3508_dual_fastener_main_native.py", 4),
+        ("tests/test_issue3508_primary_source_workspace.py", 12),
+        ("tests/test_issue3508_opposed_right_seal_check.py", 5),
+        ("tests/test_issue3508_folded_preview_drift_main.py", 7),
+        ("tests/test_issue3509_right_strip_saved_source.py", 7),
+        ("tests/test_issue3509_three_cover_selective_main.py", 12),
+        ("tests/test_issue3509_three_cover_formal_composed.py", 11),
+        ("tests/test_issue3508_dual_fastener_main_routing.py", 5),
+        ("tests/test_issue3508_rear_cover_seal_main.py", 2),
     ):
         assert one.count(selector) == 1
         assert [i for i in range(18) if selector in shard_paths(i, 18)] == [owner]

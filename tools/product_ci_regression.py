@@ -602,7 +602,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # Save/Open and withdrawal extend the native Main case; place the
     # whole selector separately from the new Engine-only persistence test.
     "tests/test_issue3509_right_strip_dual_endcaps_main.py": 0,
-    "tests/test_issue3509_right_strip_saved_source.py": 9,
+    # Run 53168433877: measured whole-file 94.1s; rebalance lane 9 to 7.
+    "tests/test_issue3509_right_strip_saved_source.py": 7,
     "tests/test_issue3509_right_individual_thickness.py": 17,
     # Successful run 52653612600 measured complete suite 249.58s; lane 11 1342.22s, lane 16 950.65s.
     "tests/test_issue3509_right_full_pairs_formal.py": 16,
@@ -620,7 +621,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # Same run: whole suite ~95s; lane 2 918.67s.
     "tests/test_issue3509_change_direction_main.py": 2,
     # Same run: lane 8 timed out at 2100s, 99%; this whole Main suite ~808s; lane 2 836.48s.
-    "tests/test_issue3509_left_mixed_strip_main.py": 2,
+    # Run 53168433877: measured whole-file 513.4s; rebalance lane 2 to 8.
+    "tests/test_issue3509_left_mixed_strip_main.py": 8,
     # Same run: lane 6 timed out; whole suite 601.90s, lane 10 799.71s.
     "tests/test_issue3509_left_shared_opening_strip_project.py": 10,
     # Run 52641956877: lane 6 timeout, module 318.77s; balance lane 5 after its 252.31s module moves to 17.
@@ -638,7 +640,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_left_cover_seal_main.py": 3,
     "tests/test_issue3508_left_cover_auto_seal_main.py": 11,
     "tests/test_issue3508_right_cover_seal_pairs.py": 17,
-    "tests/test_issue3508_opposed_right_seal_check.py": 9,
+    # Run 53168433877: measured whole-file 70.1s; rebalance lane 9 to 5.
+    "tests/test_issue3508_opposed_right_seal_check.py": 5,
     "tests/test_issue3508_opposed_right_seal_saved_check.py": 11,
     "tests/test_issue3508_opposed_right_seal_main.py": 6,
     # Run 52818190962: lane 13 exit 124 at 2100s, 99%; whole suite 145.73s; lane 15 997.26s.
@@ -646,7 +649,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_opposed_right_seal_composed_main.py": 15,
     "tests/test_issue3508_right_cover_seal_main.py": 0,
     "tests/test_issue3508_rear_cover_seal_project.py": 5,
-    "tests/test_issue3508_rear_cover_seal_main.py": 16,
+    # Run 53168433877: measured whole-file 779.0s; rebalance lane 16 to 2.
+    "tests/test_issue3508_rear_cover_seal_main.py": 2,
     # Run 52821778387: lane 3 1869.31s, whole suite 338.41s; lane 2 already 1605.92s.
     # Lane 5 max 1408.80s across both runs +338.41s; lane 11 already receives 422.78s.
     "tests/test_issue3508_left_fixed_pair_main.py": 5,
@@ -662,7 +666,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_folded_cover_project.py": 2,
     "tests/test_issue3508_folded_cover_check_main.py": 3,
     "tests/test_issue3508_folded_cover_transaction_main.py": 9,
-    "tests/test_issue3508_folded_preview_drift_main.py": 9,
+    # Run 53168433877: measured whole-file 107.8s; rebalance lane 9 to 7.
+    "tests/test_issue3508_folded_preview_drift_main.py": 7,
     "tests/test_issue3414_custom_project_open_native.py": 4,
     "tests/test_issue3414_custom_source_owner.py": 6,
     "tests/test_issue3414_custom_source_owner_transaction.py": 8,
@@ -713,10 +718,12 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_primary_fixed_group_batch.py": 4,
     # Run 53120258894: lane 9 exit 124 at 96%, complete workspace suite
     # 251.85s; lane 13 passed in 1067.90s. Keep the whole suite intact.
-    "tests/test_issue3508_primary_source_workspace.py": 13,
+    # Run 53168433877: measured whole-file 250.4s; rebalance lane 13 to 12.
+    "tests/test_issue3508_primary_source_workspace.py": 12,
     "tests/test_issue3508_wire_pull_physical_face_selection_engine_api.py": 11,
     # Run 52873026050: lane 10 timed out at 99%; whole suite ~325s, lane 6 920.44s.
-    "tests/test_issue3508_rear_fixed_pairs_project_persistence.py": 6,
+    # Run 53168433877: measured whole-file 473.8s; rebalance lane 6 to 2.
+    "tests/test_issue3508_rear_fixed_pairs_project_persistence.py": 2,
     "tests/test_issue3508_remove_confirmed_rear_cover_main.py": 11,
     "tests/test_issue3511_primary_wire_pull_main_export.py": 11,
     # Same run: lane 12 timed out; whole suite 622.96s, lane 13 988.84s.
@@ -741,7 +748,8 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_rear_flat_cover_main.py": 1,
     # Successful run 52653612600 measured complete suite 257.61s; lane 0 1396.34s, lane 4 815.79s.
     # Run 53158014621: lane 4 passed at 35.07m, whole file 385.0s; lane 13 passed 23.45m.
-    "tests/test_issue3508_rear_fixed_pairs_main_gui.py": 13,
+    # Run 53168433877: measured whole-file 385.0s; rebalance lane 13 to 1.
+    "tests/test_issue3508_rear_fixed_pairs_main_gui.py": 1,
     "tests/test_issue3508_rear_fixed_pairs_confirm_main.py": 3,
     "tests/test_issue3508_rear_fixed_pairs_left_after_main.py": 15,
     "tests/test_issue3414_upper_side_frame_owner.py": 9,
@@ -777,8 +785,10 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3508_dual_fastener_project.py": 17,
     "tests/test_issue3508_dual_fastener_composed.py": 14,
     "tests/test_issue3508_dual_fastener_composed_main_native.py": 11,
-    "tests/test_issue3508_dual_fastener_main_routing.py": 2,
-    "tests/test_issue3508_dual_fastener_main_native.py": 10,
+    # Run 53168433877: measured whole-file 223.2s; rebalance lane 2 to 5.
+    "tests/test_issue3508_dual_fastener_main_routing.py": 5,
+    # Run 53168433877: measured whole-file 180.7s; rebalance lane 10 to 4.
+    "tests/test_issue3508_dual_fastener_main_native.py": 4,
     # #3508/#3509: narrow endcap overlay selection regressions.
     "tests/test_issue3508_dual_fastener_face_reopen_native.py": 12,
     "tests/test_issue3508_endcap_selection_joint_contact.py": 10,
@@ -787,9 +797,11 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3509_three_cover_fixed_pair_native.py": 11,
     "tests/test_issue3509_three_cover_saved_main_native.py": 3,
     "tests/test_issue3509_three_cover_fixed_pair_project.py": 14,
-    "tests/test_issue3509_three_cover_formal_composed.py": 9,
+    # Run 53168433877: measured whole-file 283.2s; rebalance lane 9 to 11.
+    "tests/test_issue3509_three_cover_formal_composed.py": 11,
     "tests/test_issue3509_three_cover_selective_preview.py": 7,
-    "tests/test_issue3509_three_cover_selective_main.py": 9,
+    # Run 53168433877: measured whole-file 134.9s; rebalance lane 9 to 12.
+    "tests/test_issue3509_three_cover_selective_main.py": 12,
     "tests/test_issue3509_three_cover_main_reopen_routing.py": 7,
     "tests/test_issue3509_three_cover_fixed_pair_controls.py": 6,
     "tests/test_issue3509_three_cover_formal_controls.py": 8,
