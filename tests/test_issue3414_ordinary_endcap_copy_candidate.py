@@ -3257,3 +3257,231 @@ def test_same_project_saved_derived_donor_rechecks_current_physical_source(tmp_p
     assert not api.open_receiving_body_piece_marking_draft(final,key,set_index=0,bay_index=0).saved_marks
     assert tuple(api.read_workspace_marking_owner_record(final,owner.owner_id)["features"])==(mark,)
     assert sha256(path.read_bytes()).hexdigest()==digest
+
+
+def test_same_project_receipted_donor_to_selected_base_plate(tmp_path):
+    from copy import deepcopy
+    from hashlib import sha256
+    from pathlib import Path
+    from phase6_project_file import PROJECT_SCHEMA, write_project, read_project
+    from ae_engine.sheetmetal_drawing import LinePrimitive
+    from ae_engine.operator_manual_marking_copy import _resolve_bound_saved_marking_geometry, _read_copy_source_owner
+    from tests.test_issue1502_current_csv_multi_bay_once import _provider
+    from tests.test_issue3414_scoped_marking_proto import _assert_two_distinct_marks
+    from tests.test_issue3414_box_body_piece_marking_export import _raw
+
+    path, saved, owner, mark = _same_project_derived_copy_fixture(tmp_path)
+    digest = sha256(path.read_bytes()).hexdigest()
+    live = api.project_receiving_bay_legacy_aliases(saved, set_index=0, bay_index=1)
+    a, b = _ids(saved)
+    opened = api.open_physical_sheet_marking("base_plate", snapshot=live,
+                                             selection=(0, 1), expected_owner=b)
+    source = dict(source_project_path=path, source_project_sha256=digest, source_snapshot=saved)
+    target = dict(target_project_path=path, target_project_sha256=digest, target_snapshot=saved,
+                  target_live_snapshot=live, opened_target=opened)
+    row, = api.list_same_project_receipted_marking_copy_candidates(source=source, target=target)
+    assert row[:4] == (owner.owner_id, 0, 0, api.TOP_FRAME_KEY)
+    assert row[5] == "line" and row[8] == pytest.approx(5)
+    ports = dict(source=source, target=target, source_owner_id=row[0],
+                 source_receipted_part_key=row[3], source_group_id=row[4], same_project_receipted=True)
+    exact, current = api.verify_external_box_piece_scoped_copy(**ports)
+    assert exact == mark and current.owner_id == b
+    # The old external entry does not silently accept the same file.
+    with pytest.raises(ValueError, match="SAME_PHYSICAL_PROJECT"):
+        api.list_external_receipted_marking_copy_candidates(source=source, target=target)
+    with pytest.raises(ValueError, match="SAME_PHYSICAL_PROJECT"):
+        api.verify_external_box_piece_scoped_copy(**{**ports, "same_project_receipted": False})
+    with pytest.raises(ValueError, match="SAME_PHYSICAL_OWNER"):
+        api.verify_external_box_piece_scoped_copy(**{**ports, "source_owner_id": b})
+    with pytest.raises(ValueError, match="EXPLICIT_PHYSICAL_SOURCE"):
+        api.verify_external_box_piece_scoped_copy(**{**ports, "same_project_receipted": "true"})
+    other = write_project(tmp_path/"same-content-other-file.p6fold", {"schema": PROJECT_SCHEMA, "snapshot": saved})
+    different_file = {**source, "source_project_path": other,
+                      "source_project_sha256": sha256(other.read_bytes()).hexdigest()}
+    with pytest.raises(ValueError, match="SAME_PHYSICAL_PROJECT"):
+        api.verify_external_box_piece_scoped_copy(**{**ports, "source": different_file})
+    foreign = _real_source()
+    foreign_owner = _ids(foreign)[0]
+    wrong_opened = api.open_physical_sheet_marking("base_plate", snapshot=foreign,
+                                               selection=(0, 0), expected_owner=foreign_owner)
+    for changes in (
+        {"source_owner_id": "wrong"}, {"source_receipted_part_key": "head"},
+        {"source_group_id": "wrong"}, {"source_scoped_part_key": "box_body:back"},
+        {"source": {**source, "source_project_sha256": "0"*64}},
+        {"target": {**target, "target_project_sha256": "0"*64}},
+        {"target": {**target, "opened_target": wrong_opened}},
+        {"target": {**target, "target_live_snapshot": _resize(live, 1)}}):
+        with pytest.raises(ValueError):
+            api.verify_external_box_piece_scoped_copy(**{**ports, **changes})
+    # Replay the real saved source Bay's stock through the existing owner reader.
+    source_live = api.project_receiving_bay_legacy_aliases(live, set_index=0, bay_index=0)
+    geometry = _resolve_bound_saved_marking_geometry(source_live, api.TOP_FRAME_KEY,
+        api.resolve_saved_ordinary_copy_geometry, source_owner_receipt=owner)
+    source_receipt, _ = _read_copy_source_owner(source_live, geometry, api.TOP_FRAME_KEY,
+        None, source_owner_receipt=owner)
+    p = source_receipt.context.render_data.material.representative_point()
+    changed = source_receipt.create((), midpoint=Vec2(p.x, p.y), length=7, angle_deg=37)
+    for change in ("deleted", "changed", "sha", "retired"):
+        altered = deepcopy(live)
+        records = altered[api.ROOT_MARKING_STORE_KEY]["records"]
+        if change == "deleted":
+            records.pop(owner.owner_id)
+        elif change == "changed":
+            records[owner.owner_id]["features"] = (changed,)
+        elif change == "sha":
+            records[owner.owner_id]["source_sha256"] = "0"*64
+        else:
+            layout = altered["receiving_layout"]
+            state = deepcopy(layout["sets"][0]["bays"][0]["door_state"])
+            layout = api.update_receiving_bay(layout,set_index=0,bay_index=0,
+                door_state={**state,"inner_doors":[]})
+            altered["receiving_layout"] = api.update_receiving_bay(layout,set_index=0,bay_index=0,door_state=state)
+        stale = {**target, "target_live_snapshot": altered}
+        assert not api.list_same_project_receipted_marking_copy_candidates(source=source, target=stale)
+        with pytest.raises(ValueError):
+            api.verify_external_box_piece_scoped_copy(**{**ports, "target": stale})
+    orig_bytes = path.read_bytes()
+    path.write_bytes(orig_bytes+b"\n")
+    try:
+        with pytest.raises(ValueError, match="SAVED_SOURCE_CHANGED"):
+            api.verify_external_box_piece_scoped_copy(**ports)
+    finally:
+        path.write_bytes(orig_bytes)
+    guide = next(p for p in opened.context.render_data.scene.primitives
+                 if isinstance(p, LinePrimitive) and p.layer=="BEND")
+    pos = Vec2((guide.p1.x+guide.p2.x)/2+35, (guide.p1.y+guide.p2.y)/2)
+    with pytest.raises(api.ManualCopyPlacementRejected):
+        api.place_external_box_piece_scoped_copy(**ports, target_features=(), target_position=Vec2(-100000,-100000))
+    clone = api.place_external_box_piece_scoped_copy(**ports, target_features=(), target_position=pos)
+    store = api.SCOPED_BASE_PLATE_MARKS
+    final = read_project(write_project(tmp_path/"confirmed.p6fold", {"schema": PROJECT_SCHEMA, "snapshot":
+        {**live,store:api.commit_physical_sheet_marking(current,opened,(clone,)).scoped_store}}))["snapshot"]
+    assert a not in final[store] and final[store][b]["features"] == [clone]
+    assert tuple(api.read_workspace_marking_owner_record(final,owner.owner_id)["features"])==(mark,)
+    reloaded = api.open_physical_sheet_marking("base_plate",snapshot=final,selection=(0,1),expected_owner=b)
+    assert reloaded.saved_marks == (clone,)
+    # The source Bay is deliberately non-NFB. Copy does not certify its
+    # stock or bypass the existing V5 trial export guard.
+    blocked = tmp_path/"unverified-target.dxf"
+    with pytest.raises(ValueError,match="未驗證試作"):
+        api.save_part_render_data_dxf(reloaded.context.render_data,blocked)
+    assert not blocked.exists()
+
+    # After independently configuring the other Bay with the existing real
+    # approved CSV fixture, the unchanged target retains its original owner
+    # and stroke. Only this separately qualified all-base scope may use the
+    # original multibay batch writer. Do not transfer source qualification.
+    real = _real_source()
+    cfg = real["receiving_layout"]["sets"][0]["bays"][0]["nfb_config"]
+    ready = deepcopy(final)
+    ready["receiving_layout"] = api.update_receiving_bay(ready["receiving_layout"],
+        set_index=0,bay_index=0,nfb_config_submitted=True,nfb_config=deepcopy(cfg))
+    target_after = api.open_physical_sheet_marking("base_plate",snapshot=ready,
+        selection=(0,1),expected_owner=b)
+    assert target_after.saved_marks == (clone,)
+    clean=deepcopy(ready)
+    clean.pop(store)
+    provider,_ = _provider(clean)
+    before=api.export_current_receiving_multibay_dxf(clean,physical_bay_geometry_provider=provider,
+        flags={"base_plate":True},output_dir=tmp_path/"before",pre_commit_guard=lambda:None)
+    protected={Path(p):(sha256(Path(p).read_bytes()).hexdigest(),Path(p).stat().st_mtime_ns)
+        for p in before.values()}
+    provider,_ = _provider(ready)
+    after=api.export_current_receiving_multibay_dxf(ready,physical_bay_geometry_provider=provider,
+        flags={"base_plate":True},output_dir=tmp_path/"after",pre_commit_guard=lambda:None)
+    _assert_two_distinct_marks(after,((),(clone,)))
+    assert set(before)==set(after)
+    for key in before:
+        for p in (before[key],after[key]):
+            d=ezdxf.readfile(p); audit=d.audit(); assert d.units==4 and not audit.errors and not audit.fixes
+        assert _raw(before[key],{"CUTTING","BEND","BLIND_HOLE"}) == _raw(after[key],{"CUTTING","BEND","BLIND_HOLE"})
+    assert all((sha256(p.read_bytes()).hexdigest(),p.stat().st_mtime_ns)==fp for p,fp in protected.items())
+    assert path.read_bytes()==orig_bytes
+
+
+def test_same_project_scoped_body_donor_to_selected_base_plate(tmp_path):
+    """Same saved Receiving project; separate Bay body source and selected bottom owner."""
+    from copy import deepcopy
+    from hashlib import sha256
+    from pathlib import Path
+    from collections import Counter
+    from ezdxf.lldxf.tagwriter import TagCollector
+    from ae_engine.sheetmetal_drawing import LinePrimitive
+    from tests.test_issue1502_current_csv_multi_bay_once import _provider
+    from tests.test_issue3414_scoped_marking_proto import _assert_two_distinct_marks
+
+    part = "box_body:left_side"
+    path, saved, donor, original = _saved_scoped_body_donor_fixture(tmp_path, "line", part)
+    digest = sha256(path.read_bytes()).hexdigest()
+    old = path.read_bytes(), path.stat().st_mtime_ns
+    live = api.project_receiving_bay_legacy_aliases(saved,set_index=0,bay_index=1)
+    a,b = _ids(saved)
+    opened = api.open_physical_sheet_marking("base_plate",snapshot=live,selection=(0,1),expected_owner=b)
+    source = dict(source_project_path=path,source_project_sha256=digest,source_snapshot=saved)
+    target = dict(target_project_path=path,target_project_sha256=digest,target_snapshot=saved,
+                  target_live_snapshot=live,opened_target=opened)
+    rows = api.list_same_project_receipted_marking_copy_candidates(source=source,target=target)
+    row, = [r for r in rows if r[0] == donor.owner_id and r[3] == part]
+    assert row[:4] == (donor.owner_id,0,0,part) and row[5] == "line"
+    ports = dict(source=source,target=target,source_owner_id=row[0],
+                 source_receipted_part_key=part,source_group_id=row[4],same_project_receipted=True)
+    selected,current = api.verify_external_box_piece_scoped_copy(**ports)
+    assert selected == original and current.owner_id == b and donor.owner_id not in (a,b)
+    with pytest.raises(ValueError,match="SAME_PHYSICAL_PROJECT"):
+        api.list_external_scoped_body_piece_copy_candidates(source=source,target=target)
+    with pytest.raises(ValueError,match="SAME_PHYSICAL_PROJECT"):
+        api.verify_external_box_piece_scoped_copy(**{**ports,"same_project_receipted":False})
+    for bad in ({"source_owner_id":a},{"source_receipted_part_key":"box_body:back"},
+                {"source_group_id":"stale"},{"source_owner_id":b},
+                {"source":{**source,"source_project_sha256":"0"*64}}):
+        with pytest.raises(ValueError):
+            api.verify_external_box_piece_scoped_copy(**{**ports,**bad})
+    changed_donor=api.open_receiving_body_piece_marking_draft(live,part,set_index=0,bay_index=0)
+    pos=changed_donor.receipt.context.render_data.material.representative_point()
+    changed_mark=api.create_physical_sheet_mark(changed_donor.receipt,(),tool="line",
+                    midpoint=Vec2(pos.x,pos.y),length=7.,angle_deg=37.)
+    for change in ("deleted","changed","sha"):
+        altered=deepcopy(live)
+        records=altered[api.ROOT_MARKING_STORE_KEY]["records"]
+        if change=="deleted":
+            records.pop(donor.owner_id)
+        elif change=="changed":
+            records[donor.owner_id]["features"]=(changed_mark,)
+        else:
+            records[donor.owner_id]["source_sha256"]="0"*64
+        stale={**target,"target_live_snapshot":altered}
+        assert all(r[0]!=donor.owner_id for r in api.list_same_project_receipted_marking_copy_candidates(source=source,target=stale))
+        with pytest.raises(ValueError):
+            api.verify_external_box_piece_scoped_copy(**{**ports,"target":stale})
+    with pytest.raises(api.ManualCopyPlacementRejected):
+        api.place_external_box_piece_scoped_copy(**ports,target_features=(),target_position=Vec2(-1e6,-1e6))
+    guide=next(p for p in opened.context.render_data.scene.primitives if isinstance(p,LinePrimitive) and p.layer=="BEND")
+    p=Vec2((guide.p1.x+guide.p2.x)/2+35,(guide.p1.y+guide.p2.y)/2)
+    clone=api.place_external_box_piece_scoped_copy(**ports,target_features=(),target_position=p)
+    store=api.SCOPED_BASE_PLATE_MARKS
+    final=read_project(_raw_write(tmp_path/"confirmed.p6fold",
+        {**live,store:api.commit_physical_sheet_marking(current,opened,(clone,)).scoped_store}))["snapshot"]
+    assert final[store].get(a)==saved.get(store,{}).get(a) and final[store][b]["features"]==[clone]
+    assert api.open_receiving_body_piece_marking_draft(final,part,set_index=0,bay_index=0).saved_marks==(original,)
+    assert not api.open_receiving_body_piece_marking_draft(final,part,set_index=0,bay_index=1).saved_marks
+    def export(s, name, flag):
+        return api.export_current_receiving_multibay_dxf(s,
+            physical_bay_geometry_provider=(_provider(s)[0] if flag=="base_plate" else _bound_body_mark_test_provider(s)),
+            require_bay_identity=flag=="box_body",flags={flag:True},output_dir=tmp_path/name,pre_commit_guard=lambda:None)
+    def tags(file):
+        doc=ezdxf.readfile(file); audit=doc.audit()
+        assert doc.units==4 and not audit.errors and not audit.fixes
+        return Counter((e.dxftype(),e.dxf.layer,tuple((t.code,t.value) for t in TagCollector.dxftags(e)
+                       if t.code not in (5,330))) for e in doc.modelspace())
+    for flag in ("base_plate","box_body"):
+        before,after=export(saved,"before-"+flag,flag),export(final,"after-"+flag,flag)
+        assert set(before)==set(after)
+        if flag=="base_plate":
+            _assert_two_distinct_marks(after,(tuple(saved.get(store,{}).get(a,{}).get("features",())),(clone,)))
+        for key in before:
+            prior,new=tags(before[key]),tags(after[key])
+            assert not prior-new
+            extra=tuple((new-prior).elements())
+            assert len(extra)==int(flag=="base_plate" and "_bay_2:" in key)
+            assert all(x[1]=="MARKING" for x in extra)
+    assert (path.read_bytes(),path.stat().st_mtime_ns)==old

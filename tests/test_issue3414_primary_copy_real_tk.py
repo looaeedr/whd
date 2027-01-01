@@ -1213,3 +1213,114 @@ def test_primary_same_project_derived_donor_and_original_export(tmp_path, monkey
         assert sha256(path.read_bytes()).hexdigest()==digest
     finally:
         root.destroy()
+
+
+@pytest.mark.requires_tk_display
+def test_primary_same_project_receipted_donor_to_selected_base_plate(tmp_path, monkeypatch):
+    _check_primary_same_project_receipted_donor_to_base_plate(tmp_path, monkeypatch, body=False)
+
+
+@pytest.mark.requires_tk_display
+def test_primary_same_project_scoped_body_donor_to_selected_base_plate(tmp_path, monkeypatch):
+    _check_primary_same_project_receipted_donor_to_base_plate(tmp_path, monkeypatch, body=True)
+
+
+def _check_primary_same_project_receipted_donor_to_base_plate(tmp_path, monkeypatch, *, body):
+    import tkinter as tk
+    from copy import deepcopy
+    from ae_engine.manufacturing_contracts import canonical_manufacturing_json
+    from tkinter import filedialog, messagebox, simpledialog
+    from gui import Phase6PrimaryApplication
+    from gui_modules.application.physical_part_hole_editor import open_scoped_receiving_base_plate_editor
+    from tests.test_issue3413_primary_group_real_tk import _actual_editor_confirm
+    from tests.test_issue3414_scoped_marking_proto import _ids, _state
+    from tests.test_issue3414_selected_side_frame_marking import _select_main_bay
+    from tests.test_issue3414_ordinary_endcap_copy_candidate import (
+        _same_project_derived_copy_fixture, _saved_scoped_body_donor_fixture,
+    )
+    from ae_engine.sheetmetal_drawing import LinePrimitive
+
+    if body:
+        path, saved, owner, mark = _saved_scoped_body_donor_fixture(tmp_path, "line", "box_body:left_side")
+        source_label = "箱身左側片"
+    else:
+        path, saved, owner, mark = _same_project_derived_copy_fixture(tmp_path)
+        source_label = "上層內門上框"
+    initial = path.read_bytes()
+    a,b = _ids(saved)
+    before = saved.get(api.SCOPED_BASE_PLATE_MARKS,{})
+    root=tk.Tk();root.geometry("1400x900+0+0")
+    errors=[]; choices=[]
+    try:
+        host=Phase6PrimaryApplication(root);app=host.fold_designer_app
+        monkeypatch.setattr(messagebox,"showerror",lambda *args,**kw:errors.append(args))
+        monkeypatch.setattr(messagebox,"showwarning",lambda *args,**kw:errors.append(args))
+        monkeypatch.setattr(messagebox,"showinfo",lambda *a,**kw:None)
+        monkeypatch.setattr(messagebox,"askyesno",lambda *a,**kw:True)
+        def load(p):
+            monkeypatch.setattr(filedialog,"askopenfilename",lambda **kw:str(p))
+            app.project_file_menu.invoke(0);root.update()
+            assert Path(host.project_controller.project_path)==p and not errors,errors
+            _select_main_bay(host,root,1)
+        load(path)
+        before_live=deepcopy(app._phase6_input_snapshot.get(api.SCOPED_BASE_PLATE_MARKS,{}))
+        assert canonical_manufacturing_json(before_live)==canonical_manufacturing_json(before)
+        def choose(title,prompt,**kw):
+            choices.append((title,prompt))
+            assert title=="選擇來源連與打標"
+            rows=[line for line in prompt.splitlines() if f"第1套／第1連{source_label}" in line]
+            assert len(rows)==1 and "5.00 mm" in rows[0],prompt
+            assert f"第1套／第2連{source_label}" not in prompt
+            return int(rows[0].split(".",1)[0])
+        monkeypatch.setattr(simpledialog,"askinteger",choose)
+        def no_other_file(**kw):
+            raise AssertionError("same project copy must not ask for a second file")
+        monkeypatch.setattr(filedialog,"askopenfilename",no_other_file)
+        def place():
+            editor=open_scoped_receiving_base_plate_editor(host,0,1,expected_owner=b)
+            root.update();state=_state(editor)
+            assert state.manual_mark_copy_button.winfo_ismapped()
+            state.manual_mark_copy_button.invoke();root.update()
+            receipt=state.manual_marking_draft
+            guide=next(p for p in receipt.context.render_data.scene.primitives
+                       if isinstance(p,LinePrimitive) and p.layer=="BEND")
+            pos=Vec2((guide.p1.x+guide.p2.x)/2+35,(guide.p1.y+guide.p2.y)/2)
+            x,y=state.canvas_view.transform.world_to_canvas(pos)
+            state.canvas.event_generate("<ButtonPress-1>",x=round(x),y=round(y))
+            state.canvas.event_generate("<ButtonRelease-1>",x=round(x),y=round(y));root.update()
+            clone,=state.live_context.feature_list
+            assert app._phase6_input_snapshot.get(api.SCOPED_BASE_PLATE_MARKS,{})==before_live
+            return editor,state,clone
+        editor,state,_=place();state.cancel_all_btn.invoke();root.update()
+        assert not editor.winfo_exists() and not errors and path.read_bytes()==initial
+        editor,state,clone=place()
+        path.write_bytes(initial+b"\n")
+        _actual_editor_confirm(editor);root.update()
+        assert editor.winfo_exists() and errors,errors
+        assert app._phase6_input_snapshot.get(api.SCOPED_BASE_PLATE_MARKS,{})==before_live
+        path.write_bytes(initial);errors.clear()
+        _actual_editor_confirm(editor);root.update()
+        assert not editor.winfo_exists() and not errors,errors
+        assert len(choices)==2
+        destination=tmp_path/"same-project-base-confirmed.p6fold"
+        monkeypatch.setattr(filedialog,"asksaveasfilename",lambda **kw:str(destination))
+        app.project_file_menu.invoke(2);root.update()
+        final=read_project(destination)["snapshot"]
+        store=api.SCOPED_BASE_PLATE_MARKS
+        assert final[store].get(a)==before.get(a) and final[store][b]["features"] == [clone]
+        if body:
+            assert api.open_receiving_body_piece_marking_draft(
+                final, "box_body:left_side", set_index=0, bay_index=0).saved_marks == (mark,)
+            assert not api.open_receiving_body_piece_marking_draft(
+                final, "box_body:left_side", set_index=0, bay_index=1).saved_marks
+        else:
+            assert tuple(api.read_workspace_marking_owner_record(final,owner.owner_id)["features"])==(mark,)
+        load(destination)
+        editor=open_scoped_receiving_base_plate_editor(host,0,1,expected_owner=b)
+        root.update();state=_state(editor)
+        from ae_engine.manufacturing_contracts import freeze_manufacturing_value
+        assert freeze_manufacturing_value(tuple(state.live_context.feature_list))==freeze_manufacturing_value((clone,))
+        state.cancel_all_btn.invoke();root.update()
+        assert not errors and path.read_bytes()==initial
+    finally:
+        root.destroy()

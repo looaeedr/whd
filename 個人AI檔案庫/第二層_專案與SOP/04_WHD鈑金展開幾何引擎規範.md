@@ -160,6 +160,7 @@ whd_schema: WHD_DOC_META_V1
 - 已驗的受電箱明確套／連箱身分片墨線，也可跨已存專案選取至已驗普通金庫型封頭、封尾、門板或底板。以原分片 occupant、實體 stock seal、獨立檔案 SHA 與目標當前 normal receipt 重驗；選擇／定位／確認共用原墨線位置、群組及材料守門，同檔、同 owner、錯板、過期 receipt、未合格及 Quantity 仍拒絕。GUI 僅顯示套／連與板件名稱並轉交選取 token；不以底板 owner 代替分片、不新增製造出口或授權。
 - 已驗的受電箱明確套／連箱身分片線／圓墨線，可從另一已存專案複製至明確選定且原已具正常來源資格的受電箱 Bay 底板；沿原分片 occupant／stock seal 與底板原 scoped editor receipt、兩檔案 SHA、原字面墨線位置與最後確認守門。底板 owner 不得冒充分片；群組及同檔此路徑不開放。原底板正式逐連 writer 與非 MARKING 圖元不變，沒有新增出圖資格。
 - 同一已驗底板 scoped literal 複製入口可讀另外已存專案的原已驗正常中隔、上門板、上框、左右框及既有可繪圖 Custom CHECK 來源，沿既有各板 saved owner reader 與原 catalog 實體身分；只列可核對的直線／圓墨線，原上框圓形禁複製、底板群組不開、Custom 仍不可據此正式出圖。Engine 選擇 token 綁定獨立檔案 SHA、源實體 owner/part/scope/stock seal、目標明確當前底板 owner 與作用域；確認及定位仍走原底板交易與原正式 writer，不新增製造資格。GUI 只呈現板名和 token。
+- 同一已儲存受電箱內已驗中隔／上門板／上框／側框，可經原 scoped literal 路徑複製至明確選定的另一實體 Bay 底板；只列既有 saved owner reader 與實際來源 Bay live projection 一致的墨線，確認同檔 SHA、原物理來源、不同 owner、目標 current receipt 並重新驗位置。保留外部模式的同檔拒絕、原上框圓形、底板群組及 NFB 試作／未配置其他 Bay 的正式出圖限制；GUI 僅轉交當前來源與顯示選項。
 - 只選箱身、明確「逐連逐片(箱身打標)」、同原 export_current_receiving_multibay_dxf 的 bound Bay 與正常出圖資格；先核每個選中實體的原 saved/live pre-EAR stock 及原 EAR 物理來源，再由原 MARKING projector 附加已驗墨線。原 CUTTING、BEND、孔位、EAR 及未選／其他板件不變，原 writer 逐片重開、byte seals、前後 source guard 與原子回滾仍須通過。不默改 ALL／分組選項，不新增製造權威、不放行原 CHECK/NFB/PAD 或整櫃 MFG-2。縮回單 Bay 僅原有效 scoped occupant 與未變 stock 可走同一逐片路徑；實際尺寸／接縫孔變更必拒舊 seal，已退役墨線保存但不轉掛。
 
 ## [CURRENT] #2517 Quantity 封頭尾 Hole Editor 實體 T 與正式 Request 同源（2026-11-11）
