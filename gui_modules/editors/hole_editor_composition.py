@@ -2011,7 +2011,8 @@ def _install_manual_marking_actions(s):
         pieces = api.list_external_box_piece_scoped_copy_candidates(source=source, target=target)
         scoped_sources = api.list_external_scoped_marking_copy_candidates(source=source, target=target)
         scoped_body_sources = api.list_external_scoped_body_piece_copy_candidates(source=source, target=target)
-        if not (pieces or scoped_sources or scoped_body_sources):
+        receipted_sources = api.list_external_receipted_marking_copy_candidates(source=source, target=target)
+        if not (pieces or scoped_sources or scoped_body_sources or receipted_sources):
             raise ValueError("MANUAL_COPY_SOURCE_GROUP_MISSING")
         piece_labels = {"box_body:left_side": "箱身左側片", "box_body:back": "箱身後片",
                         "box_body:right_side": "箱身右側片",
@@ -2025,9 +2026,19 @@ def _install_manual_marking_actions(s):
                         {"source_owner_id": owner, "source_scoped_part_key": part, "source_group_id": key},
                         kind, x, y, size)
                        for owner, si, bi, part, key, kind, x, y, size in scoped_body_sources)
+        from phase6_part_navigation import operator_part_label
+        for owner, si, bi, part, key, kind, x, y, size in receipted_sources:
+            label = " ".join(operator_part_label(part, snapshot=source["source_snapshot"]).split())
+            if si is not None and bi is not None:
+                label = f"第{si+1}套／第{bi+1}連{label}"
+            else:
+                label = f"{label}（{part}）"
+            options.append((label, {"source_owner_id": owner, "source_receipted_part_key": part,
+                                    "source_group_id": key}, kind, x, y, size))
         labels = [f"{i}. {label} {'圓徑' if kind == 'circle' else '直線'} {size:.2f} mm，X={x:.2f}, Y={y:.2f}"
                   for i, (label, _, kind, x, y, size) in enumerate(options, 1)]
-        picked = simpledialog.askinteger("選擇箱身實體打標／普通金庫型板件／受電箱底板", "\n".join(labels),
+        picked = simpledialog.askinteger("選擇來源實體板件打標" if receipted_sources else
+                                         "選擇箱身實體打標／普通金庫型板件／受電箱底板", "\n".join(labels),
                                          minvalue=1, maxvalue=len(labels), parent=s.editor)
         if picked is None:
             return None

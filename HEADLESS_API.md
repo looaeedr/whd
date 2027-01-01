@@ -2654,3 +2654,8 @@ For a genuinely submitted Bay, manufacturing_api.receiving_committed_nfb_pair_re
 ### Receiving project-global candidate library projection
 
 `manufacturing_api.project_operator_receiving_candidate_libraries(snapshot, *, live_source=None, committed_source=None, read_committed_source=None)` (also exported by `ae_engine`) projects the three existing project-global candidate/mark ledgers for Main Save. The current same-Family live source replaces missing ledgers; an eligible committed fallback only supplements keys it carries. The optional reader is consulted only when needed. The same Engine normalization transaction transfers ledgers between Receiving mode buffers. Source state and physical Bay data are not mutated; no new manufacturing approval or DXF route is created.
+
+
+### #3414 已存實體來源至指定受電箱底板的既有打標複製
+
+`manufacturing_api.list_external_receipted_marking_copy_candidates(source=..., target=...)` 接受原跨專案 scoped 底板檔案與當前 draft request，傳回 `(owner_id, set_index, bay_index, part_key, token, kind, x, y, size)`；普通 Custom 無套／連。沿既有已驗實體來源，不授予新製造資格。選取後將 `source_owner_id`、`source_receipted_part_key`、`source_group_id=token` 交原 `verify_external_box_piece_scoped_copy`／`place_external_box_piece_scoped_copy`；雙檔 SHA、scope、owner、stock seal 與原合法位置重驗，確認仍由原底板 transaction。原上框圓形、底板群組、Custom 正常出圖限制不變。

@@ -1099,3 +1099,117 @@ def _run_primary_vault_donor_to_explicit_receiving_body_piece(tmp_path, monkeypa
         assert donor_path.read_bytes()==original and target.read_bytes()==target_bytes
         assert all(fp(Path(p))==v for p,v in protected.items())
     finally:root.destroy()
+
+
+
+@pytest.mark.requires_tk_display
+@pytest.mark.parametrize("donor_kind", ("receipted-top", "receipted-custom"))
+def test_primary_receipted_donor_to_selected_receiving_base_plate(tmp_path, monkeypatch, donor_kind):
+    from tests.test_issue3414_scoped_marking_proto import test_external_box_piece_source_picker_scoped_receiving_save_reopen
+    test_external_box_piece_source_picker_scoped_receiving_save_reopen(tmp_path, monkeypatch, donor_kind)
+
+
+@pytest.mark.requires_tk_display
+def test_primary_same_project_derived_donor_and_original_export(tmp_path, monkeypatch):
+    """Mixed original Bay placements; saved donor, exact target, approved body writer."""
+    from tests.test_issue3414_ordinary_endcap_copy_candidate import _same_project_derived_copy_fixture
+    path, saved, owner, mark = _same_project_derived_copy_fixture(tmp_path)
+    digest=sha256(path.read_bytes()).hexdigest()
+    import tkinter as tk
+    from tkinter import simpledialog,filedialog,messagebox
+    from gui import Phase6PrimaryApplication
+    import fold_designer_bridge as bridge
+    import ezdxf
+    from tests.test_issue3414_selected_side_frame_marking import _select_main_bay
+    root=tk.Tk();root.geometry("1400x900+0+0")
+    errors=[]; choices=[]
+    try:
+        host=Phase6PrimaryApplication(root);app=host.fold_designer_app
+        monkeypatch.setattr(messagebox,"showerror",lambda *a,**kw:errors.append(a))
+        monkeypatch.setattr(messagebox,"showwarning",lambda *a,**kw:errors.append(a))
+        monkeypatch.setattr(messagebox,"showinfo",lambda *a,**kw:None)
+        monkeypatch.setattr(messagebox,"askyesno",lambda *a,**kw:True)
+        monkeypatch.setattr(filedialog,"askopenfilename",lambda **kw:str(path))
+        app.project_file_menu.invoke(0);root.update()
+        assert Path(host.project_controller.project_path)==path and not errors,errors
+        _select_main_bay(host,root,1)
+        for part in ("z","head","tail","door","base_plate","ib","ib_door"):
+            getattr(host,f"export_{part}_var").set(part=="z")
+        folder=tmp_path/"before-main";folder.mkdir()
+        monkeypatch.setattr(filedialog,"askdirectory",lambda **kw:str(folder))
+        bridge._phase6_composition(app).export_selected_dxf_from_3d();root.update()
+        paths=list(folder.glob("*.dxf")); print("FORMAL_BASELINE",len(paths),errors)
+        for p in paths:
+            d=ezdxf.readfile(p);assert d.units==4 and not d.audit().errors
+        assert len(paths)==10 and not errors, errors
+        before={p.name:p for p in paths}
+        protected={p:sha256(p.read_bytes()).hexdigest() for p in paths}
+        errors.clear()
+        def choose(title,prompt,**kwargs):
+            choices.append((title,prompt))
+            rows=[line for line in prompt.splitlines() if "第1套／第1連上層內門上框" in line]
+            assert len(rows)==1 and "5.00 mm" in rows[0]
+            assert "第1套／第2連上層內門上框" not in prompt
+            return int(rows[0].split(".",1)[0])
+        monkeypatch.setattr(simpledialog,"askinteger",choose)
+        def place():
+            host.open_part_hole_editor("box_body:right_side");root.update()
+            modal=host.last_unified_hole_editor
+            callback=modal._manual_marking_place
+            state=dict(zip(callback.__code__.co_freevars,(c.cell_contents for c in callback.__closure__)))["s"]
+            receipt=state.manual_marking_draft
+            assert receipt.receiving_body_piece_scope[:2]==(0,1) and state.manual_mark_copy_button.winfo_ismapped()
+            state.manual_mark_copy_button.invoke();root.update()
+            p=receipt.context.render_data.material.representative_point()
+            x,y=state.canvas_view.transform.world_to_canvas(Vec2(p.x,p.y))
+            state.canvas.event_generate("<ButtonPress-1>",x=round(x),y=round(y))
+            state.canvas.event_generate("<ButtonRelease-1>",x=round(x),y=round(y));root.update()
+            assert not errors,errors
+            clone,=state.live_context.feature_list
+            return modal,state,clone
+        from tests.test_issue3415_primary_marking_menu_roundtrip import _actual_editor_confirm
+        modal,state,_=place();state.cancel_all_btn.invoke();root.update()
+        assert not modal.winfo_exists() and sha256(path.read_bytes()).hexdigest()==digest
+        modal,state,clone=place()
+        from math import hypot
+        p,q=clone.points
+        assert hypot(q.x-p.x,q.y-p.y)==pytest.approx(5)
+        raw=path.read_bytes();path.write_bytes(raw+b"\n")
+        _actual_editor_confirm(modal);root.update()
+        assert modal.winfo_exists() and errors
+        path.write_bytes(raw);errors.clear()
+        _actual_editor_confirm(modal);root.update()
+        assert not modal.winfo_exists() and not errors,errors
+        final=tmp_path/"confirmed.p6fold"
+        monkeypatch.setattr(filedialog,"asksaveasfilename",lambda **kw:str(final))
+        app.project_file_menu.invoke(2);root.update()
+        assert final.is_file() and not errors,errors
+        final_saved=read_project(final)["snapshot"]
+        assert api.open_receiving_body_piece_marking_draft(final_saved,"box_body:right_side",set_index=0,bay_index=1).saved_marks==(clone,)
+        assert not api.open_receiving_body_piece_marking_draft(final_saved,"box_body:right_side",set_index=0,bay_index=0).saved_marks
+        assert tuple(api.read_workspace_marking_owner_record(final_saved,owner.owner_id)["features"])==(mark,)
+        monkeypatch.setattr(filedialog,"askopenfilename",lambda **kw:str(final))
+        app.project_file_menu.invoke(0);root.update();_select_main_bay(host,root,1)
+        after=tmp_path/"after-main";after.mkdir()
+        for part in ("z","head","tail","door","base_plate","ib","ib_door"):
+            getattr(host,f"export_{part}_var").set(part=="z")
+        mode=getattr(host,"receiving_dxf_group_mode_var",None)
+        if mode is not None:
+            mode.set(api.SCOPED_BODY_PIECE_PHYSICAL_EXPORT_MODE)
+        monkeypatch.setattr(filedialog,"askdirectory",lambda **kw:str(after))
+        bridge._phase6_composition(app).export_selected_dxf_from_3d();root.update()
+        outputs={p.name:p for p in after.glob("*.dxf")}
+        print("FORMAL_AFTER",len(outputs),errors)
+        assert not errors and set(outputs)==set(before),errors
+        from ezdxf.lldxf.tagwriter import TagCollector
+        for name,p in outputs.items():
+            d=ezdxf.readfile(p);old=ezdxf.readfile(before[name]);assert d.units==old.units==4 and not d.audit().errors and not old.audit().errors
+            def tags(doc,marking):
+                return tuple((e.dxftype(),tuple((t.code,t.value) for t in TagCollector.dxftags(e) if t.code not in (5,330))) for e in doc.modelspace() if (e.dxf.layer=="MARKING")==marking)
+            assert tags(d,False)==tags(old,False),name
+            a,b=tags(old,True),tags(d,True)
+            assert b[:len(a)]==a and len(b)==len(a)+("bay_2" in name and "box_body_right_side" in name),name
+        assert all(sha256(p.read_bytes()).hexdigest()==v for p,v in protected.items())
+        assert sha256(path.read_bytes()).hexdigest()==digest
+    finally:
+        root.destroy()

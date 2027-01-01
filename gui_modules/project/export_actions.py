@@ -456,6 +456,12 @@ def _export_selected_resolved_parts(self, folder, flags, *, owner_guard_sink=Non
 
     # Engine plans physical topology and independent-source preview eligibility.
     receiving_live = dict(getattr(designer, "_phase6_input_snapshot", {}) or {})
+    # The original writer also validates the root ledger for unselected
+    # owners, even before a selected split-piece witness exists. Transport
+    # the decoded workspace record without changing any other saved input,
+    # selection, qualification or source guard.
+    if workspace is not None and manufacturing_api.ROOT_MARKING_STORE_KEY in marking_source:
+        receiving_live[manufacturing_api.ROOT_MARKING_STORE_KEY] = marking_source[manufacturing_api.ROOT_MARKING_STORE_KEY]
     # The Main project file may retain serialized ProfileFeature dictionaries
     # in its convenience snapshot while the shared Workspace owns the
     # canonical decoded root-marking ledger. When the narrow selected-Bay witness is
@@ -1446,6 +1452,8 @@ def _selected_marking_export_guidance(error):
     code = detail.removeprefix("canonical resolved export: ")
     messages = {
         "ROOT_MARKING_OWNER_STALE": "所選實體板件身分已變更。請重新選擇原打標板件及欄位後再出圖。",
+        "ROOT_MARKING_STORE_RECORD_INVALID": "已保存的實體打標資料無效，請重新開啟原專案並確認打標來源；本次不覆寫既有圖檔。",
+        "ROOT_MARKING_STORE_SCHEMA_INVALID": "已保存的實體打標資料格式無效，請重新開啟原專案並確認打標來源；本次不覆寫既有圖檔。",
         "C_DIVIDER_MARKING_SOURCE_CHANGED": "中隔板的已保存打標來源已變更。請重新開啟原專案並確認板件後再出圖；本次不覆寫既有圖檔。",
         "C_DIVIDER_MARKING_SCOPE_UNSUPPORTED": "目前選取的中隔板打標不支援此批次出圖方式。請重新核對欄位與出圖選取。",
     }
@@ -1637,6 +1645,14 @@ def export_selected_dxf(self, *, tail_trial=False):
             return snapshot, geometry
     if isinstance(source_snapshot, Mapping):
         try:
+            # Complete the existing selected-workspace source projection
+            # before sealing the export transaction. It synchronizes the
+            # active Bay's canonical derived placement (e.g. NFB base depth);
+            # the same projection after the seal must be a readback, not an
+            # initial refresh. The actual guard still checks every field.
+            if not tail_trial and getattr(designer, "designer_workspace", None) is not None:
+                from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
+                current_workspace_marking_source(designer, host=self)
             final_publish_guard = _current_authoritative_export_guard(
                 designer, source_snapshot, host=self,
                 operator_source=operator_source,
