@@ -20,7 +20,9 @@ KEY = 'wire_pull_standard'
 FAMILY = '拉線箱'
 _UNSET_ANCHOR_FACES = object()
 _UNPAIRED_OVERLAY_VERSIONS = frozenset((2, 4, 5, 6))
-_HOLE_DEFAULT_EDIT_VERSIONS = frozenset((1, 3, 15)) | _UNPAIRED_OVERLAY_VERSIONS
+_DERIVED_HOLE_DEFAULT_EDIT_VERSIONS = frozenset((7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40))
+_HOLE_DEFAULT_EDIT_VERSIONS = (frozenset((1, 3, 15)) | _UNPAIRED_OVERLAY_VERSIONS
+                               | _DERIVED_HOLE_DEFAULT_EDIT_VERSIONS)
 
 
 def is_wire_pull_project_snapshot(snapshot):
@@ -236,6 +238,99 @@ def propose_wire_pull_hole_defaults(snapshot, *, expected_snapshot, defaults,
     if (not isinstance(row, dict) or type(row.get('version')) is not int
             or row['version'] not in _HOLE_DEFAULT_EDIT_VERSIONS):
         raise ValueError('WIRE_PULL_HOLE_DEFAULTS_PROJECT_VERSION_UNSUPPORTED')
+    if row['version'] in (30, 32):
+        from .wire_pull_l_primary_project import replay_hole_defaults
+        return replay_hole_defaults(decoded, defaults=defaults, anchor_faces=anchor_faces)
+    if row['version'] in (31, 33):
+        from .wire_pull_l_formal_project import replay_hole_defaults
+        return replay_hole_defaults(decoded, defaults=defaults, anchor_faces=anchor_faces)
+    if row['version'] == 25:
+        from .wire_pull_mixed_strip_project import replay_hole_defaults
+        return replay_hole_defaults(decoded, defaults=defaults, anchor_faces=anchor_faces)
+    if row['version'] == 26:
+        from .wire_pull_mixed_strip_manufacturing_project import replay_hole_defaults
+        return replay_hole_defaults(decoded, defaults=defaults, anchor_faces=anchor_faces)
+    if row['version'] == 37:
+        from .wire_pull_right_shared_strip_project import replay_hole_defaults
+        return replay_hole_defaults(decoded, defaults=defaults, anchor_faces=anchor_faces)
+    if row['version'] == 38:
+        from .wire_pull_right_shared_corners_project import replay_hole_defaults
+        return replay_hole_defaults(decoded, defaults=defaults, anchor_faces=anchor_faces)
+    if row['version'] == 39:
+        from .wire_pull_right_full_pairs_formal import replay_hole_defaults
+        return replay_hole_defaults(decoded, defaults=defaults, anchor_faces=anchor_faces)
+    if row['version'] in (11, 40):
+        from .wire_pull_shared_opening_strip_project import replay_hole_defaults
+        return replay_hole_defaults(decoded, defaults=defaults, anchor_faces=anchor_faces)
+    if row['version'] in (10, 36):
+        # Both corners are committed CHECKs over the same v1 authority.
+        # Validate the existing CHECK before editing its base, then reconfirm
+        # the original amount using the same physical corner owner.
+        if row['version'] == 10:
+            from . import wire_pull_head_corner_project as corner
+        else:
+            from . import wire_pull_tail_corner_project as corner
+        base = corner.withdraw(decoded)
+        _, edited = propose_wire_pull_hole_defaults(
+            base, expected_snapshot=base, defaults=defaults, anchor_faces=anchor_faces,
+        )
+        candidate, proposal, _ = corner.confirm(
+            edited, amount_t=row[corner._RECORD]['amount_t'],
+        )
+        return proposal, candidate
+    if row['version'] == 7:
+        return _replay_rear_left_hole_defaults(decoded, defaults=defaults, anchor_faces=anchor_faces)
+    if row['version'] == 9:
+        from .wire_pull_left_pair_project import replay_hole_defaults
+        return replay_hole_defaults(decoded, defaults=defaults, anchor_faces=anchor_faces)
+    if row['version'] == 8:
+        from .wire_pull_folded_cover_project import replay_hole_defaults
+        return replay_hole_defaults(decoded, defaults=defaults, anchor_faces=anchor_faces)
+    if row['version'] == 34:
+        from .wire_pull_folded_cover_pair_project import replay_hole_defaults
+        return replay_hole_defaults(decoded, defaults=defaults, anchor_faces=anchor_faces)
+    if row['version'] == 35:
+        from .wire_pull_folded_cover_manufacturing_project import replay_hole_defaults
+        return replay_hole_defaults(decoded, defaults=defaults, anchor_faces=anchor_faces)
+    if row['version'] in (12, 13):
+        from .wire_pull_left_seal_project import replay_hole_defaults
+        return replay_hole_defaults(decoded, defaults=defaults, anchor_faces=anchor_faces)
+    if row['version'] == 14:
+        from .wire_pull_independent_cover_project import replay_hole_defaults
+        return replay_hole_defaults(decoded, defaults=defaults, anchor_faces=anchor_faces)
+    if row['version'] == 19:
+        from .wire_pull_three_cover_project import replay_hole_defaults
+        return replay_hole_defaults(decoded, defaults=defaults, anchor_faces=anchor_faces)
+    if row['version'] == 21:
+        from .wire_pull_three_cover_fixed_pair_project import replay_hole_defaults
+        return replay_hole_defaults(decoded, defaults=defaults, anchor_faces=anchor_faces)
+    if row['version'] in (22, 27):
+        from .wire_pull_three_cover_manufacturing_project import replay_hole_defaults
+        return replay_hole_defaults(decoded, defaults=defaults, anchor_faces=anchor_faces)
+    if row['version'] == 28:
+        from .wire_pull_opposed_right_seal_project import replay_hole_defaults
+        return replay_hole_defaults(decoded, defaults=defaults, anchor_faces=anchor_faces)
+    if row['version'] == 29:
+        from .wire_pull_opposed_right_seal_manufacturing_project import replay_hole_defaults
+        return replay_hole_defaults(decoded, defaults=defaults, anchor_faces=anchor_faces)
+    if row['version'] == 20:
+        from .wire_pull_head_tail_flat_cover_project import replay_dual_hole_defaults
+        return replay_dual_hole_defaults(decoded, defaults=defaults, anchor_faces=anchor_faces)
+    if row['version'] == 23:
+        from .wire_pull_dual_endcap_fastener_project import replay_hole_defaults
+        return replay_hole_defaults(decoded, defaults=defaults, anchor_faces=anchor_faces)
+    if row['version'] == 24:
+        from .wire_pull_dual_endcap_fastener_manufacturing_project import replay_hole_defaults
+        return replay_hole_defaults(decoded, defaults=defaults, anchor_faces=anchor_faces)
+    if row['version'] == 16:
+        from .wire_pull_head_tail_flat_cover_project import replay_hole_defaults
+        return replay_hole_defaults(decoded, defaults=defaults, anchor_faces=anchor_faces)
+    if row['version'] == 17:
+        from .wire_pull_head_tail_fastener_project import replay_hole_defaults
+        return replay_hole_defaults(decoded, defaults=defaults, anchor_faces=anchor_faces)
+    if row['version'] == 18:
+        from .wire_pull_head_tail_fastener_manufacturing_project import replay_hole_defaults
+        return replay_hole_defaults(decoded, defaults=defaults, anchor_faces=anchor_faces)
     if row['version'] == 15:
         from .wire_pull_rear_seal_project import replay_hole_defaults
         return replay_hole_defaults(decoded, defaults=defaults, anchor_faces=anchor_faces)
@@ -1796,6 +1891,18 @@ def _edit_rear_left_source(snapshot, *, enabled, cover_thickness_mm):
     physical=_rear_left_physical(proposal,base,thickness)
     spec=replace(proposal.spec,left_flat_cover_thickness_mm=thickness)
     return _source_snapshot(spec,replace(proposal,spec=spec),physical=physical,rear_fixed_holes=fixed)
+
+
+def _replay_rear_left_hole_defaults(snapshot, *, defaults, anchor_faces):
+    """Edit the authenticated rear-pair owner then reinstall the same left overlay."""
+    _restore_rear_left_project(snapshot, return_fixed_holes=True)
+    base = _rear_left_base_snapshot(snapshot)
+    _, edited = propose_wire_pull_hole_defaults(
+        base, expected_snapshot=base, defaults=defaults, anchor_faces=anchor_faces)
+    candidate = _edit_rear_left_source(
+        edited, enabled=True, cover_thickness_mm=snapshot[KEY][_LEFT_COVER_KEY]['thickness_mm'])
+    proposal, _, _ = _restore_rear_left_project(candidate)
+    return proposal, candidate
 
 
 def _left_flat_cover_contact_skins(physical, plane):

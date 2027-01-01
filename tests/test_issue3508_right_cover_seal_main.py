@@ -155,3 +155,68 @@ def test_main_right_cover_seal_confirm_cancel_reopen_formal_writer(tmp_path, mon
         print('MAIN_OFF_SAVE_OPEN_AND_OLD_DXF_PASS',flush=True)
     finally:
         root.destroy()
+
+
+@pytest.mark.requires_tk_display
+@pytest.mark.skipif(sys.platform.startswith('linux') and not os.environ.get('DISPLAY'),
+                    reason='requires Tk display')
+def test_main_saved_seal_hole_defaults_keep_original_placement(tmp_path, monkeypatch):
+    from gui import Phase6PrimaryApplication
+    from test_issue3508_right_cover_seal_pairs import _right_source
+    base=_right_source()
+    source,_=api.configure_wire_pull_right_cover_default_seal_pairs(
+        base,expected_snapshot=base,identity=('box_body','right'),enabled=True,
+        rail_offset_mm=105.,opposite_diagonal=True)
+    path=write_project(tmp_path/'source.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':source})
+    data=path.read_bytes()
+    errors=[]
+    root=tk.Tk(); root.geometry('1400x900+0+0')
+    root.report_callback_exception=lambda *a:errors.append(a)
+    monkeypatch.setattr(messagebox,'showerror',lambda *a,**kw:errors.append(a))
+    monkeypatch.setattr(messagebox,'showinfo',lambda *a,**kw:None)
+    monkeypatch.setattr(messagebox,'askyesno',lambda *a,**kw:True)
+    try:
+        host=Phase6PrimaryApplication(root); root.update()
+        app,controller=host.fold_designer_app,host.project_controller
+        def opened(p):
+            monkeypatch.setattr(filedialog,'askopenfilename',lambda **kw:str(p))
+            app.project_file_menu.invoke(0); root.update()
+            if not app.parameter_settings_window.winfo_viewable():
+                app.parameter_lock_button.invoke(); root.update()
+            c=app._wire_pull_source_controls._hole_defaults_controls
+            assert c.entries['anchor_near'].instate(['!disabled'])
+            return c
+        c=opened(path)
+        def edit(c):
+            c.fields['anchor_near'].set('110')
+            c.anchor_face_vars['rear'].set(False)
+            c.anchor_face_vars['lid'].set(True)
+            assert c.preview_button.invoke()==1,c.status.get()
+            root.update()
+        edit(c)
+        assert controller.committed_snapshot()==source
+        c.cancel_button.invoke();root.update()
+        assert controller.committed_snapshot()==source and not c._pending
+        edit(c)
+        c.confirm_button.invoke();root.update()
+        candidate=controller.committed_snapshot()
+        row=candidate['wire_pull_standard']
+        assert row['options']['defaults']['anchor_near']==110.
+        saved=row['right_flat_cover_seal_check']; prior=source['wire_pull_standard']['right_flat_cover_seal_check']
+        assert saved['positions']==prior['positions'] and saved['default_placement']==prior['default_placement'] and saved['enabled']
+        final=tmp_path/'final.p6fold'
+        monkeypatch.setattr(filedialog,'asksaveasfilename',lambda **kw:str(final))
+        app.project_file_menu.invoke(2);root.update()
+        assert read_project(final)['snapshot']==candidate
+        opened(final)
+        out=tmp_path/'output';out.mkdir()
+        monkeypatch.setattr(filedialog,'askdirectory',lambda **kw:str(out))
+        app.output_export_button.invoke();root.update()
+        assert not errors,errors
+        assert {f.stem for f in out.glob('*.dxf')}=={'box_body','head','tail','lid','right_flat_cover'}
+        for f in out.glob('*.dxf'):
+            doc=ezdxf.readfile(f)
+            assert doc.units==4 and not doc.audit().errors
+        assert path.read_bytes()==data
+    finally:
+        root.destroy()

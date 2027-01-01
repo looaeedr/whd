@@ -193,3 +193,64 @@ def test_fresh_main_open_saved_tail_corner_check(tmp_path,monkeypatch):
         assert (saved.read_bytes(),saved.stat().st_mtime_ns)==original
     finally:
         root.destroy()
+
+
+@pytest.mark.requires_tk_display
+@pytest.mark.skipif(__import__('sys').platform.startswith('linux') and not os.environ.get('DISPLAY'),
+                    reason='requires a real Tk display')
+def test_main_saved_corner_defaults_keep_check_only(tmp_path, monkeypatch):
+    import gui
+    spec = WirePullBoxSpec(637, 411, 223, 3)
+    base = api.build_wire_pull_project_snapshot(spec, api.propose_wire_pull_holes(spec))
+    source, _, _ = api.confirm_wire_pull_tail_rear_corner_check(base, amount_t=.75)
+    path = write_project(tmp_path/'old.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': source})
+    original = path.read_bytes()
+    errors = []
+    monkeypatch.setattr(messagebox, 'showerror', lambda *a, **kw: errors.append(a))
+    monkeypatch.setattr(filedialog, 'askopenfilename', lambda **kw: str(path))
+    monkeypatch.setattr(filedialog, 'askdirectory', lambda **kw: pytest.fail('CHECK opened DXF chooser'))
+    root = tk.Tk()
+    root.report_callback_exception = lambda *a: errors.append(a)
+    try:
+        host = gui.Phase6PrimaryApplication(root); root.update()
+        app, controller = host.fold_designer_app, host.project_controller
+        app.project_file_menu.invoke(0); root.update()
+        _menu_choice(app.part_choice_menu, '封尾'); root.update()
+        if not app.parameter_settings_window.winfo_viewable():
+            app.parameter_lock_button.invoke(); root.update()
+        c = app._wire_pull_source_controls._hole_defaults_controls
+        assert c.entries['anchor_near'].instate(['!disabled'])
+        old_geometry = app._phase6_committed_source_result.geometry
+        def preview():
+            c.fields['anchor_near'].set('110')
+            c.anchor_face_vars['rear'].set(False)
+            c.anchor_face_vars['lid'].set(True)
+            assert c.preview_button.invoke() == 1, c.status.get()
+            root.update()
+        preview()
+        assert controller.committed_snapshot() == source
+        assert 'WIRE_PULL_TAIL_REAR_CORNER_CHECK_ONLY' in app._phase6_preview_source_result.diagnostics.warnings
+        assert c.cancel_button.invoke() == 1, c.status.get()
+        root.update()
+        assert controller.committed_snapshot() == source
+        assert app._phase6_committed_source_result.geometry == old_geometry
+        preview()
+        assert c.confirm_button.invoke() == 1, c.status.get()
+        root.update()
+        candidate = controller.committed_snapshot()
+        row = candidate['wire_pull_standard']
+        assert row['version'] == 36 and row['tail_rear_corner_check']['amount_t'] == .75
+        assert row['options']['defaults']['anchor_near'] == 110.
+        target = tmp_path/'edited.p6fold'
+        monkeypatch.setattr(filedialog,'asksaveasfilename',lambda **kw: str(target))
+        app.project_file_menu.invoke(2); root.update()
+        assert read_project(target)['snapshot'] == candidate
+        monkeypatch.setattr(filedialog,'askopenfilename',lambda **kw: str(target))
+        app.project_file_menu.invoke(0); root.update()
+        assert controller.committed_snapshot() == candidate
+        assert not errors, errors
+        app.output_export_button.invoke()
+        assert 'WIRE_PULL_TAIL_REAR_CORNER_CHECK_ONLY' in str(errors[-1])
+        assert path.read_bytes() == original
+    finally:
+        root.destroy()

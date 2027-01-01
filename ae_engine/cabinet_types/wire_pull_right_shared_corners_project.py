@@ -77,3 +77,29 @@ def project_workspace(snapshot):
         view, validated_strip, source_changed=CHANGED)
     return proposal, replace(result, geometry=geometry,
         diagnostics=replace(result.diagnostics, warnings=(CHECK_ONLY,))), validated_strip[2]
+
+
+
+def replay_hole_defaults(snapshot, *, defaults, anchor_faces):
+    """Preserve the authenticated explicit corner CHECK over the shared strip."""
+    from . import wire_pull_right_shared_strip_project as parent
+
+    source, previous = validate(snapshot)
+    row = snapshot[KEY][RECORD]
+    proposal, edited, old_base, new_base = parent._replay_hole_defaults_with_views(
+        source, defaults=defaults, anchor_faces=anchor_faces,
+    )
+    candidate, current = confirm(
+        edited, expected_snapshot=edited, bounds_by_cover=row['bounds_by_cover'],
+        max_pitch_mm=row['max_pitch_mm'],
+    )
+
+    def added_body_ops(view, baseline):
+        original = baseline.part('box_body').render_data.scene.primitives
+        return tuple(op for op in view.body.render_data.scene.primitives if op not in original)
+
+    if (current.pairs != previous.pairs or current.covers != previous.covers
+            or current.strip != previous.strip
+            or added_body_ops(previous, old_base) != added_body_ops(current, new_base)):
+        raise ValueError(CHANGED)
+    return proposal, candidate

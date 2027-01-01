@@ -140,3 +140,119 @@ def test_v38_actual_view_keeps_original_physical_owner_and_formal_writer(tmp_pat
         api.save_wire_pull_saved_project_composed_dxf(path,prior_dxf,overwrite=True,expected_source_sha256=sha256(old[0]).hexdigest())
     assert (prior_dxf.read_bytes(),prior_dxf.stat().st_mtime_ns)==old_dxf
     assert (path.read_bytes(),path.stat().st_mtime_ns)==old
+
+
+def test_saved_right_full_pairs_defaults_preserve_explicit_consent_and_geometry(tmp_path):
+    from collections import Counter
+    from ezdxf.lldxf.tagwriter import TagCollector
+    base=_v24()
+    inputs=dict(identity=('box_body','right'),seam_u=979.,strip_thickness_mm=3.,
+                cover_thickness_by_id_mm={A:2.,B:4.},screw_rows=ROWS)
+    check,_=api.confirm_wire_pull_right_shared_strip_check_source(base,expected_snapshot=base,**inputs)
+    bounds={A:{'corner_centers_uv':(900.,30.,960.,380.),'first_rotation_deg':0},
+            B:{'corner_centers_uv':(1000.,30.,1060.,380.),'first_rotation_deg':0}}
+    additions=tuple(dict(row,group_id=f'test-extra-{i}',host_v=240.,cover_slot_rotation_deg=angle)
+                    for i,(row,angle) in enumerate(zip(ROWS,(90,0))))
+    options=dict(bounds_by_cover=bounds,max_pitch_mm=500.,extra_screw_rows=additions,manufacturing_confirmed=True)
+    original=api.confirm_wire_pull_right_full_pairs_manufacturing_source(check,expected_snapshot=check,**options)
+    path=write_project(tmp_path/'old.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':original})
+    frozen=path.read_bytes(),path.stat().st_mtime_ns
+    source=read_project(path)['snapshot']
+    defaults=dict(source['wire_pull_standard']['options']['defaults'],anchor_near=110.)
+    faces=(('lid','outer'),)
+    proposal,candidate=api.propose_wire_pull_hole_defaults(source,expected_snapshot=source,defaults=defaults,anchor_faces=faces)
+    _,edited_base=api.propose_wire_pull_hole_defaults(base,expected_snapshot=base,defaults=defaults,anchor_faces=faces)
+    expected_check,_=api.confirm_wire_pull_right_shared_strip_check_source(edited_base,expected_snapshot=edited_base,**inputs)
+    expected=api.confirm_wire_pull_right_full_pairs_manufacturing_source(expected_check,expected_snapshot=expected_check,**options)
+    assert candidate==expected
+    new_check=api.withdraw_wire_pull_right_full_pairs_manufacturing_source(candidate,expected_snapshot=candidate)
+    assert new_check==expected_check
+    assert api.withdraw_wire_pull_right_shared_strip_check_source(new_check,expected_snapshot=new_check)==edited_base
+    assert len([m for m in proposal.members if m.kind=='anchor' and m.part_key=='lid'])==4
+    _,old_view,_=api.project_wire_pull_right_full_pairs_workspace(source)
+    _,new_view,_=api.project_wire_pull_right_full_pairs_workspace(candidate)
+    assert new_view.geometry.joints==old_view.geometry.joints
+    for key in (A,B,'right_shared_opening_u_strip','head_flat_cover','tail_flat_cover'):
+        assert new_view.geometry.part(key)==old_view.geometry.part(key)
+    saved=write_project(tmp_path/'new.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':candidate})
+    assert read_project(saved)['snapshot']==candidate
+    docs=[]
+    for p,name in ((path,'old.dxf'),(saved,'new.dxf')):
+        receipt=api.inspect_wire_pull_saved_export(p)
+        assert receipt.manufacturing_blocker is None and len(receipt.part_keys)==9 and receipt.composed_output
+        dst=tmp_path/name
+        api.save_wire_pull_saved_project_composed_dxf(p,dst,expected_source_sha256=receipt.source_sha256)
+        doc=ezdxf.readfile(dst);assert doc.units==4 and not doc.audit().errors
+        docs.append(doc)
+    def tags(doc):
+        return Counter(repr([(t.code,t.value) for t in TagCollector.dxftags(e) if t.code not in (5,330)])
+            for e in doc.modelspace() if not(e.dxftype()=='CIRCLE' and e.dxf.layer=='CUTTING' and e.dxf.radius==8.))
+    assert tags(docs[0])==tags(docs[1])
+    target=tmp_path/'new.dxf';fingerprint=target.read_bytes(),target.stat().st_mtime_ns
+    checked=write_project(tmp_path/'check.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':new_check})
+    with pytest.raises(ValueError,match='CHECK_ONLY'):
+        api.save_wire_pull_saved_project_composed_dxf(checked,target,overwrite=True,expected_source_sha256=sha256(checked.read_bytes()).hexdigest())
+    assert (target.read_bytes(),target.stat().st_mtime_ns)==fingerprint
+    for key in ('right_full_pairs_formal','right_shared_strip_check'):
+        bad=deepcopy(source); bad['wire_pull_standard'][key]['record_sha256']='0'*64
+        with pytest.raises(ValueError,match='SOURCE_CHANGED'):
+            api.propose_wire_pull_hole_defaults(bad,expected_snapshot=bad,defaults=defaults)
+    with pytest.raises(ValueError,match='SOURCE_CHANGED'):
+        api.propose_wire_pull_hole_defaults(source,expected_snapshot=candidate,defaults=defaults)
+    assert (path.read_bytes(),path.stat().st_mtime_ns)==frozen
+
+
+def test_saved_right_corner_check_defaults_preserve_explicit_pairs_and_blocker(tmp_path):
+    """The remaining shared-strip CHECK uses the same authenticated parent replay."""
+    from pathlib import Path
+    fixture=Path(__file__).parent/'fixtures'/'issue3509_right_shared_corners_v38.p6fold'
+    raw=fixture.read_bytes()
+    path=tmp_path/'original.p6fold'; path.write_bytes(raw)
+    source=read_project(path)['snapshot']
+    row=source['wire_pull_standard']['right_shared_corners_check']
+    assert source['wire_pull_standard']['version']==38
+    old=api.project_wire_pull_right_shared_corners_check_source(source)
+    _,old_view,_=api.project_wire_pull_right_shared_corners_workspace(source)
+    old_parent=api.withdraw_wire_pull_right_shared_corners_check_source(source,expected_snapshot=source)
+    _,old_base,_=api.project_wire_pull_right_shared_strip_check_source(old_parent)
+    defaults=dict(source['wire_pull_standard']['options']['defaults'],anchor_near=110.)
+    faces=(('lid','outer'),)
+    assert api.supports_wire_pull_hole_defaults_source(source)
+    proposal,candidate=api.propose_wire_pull_hole_defaults(source,expected_snapshot=source,defaults=defaults,anchor_faces=faces)
+    new_row=candidate['wire_pull_standard']['right_shared_corners_check']
+    assert candidate['wire_pull_standard']['version']==38
+    assert new_row['bounds_by_cover']==row['bounds_by_cover'] and new_row['max_pitch_mm']==row['max_pitch_mm']
+    new_parent=api.withdraw_wire_pull_right_shared_corners_check_source(candidate,expected_snapshot=candidate)
+    _,new_base,_=api.project_wire_pull_right_shared_strip_check_source(new_parent)
+    new=api.project_wire_pull_right_shared_corners_check_source(candidate)
+    restored,new_view,_=api.project_wire_pull_right_shared_corners_workspace(candidate)
+    assert proposal==restored
+    assert new.pairs==old.pairs and new.covers==old.covers and new.strip==old.strip
+    assert old_view.geometry.joints==new_view.geometry.joints
+    def body_cut(view,base):
+        prior=base.geometry.part('box_body').render_data.scene.primitives
+        return tuple(p for p in view.body.render_data.scene.primitives if p not in prior)
+    assert body_cut(old,old_base)==body_cut(new,new_base)
+    saved=write_project(tmp_path/'edited.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':candidate})
+    assert read_project(saved)['snapshot']==candidate
+    formal=Path(__file__).parent/'fixtures'/'issue3509_right_full_pairs_v39.p6fold'
+    formal_receipt=api.inspect_wire_pull_saved_export(formal)
+    assert formal_receipt.manufacturing_blocker is None
+    output=tmp_path/'prior.dxf'
+    api.save_wire_pull_saved_project_composed_dxf(formal,output,expected_source_sha256=formal_receipt.source_sha256)
+    before=output.read_bytes(),output.stat().st_mtime_ns
+    for p in (path,saved):
+        with pytest.raises(ValueError,match='WIRE_PULL_RIGHT_SHARED_CORNERS_CHECK_ONLY'):
+            api.inspect_wire_pull_saved_export(p)
+        with pytest.raises(ValueError,match='WIRE_PULL_RIGHT_SHARED_CORNERS_CHECK_ONLY'):
+            api.save_wire_pull_saved_project_composed_dxf(
+                p,output,overwrite=True,expected_source_sha256=sha256(p.read_bytes()).hexdigest())
+        assert (output.read_bytes(),output.stat().st_mtime_ns)==before
+    d=ezdxf.readfile(output); audit=d.audit()
+    assert d.units==4 and not audit.errors and not audit.fixes
+    wrong=deepcopy(source);wrong['wire_pull_standard']['right_shared_corners_check']['base_sha256']='0'*64
+    with pytest.raises(ValueError,match='SOURCE_CHANGED'):
+        api.propose_wire_pull_hole_defaults(wrong,expected_snapshot=wrong,defaults=defaults)
+    with pytest.raises(ValueError,match='WIRE_PULL_PROJECT_SOURCE_CHANGED'):
+        api.propose_wire_pull_hole_defaults(source,expected_snapshot=candidate,defaults=defaults)
+    assert path.read_bytes()==raw and fixture.read_bytes()==raw

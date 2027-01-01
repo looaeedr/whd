@@ -109,3 +109,33 @@ def workspace_view(snapshot):
     inputs = (('left', second.length, first.length) if first.phase6_key == 'left_leg'
               else ('right', first.length, second.length))
     return (*parent._project_workspace(base, check), inputs)
+
+
+def _replay_hole_defaults_with_views(snapshot, *, defaults, anchor_faces):
+    from . import wire_pull_flat_primary_project as flatcheck
+
+    is_flat = snapshot[KEY]['version'] == flatcheck.VERSION
+    validation, confirmation, record = (
+        (flatcheck.validate, flatcheck.confirm, flatcheck.RECORD) if is_flat
+        else (validate, confirm, RECORD)
+    )
+    source, prior = validation(snapshot)
+    row = snapshot[KEY][record]
+    proposal, edited = parent.replay_hole_defaults(
+        source, defaults=defaults, anchor_faces=anchor_faces,
+    )
+    fields = ({'seat_mm': row['seat_mm']} if is_flat else
+              {'profile': tuple(FoldProfileSegment(**segment) for segment in row['profile'])})
+    candidate, current = confirmation(
+        edited, expected_snapshot=edited, identity=_HOST, **fields,
+    )
+    if not parent._same_detached_geometry(prior, current):
+        raise ValueError('WIRE_PULL_MIXED_PRIMARY_PHYSICAL_SOURCE_CHANGED')
+    return proposal, candidate, prior, current
+
+
+def replay_hole_defaults(snapshot, *, defaults, anchor_faces):
+    proposal, candidate, _, _ = _replay_hole_defaults_with_views(
+        snapshot, defaults=defaults, anchor_faces=anchor_faces,
+    )
+    return proposal, candidate

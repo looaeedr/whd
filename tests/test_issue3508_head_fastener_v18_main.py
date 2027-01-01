@@ -459,3 +459,80 @@ def test_saved_single_fastener_manufacturing_preview_refusals_are_operator_chine
     assert all(guide in message and 'WIRE_PULL_' not in message
                and 'No such file' not in message and logged
                for message, guide, logged in observed),observed
+
+
+@pytest.mark.requires_tk_display
+@pytest.mark.skipif(os.name != "nt" and not os.environ.get("DISPLAY"),
+                    reason="requires a live Tk display")
+def test_main_confirmed_endcap_cover_defaults_preview_cancel_save_open(tmp_path, monkeypatch):
+    """Main shares the same confirmed-source default edit and composed writer."""
+    import gui
+    import ezdxf
+    from tests._issue3508_head_tail_fastener_test_support import (
+        _saved_v17_head_with_opening_and_original_features,
+    )
+    from tests.test_issue3508_rear_fixed_pairs_main_gui import (
+        _open_main_project, _save_as_main_project,
+    )
+    v17, _, joint = _saved_v17_head_with_opening_and_original_features(tmp_path)
+    src = api.confirm_wire_pull_head_fastener_manufacturing_source(
+        v17, expected_snapshot=v17, identity=("head","outer"),
+        overlay_joint=joint.to_dict(), confirmed=True)
+    path = write_project(tmp_path/"head-source.p6fold",{"schema":PROJECT_SCHEMA,"snapshot":src})
+    original = path.read_bytes()
+    receipt=api.inspect_wire_pull_saved_export(path)
+    old=tmp_path/"old-composed.dxf"
+    api.save_wire_pull_saved_project_composed_dxf(path,old,expected_source_sha256=receipt.source_sha256)
+    old_state=(old.read_bytes(),old.stat().st_mtime_ns)
+    errors,pickers,callbacks=[],[],[]
+    monkeypatch.setattr(messagebox,"showerror",lambda *args,**kw:errors.append(args))
+    monkeypatch.setattr(messagebox,"showinfo",lambda *args,**kw:None)
+    monkeypatch.setattr(messagebox,"askyesno",lambda *args,**kw:True)
+    monkeypatch.setattr(messagebox,"askokcancel",lambda *args,**kw:True)
+    root=tk.Tk()
+    root.geometry("1600x1050+0+0")
+    root.report_callback_exception=lambda *a:callbacks.append(a[-1])
+    try:
+        host=gui.Phase6PrimaryApplication(root); root.update()
+        app=host.fold_designer_app
+        controller=host.project_controller
+        _open_main_project(app,root,monkeypatch,path)
+        if not app.parameter_settings_window.winfo_viewable():
+            app.parameter_lock_button.invoke(); root.update()
+        c=app._wire_pull_source_controls._hole_defaults_controls
+        assert c.frame.winfo_viewable() and c.entries["anchor_near"].instate(["!disabled"])
+        def choose():
+            c.fields["anchor_near"].set("110")
+            c.anchor_face_vars["rear"].set(False)
+            c.anchor_face_vars["lid"].set(True)
+        choose()
+        assert c.preview_button.invoke()==1,c.status.get()
+        assert c._pending and controller.committed_snapshot()==src
+        monkeypatch.setattr(filedialog,"asksaveasfilename",lambda **kw:pickers.append(kw) or str(old))
+        app.output_export_button.invoke();root.update()
+        assert not pickers and errors and (old.read_bytes(),old.stat().st_mtime_ns)==old_state
+        errors.clear()
+        c.cancel_button.invoke();root.update()
+        assert controller.committed_snapshot()==src and not c._pending
+        assert c.anchor_face_vars["rear"].get() and not c.anchor_face_vars["lid"].get()
+        choose()
+        assert c.preview_button.invoke()==1,c.status.get()
+        assert c.confirm_button.invoke()==1,c.status.get()
+        candidate=controller.committed_snapshot()
+        row=candidate["wire_pull_standard"]
+        assert row["version"]==18 and row["options"]["anchor_faces"]==[["lid","outer"]]
+        assert row["head_fastener_manufacturing"]["cutting_sources"]==src["wire_pull_standard"]["head_fastener_manufacturing"]["cutting_sources"]
+        saved=tmp_path/"updated.p6fold"
+        _save_as_main_project(app,root,monkeypatch,saved)
+        _open_main_project(app,root,monkeypatch,saved)
+        assert controller.committed_snapshot()==candidate==read_project(saved)["snapshot"]
+        c=app._wire_pull_source_controls._hole_defaults_controls
+        assert c.anchor_face_vars["lid"].get() and not c.anchor_face_vars["rear"].get()
+        output=tmp_path/"new-composed.dxf"
+        monkeypatch.setattr(filedialog,"asksaveasfilename",lambda **kw:str(output))
+        app.output_export_button.invoke();root.update()
+        assert not errors and not callbacks,(errors,callbacks)
+        doc=ezdxf.readfile(output); assert doc.units==4 and not doc.audit().errors
+        assert path.read_bytes()==original and (old.read_bytes(),old.stat().st_mtime_ns)==old_state
+    finally:
+        root.destroy()

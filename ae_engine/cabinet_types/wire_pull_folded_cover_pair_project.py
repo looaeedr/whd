@@ -78,3 +78,25 @@ def withdraw(snapshot, *, expected_snapshot):
     """Withdraw only the pair and return exactly the original v8 CHECK."""
     _require_current(snapshot, expected_snapshot)
     return validate(_decode(_encode(snapshot)))[0]
+
+
+def replay_hole_defaults(snapshot, *, defaults, anchor_faces):
+    """Keep the original authored pair and replay its existing physical proof."""
+    from .wire_pull_project import propose_wire_pull_hole_defaults
+
+    base, before = validate(snapshot)
+    proposal, edited = propose_wire_pull_hole_defaults(
+        base, expected_snapshot=base, defaults=defaults, anchor_faces=anchor_faces,
+    )
+    row = deepcopy(snapshot[KEY][RECORD])
+    row['base_sha256'] = _digest(edited)
+    row['record_sha256'] = _digest({k: v for k, v in row.items() if k != 'record_sha256'})
+    result = deepcopy(edited)
+    result[KEY].update(version=VERSION, **{RECORD: row})
+    _, after = validate(result)
+    if (after.group_id != before.group_id or after.centers_world != before.centers_world
+            or after.cover_render != before.cover_render
+            or after.cover_world_triangles != before.cover_world_triangles
+            or after.geometry.joints != before.geometry.joints):
+        raise ValueError(_PREFIX + 'SOURCE_CHANGED')
+    return proposal, result

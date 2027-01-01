@@ -1080,3 +1080,92 @@ def test_native_main_saved_rear_paired_manual_hole_cancel_delete_save_open(tmp_p
             d=ezdxf.readfile(p);assert d.units==4 and not d.audit().errors
     finally:
         root.destroy()
+
+
+def test_endcap_overlay_hole_defaults_replay_without_changing_cut_qualification(tmp_path):
+    """One real source through the three persisted owner contracts."""
+    import ezdxf
+    from tests._issue3508_head_tail_fastener_test_support import (
+        _saved_v16_cover,
+    )
+    from ae_engine.cabinet_types.wire_pull_head_tail_flat_cover_project import _digest
+
+    v16, _, _, joint = _saved_v16_cover(tmp_path, "head", opening=True, manual_features=True)
+    v17 = api.confirm_wire_pull_head_tail_fastener_band_check_source(
+        v16, expected_snapshot=v16, identity=("head", "outer"),
+        band_id="operator-head-band-A",
+        band_polygon_uv=((90.,115.), (365.,115.), (365.,145.), (90.,145.)),
+        centerline_uv=((100.,130.), (355.,130.)), overlay_joint=joint.to_dict())
+    v18 = api.confirm_wire_pull_head_fastener_manufacturing_source(
+        v17, expected_snapshot=v17, identity=("head", "outer"),
+        overlay_joint=joint.to_dict(), confirmed=True)
+    defaults = dict(v16["wire_pull_standard"]["options"]["defaults"], anchor_near=110.)
+    faces = (("lid", "outer"),)
+    blockers = {16: "WIRE_PULL_HEAD_TAIL_FLAT_COVER_CHECK_ONLY",
+                17: "WIRE_PULL_HEAD_TAIL_FASTENER_BAND_CHECK_ONLY", 18: None}
+
+    for old in (v16, v17, v18):
+        old_row = old["wire_pull_standard"]
+        version = old_row["version"]
+        source = write_project(tmp_path / f"old-{version}.p6fold",
+                               {"schema": PROJECT_SCHEMA, "snapshot": old})
+        old_bytes = source.read_bytes()
+        assert api.supports_wire_pull_hole_defaults_source(old)
+        proposal, candidate = api.propose_wire_pull_hole_defaults(
+            old, expected_snapshot=old, defaults=defaults, anchor_faces=faces)
+        row = candidate["wire_pull_standard"]
+        assert row["version"] == version
+        assert row["options"]["defaults"]["anchor_near"] == 110.
+        assert row["options"]["anchor_faces"] == [["lid", "outer"]]
+        anchors = tuple(m for m in proposal.members if m.kind == "anchor")
+        assert len(anchors) == 4 and {(m.part_key,m.face_id) for m in anchors} == {("lid","outer")}
+        for field in ("spec","manual","overrides","additions","removed","sizes"):
+            assert row[field] == old_row[field]
+        for field in ("parts","corner_rules"):
+            assert row["identity"][field] == old_row["identity"][field]
+        assert [r for r in row["identity"]["holes"] if r[1]!="anchor"] == [
+            r for r in old_row["identity"]["holes"] if r[1]!="anchor"]
+        newpath = write_project(tmp_path / f"new-{version}.p6fold",
+                                {"schema": PROJECT_SCHEMA, "snapshot": candidate})
+        assert read_project(newpath)["snapshot"] == candidate
+        for path,snapshot in ((source,old),(newpath,candidate)):
+            receipt = api.inspect_wire_pull_saved_export(path, expected_snapshot=snapshot)
+            assert receipt.manufacturing_blocker == blockers[version]
+            output = tmp_path / (path.stem + ".dxf")
+            if version == 18:
+                api.save_wire_pull_saved_project_composed_dxf(
+                    path, output, expected_source_sha256=receipt.source_sha256)
+                doc = ezdxf.readfile(output)
+                assert doc.units == 4 and not doc.audit().errors
+            else:
+                with pytest.raises(ValueError):
+                    api.save_wire_pull_saved_project_composed_dxf(
+                        path, output, expected_source_sha256=receipt.source_sha256)
+                assert not output.exists()
+        if version == 18:
+            a,b = old_row["head_fastener_manufacturing"],row["head_fastener_manufacturing"]
+            hashes = {"base_sha256","check_record_sha256","record_sha256"}
+            assert {k:v for k,v in a.items() if k not in hashes} == {
+                k:v for k,v in b.items() if k not in hashes}
+            _, old_renders = api.restore_wire_pull_project_snapshot(old)
+            _, new_renders = api.restore_wire_pull_project_snapshot(candidate)
+            assert {k for k,r in old_renders
+                    if r.scene.primitives != dict(new_renders)[k].scene.primitives} == {"box_body","lid"}
+        with pytest.raises(ValueError,match="WIRE_PULL_ANCHOR_MATERIAL_INSUFFICIENT"):
+            api.propose_wire_pull_hole_defaults(old,expected_snapshot=old,defaults=defaults,
+                                               anchor_faces=(("head","outer"),))
+        with pytest.raises(ValueError,match="WIRE_PULL_PROJECT_SOURCE_CHANGED"):
+            api.propose_wire_pull_hole_defaults(old,expected_snapshot={},defaults=defaults)
+        assert source.read_bytes() == old_bytes
+
+    forged = deepcopy(v18)
+    record = forged["wire_pull_standard"]["head_fastener_manufacturing"]
+    record["cutting_sources"][0]["group_id"] = "foreign-confirmed-cut"
+    record["record_sha256"] = _digest({k:v for k,v in record.items() if k != "record_sha256"})
+    with pytest.raises(ValueError,match="WIRE_PULL_HEAD_TAIL_FASTENER_MANUFACTURING_SOURCE_CHANGED"):
+        api.propose_wire_pull_hole_defaults(forged,expected_snapshot=forged,defaults=defaults)
+    invalid = deepcopy(v18)
+    invalid["wire_pull_standard"]["version"] = 18.0
+    assert not api.supports_wire_pull_hole_defaults_source(invalid)
+    with pytest.raises(ValueError,match="WIRE_PULL_HOLE_DEFAULTS_PROJECT_VERSION_UNSUPPORTED"):
+        api.propose_wire_pull_hole_defaults(invalid,expected_snapshot=invalid,defaults=defaults)

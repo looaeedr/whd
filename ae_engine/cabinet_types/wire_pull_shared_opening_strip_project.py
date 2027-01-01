@@ -256,3 +256,45 @@ def workspace_view(snapshot):
         ManufacturingDiagnosticsResult(warnings=(warning,)),
         ManufacturingMutationResult(), ManufacturingEffects(), ManufacturingCacheReceipt())
     return proposal,result,bounds
+
+
+def replay_hole_defaults(snapshot, *, defaults, anchor_faces):
+    """Edit the original box, retaining the validated strip recipe and status."""
+    from .wire_pull_project import propose_wire_pull_hole_defaults
+    from . import wire_pull_shared_opening_strip_profile_project as explicit
+
+    is_explicit = snapshot[KEY]['version'] == explicit.VERSION
+    if is_explicit:
+        from ..contracts import FoldProfileSegment
+        base, _ = explicit.validate(snapshot)
+        row = snapshot[KEY][explicit.RECORD]
+        extra = {'profile': tuple(FoldProfileSegment(**segment) for segment in row['profile'])}
+        confirm_owner = explicit.confirm
+    else:
+        base = withdraw(snapshot)
+        row = snapshot[KEY][_RECORD]
+        extra = {}
+        confirm_owner = confirm
+
+    def qualification(source):
+        try:
+            _saved_export_rows(source)
+        except ValueError as exc:
+            return str(exc)
+        return None
+
+    previous_blocker = None if is_explicit else qualification(snapshot)
+    proposal, edited = propose_wire_pull_hole_defaults(
+        base, expected_snapshot=base, defaults=defaults, anchor_faces=anchor_faces,
+    )
+    candidate, _ = confirm_owner(
+        edited, expected_snapshot=edited, identity=_HOST,
+        seam_u=row.get('seam_u'), seam_v=row.get('seam_v'),
+        strip_thickness_mm=row['strip_thickness_mm'],
+        cover_thickness_mm=row['cover_thickness_mm'],
+        screws=tuple(StripScrewPlacement(**screw) for screw in row['screws']),
+        **extra,
+    )
+    if not is_explicit and qualification(candidate) != previous_blocker:
+        raise ValueError('WIRE_PULL_SHARED_STRIP_DEFAULTS_QUALIFICATION_CHANGED')
+    return proposal, candidate

@@ -276,3 +276,81 @@ def test_saved_left_default_seals_replay_recipe_not_only_valid_explicit_centers(
     with pytest.raises(ValueError,match='WIRE_PULL_LEFT_SEAL_DEFAULT_SOURCE_CHANGED'):
         write_project(f,{'schema':PROJECT_SCHEMA,'snapshot':malformed})
     assert f.read_bytes()==original
+
+
+@pytest.mark.parametrize('side', ['left', 'right'])
+def test_saved_side_seal_defaults_keep_placement_and_export(tmp_path, side):
+    from ezdxf.lldxf.tagwriter import TagCollector
+    import ezdxf
+    from ae_engine.cabinet_types.wire_pull_folded_cover_project import _digest
+    from test_issue3508_right_cover_seal_pairs import _right_source
+    if side == 'left':
+        spec = WirePullBoxSpec(637,411,223,3)
+        bare = api.build_wire_pull_project_snapshot(spec, api.propose_wire_pull_holes(spec))
+        base = api.edit_wire_pull_left_flat_cover_source(bare, enabled=True, cover_thickness_mm=3)
+        active, _ = api.configure_wire_pull_left_cover_seal_pairs_check(
+            base, expected_snapshot=base, identity=('box_body',side), enabled=True,
+            positions=(('A',45,105),('B',193,311)))
+        toggle = api.configure_wire_pull_left_cover_seal_pairs_check
+    else:
+        base = _right_source()
+        active, _ = api.configure_wire_pull_right_cover_default_seal_pairs(
+            base, expected_snapshot=base, identity=('box_body',side), enabled=True,
+            rail_offset_mm=105., opposite_diagonal=True)
+        toggle = api.configure_wire_pull_right_cover_seal_pairs_check
+    key = side+'_flat_cover_seal_check'
+    def save(name, source):
+        path = write_project(tmp_path/(name+'.p6fold'), {'schema':PROJECT_SCHEMA,'snapshot':source})
+        assert read_project(path)['snapshot'] == source
+        return path
+    def output(path, source, folder):
+        receipt = api.inspect_wire_pull_saved_export(path, expected_snapshot=source)
+        assert receipt.manufacturing_blocker is None
+        paths = api.save_wire_pull_saved_project_dxf(path,tmp_path/folder,expected_source_sha256=receipt.source_sha256)
+        out = {}
+        for part,file in paths.items():
+            doc=ezdxf.readfile(file)
+            assert doc.units==4 and not doc.audit().errors
+            out[part]=doc
+        return out
+    path = save('old',active)
+    data = path.read_bytes()
+    source = read_project(path)['snapshot']
+    defaults = dict(source['wire_pull_standard']['options']['defaults'],anchor_near=110.)
+    faces = (('lid','outer'),)
+    proposal, candidate = api.propose_wire_pull_hole_defaults(
+        source,expected_snapshot=source,defaults=defaults,anchor_faces=faces)
+    oldrow,newrow=source['wire_pull_standard'][key],candidate['wire_pull_standard'][key]
+    assert {k:v for k,v in oldrow.items() if k not in ('base_sha256','record_sha256')} == {
+        k:v for k,v in newrow.items() if k not in ('base_sha256','record_sha256')}
+    assert oldrow['base_sha256'] != newrow['base_sha256']
+    assert len([m for m in proposal.members if m.kind=='anchor' and m.part_key=='lid'])==4
+    target=save('new',candidate)
+    old,new=output(path,source,'old'),output(target,candidate,'new')
+    assert old.keys()==new.keys()
+    def tags(doc, exclude_anchors):
+        return sorted(repr([(t.code,t.value) for t in TagCollector.dxftags(e) if t.code not in (5,330)])
+                      for e in doc.modelspace() if not (exclude_anchors and e.dxftype()=='CIRCLE'
+                          and e.dxf.layer=='CUTTING' and e.dxf.radius==8.))
+    for part in old:
+        assert tags(old[part],part in ('box_body','lid'))==tags(new[part],part in ('box_body','lid'))
+    # The cover seal circles and all non-anchor geometry remain unchanged;
+    # the four Ø16 anchor holes move from body to lid by the same Engine rule.
+    def anchors(doc):
+        return sum(e.dxf.layer=='CUTTING' and e.dxf.radius==8. for e in doc.modelspace().query('CIRCLE'))
+    assert anchors(old['box_body'])-anchors(new['box_body'])==4
+    assert anchors(new['lid'])-anchors(old['lid'])==4
+    off,_=toggle(source,expected_snapshot=source,identity=('box_body',side),enabled=False)
+    _,edited_off=api.propose_wire_pull_hole_defaults(off,expected_snapshot=off,defaults=defaults,anchor_faces=faces)
+    off_path=save('disabled',edited_off)
+    offrow=edited_off['wire_pull_standard'][key]
+    assert not offrow['enabled'] and offrow['positions']==oldrow['positions']
+    assert offrow.get('default_placement')==oldrow.get('default_placement')
+    assert api.inspect_wire_pull_saved_export(off_path,expected_snapshot=edited_off).manufacturing_blocker is None
+    corrupted=deepcopy(source)
+    row=corrupted['wire_pull_standard'][key]
+    row['cover_id']='wrong'
+    row['record_sha256']=_digest({k:v for k,v in row.items() if k!='record_sha256'})
+    with pytest.raises(ValueError,match='PROJECT_RECORD_CHANGED'):
+        api.propose_wire_pull_hole_defaults(corrupted,expected_snapshot=corrupted,defaults=defaults)
+    assert path.read_bytes()==data

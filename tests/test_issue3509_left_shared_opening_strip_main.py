@@ -478,3 +478,78 @@ def test_main_saved_single_seam_parent_fold_preview_cancel_save_open(tmp_path,mo
         assert controller.committed_snapshot()==candidate and path.read_bytes()==old
     finally:
         root.destroy()
+
+
+@pytest.mark.requires_tk_display
+@pytest.mark.skipif(sys.platform.startswith('linux') and not os.environ.get('DISPLAY'),
+                    reason='requires native Tk display')
+@pytest.mark.parametrize('explicit',[False,True],ids=['formal-u','check-l'])
+def test_main_saved_shared_strip_defaults_keep_owner(tmp_path, monkeypatch, explicit):
+    import gui
+    import ezdxf
+    from ae_engine.contracts import FoldProfileSegment as Segment
+    base=make(25.,3.)
+    kwargs=dict(identity=('box_body','left'),seam_u=130.,strip_thickness_mm=2.,
+        cover_thickness_mm=2.,screws=(StripScrewPlacement('a',0,117.,180.,9.,13.,0,5.3),
+                                     StripScrewPlacement('b',1,143.,180.,9.,13.,90,5.3)))
+    if explicit:
+        kwargs['profile']=(Segment(12.,-90.,phase6_key='left_leg'),Segment(48.,core='W',phase6_key='seat'))
+    source,view=api.confirm_wire_pull_left_shared_opening_strip_check(base,expected_snapshot=base,**kwargs)
+    path=write_project(tmp_path/'original.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':source})
+    data=path.read_bytes()
+    errors=[]; root=tk.Tk(); root.report_callback_exception=lambda *a:errors.append(a)
+    monkeypatch.setattr(messagebox,'showerror',lambda *a,**kw:errors.append(a))
+    monkeypatch.setattr(messagebox,'showinfo',lambda *a,**kw:None)
+    monkeypatch.setattr(messagebox,'askyesno',lambda *a,**kw:True)
+    try:
+        host=gui.Phase6PrimaryApplication(root);root.update()
+        app,controller=host.fold_designer_app,host.project_controller
+        def opened(p):
+            monkeypatch.setattr(filedialog,'askopenfilename',lambda **kw:str(p))
+            app.project_file_menu.invoke(0);root.update()
+            if not app.parameter_settings_window.winfo_viewable():
+                app.parameter_lock_button.invoke();root.update()
+            c=app._wire_pull_source_controls._hole_defaults_controls
+            assert c.entries['anchor_near'].instate(['!disabled'])
+            return c
+        c=opened(path)
+        def preview():
+            c.fields['anchor_near'].set('110')
+            c.anchor_face_vars['rear'].set(False)
+            c.anchor_face_vars['lid'].set(True)
+            assert c.preview_button.invoke()==1,c.status.get()
+            root.update()
+        preview()
+        assert controller.committed_snapshot()==source
+        assert c.cancel_button.invoke()==1,c.status.get()
+        root.update()
+        assert controller.committed_snapshot()==source
+        preview()
+        assert c.confirm_button.invoke()==1,c.status.get()
+        root.update()
+        candidate=controller.committed_snapshot()
+        row=candidate['wire_pull_standard']
+        assert row['version']==(40 if explicit else 11)
+        assert row['options']['defaults']['anchor_near']==110.
+        restored=api.project_wire_pull_left_shared_opening_strip_check_view(candidate)
+        assert restored.strip.world_triangles==view.strip.world_triangles and restored.screw_pairs==view.screw_pairs
+        dest=tmp_path/'changed.p6fold'
+        monkeypatch.setattr(filedialog,'asksaveasfilename',lambda **kw:str(dest))
+        app.project_file_menu.invoke(2);root.update()
+        assert read_project(dest)['snapshot']==candidate
+        opened(dest)
+        assert not errors,errors
+        if explicit:
+            monkeypatch.setattr(filedialog,'asksaveasfilename',lambda **kw:pytest.fail('CHECK reached DXF chooser'))
+            monkeypatch.setattr(filedialog,'askdirectory',lambda **kw:pytest.fail('CHECK reached DXF chooser'))
+            app.output_export_button.invoke();root.update()
+            assert 'WIRE_PULL_SHARED_OPENING_STRIP_PROFILE_CHECK_ONLY' in str(errors[-1])
+        else:
+            output=tmp_path/'one.dxf'
+            monkeypatch.setattr(filedialog,'asksaveasfilename',lambda **kw:str(output))
+            app.output_export_button.invoke();root.update()
+            assert not errors,errors
+            doc=ezdxf.readfile(output);assert doc.units==4 and not doc.audit().errors
+        assert path.read_bytes()==data
+    finally:
+        root.destroy()

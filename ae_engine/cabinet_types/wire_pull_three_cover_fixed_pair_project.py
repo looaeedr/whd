@@ -77,3 +77,23 @@ def withdraw(snapshot, *, expected_snapshot):
     _require_current(snapshot, expected_snapshot)
     original, _ = validate(snapshot)
     return original
+
+
+def replay_hole_defaults(snapshot, *, defaults, anchor_faces):
+    """Keep the original operator pair inputs and CHECK status."""
+    from .wire_pull_project import propose_wire_pull_hole_defaults
+
+    original, before = validate(snapshot)
+    proposal, edited = propose_wire_pull_hole_defaults(
+        original, expected_snapshot=original, defaults=defaults, anchor_faces=anchor_faces,
+    )
+    row = deepcopy(snapshot[KEY][RECORD])
+    row["cover_source_sha256"] = _digest(edited)
+    row["record_sha256"] = _digest({k: v for k, v in row.items() if k != "record_sha256"})
+    result = deepcopy(edited)
+    result[KEY]["version"] = VERSION
+    result[KEY][RECORD] = row
+    _, after = validate(result)
+    if after.opening_ids != before.opening_ids or after.geometry.joints != before.geometry.joints:
+        raise ValueError(_SOURCE)
+    return proposal, result

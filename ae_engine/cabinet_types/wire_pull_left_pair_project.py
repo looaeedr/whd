@@ -73,3 +73,33 @@ def confirm(path, *, expected_source_sha256, identity,group_id,axis,host_feature
 
 def withdraw(snapshot):
     return validate(_decode(snapshot))[0]
+
+
+def replay_hole_defaults(snapshot, *, defaults, anchor_faces):
+    """Keep the authored left pair and its existing manufacturing scope."""
+    from .wire_pull_project import propose_wire_pull_hole_defaults
+    from .wire_pull_saved_export import _left_pair_is_formal_slot, _validate_saved_rows
+
+    base, original, before, physical = validate(snapshot)
+    is_formal = _left_pair_is_formal_slot(snapshot)
+    if is_formal:
+        _validate_saved_rows(original, tuple((p.part_key, p.render_data) for p in physical.parts),
+                             physical, None, snapshot=snapshot)
+    proposal, edited = propose_wire_pull_hole_defaults(
+        base, expected_snapshot=base, defaults=defaults, anchor_faces=anchor_faces,
+    )
+    row = deepcopy(snapshot[KEY][_KEY])
+    row['base_sha256'] = _digest(edited)
+    row['record_sha256'] = _digest({k: v for k, v in row.items() if k != 'record_sha256'})
+    result = deepcopy(edited)
+    result[KEY].update(version=_VERSION, **{_KEY: row})
+    _, restored, after, cut = validate(result)
+    if (after.group_id != before.group_id or after.host_world != before.host_world
+            or after.cover_world != before.cover_world or after.host_feature != before.host_feature
+            or after.cover_feature != before.cover_feature or cut.joints != physical.joints
+            or _left_pair_is_formal_slot(result) != is_formal):
+        raise ValueError('WIRE_PULL_LEFT_PAIR_SOURCE_CHANGED')
+    if is_formal:
+        _validate_saved_rows(restored, tuple((p.part_key, p.render_data) for p in cut.parts),
+                             cut, None, snapshot=result)
+    return proposal, result

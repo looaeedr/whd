@@ -90,3 +90,35 @@ def _validated_export_rows(proposal, before, cut):
         additional_covers=((tail.overlay_joint, thickness),),
     )
     return proposal, renders, physical, rows
+
+
+def replay_hole_defaults(snapshot, *, defaults, anchor_faces):
+    """Keep an existing manufacturing receipt only for unchanged paired cuts."""
+    from .wire_pull_project import propose_wire_pull_hole_defaults
+
+    checked, prior_proposal, prior_baseline, prior_cut = validate(snapshot)
+    _validated_export_rows(prior_proposal, prior_baseline, prior_cut)
+    proposal, edited = propose_wire_pull_hole_defaults(
+        checked, expected_snapshot=checked, defaults=defaults, anchor_faces=anchor_faces,
+    )
+    row = deepcopy(snapshot[KEY][RECORD])
+    row["confirmed_check_sha256"] = _digest(edited)
+    row["record_sha256"] = _digest({key: value for key, value in row.items()
+                                    if key != "record_sha256"})
+    result = deepcopy(edited)
+    result[KEY]["version"] = VERSION
+    result[KEY][RECORD] = row
+    _, new_proposal, new_baseline, new_cut = validate(result)
+    # Band identities, original joints and actual CUTTING pairs are authority,
+    # not newly self-consistent enclosing hashes. Never confirm fresh cuts here.
+    if (new_cut.outside_bounds != prior_cut.outside_bounds
+            or new_cut.geometry.joints != prior_cut.geometry.joints
+            or tuple((c.identity, c.band_id, c.overlay_joint, c.pairs,
+                      c.host_removed_volume_mm3, c.cover_removed_volume_mm3)
+                     for c in new_cut.cuts)
+            != tuple((c.identity, c.band_id, c.overlay_joint, c.pairs,
+                      c.host_removed_volume_mm3, c.cover_removed_volume_mm3)
+                     for c in prior_cut.cuts)):
+        raise ValueError(CHANGED)
+    _validated_export_rows(new_proposal, new_baseline, new_cut)
+    return proposal, result

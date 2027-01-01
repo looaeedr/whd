@@ -92,3 +92,64 @@ def test_native_v39_withdraw_cancel_drift_save_reopen_and_block_formal_dxf(tmp_p
         assert path.read_bytes()==raw and (output.read_bytes(),output.stat().st_mtime_ns)==old
     finally:
         root.destroy()
+
+
+@pytest.mark.requires_tk_display
+@pytest.mark.skipif(__import__('sys').platform.startswith('linux') and not __import__('os').environ.get('DISPLAY'),
+                    reason='requires native Tk display')
+def test_native_v39_defaults_keep_formal_pair_owner(tmp_path,monkeypatch):
+    from gui import Phase6PrimaryApplication
+    from ae_engine import manufacturing_api as api
+    from phase6_project_file import read_project
+    fixture=Path(__file__).parent/'fixtures'/'issue3509_right_full_pairs_v39.p6fold'
+    path=tmp_path/'source.p6fold';shutil.copyfile(fixture,path)
+    raw=path.read_bytes()
+    errors=[];root=tk.Tk();root.report_callback_exception=lambda *a:errors.append(a)
+    monkeypatch.setattr(messagebox,'showerror',lambda *a,**kw:errors.append(a))
+    monkeypatch.setattr(messagebox,'showinfo',lambda *a,**kw:None)
+    monkeypatch.setattr(messagebox,'askyesno',lambda *a,**kw:True)
+    monkeypatch.setattr(filedialog,'askdirectory',lambda **kw:pytest.fail('expected composed DXF'))
+    try:
+        host=Phase6PrimaryApplication(root);root.update();app=host.fold_designer_app
+        def opened(p):
+            monkeypatch.setattr(filedialog,'askopenfilename',lambda **kw:str(p))
+            app.project_file_menu.invoke(0);root.update()
+            if not app.parameter_settings_window.winfo_viewable():
+                app.parameter_lock_button.invoke();root.update()
+            c=app._wire_pull_source_controls._hole_defaults_controls
+            assert c.entries['anchor_near'].instate(['!disabled'])
+            return c
+        c=opened(path);original=host.project_controller.committed_snapshot()
+        before=app._phase6_committed_source_result.geometry
+        def preview():
+            c.fields['anchor_near'].set('110')
+            c.anchor_face_vars['rear'].set(False);c.anchor_face_vars['lid'].set(True)
+            assert c.preview_button.invoke()==1,c.status.get()
+            root.update()
+        preview()
+        assert host.project_controller.committed_snapshot()==original
+        assert c.cancel_button.invoke()==1,c.status.get()
+        root.update()
+        assert app._phase6_committed_source_result.geometry==before
+        preview()
+        assert c.confirm_button.invoke()==1,c.status.get()
+        root.update()
+        candidate=host.project_controller.committed_snapshot()
+        row=candidate['wire_pull_standard']
+        assert row['version']==39 and row['options']['defaults']['anchor_near']==110.
+        assert row['right_shared_strip_check']['cover_thickness_by_id_mm']==original['wire_pull_standard']['right_shared_strip_check']['cover_thickness_by_id_mm']
+        for key in ('bounds_by_cover','max_pitch_mm','extra_screw_rows'):
+            assert row['right_full_pairs_formal'][key]==original['wire_pull_standard']['right_full_pairs_formal'][key]
+        dest=tmp_path/'new.p6fold'
+        monkeypatch.setattr(filedialog,'asksaveasfilename',lambda **kw:str(dest))
+        app.project_file_menu.invoke(2);root.update()
+        assert read_project(dest)['snapshot']==candidate
+        opened(dest)
+        out=tmp_path/'one.dxf'
+        monkeypatch.setattr(filedialog,'asksaveasfilename',lambda **kw:str(out))
+        app.output_export_button.invoke();root.update()
+        assert not errors,errors
+        doc=ezdxf.readfile(out);assert doc.units==4 and not doc.audit().errors
+        assert path.read_bytes()==raw
+    finally:
+        root.destroy()

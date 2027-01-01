@@ -266,44 +266,45 @@ def load_phase6_project(self, path, *, open_designer=True):
         return designer if open_designer else payload
 
 
-def _source_view_result(host, snapshot):
+def _source_workspace_view(snapshot):
+    """One existing saved-source view route, including the authenticated proposal."""
     from ae_engine import manufacturing_api as api
     if snapshot.get('wire_pull_standard', {}).get('version') == 29:
-        _, result, _, dimensions = api.project_wire_pull_opposed_right_seal_manufacturing_workspace(snapshot)
-        return result, dimensions
+        proposal, result, _, dimensions = api.project_wire_pull_opposed_right_seal_manufacturing_workspace(snapshot)
+        return proposal, result, dimensions
     if snapshot.get('wire_pull_standard', {}).get('version') == 28:
-        _, result, _, dimensions = api.project_wire_pull_opposed_right_seal_workspace(snapshot)
-        return result, dimensions
+        proposal, result, _, dimensions = api.project_wire_pull_opposed_right_seal_workspace(snapshot)
+        return proposal, result, dimensions
     if snapshot.get('wire_pull_standard', {}).get('version') == 30:
-        _, result, _, dimensions, _ = api.project_wire_pull_left_mixed_l_primary_workspace(snapshot)
-        return result, dimensions
+        proposal, result, _, dimensions, _ = api.project_wire_pull_left_mixed_l_primary_workspace(snapshot)
+        return proposal, result, dimensions
     if snapshot.get('wire_pull_standard', {}).get('version') == 32:
-        _, result, _, dimensions, _ = api.project_wire_pull_left_mixed_flat_primary_workspace(snapshot)
-        return result, dimensions
+        proposal, result, _, dimensions, _ = api.project_wire_pull_left_mixed_flat_primary_workspace(snapshot)
+        return proposal, result, dimensions
     if snapshot.get('wire_pull_standard', {}).get('version') == 33:
-        _, result, _, dimensions, _ = api.project_wire_pull_left_mixed_flat_manufacturing_workspace(snapshot)
-        return result, dimensions
+        proposal, result, _, dimensions, _ = api.project_wire_pull_left_mixed_flat_manufacturing_workspace(snapshot)
+        return proposal, result, dimensions
     if snapshot.get('wire_pull_standard', {}).get('version') == 31:
-        _, result, _, dimensions, _ = api.project_wire_pull_left_mixed_l_manufacturing_workspace(snapshot)
-        return result, dimensions
+        proposal, result, _, dimensions, _ = api.project_wire_pull_left_mixed_l_manufacturing_workspace(snapshot)
+        return proposal, result, dimensions
     if snapshot.get('wire_pull_standard', {}).get('version') == 26:
-        _, result, _, dimensions = api.project_wire_pull_left_mixed_u_strip_manufacturing_workspace(snapshot)
-        return result, dimensions
+        proposal, result, _, dimensions = api.project_wire_pull_left_mixed_u_strip_manufacturing_workspace(snapshot)
+        return proposal, result, dimensions
     if snapshot.get('wire_pull_standard', {}).get('version') == 25:
-        _, result, _, dimensions = api.project_wire_pull_left_mixed_u_strip_workspace(snapshot)
-        return result, dimensions
+        proposal, result, _, dimensions = api.project_wire_pull_left_mixed_u_strip_workspace(snapshot)
+        return proposal, result, dimensions
     if snapshot.get('wire_pull_standard', {}).get('version') in (23, 24):
-        _, result, _, dimensions = api.project_wire_pull_dual_endcap_fastener_workspace(snapshot)
-        return result, dimensions
+        proposal, result, _, dimensions = api.project_wire_pull_dual_endcap_fastener_workspace(snapshot)
+        return proposal, result, dimensions
     if snapshot.get('wire_pull_standard', {}).get('version') in (16, 20):
         proposal, check = api.project_wire_pull_head_tail_flat_cover_source(snapshot)
         result = api.resolve_manufacturing_request(
             api.ManufacturingResolveRequest(input_snapshot=snapshot),
         )
-        return result, (*check.preview_envelope_dimensions, proposal.spec.thickness)
+        return proposal, result, (*check.preview_envelope_dimensions, proposal.spec.thickness)
     if snapshot.get('wire_pull_standard', {}).get('version') == 35:
-        _, result, _, dimensions = api.project_wire_pull_left_folded_cover_manufacturing_workspace(snapshot)
-        return result, dimensions
+        proposal, result, _, dimensions = api.project_wire_pull_left_folded_cover_manufacturing_workspace(snapshot)
+        return proposal, result, dimensions
     if snapshot.get('wire_pull_standard', {}).get('version') in (8, 34):
         proposal, result, _ = api.project_wire_pull_folded_cover_check_view(snapshot)
     elif snapshot.get('wire_pull_standard', {}).get('version') == 10:
@@ -319,17 +320,22 @@ def _source_view_result(host, snapshot):
     elif snapshot.get('wire_pull_standard', {}).get('version') in (11, 40):
         proposal, result, _ = api.project_wire_pull_left_shared_opening_strip_workspace(snapshot)
     elif snapshot.get('wire_pull_standard', {}).get('version') in (19, 21, 22, 27):
-        _, result, _, dimensions = api.project_wire_pull_three_independent_covers_workspace(
+        proposal, result, _, dimensions = api.project_wire_pull_three_independent_covers_workspace(
             snapshot, include_envelope=True,
         )
-        return result, dimensions
+        return proposal, result, dimensions
     elif snapshot.get('wire_pull_standard', {}).get('version') == 14:
         proposal, result, _ = api.project_wire_pull_left_independent_covers_workspace(snapshot)
     else:
         proposal, _ = api.restore_wire_pull_project_snapshot(snapshot)
         result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=snapshot))
     spec = proposal.spec
-    return result, (spec.width, spec.height, spec.depth, spec.thickness)
+    return proposal, result, (spec.width, spec.height, spec.depth, spec.thickness)
+
+
+def _source_view_result(host, snapshot):
+    _, result, dimensions = _source_workspace_view(snapshot)
+    return result, dimensions
 
 
 def _set_source_widgets(designer, disabled):

@@ -251,3 +251,31 @@ def saved_export_rows(snapshot):
         body_thickness=proposal.spec.thickness,
     )
     return proposal, renders, physical, rows
+
+def replay_hole_defaults(snapshot, *, defaults, anchor_faces):
+    """Preserve an existing admitted cut only if the new replay is identical.
+
+    No new confirmation or changed physical CUTTING source is admitted here.
+    Both the original saved source and the proposed edited source are verified
+    by the normal v18 owner; only the two enclosing source hashes may change.
+    """
+    from .wire_pull_project import propose_wire_pull_hole_defaults
+
+    base, _, _, _ = validate(snapshot)
+    proposal, edited = propose_wire_pull_hole_defaults(
+        base, expected_snapshot=base, defaults=defaults, anchor_faces=anchor_faces,
+    )
+    raw = snapshot[KEY]
+    key = RECORD if RECORD in raw else TAIL_RECORD
+    row = deepcopy(raw[key])
+    row["base_sha256"] = _digest(edited)
+    row["check_record_sha256"] = edited[KEY]["head_tail_fastener_band_check"]["record_sha256"]
+    row["record_sha256"] = _digest({name: value for name, value in row.items()
+                                    if name != "record_sha256"})
+    result = deepcopy(edited)
+    result[KEY]["version"] = VERSION
+    result[KEY][key] = row
+    # Fresh physical replay checks exact joint and all original paired CUTTING
+    # sources, not just the new self-consistent enclosing hashes.
+    validate(result)
+    return proposal, result

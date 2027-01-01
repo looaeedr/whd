@@ -146,3 +146,68 @@ def test_main_open_saved_v9_slot_uses_official_formal_export_button(tmp_path,mon
         assert '已還原左蓋配對孔' in control.status.get() and not control._check_banner.winfo_manager(), (control.status.get(),control._check_banner.cget('text'))
     finally:
         root.destroy()
+
+
+@pytest.mark.requires_tk_display
+@pytest.mark.skipif(sys.platform.startswith('linux') and not os.environ.get('DISPLAY'),reason='requires Tk display')
+def test_main_left_pair_default_edit_keeps_slot_formal_and_circle_check(tmp_path,monkeypatch):
+    import ezdxf
+    from gui import Phase6PrimaryApplication
+    from tests.test_issue3508_left_fixed_pair_check import _left_pair_default_sources
+    _, slot, circle = _left_pair_default_sources(tmp_path)
+    active, saved = [None], [None]
+    output=tmp_path/'new-formal'; output.mkdir()
+    errors, choices = [], []
+    monkeypatch.setattr(filedialog,'askopenfilename',lambda **_:str(active[0]))
+    monkeypatch.setattr(filedialog,'asksaveasfilename',lambda **_:str(saved[0]))
+    monkeypatch.setattr(filedialog,'askdirectory',lambda **_:choices.append(output) or str(output))
+    monkeypatch.setattr(messagebox,'showerror',lambda _,msg,**kw:errors.append(msg))
+    monkeypatch.setattr(messagebox,'showinfo',lambda *_,**kw:None)
+    monkeypatch.setattr(messagebox,'showwarning',lambda *_,**kw:None)
+    monkeypatch.setattr(messagebox,'askyesno',lambda *_,**kw:True)
+    root=tk.Tk()
+    root.geometry('1600x1000+0+0')
+    root.report_callback_exception=lambda *a:errors.append(str(a[-1]))
+    try:
+        app=Phase6PrimaryApplication(root); root.update()
+        designer=app.fold_designer_app
+        for index,source in enumerate((circle,slot)):
+            path=write_project(tmp_path/f'original-{index}.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':source})
+            raw=path.read_bytes()
+            active[0]=path; saved[0]=tmp_path/f'edited-{index}.p6fold'
+            designer.project_file_menu.invoke(0);root.update()
+            if not designer.parameter_settings_window.winfo_viewable():
+                designer.parameter_lock_button.invoke();root.update()
+            ctl=designer._wire_pull_source_controls._hole_defaults_controls
+            assert ctl.preview_button.instate(('!disabled',))
+            ctl.fields['anchor_near'].set('110')
+            for key,value in ctl.anchor_face_vars.items():value.set(key=='lid')
+            assert ctl.preview(),ctl.status.get()
+            assert app.project_controller.committed_snapshot()==source
+            if index==0:
+                assert ctl.cancel(),ctl.status.get()
+                ctl.fields['anchor_near'].set('110')
+                for key,value in ctl.anchor_face_vars.items():value.set(key=='lid')
+                assert ctl.preview(),ctl.status.get()
+            assert ctl.confirm(),ctl.status.get()
+            candidate=app.project_controller.committed_snapshot()
+            assert candidate['wire_pull_standard']['version']==9
+            assert candidate['wire_pull_standard']['options']['defaults']['anchor_near']==110.
+            designer.project_file_menu.invoke(2);root.update()
+            assert read_project(saved[0])['snapshot']==candidate
+            active[0]=saved[0]
+            designer.project_file_menu.invoke(0);root.update()
+            assert app.project_controller.committed_snapshot()==candidate
+            designer.output_export_button.invoke();root.update()
+            if index==0:
+                assert errors and not choices and not list(output.glob('*.dxf'))
+                errors.clear()
+            else:
+                assert len(choices)==1 and len(list(output.glob('*.dxf')))==5
+                for file in output.glob('*.dxf'):
+                    doc=ezdxf.readfile(file)
+                    assert doc.units==4 and not doc.audit().errors
+            assert not errors,errors
+            assert path.read_bytes()==raw
+    finally:
+        root.destroy()

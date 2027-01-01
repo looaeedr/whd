@@ -207,3 +207,21 @@ def selection_part(snapshot, geometry, identity):
             and identity[0] == 'left_independent_cover' and identity[1] in check.opening_ids):
         return check.geometry.part('left_independent_cover:' + identity[1]).part_key
     return None
+
+
+def replay_hole_defaults(snapshot, *, defaults, anchor_faces):
+    """Retain the exact installed opening identities and placement source."""
+    from .wire_pull_project import propose_wire_pull_hole_defaults
+
+    base, before = validate(snapshot)
+    proposal, edited = propose_wire_pull_hole_defaults(
+        base, expected_snapshot=base, defaults=defaults, anchor_faces=anchor_faces,
+    )
+    old_row = snapshot[KEY][RECORD]
+    result = _pack(edited, old_row["placements"])
+    _, after = validate(result)
+    if (result[KEY][RECORD]["opening_ids"] != old_row["opening_ids"]
+            or after.opening_ids != before.opening_ids
+            or after.geometry.joints != before.geometry.joints):
+        raise ValueError(CHANGED)
+    return proposal, result

@@ -162,3 +162,28 @@ def preview_saved_withdrawal(project_path, *, snapshot, expected_snapshot,
             or not _same_source(witness, expected_snapshot)):
         raise ValueError(CHANGED)
     return candidate, view, digest
+
+
+def replay_hole_defaults(snapshot, *, defaults, anchor_faces):
+    """Preserve the already-confirmed physical pair set, never confirm new cuts."""
+    source, row = _source(snapshot)
+    _, _, previous, _ = _replay(source, row)
+    proposal, edited, old_check, new_check = check._replay_hole_defaults_with_views(
+        source, defaults=defaults, anchor_faces=anchor_faces,
+    )
+    retained = deepcopy(row)
+    retained['base_sha256'] = _digest(edited)
+    retained['record_sha256'] = _digest({key: value for key, value in retained.items()
+                                         if key != 'record_sha256'})
+    result = deepcopy(edited)
+    result[KEY].update(version=VERSION, **{RECORD: retained})
+    _, _, current, _ = saved_export_rows(result)
+
+    def added_body_ops(geometry, base_geometry):
+        already = base_geometry.part('box_body').render_data.scene.primitives
+        return tuple(op for op in geometry.part('box_body').render_data.scene.primitives if op not in already)
+
+    if (current.joints != previous.joints or current.parts[-3:] != previous.parts[-3:]
+            or added_body_ops(current, new_check) != added_body_ops(previous, old_check)):
+        raise ValueError(CHANGED)
+    return proposal, result

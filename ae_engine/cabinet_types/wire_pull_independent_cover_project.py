@@ -194,3 +194,29 @@ def workspace_view(snapshot):
     return proposal, ManufacturingResolveResult(check.geometry,
         ManufacturingDiagnosticsResult(warnings=(warning,)), ManufacturingMutationResult(),
         ManufacturingEffects(), ManufacturingCacheReceipt()), bounds
+
+
+def replay_hole_defaults(snapshot, *, defaults, anchor_faces):
+    """Edit the original board while keeping the saved cover and pair owners."""
+    from .wire_pull_project import propose_wire_pull_hole_defaults
+    from .wire_pull_saved_export import _independent_cover_rows_from_replay
+
+    base, before = validate(snapshot)
+    row = _decode(snapshot)[KEY][RECORD]
+    fixed_rows = row.get(_FIXED, ())
+    has_all_pairs = (len(before.opening_ids) == 2
+                     and {item[0] for item in fixed_rows} == set(before.opening_ids))
+    if has_all_pairs:
+        _independent_cover_rows_from_replay(snapshot, base, before)
+    proposal, edited = propose_wire_pull_hole_defaults(
+        base, expected_snapshot=base, defaults=defaults, anchor_faces=anchor_faces,
+    )
+    result = _pack(edited, deepcopy(row['placements']), deepcopy(fixed_rows))
+    _, after = validate(result)
+    if (after.opening_ids != before.opening_ids
+            or after.fixed_pairs != before.fixed_pairs
+            or after.geometry.joints != before.geometry.joints):
+        raise ValueError(_CHANGED)
+    if has_all_pairs:
+        _independent_cover_rows_from_replay(result, edited, after)
+    return proposal, result

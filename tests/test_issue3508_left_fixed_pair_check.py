@@ -344,3 +344,77 @@ def test_wire_pull_v9_preview_request_preserves_exact_signed_slot_profile():
     point=slot.points[1].x
     legacy=api.ManufacturingResolveRequest(input_snapshot={'sample':point})
     assert legacy.input_snapshot['sample']==round(point,12)
+
+
+def _left_pair_default_sources(folder):
+    from ae_engine import WirePullBoxSpec
+    spec = WirePullBoxSpec(637,411,223,3)
+    left = api.edit_wire_pull_left_flat_cover_source(
+        api.build_wire_pull_project_snapshot(spec,api.propose_wire_pull_holes(spec)),
+        enabled=True,cover_thickness_mm=3)
+    path=write_project(folder/'left-input.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':left})
+    results=[]
+    for formal in (True,False):
+        host=CircleFeature(5.3,FeatureAnchor.ABSOLUTE_FINISHED_FACE,Vec2(142.5,145.5))
+        cover=(api.build_wire_pull_left_pair_cover_slot_feature(u=98.5,v=144.5,width_mm=9,length_mm=13,rotation_deg=0)
+               if formal else CircleFeature(5.3,FeatureAnchor.ABSOLUTE_FINISHED_FACE,Vec2(98.5,144.5)))
+        results.append(api.confirm_wire_pull_left_fixed_pair_source(
+            path,expected_source_sha256=sha256(path.read_bytes()).hexdigest(),
+            identity=('box_body','left'),group_id='kept-fixed',axis=(-1,0,0),
+            host_feature=host,cover_feature=cover))
+    return left,*results
+
+
+def test_left_pair_default_edit_preserves_formal_slot_and_circle_check(tmp_path):
+    import ezdxf
+    from ae_engine.cabinet_types.wire_pull_folded_cover_project import _digest
+    from gui_modules.project_actions import _source_view_result
+
+    _, slot, circle = _left_pair_default_sources(tmp_path)
+    for index,old in enumerate((slot,circle)):
+        path=write_project(tmp_path/f'before-{index}.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':old})
+        saved=read_project(path)['snapshot']
+        raw=path.read_bytes()
+        defaults=dict(saved['wire_pull_standard']['options']['defaults'],anchor_near=110.)
+        assert api.supports_wire_pull_hole_defaults_source(saved)
+        p,new=api.propose_wire_pull_hole_defaults(saved,expected_snapshot=saved,defaults=defaults,anchor_faces=(('lid','outer'),))
+        row=new['wire_pull_standard']
+        assert row['version']==9 and row['options']['defaults']['anchor_near']==110.
+        assert [(m.part_key,m.face_id) for m in p.members if m.kind=='anchor']==[('lid','outer')]*4
+        old_row=saved['wire_pull_standard']
+        for key in ('spec','manual','overrides','additions','removed','sizes','left_flat_cover'):
+            assert old_row[key]==row[key]
+        for key,value in old_row['left_fixed_pair_check'].items():
+            if key not in ('base_sha256','record_sha256'):
+                assert row['left_fixed_pair_check'][key]==value
+        after=write_project(tmp_path/f'after-{index}.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':new})
+        assert read_project(after)['snapshot']==new
+        v0,b0=_source_view_result(None,saved)
+        v1,b1=_source_view_result(None,new)
+        assert b0==b1 and v0.geometry.joints==v1.geometry.joints
+        assert v0.diagnostics.warnings==v1.diagnostics.warnings
+        assert {a.part_key for a in v0.geometry.parts if a.render_data.scene.primitives!=v1.geometry.part(a.part_key).render_data.scene.primitives}=={'box_body','lid'}
+        for src in (path,after):
+            receipt=api.inspect_wire_pull_saved_export(src)
+            if index==0:
+                assert receipt.manufacturing_blocker is None
+                outputs=api.save_wire_pull_saved_project_dxf(src,tmp_path/src.stem,expected_source_sha256=receipt.source_sha256)
+                assert len(outputs)==5
+                for file in outputs.values():
+                    doc=ezdxf.readfile(file)
+                    assert doc.units==4 and not doc.audit().errors
+            else:
+                assert receipt.manufacturing_blocker=='WIRE_PULL_LEFT_PAIR_CHECK_ONLY'
+                with pytest.raises(ValueError,match='CHECK_ONLY'):
+                    api.save_wire_pull_saved_project_dxf(src,tmp_path/'blocked',expected_source_sha256=receipt.source_sha256)
+                assert not (tmp_path/'blocked').exists()
+        assert path.read_bytes()==raw
+    with pytest.raises(ValueError,match='SOURCE_CHANGED'):
+        api.propose_wire_pull_hole_defaults(slot,expected_snapshot={},defaults=defaults)
+    from copy import deepcopy
+    forged=deepcopy(slot)
+    row=forged['wire_pull_standard']['left_fixed_pair_check']
+    row['world'][0][0]+=1
+    row['record_sha256']=_digest({k:v for k,v in row.items() if k!='record_sha256'})
+    with pytest.raises(ValueError,match='WORLD_CHANGED'):
+        api.propose_wire_pull_hole_defaults(forged,expected_snapshot=forged,defaults=defaults)

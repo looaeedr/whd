@@ -162,3 +162,18 @@ def project_check_view(snapshot):
         ManufacturingDiagnosticsResult(warnings=('WIRE_PULL_FOLDED_COVER_CHECK_ONLY',)),
         ManufacturingMutationResult(),ManufacturingEffects(),ManufacturingCacheReceipt())
     return proposal,result,bounds
+
+
+def replay_hole_defaults(snapshot, *, defaults, anchor_faces):
+    """Replay the same saved Fold on the edited standard-board source."""
+    from .wire_pull_project import propose_wire_pull_hole_defaults
+
+    base, before = validate(snapshot)
+    proposal, edited = propose_wire_pull_hole_defaults(
+        base, expected_snapshot=base, defaults=defaults, anchor_faces=anchor_faces,
+    )
+    result = confirm(edited, **_recipe(snapshot[KEY][_KEY]))
+    _, after = validate(result)
+    if after != before:
+        raise ValueError('WIRE_PULL_FOLD_CHECK_SOURCE_CHANGED')
+    return proposal, result
