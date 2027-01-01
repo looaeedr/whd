@@ -2093,17 +2093,21 @@ def _install_manual_marking_actions(s):
                 kinds={"line":"直線","circle":"圓","l":"L 形","cross":"十字",
                        "pair_l":"一對 L 形","quad_l":"四角 L 形","four_l":"四角 L 形"}
 
-                def describe_rows(options):
+                def describe_rows(options, source_snapshot=None):
+                    from phase6_part_navigation import operator_part_label
                     lines=[]
                     for index,(si,bi,part,owner,token,kind,x,y,size) in enumerate(options,1):
                         size_text=f" {size:.2f} mm" if size is not None else ""
-                        name = (f"金庫型{ordinary_labels[part]}" if si is None and bi is None
-                                else f"第{si+1}套／第{bi+1}連{labels[part]}")
+                        if si is None and bi is None and api.is_custom_part(part):
+                            name = f"自訂板件：{' '.join(operator_part_label(part, snapshot=source_snapshot).split())}（{part}）"
+                        else:
+                            name = (f"金庫型{ordinary_labels[part]}" if si is None and bi is None
+                                    else f"第{si+1}套／第{bi+1}連{operator_part_label(part, base_labels=labels)}")
                         lines.append(f"{index}. {name}：{kinds.get(kind,kind)}{size_text}，X={x:.2f}，Y={y:.2f}")
                     return lines
 
                 lines=describe_rows(rows)
-                lines.append(f"{len(rows)+1}. 選擇其他已儲存受電箱專案的實體分片／底板或普通金庫型專案的板件")
+                lines.append(f"{len(rows)+1}. 選擇其他已儲存受電箱專案的實體分片／底板／內門框板／中隔，或普通金庫型／自訂板件")
                 choice=simpledialog.askinteger("選擇來源板件","選擇本專案已儲存的實體墨線：\n"+"\n".join(lines),
                     parent=s.editor,minvalue=1,maxvalue=len(lines))
                 if choice is None:
@@ -2122,7 +2126,8 @@ def _install_manual_marking_actions(s):
                     rows=api.list_saved_scoped_body_piece_copy_candidates(**verified_copy_args(binding))
                     if not rows:
                         raise ValueError("MANUAL_COPY_SOURCE_GROUP_MISSING")
-                    choice=simpledialog.askinteger("選擇其他專案來源板件","\n".join(describe_rows(rows)),
+                    choice=simpledialog.askinteger("選擇其他專案來源板件","\n".join(describe_rows(
+                        rows, binding["external_source"]["source_snapshot"])),
                         parent=s.editor,minvalue=1,maxvalue=len(rows))
                     if choice is None:
                         return False
