@@ -837,6 +837,12 @@ def _open_ordinary_saved_copy_target(
     return path, live_receipt
 
 
+def _saved_copy_part_accepts_mark(part_key, mark):
+    """Keep the existing upper top-frame line/group-only copy rule shared."""
+    from .receiving_upper_inner_top_frame_owner import TOP_FRAME_KEY
+    return part_key != TOP_FRAME_KEY or not is_manual_round_mark(mark)
+
+
 def _ordinary_saved_copy_key(mark):
     """Selection key in the sealed saved owner; not a persisted mark identity."""
     from .operator_manual_marking import is_manual_round_mark
@@ -1336,7 +1342,7 @@ def _verify_ordinary_saved_copy_sources(*, source_group_id, source, target):
         raise ValueError("MANUAL_COPY_UPPER_LINE_OR_GROUP_REQUIRED")
     if _is_upper_side_frame_copy_target(target["target_part_key"]) and is_manual_round_mark(matches[0]):
         raise ValueError("MANUAL_COPY_SIDE_FRAME_LINE_OR_GROUP_REQUIRED")
-    if TOP_FRAME_KEY in (source["source_part_key"], target["target_part_key"]) and is_manual_round_mark(matches[0]):
+    if not all(_saved_copy_part_accepts_mark(part, matches[0]) for part in (source["source_part_key"], target["target_part_key"])):
         raise ValueError("MANUAL_COPY_TOP_FRAME_LINE_OR_GROUP_REQUIRED")
     return matches[0], target_receipt
 
@@ -1423,10 +1429,9 @@ def list_saved_endcap_marking_copy_candidates(source):
     from .operator_manual_marking_groups import group_member_world_points, group_parameters, is_manual_group
     from .operator_physical_sheet_marking import is_manual_straight_mark
     path, receipt, marks = _open_ordinary_saved_copy_source(**source)
-    from .receiving_upper_inner_top_frame_owner import TOP_FRAME_KEY
     candidates = []
     for mark in marks:
-        if receipt.part_key == TOP_FRAME_KEY and is_manual_round_mark(mark):
+        if not _saved_copy_part_accepts_mark(receipt.part_key, mark):
             continue
         key = _saved_copy_selection_key(mark, path, receipt, source["source_project_sha256"])
         if key is None:
@@ -2391,6 +2396,64 @@ def _scoped_body_piece_copy_target(*, project_path, project_sha256, saved_snapsh
     return path,saved,current
 
 
+def _external_receiving_derived_donors(source, saved):
+    """Read each existing derived physical donor through its established owner reader."""
+    from .operator_saved_endcap_copy_inputs import resolve_saved_ordinary_copy_geometry
+    from .receiving_layout import normalize_receiving_layout
+    from .operator_root_marking_store import read_workspace_marking_owner_record
+    from .receiving_upper_inner_panel_owner import (
+        UPPER_PANEL_KEY, open_receiving_upper_inner_panel_owner_receipt,
+    )
+    from .receiving_upper_inner_top_frame_owner import (
+        TOP_FRAME_KEY, open_receiving_upper_top_frame_owner_receipt,
+    )
+    from .receiving_upper_inner_side_frame_owner import (
+        KEYS, open_receiving_upper_side_frame_owner_receipt,
+    )
+
+    def read(part, owner=None):
+        _, receipt, marks = _open_ordinary_saved_copy_source(
+            **source, source_part_key=part,
+            resolve_saved_geometry=resolve_saved_ordinary_copy_geometry,
+            source_owner_receipt=owner,
+        )
+        if (not receipt.owner_id or receipt.part_key != part
+                or receipt.output_capability != "verified_normal"
+                or (owner is not None and receipt.owner_id != owner.owner_id)):
+            raise ValueError("MANUAL_COPY_PHYSICAL_OWNER_UNRESOLVED")
+        return receipt, marks
+
+    # C stock still uses its existing single-Bay source contract. No multi-
+    # Bay source or implicit version assignment is admitted here.
+    try:
+        c_part = select_saved_c_marking_copy_part(saved)
+        receipt, marks = read(c_part)
+    except ValueError:
+        pass
+    else:
+        yield 0, 0, c_part, receipt, marks
+
+    # Use explicit current occupant receipts per existing saved Bay, including
+    # their stable identity. Failure of one donor does not hide other owners.
+    readers = (
+        (UPPER_PANEL_KEY, open_receiving_upper_inner_panel_owner_receipt),
+        (TOP_FRAME_KEY, open_receiving_upper_top_frame_owner_receipt),
+        *((key, open_receiving_upper_side_frame_owner_receipt) for key in KEYS.values()),
+    )
+    layout = normalize_receiving_layout(saved["receiving_layout"])
+    for si, group in enumerate(layout["sets"]):
+        for bi, _ in enumerate(group["bays"]):
+            for part, open_owner in readers:
+                try:
+                    owner = open_owner(saved, part, set_index=si, bay_index=bi)
+                    if read_workspace_marking_owner_record(saved, owner.owner_id) is None:
+                        continue
+                    receipt, marks = read(part, owner)
+                except (ValueError, TypeError, KeyError):
+                    continue
+                yield si, bi, part, receipt, marks
+
+
 def _scoped_body_piece_copy_rows(*, project_path,project_sha256,saved_snapshot,
                                 live_snapshot,opened_target,bound_geometry,current_workspace,external_source=None):
     from .manufacturing_contracts import freeze_manufacturing_value
@@ -2417,6 +2480,8 @@ def _scoped_body_piece_copy_rows(*, project_path,project_sha256,saved_snapshot,
         if owner==current.owner_id:
             return
         for mark in marks:
+            if not _saved_copy_part_accepts_mark(part, mark):
+                continue
             token = _scoped_body_copy_selection_key(
                 donor_path, donor_file_sha, si, bi, part, owner, seal, mark, binding)
             option = _scoped_body_mark_option(mark, token, current.receipt)
@@ -2450,11 +2515,34 @@ def _scoped_body_piece_copy_rows(*, project_path,project_sha256,saved_snapshot,
                     # The selected split-body receipt already owns group tools
                     # and the shared placement validator, including every member.
                     append(None, None, part, receipt.owner_id, receipt.source_sha256, (mark,))
+        # Custom stock can prove saved literal ink through its original
+        # standalone CHECK-only reader. That never grants normal output to
+        # the donor; the independently verified target owns its own writer.
+        from .custom_part_catalog import resolve_custom_part_catalog
+        from .operator_root_marking_store import read_workspace_marking_owner_record
+        from .operator_saved_endcap_copy_inputs import resolve_saved_ordinary_copy_geometry
+        for part, item in resolve_custom_part_catalog(saved).snapshot()["items"].items():
+            owner = item.get("physical_owner_id")
+            if not owner or read_workspace_marking_owner_record(saved, owner) is None:
+                continue
+            try:
+                _, receipt, marks = _open_ordinary_saved_copy_source(
+                    **external_source, source_part_key=part,
+                    resolve_saved_geometry=resolve_saved_ordinary_copy_geometry,
+                )
+            except (ValueError, TypeError, KeyError):
+                continue
+            if (receipt.part_key == part and receipt.owner_id == owner
+                    and receipt.output_capability == "check_only"):
+                append(None, None, part, owner, receipt.source_sha256, marks)
         return finish()
     if external and (canonical_family_name(saved) != "受電箱"
                      or saved.get("active_mode", "set_bay") != "set_bay"
                      or saved.get("receiving_quantity_box")):
         return finish()
+    if external:
+        for si, bi, part, receipt, marks in _external_receiving_derived_donors(external_source, saved):
+            append(si, bi, part, receipt.owner_id, receipt.source_sha256, marks)
     # A verified ordinary Receiving split plate in a separate single-Bay
     # project has its own root owner, not a scoped occupant. Read it through
     # the same source witness used by ordinary cross-board copy; never reuse

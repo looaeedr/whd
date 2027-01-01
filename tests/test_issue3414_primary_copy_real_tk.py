@@ -910,6 +910,16 @@ def test_primary_ordinary_receiving_donor_to_explicit_receiving_body_piece(tmp_p
     _run_primary_vault_donor_to_explicit_receiving_body_piece(tmp_path, monkeypatch, "ordinary_receiving")
 
 
+@pytest.mark.requires_tk_display
+def test_primary_receiving_top_frame_donor_to_explicit_body_piece(tmp_path, monkeypatch):
+    _run_primary_vault_donor_to_explicit_receiving_body_piece(tmp_path, monkeypatch, "derived_top")
+
+
+@pytest.mark.requires_tk_display
+def test_primary_custom_donor_to_explicit_receiving_body_piece(tmp_path, monkeypatch):
+    _run_primary_vault_donor_to_explicit_receiving_body_piece(tmp_path, monkeypatch, "custom")
+
+
 def _run_primary_vault_donor_to_explicit_receiving_body_piece(tmp_path, monkeypatch, tool):
     """Actual Main selected Bay, ordinary donor chooser, stale/Cancel, original writer."""
     from tkinter import simpledialog
@@ -931,6 +941,24 @@ def _run_primary_vault_donor_to_explicit_receiving_body_piece(tmp_path, monkeypa
         donor, receipt = api.open_box_body_piece_marking_modal_source(stock, geometry, "box_body:left_side")
         assert receipt.output_capability == "verified_normal"
         mark, = donor.saved_marks
+    elif tool == "custom":
+        from tests.test_issue3414_ordinary_endcap_copy_candidate import _make_saved_two_named_custom_copy_donor
+        donor, mark, second_custom, other_custom = _make_saved_two_named_custom_copy_donor(tmp_path)
+        donor_path = Path(donor["source_project_path"])
+    elif tool == "derived_top":
+        from tests.test_issue3414_custom_source_owner import make_saved_receipted_copy_donor
+        donor, mark = make_saved_receipted_copy_donor(tmp_path, "top")
+        from phase6_project_file import PROJECT_SCHEMA, write_project
+        from tests.test_issue3414_scoped_marking_proto import _resize
+        donor_path = write_project(tmp_path/"two-bay-top-source.p6fold", {
+            "schema":PROJECT_SCHEMA,"snapshot":_resize(donor["source_snapshot"],2)})
+        expanded = read_project(donor_path)["snapshot"]
+        owner, = api.list_saved_upper_top_frame_marking_copy_owners(
+            source_snapshot=expanded, source_project_path=donor_path,
+            source_project_sha256=sha256(donor_path.read_bytes()).hexdigest())
+        sibling = api.open_receiving_upper_top_frame_owner_receipt(
+            expanded, owner.part_key, set_index=0, bay_index=1)
+        assert owner.owner_id != sibling.owner_id
     else:
         donor, mark=_make_saved_vault_scoped_body_copy_donor(tmp_path,"head",tool)
         donor_path=Path(donor["source_project_path"])
@@ -981,6 +1009,13 @@ def _run_primary_vault_donor_to_explicit_receiving_body_piece(tmp_path, monkeypa
             if tool == "ordinary_receiving":
                 rows=[line for line in prompt.splitlines() if "第1套／第1連箱身左側片" in line]
                 assert len(rows)==1 and "金庫型" not in rows[0]
+            elif tool == "custom":
+                rows=[line for line in prompt.splitlines() if f"自訂板件：加強板（{donor['source_part_key']}）" in line]
+                assert len(rows)==1 and f"自訂板件：加強板（{second_custom}）" in prompt
+            elif tool == "derived_top":
+                rows=[line for line in prompt.splitlines() if "第1套／第1連上層內門上框" in line]
+                assert len(rows)==1 and "inner_door:" not in rows[0]
+                assert "第1套／第2連上層內門上框" not in prompt
             else:
                 rows=[line for line in prompt.splitlines() if "金庫型封頭" in line]
                 assert len(rows)==1 and "套／第" not in rows[0]
@@ -1008,6 +1043,13 @@ def _run_primary_vault_donor_to_explicit_receiving_body_piece(tmp_path, monkeypa
         modal,state,_=place();state.cancel_all_btn.invoke();root.update()
         assert not modal.winfo_exists() and not errors and target.read_bytes()==target_bytes
         modal,state,clone=place()
+        if tool == "custom":
+            from math import hypot
+            def length(stroke):
+                a,b=stroke.points
+                return hypot(b.x-a.x,b.y-a.y)
+            assert length(clone) == pytest.approx(length(mark))
+            assert length(clone) != pytest.approx(length(other_custom))
         if tool=="quad_l":
             a=api.group_parameters(mark); b=api.group_parameters(clone)
             assert a["group_id"]!=b["group_id"]
