@@ -139,6 +139,33 @@ def test_main_explicit_head_manufacturing_confirm_save_open_uses_composed_export
         assert pickers == []
         assert _fingerprints(old_dxf) == old_dxfs
 
+        # A visible preview button must not expose raw errors when the
+        # selected v17 saved file is independently replaced or moved.
+        assert controls.head_fastener_manufacturing_preview_button.instate(('!disabled',))
+        caplog.clear()
+        source_path.write_bytes(tail_bytes)
+        controls.head_fastener_manufacturing_preview_button.invoke()
+        root.update()
+        assert '來源已變更' in controls.status.get() and 'WIRE_PULL_' not in controls.status.get()
+        assert 'WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_CHANGED' in caplog.text
+        assert controls._head_fastener_manufacturing_pending is None
+        assert host.project_controller.committed_snapshot() == v17
+        assert source_path.read_bytes() == tail_bytes and _fingerprints(old_dxf) == old_dxfs
+        source_path.write_bytes(original_bytes)
+        os.utime(source_path, ns=(source_path.stat().st_atime_ns, original_mtime))
+        moved = tmp_path/'moved-source.p6fold'
+        source_path.rename(moved)
+        caplog.clear()
+        controls.head_fastener_manufacturing_preview_button.invoke()
+        root.update()
+        assert '重新開啟' in controls.status.get() and 'No such file' not in controls.status.get()
+        assert 'No such file or directory' in caplog.text
+        assert controls._head_fastener_manufacturing_pending is None
+        assert moved.read_bytes() == original_bytes and _fingerprints(old_dxf) == old_dxfs
+        assert host.project_controller.committed_snapshot() == v17 and askyesno_calls[0] == 0
+        moved.rename(source_path)
+        os.utime(source_path, ns=(source_path.stat().st_atime_ns, original_mtime))
+
         # Preview and explicit cancel do not update the project or old DXFs.
         controls.head_fastener_manufacturing_preview_button.invoke()
         root.update()
@@ -357,3 +384,78 @@ def test_main_explicit_head_manufacturing_confirm_save_open_uses_composed_export
         )
     finally:
         root.destroy()
+
+
+def test_saved_single_fastener_manufacturing_preview_refusals_are_operator_chinese(
+        tmp_path, caplog):
+    """Real saved v17, controller/Tcl and an independently saved replacement."""
+    from pathlib import Path
+    from types import SimpleNamespace
+    import ezdxf
+    from gui_modules.application.wire_pull_source_controls import WirePullSourceControls
+    from phase6_project_controller import Phase6ProjectController
+    from tests._issue3508_head_tail_fastener_test_support import _saved_v17_band
+
+    source, path = _saved_v17_band(tmp_path, 'head')
+    raw = path.read_bytes()
+    spec = WirePullBoxSpec(637, 411, 223, 3)
+    plain = api.build_wire_pull_project_snapshot(spec, api.propose_wire_pull_holes(spec))
+    replacement = Path(write_project(tmp_path/'replacement.p6fold', {
+        'schema': PROJECT_SCHEMA, 'snapshot': plain,
+    }))
+    folder = tmp_path/'existing'
+    api.save_wire_pull_saved_project_dxf(replacement, folder,
+        expected_source_sha256=api.inspect_wire_pull_saved_export(replacement).source_sha256)
+    old = _fingerprints(folder)
+    assert len(old) == 4
+    for f in folder.glob('*.dxf'):
+        doc = ezdxf.readfile(f)
+        assert doc.units == 4 and not doc.audit().errors
+    controller = Phase6ProjectController(read_project=read_project, write_project=write_project,
+                                         schema=PROJECT_SCHEMA, route_wire_pull=True)
+    committed, _, _ = controller.load_wire_pull_preview(path)
+    assert committed == source
+    control = WirePullSourceControls.__new__(WirePullSourceControls)
+    designer = SimpleNamespace(_phase6_input_snapshot=source,
+        _phase6_3d_display_mode='assembly', _wire_pull_source_controls=control)
+    control.controller=controller
+    control.designer=designer
+    control.host=SimpleNamespace(fold_designer_app=designer)
+    control._source_snapshot=source
+    control._source_epoch=controller.project_load_epoch
+    control._hole_defaults_controls=None
+    control._dirty=False
+    control._dirty_fields=set()
+    control._preview=control._pending_part_fold_edit=None
+    control._head_fastener_manufacturing_pending=None
+    control._mesh_selected_face=('head','outer')
+    interp=tk.Tcl()
+    control.status=tk.StringVar(interp)
+    control._assembly_face_mode=tk.StringVar(interp,value='cover')
+    observed=[]
+    def rejection(raw_code, guide):
+        caplog.clear()
+        assert not control.preview_head_fastener_manufacturing()
+        assert control._head_fastener_manufacturing_pending is None
+        assert controller.committed_snapshot()==source and _fingerprints(folder)==old
+        observed.append((control.status.get(), guide, raw_code in caplog.text))
+    control._dirty=True
+    rejection('WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_STALE','確認或取消')
+    control._dirty=False
+    controller.set_project_path(None)
+    rejection('WIRE_PULL_HEAD_TAIL_FLAT_COVER_SAVED_PROJECT_REQUIRED','儲存')
+    controller.set_project_path(path)
+    path.write_bytes(replacement.read_bytes())
+    changed=(path.read_bytes(),path.stat().st_mtime_ns)
+    assert read_project(path)['snapshot']==plain != source
+    rejection('WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_CHANGED','來源已變更')
+    assert (path.read_bytes(),path.stat().st_mtime_ns)==changed
+    path.write_bytes(raw)
+    absent = tmp_path/'moved-v17.p6fold'
+    path.rename(absent)
+    rejection('No such file or directory','重新開啟')
+    assert not path.exists() and absent.read_bytes()==raw
+    absent.rename(path)
+    assert all(guide in message and 'WIRE_PULL_' not in message
+               and 'No such file' not in message and logged
+               for message, guide, logged in observed),observed

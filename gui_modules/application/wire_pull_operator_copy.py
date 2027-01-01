@@ -357,13 +357,34 @@ HEAD_TAIL_FASTENER_MANUFACTURING_SOURCE_CHANGED = (
 )
 
 
-def head_tail_fastener_manufacturing_source_error_text(error: Exception) -> str | None:
-    """Translate only the stale-source rejection and preserve other diagnostics."""
+def head_tail_fastener_manufacturing_source_error_text(error: Exception) -> str:
+    """Present the single saved fixed-band confirmation rejection; log raw identity."""
     detail = str(error)
-    if detail != 'WIRE_PULL_HEAD_TAIL_FASTENER_MANUFACTURING_SOURCE_CHANGED':
-        return None
     _LOG.warning('Wire-pull head/tail fastener manufacturing source rejected: %s', detail)
-    return HEAD_TAIL_FASTENER_MANUFACTURING_SOURCE_CHANGED
+    prefix = 'WIRE_PULL_HEAD_TAIL_FASTENER_MANUFACTURING_'
+    if detail in (prefix + 'SOURCE_CHANGED', prefix + 'RECORD_CHANGED',
+                  'WIRE_PULL_SAVED_SOURCE_CHANGED', 'WIRE_PULL_PROJECT_SOURCE_CHANGED',
+                  'WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_CHANGED',
+                  'WIRE_PULL_FIXED_GROUP_SOURCE_STALE'):
+        return HEAD_TAIL_FASTENER_MANUFACTURING_SOURCE_CHANGED
+    if detail in ('WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_STALE',
+                  'WIRE_PULL_HOLE_DEFAULTS_UNSAVED_PREVIEW'):
+        return '目前有未確認的設定或預覽，請先確認或取消，再重新預覽固定帶加工。'
+    if detail in (prefix + 'PROJECT_REQUIRED',
+                  'WIRE_PULL_HEAD_TAIL_FLAT_COVER_SAVED_PROJECT_REQUIRED'):
+        return '請先儲存專案，再預覽封頭／封尾固定帶加工。'
+    if detail == prefix + 'HEAD_HIDDEN':
+        return '請顯示所選封頭／封尾及其外蓋，再預覽固定帶加工。'
+    if detail in (prefix + 'FACE_REQUIRED', prefix + 'HEAD_FACE_REQUIRED',
+                  prefix + 'IDENTITY_CHANGED', prefix + 'V17_SOURCE_REQUIRED'):
+        return '請在組合體選取已儲存固定帶的封頭或封尾外皮，再重新預覽。'
+    if detail in (prefix + 'CHECK_CHANGED', prefix + 'JOINT_CHANGED'):
+        return '固定帶或蓋板接觸來源未通過確認，請核對原專案後重新預覽。'
+    if detail == prefix + 'CONFIRMATION_REQUIRED':
+        return '請先預覽已儲存固定帶，再另行確認正式加工。'
+    if isinstance(error, OSError):
+        return '無法讀取原專案，請核對檔案位置並重新開啟後再預覽。'
+    return '封頭／封尾固定帶加工未能完成，請核對已儲存專案與配對孔來源，再重新預覽。'
 
 _STRIP_ERRORS = {
     'WIRE_PULL_SHARED_OPENING_STRIP_SOURCE_REQUIRED': '請先選取已存檔的右側開口面。',
