@@ -625,8 +625,12 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # Run 52641956877: lane 6 timeout, module 318.77s; balance lane 5 after its 252.31s module moves to 17.
     # Run 52932852178: lane 5 exit124 at 99%; complete six-node suite ~685.93s.
     # Lane 1 1137.51s / prior 1580.76s; move its measured rear_left_main to lane 8 below.
-    "tests/test_issue3509_left_shared_opening_strip_main.py": 1,
-    "tests/test_issue3508_left_fixed_pair_check.py": 14,
+    # Run 53101906568: lanes 1 and 14 timed out at 2100s, without
+    # failed cases. Whole suites measured ~645s (6 nodes) and ~523s
+    # (7 nodes); receiving lanes 9/3 passed in 908.83s/1000.73s.
+    # Move complete suites only; leave all canonical selectors/gates intact.
+    "tests/test_issue3509_left_shared_opening_strip_main.py": 9,
+    "tests/test_issue3508_left_fixed_pair_check.py": 3,
     # Run 52830717541: whole suite 519.20s; lane 15 773.80s (1152.22s on 52821778387).
     "tests/test_issue3508_left_cover_seal_pairs_check.py": 15,
     "tests/test_issue3508_left_cover_seal_main.py": 3,

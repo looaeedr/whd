@@ -5225,8 +5225,7 @@ class WirePullSourceControls:
         except (OSError, ValueError, TypeError, OverflowError, KeyError, RuntimeError) as exc:
             if self._head_fastener_manufacturing_pending is not None:
                 self.cancel_head_fastener_manufacturing_preview(announce=False)
-            presented = head_tail_fastener_manufacturing_source_error_text(exc)
-            self.status.set(str(exc) if presented is None else presented)
+            self.status.set(head_tail_fastener_manufacturing_source_error_text(exc))
             return False
 
     def _head_fastener_manufacturing_source_is_current(self, pending):
@@ -5298,8 +5297,7 @@ class WirePullSourceControls:
         except (OSError, ValueError, TypeError, OverflowError, KeyError, RuntimeError) as exc:
             if self._head_fastener_manufacturing_pending is not None:
                 self.cancel_head_fastener_manufacturing_preview(announce=False)
-            presented = head_tail_fastener_manufacturing_source_error_text(exc)
-            self.status.set(str(exc) if presented is None else presented)
+            self.status.set(head_tail_fastener_manufacturing_source_error_text(exc))
             return False
 
     def cancel_head_fastener_manufacturing_preview(self, *, announce=True):

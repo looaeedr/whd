@@ -246,7 +246,10 @@ def test_measured_rebalance_keeps_all_exact_selectors_unchanged_and_whole():
         # Run 52932852178: lane 5 timeout; whole shared-opening Main suite to 1,
         # and the measured rear-left Main suite from 1 to 8.
         ("tests/test_issue3508_rear_left_main.py", 8),
-        ("tests/test_issue3509_left_shared_opening_strip_main.py", 1),
+        # Run 53101906568: lane 1/14 exhausted 2100s; observed whole
+        # files moved to lanes 9/3 with ~900/1000s measured loads.
+        ("tests/test_issue3509_left_shared_opening_strip_main.py", 9),
+        ("tests/test_issue3508_left_fixed_pair_check.py", 3),
         # Run 52939578555: lane 8 timeout, lane 2 above 2024s.
         ("tests/test_issue3509_flat_withdraw_main.py", 5),
         ("tests/test_issue3508_wire_pull_part_fold_inputs.py", 15),
