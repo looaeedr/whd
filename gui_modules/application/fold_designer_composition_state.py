@@ -393,7 +393,19 @@ def export_selected_dxf_from_3d(self):
         try:
             saved = manufacturing_api.save_operator_fixing_plate_source_flat_dxf(key, path)
         except Exception as exc:
-            messagebox.showerror("來源 DXF 匯出失敗", str(exc))
+            write_runtime_exception("fixing_plate_source_flat_export", exc)
+            reason = str(exc)
+            if isinstance(exc, FileExistsError):
+                message = "指定檔案或路徑已存在，未覆寫原檔。請另選檔名或資料夾。"
+            elif isinstance(exc, OSError):
+                message = "無法寫入指定位置。請確認資料夾、存取權限及檔案是否被占用，再重新匯出。"
+            elif reason == "TIER_FIXING_PLATE_NEEDS_CURRENT_SOURCE_SNAPSHOT":
+                message = "此層固定片缺少已確認的當前來源，不能匯出來源平面圖。請重新確認固定片來源。"
+            elif reason == "BASE_FIXING_PLATE_SOURCE_DXF_ROUNDTRIP_FAILED":
+                message = "來源平面圖重開驗證未通過，未保留本次匯出檔。請檢查固定片來源後重試。"
+            else:
+                message = "無法匯出固定片來源平面圖。請確認選取的板件與來源資料；技術原因請查閱錯誤日誌。"
+            messagebox.showerror("來源 DXF 匯出失敗", message)
             return None
         messagebox.showinfo("已匯出來源平面圖", "檔案：" + str(saved) + "\n含來源 BEND23；此入口不代表整箱正式製造放行。")
         return saved

@@ -10,7 +10,7 @@ from tests.test_issue3508_dual_fastener_main_routing import saved_dual_check
 
 
 @pytest.mark.requires_tk_display
-def test_main_keeps_dual_check_until_consented_and_saved(tmp_path, monkeypatch, saved_dual_check):
+def test_main_keeps_dual_check_until_consented_and_saved(tmp_path, monkeypatch, saved_dual_check, caplog):
     from gui import Phase6PrimaryApplication
     from tests.test_issue3508_head_tail_flat_cover_check_main import _assembly_dimension_title
 
@@ -58,7 +58,21 @@ def test_main_keeps_dual_check_until_consented_and_saved(tmp_path, monkeypatch, 
         assert checked_bytes == checked_path.read_bytes()
         assert '已取消' in controls.status.get()
 
+        caplog.clear()
+        def drift_during_consent(*_, **kw):
+            checked_path.write_bytes(checked_bytes+b'\n')
+            return True
+        monkeypatch.setattr(messagebox, 'askyesno', drift_during_consent)
+        controls.dual_fastener_formal_confirm_button.invoke()
+        root.update()
+        assert host.project_controller.committed_snapshot() == checked
+        assert checked_path.read_bytes() == checked_bytes+b'\n'
+        assert '來源已變更' in controls.status.get() and 'WIRE_PULL_' not in controls.status.get()
+        assert 'WIRE_PULL_SAVED_SOURCE_CHANGED' in caplog.text
+        assert not choices and not output.exists()
+        checked_path.write_bytes(checked_bytes)
         confirm[:] = [True]
+        monkeypatch.setattr(messagebox, 'askyesno', lambda *_, **kw: confirm[0])
         controls.dual_fastener_formal_confirm_button.invoke()
         root.update()
         formal = host.project_controller.committed_snapshot()
