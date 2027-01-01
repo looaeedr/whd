@@ -145,7 +145,7 @@ jobs:
 
 
       # This is an executable gate, not a checklist or a claimed test receipt.
-      # Only product PRs to localX need this before the 18 full shards.
+      # Only product PRs to localX need this before the 30 full shards.
       - name: Select mandatory focused tests from exact PR diff
         id: fast-feedback
         if: steps.green-reuse.outputs.reuse != 'true' && github.event.pull_request.base.ref == 'localX'
@@ -203,7 +203,7 @@ jobs:
           xvfb-run -a python tools/quick_test.py --ci-pr \
             --focus-lane "$FOCUS_LANE" --focus-count "$FOCUS_COUNT" --focus-sha256 "$FOCUS_SHA256"
 
-  # Collect the full parameterized pytest inventory while the 18 test
+  # Collect the full parameterized pytest inventory while the 30 test
   # runners execute. The final gate still reconciles every JUnit case,
   # but does not spend another ~40-70s collecting after all shards finish.
   canonical-collection:
@@ -273,9 +273,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Best-effort longest-first from runs 41307256783 and 41308403586.
-        # Reserve two shorter lanes in first wave; GitHub decides actual order.
-        shard: [14, 0, 6, 10, 8, 16, 13, 3, 11, 5, 9, 15, 17, 12, 2, 4, 7, 1]
+        # Measured heavy whole files receive dedicated runners (53179449745).
+        # Launch isolated suites first; GitHub decides actual order.
+        shard: [21, 26, 28, 19, 25, 24, 22, 18, 23, 29, 20, 27, 16, 14, 0, 6, 10, 8, 13, 3, 11, 5, 9, 15, 17, 12, 2, 4, 7, 1]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -292,7 +292,7 @@ jobs:
       # Preparation is independently bounded. The 45-minute job budget
       # remains available for product tests instead of a hung package mirror.
       # ubuntu-latest sometimes already has a working Xvfb; do not refresh
-      # system package indexes on all 18 runners without a missing binary.
+      # system package indexes on all 30 runners without a missing binary.
       - name: Probe existing Xvfb
         id: xvfb-check
         shell: bash
@@ -341,7 +341,7 @@ jobs:
         run: |
           set -euo pipefail
           python tools/product_ci_regression.py \
-            --shard-count 18 \
+            --shard-count 30 \
             --shard-index "${{ matrix.shard }}" \
             --junit-out "shard-${{ matrix.shard }}.xml"
       - name: Report exact failing tests for fast RED feedback
@@ -477,7 +477,7 @@ jobs:
           }
           pids=()
           failed=false
-          for shard in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17; do
+          for shard in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29; do
             download_shard "$shard" &
             pids+=("$!")
             if [ "${#pids[@]}" -eq 4 ]; then
@@ -512,6 +512,18 @@ jobs:
           test -s junit/shard-15.xml
           test -s junit/shard-16.xml
           test -s junit/shard-17.xml
+          test -s junit/shard-18.xml
+          test -s junit/shard-19.xml
+          test -s junit/shard-20.xml
+          test -s junit/shard-21.xml
+          test -s junit/shard-22.xml
+          test -s junit/shard-23.xml
+          test -s junit/shard-24.xml
+          test -s junit/shard-25.xml
+          test -s junit/shard-26.xml
+          test -s junit/shard-27.xml
+          test -s junit/shard-28.xml
+          test -s junit/shard-29.xml
       - name: Fetch exact-run collection and verify tested SHA
         if: needs.prepare.outputs.reuse != 'true'
         uses: actions/download-artifact@v4
@@ -532,7 +544,7 @@ jobs:
         run: |
           set -euo pipefail
           python tools/product_ci_regression.py \
-            --shard-count 18 \
+            --shard-count 30 \
             --merge-junit junit/shard-0.xml \
             --merge-junit junit/shard-1.xml \
             --merge-junit junit/shard-2.xml \
@@ -551,6 +563,18 @@ jobs:
             --merge-junit junit/shard-15.xml \
             --merge-junit junit/shard-16.xml \
             --merge-junit junit/shard-17.xml \
+            --merge-junit junit/shard-18.xml \
+            --merge-junit junit/shard-19.xml \
+            --merge-junit junit/shard-20.xml \
+            --merge-junit junit/shard-21.xml \
+            --merge-junit junit/shard-22.xml \
+            --merge-junit junit/shard-23.xml \
+            --merge-junit junit/shard-24.xml \
+            --merge-junit junit/shard-25.xml \
+            --merge-junit junit/shard-26.xml \
+            --merge-junit junit/shard-27.xml \
+            --merge-junit junit/shard-28.xml \
+            --merge-junit junit/shard-29.xml \
             --collection-file collection/canonical-collection.txt \
             --junit-out combined-canonical-regression.xml
       - name: Publish fully verified canonical JUnit

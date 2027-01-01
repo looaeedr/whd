@@ -298,14 +298,13 @@ def test_eighteen_shard_workflow_keeps_complete_exact_selectors_and_artifact_gat
     # any JUnit artifact is missing, final acceptance must fail closed.
     workflow = (Path(__file__).resolve().parents[2]
                 / ".github/workflows/whd-product-regression.yml").read_text(encoding="utf-8")
-    # The physical runner launch order may change while the 18 logical
-    # owners and all canonical artifact inputs remain complete.
-    priority = (14, 0, 6, 10, 8, 16, 13, 3, 11, 5, 9, 15, 17,
-                12, 2, 4, 7, 1)
-    assert sorted(priority) == list(range(18))
-    assert sum(index in (14, 15, 16, 17) for index in priority[:13]) >= 2
+    # New capacity preserves the existing exact 18-lane selector contract.
+    priority = (21, 26, 28, 19, 25, 24, 22, 18, 23, 29, 20, 27, 16, 14,
+                0, 6, 10, 8, 13, 3, 11, 5, 9, 15, 17, 12, 2, 4, 7, 1)
+    assert sorted(priority) == list(range(30))
+    assert set(priority[:12]) == set(range(18, 30))
     assert "shard: [" + ", ".join(map(str, priority)) + "]" in workflow
-    assert workflow.count("--shard-count 18") == 2
+    assert workflow.count("--shard-count 30") == 2
     # Collection runs alongside the shards without skipping final case proof.
     assert "needs: [prepare, focused-preflight, test-shard, canonical-collection]" in workflow
     assert workflow.count("needs: [prepare, focused-preflight]") == 2
@@ -315,9 +314,9 @@ def test_eighteen_shard_workflow_keeps_complete_exact_selectors_and_artifact_gat
     assert "--collection-file collection/canonical-collection.txt" in workflow
     assert 'test "$(cat collection/canonical-collection-head.txt)" = ' in workflow
     assert 'test "$COLLECTION_RESULT" = success' in workflow
-    assert "for shard in " + " ".join(str(i) for i in range(18)) + "; do" in workflow
+    assert "for shard in " + " ".join(str(i) for i in range(30)) + "; do" in workflow
     assert "name: whd-ci-shard-" in workflow
-    for i in range(18):
+    for i in range(30):
         assert f"test -s junit/shard-{i}.xml" in workflow
         assert f"--merge-junit junit/shard-{i}.xml" in workflow
 
@@ -344,6 +343,18 @@ def test_eighteen_shard_workflow_keeps_complete_exact_selectors_and_artifact_gat
     seen = Counter(selector for shard in shards for selector in shard)
     assert set(seen) == expected
     assert all(times == 1 for times in seen.values())
+    expanded = [shard_paths(i, 30) for i in range(30)]
+    assert all(expanded)
+    assert Counter(selector for shard in expanded for selector in shard) == seen
+    old_owners = {selector: i for i, shard in enumerate(shards) for selector in shard}
+    new_owners = {selector: i for i, shard in enumerate(expanded) for selector in shard}
+    moves = {path: (old, 18 + offset)
+             for offset, (old, paths) in enumerate(regression._THIRTY_SHARD_DEDICATED_SUITES)
+             for path in paths}
+    assert len(moves) == 13
+    assert {selector: (owner, new_owners[selector])
+            for selector, owner in old_owners.items() if owner != new_owners[selector]} == moves
+    assert all(path.endswith(".py") and "::" not in path for path in moves)
 
 
 def _workflow_phase_script(workflow, name):
@@ -403,14 +414,14 @@ def test_final_canonical_verifier_uses_stdlib_and_bounded_named_artifacts():
     assert "pip-canonical" not in final
     assert "pip install" not in final
     assert "Verify standard-library-only canonical receipt verifier" in final
-    assert 'for shard in ' + ' '.join(str(i) for i in range(18)) + '; do' in final
+    assert 'for shard in ' + ' '.join(str(i) for i in range(30)) + '; do' in final
     assert 'if [ "${#pids[@]}" -eq 4 ]; then' in final
     assert 'if ! wait "$pid"; then failed=true; fi' in final
     assert 'CI_JUNIT_DOWNLOAD_BATCH_FAILED' in final
     assert 'CI_JUNIT_DOWNLOAD_FAILED shard=' in final
     assert 'timeout 120s gh run download "${GITHUB_RUN_ID}"' in final
     assert '--name "whd-ci-shard-${shard}"' in final
-    assert '--merge-junit junit/shard-17.xml' in final
+    assert '--merge-junit junit/shard-29.xml' in final
     root = Path(__file__).resolve().parents[2]
     subprocess.run(
         [sys.executable, "-S", "-c",
@@ -423,19 +434,20 @@ def test_final_canonical_verifier_uses_stdlib_and_bounded_named_artifacts():
 
 
 def test_eighteen_shard_final_junit_requires_every_file_and_all_green():
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        paths = [root / f"shard-{i}.xml" for i in range(18)]
-        for i, path in enumerate(paths):
-            _report(path, [f"case_{i}"])
-        output = root / "combined.xml"
-        with pytest.raises(ValueError, match="mandatory"):
-            _merge_shard_junit(paths[:-1], 18, output)
-        _merge_shard_junit(paths[::-1], 18, output)
-        assert len(ET.parse(output).getroot().findall(".//testcase")) == 18
-        _report(paths[17], ["case_17"], failing=True)
-        with pytest.raises(ValueError, match="non-green"):
-            _merge_shard_junit(paths, 18, output)
+    for count in (18, 30):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            paths = [root / f"shard-{i}.xml" for i in range(count)]
+            for i, path in enumerate(paths):
+                _report(path, [f"case_{i}"])
+            output = root / "combined.xml"
+            with pytest.raises(ValueError, match="mandatory"):
+                _merge_shard_junit(paths[:-1], count, output)
+            _merge_shard_junit(paths[::-1], count, output)
+            assert len(ET.parse(output).getroot().findall(".//testcase")) == count
+            _report(paths[-1], [f"case_{count - 1}"], failing=True)
+            with pytest.raises(ValueError, match="non-green"):
+                _merge_shard_junit(paths, count, output)
 
 
 

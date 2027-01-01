@@ -1200,12 +1200,60 @@ def _duration_profiled_paths(index: int) -> tuple[str, ...]:
         raise ValueError("18-shard observed scheduling has empty lane")
     return tuple(assigned)
 
+# Product run 53179449745 exhausted 2100s in nine distinct lanes; three
+# more completed above 32 minutes. Repeated moves inside 18 lanes merely
+# moved the bottleneck. Keep the complete observed 18-lane selector authority
+# (including its three reviewed splits) and give measured whole-file suites
+# twelve additional runners. No selector or acceptance case is removed.
+_THIRTY_SHARD_DEDICATED_SUITES = (
+    (1, ("tests/test_issue3414_primary_copy_real_tk.py",)),  # 700.6s partial
+    (2, ("tests/test_issue3508_rear_cover_seal_main.py",)),  # 927.7s
+    (3, ("tests/test_issue3509_left_mixed_strip_project.py",
+         "tests/test_issue3508_left_fixed_pair_check.py")),  # 544.9+497.5s
+    (4, ("tests/test_issue3509_right_full_pairs_withdrawal_main.py",)),  # 1506.6s
+    (5, ("tests/test_issue3508_rear_cover_seal_project.py",)),  # 785.8s
+    (7, ("tests/test_issue3509_wire_pull_saved_diagnostics_main.py",)),  # 718.7s
+    (8, ("tests/test_issue3509_left_mixed_strip_main.py",)),  # 790.7s
+    (9, ("tests/test_issue3509_mixed_saved_v26_main.py",)),  # 849.8s
+    (12, ("tests/test_issue3509_l_formal_candidate.py",)),  # 817.1s partial
+    (14, ("tests/test_issue3508_left_cover_seal_pairs_check.py",)),  # 562.1s
+    (15, ("tests/test_issue3508_opposed_right_seal_composed_main.py",)),  # 913.0s
+    (17, ("tests/test_issue3508_opposed_side_covers_main.py",)),  # 699.5s
+)
+
+
+def _expanded_duration_profiled_paths(index: int) -> tuple[str, ...]:
+    suites = _THIRTY_SHARD_DEDICATED_SUITES
+    relocated = {path: old for old, paths in suites for path in paths}
+    if (len(suites) != 12 or len(relocated) != sum(len(paths) for _, paths in suites)
+            or len({old for old, _ in suites}) != len(suites)
+            or any(not paths or not 0 <= old < 18 for old, paths in suites)
+            or any("::" in path or PYTEST_PATHS.count(path) != 1
+                   or _ACCEPTANCE_OWNERS.get(path) != old
+                   for path, old in relocated.items())):
+        raise ValueError("30-shard whole-file capacity assignment invalid")
+    if index < 18:
+        original = _duration_profiled_paths(index)
+        assigned = tuple(path for path in original if path not in relocated)
+    else:
+        old, moved = suites[index - 18]
+        original = _duration_profiled_paths(old)
+        if any(original.count(path) != 1 for path in moved):
+            raise ValueError("30-shard source selector ownership changed")
+        assigned = tuple(path for path in original if path in moved)
+    if not assigned:
+        raise ValueError("30-shard capacity assignment has empty lane")
+    return assigned
+
+
 def shard_paths(index: int, count: int) -> tuple[str, ...]:
     """Partition exact canonical selectors; isolate measured slow suites."""
     if count < 1 or count > len(PYTEST_PATHS) or not 0 <= index < count:
         raise ValueError(f"invalid regression shard {index}/{count}")
     if count == 18:
         return _duration_profiled_paths(index)
+    if count == 30:
+        return _expanded_duration_profiled_paths(index)
     if count in (10, 20):
         dedicated = (_TEN_SHARD_DEDICATED_SUITES if count == 10
                      else _TWENTY_SHARD_DEDICATED_SUITES)
