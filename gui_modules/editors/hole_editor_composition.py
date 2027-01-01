@@ -1739,7 +1739,7 @@ def _install_manual_marking_actions(s):
         and getattr(s.manual_marking_draft, "output_capability", None) == "verified_normal"
     )
 
-    def live_copy_target(path):
+    def live_copy_target(path, *, same_project_receipted=False):
         from pathlib import Path
         from phase6_manufacturing_adapter import build_scene_payload_for_app
 
@@ -1769,6 +1769,10 @@ def _install_manual_marking_actions(s):
                 raise ValueError("MANUAL_COPY_TARGET_EDITOR_SESSION_STALE")
             return bound,live
         if scoped_copy:
+            if same_project_receipted:
+                return None, current_workspace_marking_source(
+                    copy_app, host=copy_host, include_scoped_body=True,
+                )
             return None, copy_app._phase6_input_snapshot
         live = current_workspace_marking_source(
             copy_app, host=copy_host if derived_copy_target else None,
@@ -1857,7 +1861,10 @@ def _install_manual_marking_actions(s):
             return {**receipt,"live_snapshot":live,"opened_target":s.manual_marking_draft,
                     "bound_geometry":bound,"current_workspace":copy_host.workspace_controller.workspace_snapshot()}
         if scoped_copy and "source" in receipt:
-            _, live = live_copy_target(receipt["target"]["target_project_path"])
+            _, live = live_copy_target(
+                receipt["target"]["target_project_path"],
+                same_project_receipted=receipt.get("same_project_receipted", False),
+            )
             return {**receipt, "target": {**receipt["target"], "target_live_snapshot": live,
                                           "opened_target": s.manual_marking_draft}}
         if scoped_copy:
@@ -2062,7 +2069,26 @@ def _install_manual_marking_actions(s):
             f"{'圓形 Ø' if key.startswith('circle:') else '直線 '}{size:.2f} mm，X={x:.2f}, Y={y:.2f}"
             for i, (_, si, bi, key, x, y, size) in enumerate(options, 1)
         ]
-        labels.append(f"{len(options)+1}. 選擇其他已儲存專案的箱身實體分片／普通金庫型板件／受電箱底板")
+        source = dict(source_project_path=path, source_project_sha256=binding["project_sha256"],
+                      source_snapshot=binding["saved_snapshot"])
+        target = dict(target_project_path=path, target_project_sha256=binding["project_sha256"],
+                      target_snapshot=binding["saved_snapshot"], opened_target=s.manual_marking_draft)
+        # Preserve the old scoped literal choices when a separate derived
+        # physical owner cannot be resolved. No rejected derived row is offered.
+        try:
+            target["target_live_snapshot"] = live_copy_target(path, same_project_receipted=True)[1]
+            derived = api.list_same_project_receipted_marking_copy_candidates(source=source, target=target)
+        except (ValueError, TypeError, KeyError, OSError, RuntimeError) as exc:
+            logging.getLogger(__name__).debug("same-project receipted marking source unavailable: %s", exc)
+            derived = ()
+        from phase6_part_navigation import operator_part_label
+        for _, si, bi, part, _, kind, x, y, size in derived:
+            label = " ".join(operator_part_label(part, snapshot=source["source_snapshot"],
+                base_labels={"box_body:left_side": "箱身左側片", "box_body:back": "箱身後片",
+                             "box_body:right_side": "箱身右側片"}).split())
+            labels.append(f"{len(labels)+1}. 第{si+1}套／第{bi+1}連{label} "
+                          f"{'圓徑' if kind == 'circle' else '直線'} {size:.2f} mm，X={x:.2f}, Y={y:.2f}")
+        labels.append(f"{len(labels)+1}. 選擇其他已儲存專案的箱身實體分片／普通金庫型板件／受電箱底板")
         picked = simpledialog.askinteger(
             "選擇來源連與打標", "\n".join(labels), minvalue=1, maxvalue=len(labels), parent=s.editor,
         )
@@ -2070,9 +2096,16 @@ def _install_manual_marking_actions(s):
             return None
         if picked == len(labels):
             return pick_external_scoped_source(binding, sha256, Path, filedialog, simpledialog, read_project)
-        owner, _, _, group_id, *_ = options[picked - 1]
-        receipt = dict(**binding, source_owner_id=owner, source_group_id=group_id)
-        mark, _ = api.verify_saved_scoped_marking_copy(**verified_copy_args(receipt))
+        if picked <= len(options):
+            owner, _, _, group_id, *_ = options[picked - 1]
+            receipt = dict(**binding, source_owner_id=owner, source_group_id=group_id)
+            mark, _ = api.verify_saved_scoped_marking_copy(**verified_copy_args(receipt))
+        else:
+            owner, _, _, part, group_id, *_ = derived[picked - len(options) - 1]
+            receipt = dict(source=source, target=target, source_owner_id=owner,
+                           source_receipted_part_key=part, source_group_id=group_id,
+                           same_project_receipted=True)
+            mark, _ = api.verify_external_box_piece_scoped_copy(**verified_copy_args(receipt))
         anchor = "圓心" if api.is_manual_round_mark(mark) else "中點"
         return receipt, f"跨板複製：點選目標{anchor}（Esc 取消）"
 

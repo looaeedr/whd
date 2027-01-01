@@ -2672,3 +2672,5 @@ For a genuinely submitted Bay, manufacturing_api.receiving_committed_nfb_pair_re
 ### #3414 已存實體來源至指定受電箱底板的既有打標複製
 
 `manufacturing_api.list_external_receipted_marking_copy_candidates(source=..., target=...)` 接受原跨專案 scoped 底板檔案與當前 draft request，傳回 `(owner_id, set_index, bay_index, part_key, token, kind, x, y, size)`；普通 Custom 無套／連。沿既有已驗實體來源，不授予新製造資格。選取後將 `source_owner_id`、`source_receipted_part_key`、`source_group_id=token` 交原 `verify_external_box_piece_scoped_copy`／`place_external_box_piece_scoped_copy`；雙檔 SHA、scope、owner、stock seal 與原合法位置重驗，確認仍由原底板 transaction。原上框圓形、底板群組、Custom 正常出圖限制不變。
+
+`manufacturing_api.list_same_project_receipted_marking_copy_candidates(source=..., target=...)` 列出同一已存受電箱專案經原 saved receipt 與實際來源 Bay 即時重解核對的直線／圓墨線，供明確選定原有 scoped 底板。選取／定位／Confirm 沿同一原 scoped literal verify/place，指定 `same_project_receipted=True` 及原 `source_receipted_part_key`；同一檔案、相同 SHA、不同實體 owner、原 live stock 與墨線一致才准。既有外部模式同檔拒絕不變，不增加底板、其他 Bay 或正式出圖資格。

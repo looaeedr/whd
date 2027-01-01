@@ -2111,11 +2111,12 @@ def _scoped_body_donor_may_alias_ordinary_target(target, current, part, occupanc
     return current.owner_id is None
 
 
-def _iter_verified_saved_scoped_body_donors(saved):
+def _iter_verified_saved_scoped_body_donors(saved, *, live_snapshot=None):
     """Enumerate only persisted Receiving physical occupants with replayed stock."""
     from .cabinet_types.policy import canonical_family_name
     from .receiving_layout import normalize_receiving_layout
     from .receiving_box_body_piece_owner import OCCUPANCY, open_receiving_body_piece_marking_draft
+    from .manufacturing_contracts import freeze_manufacturing_value
 
     if (canonical_family_name(saved) != "受電箱"
             or saved.get("active_mode", "set_bay") != "set_bay"
@@ -2135,6 +2136,18 @@ def _iter_verified_saved_scoped_body_donors(saved):
                 if (not donor.owner_id or donor.owner_id != occupancy["owner_id"]
                         or (donor.set_id, donor.bay_id) != (group["stable_id"], bay["stable_id"])):
                     continue
+                if live_snapshot is not None:
+                    try:
+                        live = open_receiving_body_piece_marking_draft(
+                            live_snapshot, part, set_index=si, bay_index=bi)
+                    except (ValueError, TypeError, KeyError):
+                        continue
+                    if (live.owner_id != donor.owner_id
+                            or (live.set_id, live.bay_id) != (donor.set_id, donor.bay_id)
+                            or live.source_sha256 != donor.source_sha256
+                            or freeze_manufacturing_value(live.saved_marks) !=
+                               freeze_manufacturing_value(donor.saved_marks)):
+                        continue
                 yield si, bi, part, occupancy, donor
 
 
@@ -2258,10 +2271,10 @@ def list_external_box_piece_scoped_copy_candidates(*, source, target):
     return tuple(rows)
 
 
-def _external_scoped_body_literal_rows(path, saved, file_sha, current, binding):
+def _external_scoped_body_literal_rows(path, saved, file_sha, current, binding, *, live_snapshot=None):
     """The scoped bottom-plate editor permits only its original literal tools."""
     rows = []
-    for si, bi, part, _, donor in _iter_verified_saved_scoped_body_donors(saved):
+    for si, bi, part, _, donor in _iter_verified_saved_scoped_body_donors(saved, live_snapshot=live_snapshot):
         if donor.owner_id == current.owner_id:
             continue
         for mark in donor.saved_marks:
@@ -2291,16 +2304,16 @@ def list_external_scoped_body_piece_copy_candidates(*, source, target):
     return tuple(row for row, _ in rows)
 
 
-def _external_receipted_literal_rows(source, path, saved, current, binding):
+def _external_receipted_literal_rows(source, path, saved, current, binding, *, live_snapshot=None):
     """Use the same saved derived/custom stock reader for a scoped literal target."""
     from .cabinet_types.policy import canonical_family_name
 
     family = canonical_family_name(saved)
-    if family == "金庫型":
+    if family == "金庫型" and live_snapshot is None:
         donors = _external_custom_marking_donors(source, saved)
     elif (family == "受電箱" and saved.get("active_mode", "set_bay") == "set_bay"
           and not saved.get("receiving_quantity_box")):
-        donors = _external_receiving_derived_donors(source, saved)
+        donors = _external_receiving_derived_donors(source, saved, live_snapshot=live_snapshot)
     else:
         return ()
     rows = []
@@ -2317,6 +2330,13 @@ def _external_receipted_literal_rows(source, path, saved, current, binding):
             option = _external_literal_option(mark, token, current)
             if option is not None:
                 rows.append(((receipt.owner_id, si, bi, part, *option), mark))
+    if live_snapshot is not None:
+        # The same saved project can also contain explicit scoped body owners.
+        # Reuse their original literal selector and require their current stock.
+        rows.extend(_external_scoped_body_literal_rows(
+            path, saved, source["source_project_sha256"], current, binding,
+            live_snapshot=live_snapshot,
+        ))
     if len({row[4] for row, _ in rows}) != len(rows):
         raise ValueError("MANUAL_COPY_SOURCE_GROUP_AMBIGUOUS")
     return tuple(rows)
@@ -2334,24 +2354,63 @@ def list_external_receipted_marking_copy_candidates(*, source, target):
     return tuple(row for row, _ in rows)
 
 
+def _same_project_receipted_source(source, target, target_path):
+    """A same-file copy is a different physical owner, not an external project."""
+    from .cabinet_types.policy import canonical_family_name
+
+    path, raw = _file_identity(source["source_project_path"], source["source_project_sha256"], "SOURCE")
+    saved = _bound_project_snapshot(raw, source["source_snapshot"], "SOURCE")
+    if (not Path(path).samefile(target_path)
+            or source["source_project_sha256"] != target["target_project_sha256"]
+            or canonical_family_name(saved) != "受電箱"
+            or saved.get("active_mode", "set_bay") != "set_bay"
+            or saved.get("receiving_quantity_box")):
+        raise ValueError("MANUAL_COPY_SAME_PHYSICAL_PROJECT")
+    return path, saved
+
+
+def list_same_project_receipted_marking_copy_candidates(*, source, target):
+    """Saved derived or scoped body ink in the same Receiving project to a selected bottom plate."""
+    target_path, current, target_seal = _open_external_box_piece_scoped_target(**target)
+    binding = (target_path, target["target_project_sha256"], current.owner_id, target_seal,
+               tuple(current._selection.location))
+    path, saved = _same_project_receipted_source(source, target, target_path)
+    rows = _external_receipted_literal_rows(
+        source, path, saved, current, binding, live_snapshot=target["target_live_snapshot"],
+    )
+    _file_identity(path, source["source_project_sha256"], "SOURCE")
+    _file_identity(target_path, target["target_project_sha256"], "TARGET")
+    return tuple(row for row, _ in rows)
+
+
 def verify_external_box_piece_scoped_copy(*, source, target, source_group_id,
                                           source_part_key=None, source_owner_id=None,
-                                          source_scoped_part_key=None, source_receipted_part_key=None):
-    """Recheck exact external donor, explicit selected Bay, and literal selection without writes."""
+                                          source_scoped_part_key=None, source_receipted_part_key=None,
+                                          same_project_receipted=False):
+    """Recheck an exact donor, explicit selected Bay, and literal selection without writes."""
     target_path, current, target_seal = _open_external_box_piece_scoped_target(**target)
     target_binding = (target_path, target["target_project_sha256"], current.owner_id, target_seal,
                       tuple(current._selection.location))
-    if ((source_part_key is None) == (source_owner_id is None)
+    if (type(same_project_receipted) is not bool
+            or (same_project_receipted and source_receipted_part_key is None)
+            or (source_part_key is None) == (source_owner_id is None)
             or (source_scoped_part_key is not None
                 and (source_owner_id is None or source_scoped_part_key not in _BOX_BODY_COPY_PIECES))
             or (source_receipted_part_key is not None
                 and (source_owner_id is None or source_scoped_part_key is not None))):
         raise ValueError("MANUAL_COPY_EXPLICIT_PHYSICAL_SOURCE_REQUIRED")
     if source_receipted_part_key is not None:
-        path, saved = _read_external_scoped_owner_source(source, target_path)
+        if same_project_receipted:
+            path, saved = _same_project_receipted_source(source, target, target_path)
+            live_snapshot = target["target_live_snapshot"]
+        else:
+            path, saved = _read_external_scoped_owner_source(source, target_path)
+            live_snapshot = None
         if source_owner_id == current.owner_id:
             raise ValueError("MANUAL_COPY_SAME_PHYSICAL_OWNER")
-        rows = _external_receipted_literal_rows(source, path, saved, current, target_binding)
+        rows = _external_receipted_literal_rows(
+            source, path, saved, current, target_binding, live_snapshot=live_snapshot,
+        )
         matches = [mark for row, mark in rows if row[0] == source_owner_id
                    and row[3] == source_receipted_part_key and row[4] == source_group_id]
     elif source_scoped_part_key is not None:
