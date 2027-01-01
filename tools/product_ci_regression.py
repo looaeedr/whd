@@ -644,8 +644,9 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # Run 52821778387: lane 3 1869.31s, whole suite 338.41s; lane 2 already 1605.92s.
     # Lane 5 max 1408.80s across both runs +338.41s; lane 11 already receives 422.78s.
     "tests/test_issue3508_left_fixed_pair_main.py": 5,
-    # Run 52641956877: module 252.31s, lane 5 1157.59s, lane 17 857.33s.
-    "tests/test_issue3508_left_fixed_pair_formal_main.py": 17,
+    # Run 53059999891: lane 17 timeout; this suite took 310.82s.
+    # Lane 7 passed in 1045.18s after the prior whole-file move.
+    "tests/test_issue3508_left_fixed_pair_formal_main.py": 7,
     "tests/test_issue3508_fw_opening_defaults.py": 11,
     "tests/test_issue3508_fixed_screw_thresholds.py": 6,
     # Successful run 52653612600 measured complete suite 186.07s; lane 1 1342.26s, lane 14 915.47s.
@@ -686,7 +687,9 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     # Move the entire file; all original canonical selectors remain.
     "tests/test_issue3508_opposed_side_covers_main.py": 17,
     "tests/test_issue3508_rear_left_project.py": 2,
-    "tests/test_issue3508_rear_left_export.py": 17,
+    # Run 53059999891: lane 17 timeout; this suite took 109.00s.
+    # Lane 4 passed in 1006.45s (prior 1198.36s).
+    "tests/test_issue3508_rear_left_export.py": 4,
     # Run 52859566892: lane 4 hit 2100s at 99%; complete suite 267.34s, lane 1 898.78s.
     # Run 52932852178: complete suite 193.84s (269.65s on 52917604003);
     # lane 8 1491.19s / prior 1080.16s. Free lane 1 for the whole shared-opening suite.
@@ -733,11 +736,12 @@ _ADDITIONAL_ACCEPTANCE_OWNERS = {
     "tests/test_issue3414_upper_side_frame_owner.py": 9,
     "tests/test_issue3414_upper_side_frame_marking.py": 11,
     "tests/test_issue3414_upper_side_frame_copy_source.py": 10,
-    "tests/test_issue3414_selected_side_frame_marking.py": 17,
+    # Same failed shard: selected side frame suite took 107.88s.
+    "tests/test_issue3414_selected_side_frame_marking.py": 4,
     "tests/test_issue3414_selected_c_marking_main.py": 7,
-    # #3508 v18 split modules; observed #3602 lane bases leave these loads below 900s:
-    # six detached cut nodes (~159s) -> lane 15 (416+159=575s)
-    "tests/test_issue3508_head_tail_fastener_detached_cut.py": 17,
+    # Same failed shard: six detached cut nodes took 111.23s.
+    # Three whole-file moves add about 328s to lane 4.
+    "tests/test_issue3508_head_tail_fastener_detached_cut.py": 4,
     # two formal Engine nodes (127.56+96.48s) -> lane 7; measured lane 7
     # pytest baselines were 666.61s and 457.29s, both below the 1200s limit.
     "tests/test_issue3508_head_fastener_v18_engine.py": 7,
