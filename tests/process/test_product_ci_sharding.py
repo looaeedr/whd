@@ -293,7 +293,7 @@ def test_invalid_shard_fails_closed(index, count):
 
 
 
-def test_eighteen_shard_workflow_keeps_complete_exact_selectors_and_artifact_gate():
+def test_eighteen_shard_workflow_keeps_complete_exact_selectors_and_artifact_gate(tmp_path, monkeypatch):
     # The matrix, execution count and receipt merge must agree. If
     # any JUnit artifact is missing, final acceptance must fail closed.
     workflow = (Path(__file__).resolve().parents[2]
@@ -355,6 +355,23 @@ def test_eighteen_shard_workflow_keeps_complete_exact_selectors_and_artifact_gat
     assert {selector: (owner, new_owners[selector])
             for selector, owner in old_owners.items() if owner != new_owners[selector]} == moves
     assert all(path.endswith(".py") and "::" not in path for path in moves)
+
+    # Run 53190994115: expanded full shards accidentally inherited the
+    # generic 900s budget. Exercise the actual runner call, not a duplicate
+    # timeout formula. Only the child pytest process is simulated here.
+    observed = []
+    monkeypatch.setattr(regression, "_tracked_invariants", lambda: {})
+    monkeypatch.setattr(regression, "_source_authority_scan", lambda: None)
+    monkeypatch.setattr(regression, "_run_bridge_guard", lambda: None)
+
+    def expire(command, *, cwd, timeout):
+        observed.append(timeout)
+        raise subprocess.TimeoutExpired(command, timeout)
+
+    monkeypatch.setattr(regression.subprocess, "call", expire)
+    for count in (1, 3, 18, 30):
+        assert regression.run(index=0, count=count, junit_out=tmp_path / "report.xml") == 124
+    assert observed == [900, 900, 2100, 2100]
 
 
 def _workflow_phase_script(workflow, name):

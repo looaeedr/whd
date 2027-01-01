@@ -1341,7 +1341,8 @@ def run(index: int = 0, count: int = 1, junit_out: Path | None = None) -> int:
         # lane 6 in the latter completed all 1167 tests at 1503.20 seconds.
         # Allow 35 minutes within the 45-minute shard job, retaining bounded
         # failure, all selectors, and mandatory complete canonical JUnit.
-        budget_seconds = 2100 if count == 18 else 900
+        # Both full duration-profiled schedules use the same approved budget.
+        budget_seconds = 2100 if count in (18, 30) else 900
         try:
             rc = subprocess.call(_pytest_command(report, selected), cwd=ROOT,
                                  timeout=budget_seconds)
