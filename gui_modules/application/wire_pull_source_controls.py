@@ -13,7 +13,7 @@ from ae_engine import manufacturing_api as api
 from gui_modules.application.wire_pull_operator_copy import (
     DUAL_FASTENER_CHECK_GUIDANCE, fixed_group_error_text, folded_cover_error_text,
     head_tail_fastener_manufacturing_source_error_text,
-    folded_pair_withdrawal_error_text, opposed_seal_error_text,
+    folded_pair_withdrawal_error_text, opposed_seal_error_text, single_cover_seal_error_text,
     strip_error_text, withdrawal_error_text, part_fold_error_text,
     rear_cover_transaction_error_text,
     three_cover_source_error_text, side_anchor_error_text, manual_hole_error_text,
@@ -2260,7 +2260,7 @@ class WirePullSourceControls:
             self.status.set(self._seal_title()+'蓋封印預覽，尚未確認。')
             return True
         except (OSError,ValueError,TypeError,OverflowError,KeyError) as exc:
-            self.status.set(opposed_seal_error_text(exc) if opposed else str(exc))
+            self.status.set(opposed_seal_error_text(exc) if opposed else single_cover_seal_error_text(exc))
             return False
 
     def confirm_left_seal(self):
@@ -2311,7 +2311,7 @@ class WirePullSourceControls:
                 self.status.set('已撤除'+label+'蓋封印設定；請存檔。' if removed else '已確認'+label+'蓋封印設定；請存檔。')
             return True
         except (OSError,ValueError,TypeError,OverflowError,KeyError) as exc:
-            self.status.set(opposed_seal_error_text(exc) if opposed else str(exc))
+            self.status.set(opposed_seal_error_text(exc) if opposed else single_cover_seal_error_text(exc))
             return False
 
     def _left_pair_inputs(self):
@@ -2751,7 +2751,11 @@ class WirePullSourceControls:
             self.status.set('已取消封印變更。' if opposed else '已取消折蓋變更。')
             return True
         except (ValueError,TypeError,KeyError) as exc:
-            self.status.set(opposed_seal_error_text(exc) if opposed else str(exc));return False
+            version = (source or {}).get('wire_pull_standard', {}).get('version')
+            present = (opposed_seal_error_text if opposed
+                       else single_cover_seal_error_text if version in (3,4,5,9,12,13,15)
+                       else folded_cover_error_text)
+            self.status.set(present(exc));return False
 
     def _require_current_source(self, *, allow_hole_defaults_pending=False):
         defaults_controls = getattr(self, '_hole_defaults_controls', None)
