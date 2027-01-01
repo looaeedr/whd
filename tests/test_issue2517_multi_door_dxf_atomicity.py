@@ -840,3 +840,262 @@ def test_native_auto_width_column_keeps_authored_height(tmp_path,monkeypatch):
         _assert_auto_width_column_keeps_authored_height(host,tmp_path,monkeypatch,native=True)
     finally:
         root.destroy()
+
+
+def _assert_auto_door_owned_cell_cannot_disappear(host, tmp_path, monkeypatch, *, native=False, only_axis=None):
+    """Dimension edits cannot implicitly delete or later resurrect a drilled remainder."""
+    import ezdxf
+    from ezdxf.lldxf.tagwriter import TagCollector
+    from ae_engine.sheetmetal_features import CircleFeature, FeatureAnchor, Vec2
+    from ae_engine import manufacturing_api as api
+    from phase6_project_file import PROJECT_SCHEMA, read_project, write_project
+    from gui_modules.parts.panels import door
+    from gui_modules.project import export_actions
+
+    warnings = []
+    monkeypatch.setattr(door.messagebox, "showwarning", lambda title, msg: warnings.append(msg))
+    host.w_var.set("400")
+    host.h_var.set("600")
+    values = dict(w=400, h=600, t=2, fw=25, door_gap_w=2, door_gap_h=2,
+                  door_fold_l=10, door_fold_r=10, door_fold_t=10, door_fold_b=10)
+    def export(folder):
+        files = export_actions.export_multi_door_layout_dxfs(host, folder, values)
+        result = {}
+        for name in files:
+            doc = ezdxf.readfile(folder/name)
+            assert doc.units == 4 and not doc.audit().errors
+            result[name] = (
+                tuple(tuple((t.code, t.value) for t in TagCollector.dxftags(e)
+                            if t.code not in (5, 330)) for e in doc.modelspace()),
+                tuple(e.dxf.radius for e in doc.modelspace().query('CIRCLE[layer=="CUTTING"]')),
+            )
+        return result
+    failures = []
+    for axis, columns, owner, fixed, consumes, retained in (
+        ("width", [(160, [600])], "1:0", "160", "400", "door_c2_r1.dxf"),
+        ("height", [(400, [250])], "0:1", "250", "600", "door_c1_r2.dxf"),
+    ):
+        if only_axis is not None and axis != only_axis:
+            continue
+        host.door_layout_features.clear()
+        host.set_door_layout_columns(columns)
+        for key, diameter in (("0:0", 5.), (owner, 7.)):
+            hole = CircleFeature(diameter, FeatureAnchor.PANEL_CENTER, Vec2(0, 0))
+            if native:
+                # Use the live editor's existing sync callback; direct
+                # test assignment to one mirror would bypass saved Workspace
+                # ownership after a project is opened.
+                captured = {}
+                def capture(*args, **kwargs):
+                    captured.update(kwargs)
+                monkeypatch.setattr(host, "_open_unified_hole_editor", capture)
+                c, r = (int(x) for x in key.split(":"))
+                host.open_door_layout_cell_editor(c, r)
+                assert "sync_callback" in captured
+                captured["feature_list_override"][:] = [hole]
+                captured["sync_callback"]()
+                part_key = api.door_layout_part_key(
+                    api.resolve_operator_door_layout_cell(host.get_door_layout_cells(), c, r))
+                assert host.workspace_controller.part_features_snapshot()[part_key] == [hole]
+            else:
+                host.door_layout_features[key] = [hole]
+        before = export(tmp_path / (axis + "-before"))
+        assert 3.5 in before[retained][1]
+        old = {p: (hashlib.sha256(p.read_bytes()).hexdigest(), p.stat().st_mtime_ns)
+               for p in (tmp_path / (axis + "-before")).glob("*.dxf")}
+        host.door_layout_selected_var.set(owner)
+        model = host.door_layout_columns
+        original = host.get_door_layout_columns()
+        features = {key: list(rows) for key, rows in host.door_layout_features.items()}
+        def entry():
+            c = host.door_layout_columns[0]
+            return c["width_var"] if axis == "width" else c["height_vars"][0]
+        def commit():
+            return host.commit_door_layout_width(0) if axis == "width" else host.commit_door_layout_height(0, 0)
+        warnings.clear()
+        entry().set(consumes)
+        ok = commit()
+        if ok:
+            squeezed = export(tmp_path / (axis + "-squeezed"))
+            entry().set(fixed)
+            assert commit()
+            restored = export(tmp_path / (axis + "-restored"))
+            # Record how the real original writer lost then reattached the
+            # still-present source when the same positional key reappeared.
+            failures.append((axis, sorted(squeezed), retained in restored,
+                             3.5 in restored[retained][1], owner in host.door_layout_features))
+        else:
+            assert warnings and "門片" in warnings[-1] and "刪除" in warnings[-1]
+            assert host.door_layout_columns is model
+            assert host.door_layout_selected_var.get() == owner
+            assert host.get_door_layout_columns() == original
+            assert host.door_layout_features == features
+            assert export(tmp_path / (axis + "-after-reject")) == before
+            # A legal dimension edit leaving the original physical cell
+            # present is still accepted; reverting recovers identical tags.
+            entry().set(str(float(fixed) + 10))
+            assert commit()
+            assert 3.5 in export(tmp_path / (axis + "-legal"))[retained][1]
+            entry().set(fixed)
+            assert commit()
+            path = tmp_path / (axis + "-preserved.p6fold")
+            if native:
+                from tkinter import filedialog, messagebox
+                monkeypatch.setattr(filedialog, "asksaveasfilename", lambda **kw: str(path))
+                monkeypatch.setattr(messagebox, "showinfo", lambda *a, **kw: None)
+                assert host.save_phase6_project_as()
+                host.load_phase6_project(path, open_designer=False)
+                host.root.update()
+            else:
+                source = read_project(Path(__file__).parent/"fixtures/vault_overlay_w400_t2_fw25.p6fold")["snapshot"]
+                source = {**source, "multi_door_enabled": True,
+                          "door_layout_columns": host.get_door_layout_columns()}
+                source["part_features"] = api.project_fold_designer_snapshot_part_features(
+                    source, source["part_features"], host.door_layout_features,
+                )
+                write_project(path, {"schema": PROJECT_SCHEMA, "snapshot": source})
+                saved = read_project(path)["snapshot"]
+                host.set_door_layout_columns(saved["door_layout_columns"])
+                host.door_layout_features = api.project_operator_door_layout_cell_features_from_parts(
+                    saved["door_layout_columns"], saved["part_features"],
+                )
+            assert {key: rows for key, rows in host.door_layout_features.items() if rows} == features
+            assert export(tmp_path / (axis + "-reopened")) == before
+        assert all((hashlib.sha256(p.read_bytes()).hexdigest(), p.stat().st_mtime_ns) == v
+                   for p, v in old.items())
+    assert not failures, failures
+
+
+def test_real_tcl_auto_door_owned_cell_cannot_disappear(tmp_path, monkeypatch):
+    root, host = _make_tcl_door_host(monkeypatch)
+    _assert_auto_door_owned_cell_cannot_disappear(host, tmp_path, monkeypatch)
+
+
+@pytest.mark.requires_tk_display
+def test_native_auto_door_owned_cell_cannot_disappear(tmp_path, monkeypatch):
+    for axis in ("width", "height"):
+        root, host = make_app()
+        try:
+            host.baseline_var.set("自訂")
+            host.multi_door_enabled_var.set(True)
+            with monkeypatch.context() as scope:
+                _assert_auto_door_owned_cell_cannot_disappear(
+                    host, tmp_path, scope, native=True, only_axis=axis)
+        finally:
+            root.destroy()
+
+
+def test_existing_orphaned_door_hole_cannot_be_silently_omitted_on_save_or_export(tmp_path, monkeypatch):
+    """Old implicit remainder removal must not silently omit its remaining source."""
+    import ezdxf
+    from ae_engine import manufacturing_api as api
+    from ae_engine.sheetmetal_features import CircleFeature, FeatureAnchor, Vec2
+    from gui_modules.project import export_actions
+    from phase6_project_file import read_project
+
+    root, host = _make_tcl_door_host(monkeypatch)
+    host.w_var.set("400")
+    host.h_var.set("600")
+    host.set_door_layout_columns([(400, [600])])
+    retained = CircleFeature(5., FeatureAnchor.PANEL_CENTER, Vec2(0, 0))
+    orphaned = CircleFeature(7., FeatureAnchor.PANEL_CENTER, Vec2(0, 0))
+    host.door_layout_features = {"0:0": [retained]}
+    values = dict(w=400,h=600,t=2,fw=25,door_gap_w=2,door_gap_h=2,
+                  door_fold_l=10,door_fold_r=10,door_fold_t=10,door_fold_b=10)
+    folder = tmp_path / "existing"
+    assert export_actions.export_multi_door_layout_dxfs(host, folder, values) == ["door_c1_r1.dxf"]
+    existing = folder / "door_c1_r1.dxf"
+    before = (hashlib.sha256(existing.read_bytes()).hexdigest(), existing.stat().st_mtime_ns)
+    real = ezdxf.readfile(existing)
+    assert real.units == 4 and not real.audit().errors
+    source = read_project(Path(__file__).parent/"fixtures/vault_overlay_w400_t2_fw25.p6fold")["snapshot"]
+    source = {**source, "multi_door_enabled": True, "door_layout_columns": host.get_door_layout_columns()}
+    # This is the exact store left by the pre-fix dimension edit: cell 1:0
+    # disappeared but its true drill source remained in Main.
+    host.door_layout_features["1:0"] = [orphaned]
+    original = {k: list(v) for k,v in host.door_layout_features.items()}
+    failures = []
+    try:
+        api.project_fold_designer_snapshot_part_features(source, source["part_features"], host.door_layout_features)
+    except ValueError as exc:
+        assert "門片" in str(exc) and "來源" in str(exc)
+    else:
+        failures.append("save silently omitted orphan")
+    try:
+        export_actions.export_multi_door_layout_dxfs(host, tmp_path/"new", values)
+    except ValueError as exc:
+        assert "門片" in str(exc) and "來源" in str(exc)
+    else:
+        failures.append("export silently omitted orphan")
+    assert not failures, failures
+    assert not (tmp_path/"new").exists()
+    assert host.door_layout_features == original
+    assert (hashlib.sha256(existing.read_bytes()).hexdigest(), existing.stat().st_mtime_ns) == before
+
+
+def test_real_tcl_total_door_owner_trace_status_stays_chinese(monkeypatch):
+    """The main W/H traces protects both physical-face and inner-door owners."""
+    import tkinter as tk
+    from types import MethodType, SimpleNamespace
+    from ae_engine import manufacturing_api as api
+    from ae_engine.sheetmetal_features import CircleFeature, FeatureAnchor, Vec2
+    from gui_modules.application import door_layout_host_adapter as adapter
+    from gui_modules.parts.panels.door import refresh_door_layout_status
+    from phase6_workspace_controller import Phase6WorkspaceController
+
+    for axis, kind in (("width", "face"), ("width", "inner"),
+                       ("height", "face"), ("height", "inner")):
+        with monkeypatch.context() as scope:
+            root, host = _make_tcl_door_host(scope)
+            host.w_var.set("500")
+            host.h_var.set("800")
+            host.multi_door_enabled_var = tk.BooleanVar(master=root, value=True)
+            host.workspace_controller = Phase6WorkspaceController()
+            host.receiving_inner_doors = []
+            width_case = axis == "width"
+            cell_key = "1:0" if width_case else "0:1"
+            stable_id = api.receiving_inner_door_stable_id_for_cell(cell_key)
+            host.set_door_layout_columns([(300, [400, 400] if width_case else [400])])
+            host.door_layout_selected_var.set(cell_key)
+            c, r = (int(v) for v in cell_key.split(":"))
+            physical_key = api.door_layout_part_key(api.resolve_operator_door_layout_cell(
+                host.get_door_layout_cells(), c, r))
+            if kind == "face":
+                host.workspace_controller.replace_part_face_features({
+                    physical_key: {"outer": [CircleFeature(
+                        7., FeatureAnchor.PANEL_CENTER, Vec2(0, 0))]}
+                })
+            else:
+                host.receiving_inner_doors = [{"cell_key": cell_key, "stable_id": stable_id}]
+            model = host.door_layout_columns
+            before = (host.get_door_layout_columns(),
+                      host.workspace_controller.part_face_features_snapshot(),
+                      list(host.receiving_inner_doors))
+            host._on_total_door_dimension_changed = MethodType(
+                adapter._on_total_door_dimension_changed, host)
+            messages = []
+            host.door_layout_status_label = SimpleNamespace(
+                config=lambda **kw: messages.append(kw["text"]))
+            host.refresh_door_layout_status = lambda: refresh_door_layout_status(host)
+            var = host.w_var if width_case else host.h_var
+            trace = var.trace_add("write", lambda *args: host._on_total_door_dimension_changed())
+            try:
+                var.set("300" if width_case else "400")
+                assert host.door_layout_columns is model
+                assert host.door_layout_selected_var.get() == cell_key
+                assert (host.get_door_layout_columns(),
+                        host.workspace_controller.part_face_features_snapshot(),
+                        host.receiving_inner_doors) == before
+                with pytest.raises(ValueError):
+                    host.get_door_layout_cells()
+                assert "配置待修正" in messages[-1]
+                assert "門格" in messages[-1] and "調整" in messages[-1]
+                assert "door layout" not in messages[-1] and "expected" not in messages[-1]
+                var.set("500" if width_case else "800")
+                host.refresh_door_layout_status()
+                assert "配置有效" in messages[-1]
+                assert (host.get_door_layout_columns(),
+                        host.workspace_controller.part_face_features_snapshot(),
+                        host.receiving_inner_doors) == before
+            finally:
+                var.trace_remove("write", trace)

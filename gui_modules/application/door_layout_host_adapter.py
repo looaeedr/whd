@@ -131,6 +131,7 @@ def _recompute_door_layout_remainders(self, *, rebuild=True):
         total_width=total_width,
         total_height=total_height,
         selected_key=self.door_layout_selected_var.get(),
+        owner_sources=_door_layout_owner_sources(self),
     )
     model = _door_layout_projection_rows(self, result)
     _apply_door_layout_projection(self, result, model, rebuild=rebuild)
@@ -389,9 +390,10 @@ def commit_door_layout_width(self, column_index):
         total_width = self._parse_layout_value(self.w_var, "W")
         # Recompute resolves both physical axes. Qualify the other axis
         # before promoting an automatic column or replacing committed mm.
-        manufacturing_api.normalize_operator_source_dimension(self.h_var.get(), field="h")
+        total_height = manufacturing_api.normalize_operator_source_dimension(self.h_var.get(), field="h")
         validation = _validate_door_layout_width_commit_impl(
-            self._door_layout_controller_columns(), column_index, total_width, current
+            self._door_layout_controller_columns(), column_index, total_width, current,
+            total_height=total_height, owner_sources=_door_layout_owner_sources(self),
         )
     except ValueError as exc:
         return self._reject_door_layout_dimension(column["width_var"], previous, str(exc))
@@ -433,9 +435,10 @@ def commit_door_layout_height(self, column_index, row_index):
         )
         total_height = self._parse_layout_value(self.h_var, "H")
         # The same full-geometry precondition applies to a row promotion.
-        manufacturing_api.normalize_operator_source_dimension(self.w_var.get(), field="w")
+        total_width = manufacturing_api.normalize_operator_source_dimension(self.w_var.get(), field="w")
         validation = _validate_door_layout_height_commit_impl(
-            self._door_layout_controller_columns(), column_index, row_index, total_height, current
+            self._door_layout_controller_columns(), column_index, row_index, total_height, current,
+            total_width=total_width, owner_sources=_door_layout_owner_sources(self),
         )
     except ValueError as exc:
         return self._reject_door_layout_dimension(column["height_vars"][row_index], previous, str(exc))
@@ -465,12 +468,8 @@ def add_door_layout_column(self):
     if auto_index is not None:
         self.commit_door_layout_width(auto_index)
 
-def _remap_door_layout_owned_data(
-    self, mapper=None, *, operation=None, column_index=None, row_index=None,
-):
-    """Commit prevalidated Engine physical sources; accept legacy UI cell mappings."""
-    from ae_engine import manufacturing_api
-
+def _door_layout_owner_sources(self):
+    """Transport the existing per-cell and physical source stores to Engine."""
     cell_names = (
         "door_layout_features", "door_layout_indicator_states",
         "door_layout_indicator_box_features",
@@ -494,6 +493,23 @@ def _remap_door_layout_owned_data(
             physical["designer_face"] = designer_workspace.part_face_features_snapshot()
 
     cell_sources = {name: getattr(self, name, {}) for name in cell_names}
+    return {"cell_sources": cell_sources, "physical_sources": physical,
+            "inner_doors": getattr(self, "receiving_inner_doors", None)}
+
+
+def _remap_door_layout_owned_data(
+    self, mapper=None, *, operation=None, column_index=None, row_index=None,
+):
+    """Commit prevalidated Engine physical sources; accept legacy UI cell mappings."""
+    from ae_engine import manufacturing_api
+
+    controller = getattr(self, "workspace_controller", None)
+    designer = getattr(self, "fold_designer_app", None)
+    designer_workspace = getattr(designer, "designer_workspace", None)
+    surface = getattr(self, "surface_features", None)
+    owner_sources = _door_layout_owner_sources(self)
+    cell_sources = owner_sources["cell_sources"]
+    physical = owner_sources["physical_sources"]
     transitions = None
     if mapper is not None:
         # Historical host callers supplied a UI positional callback. Translate

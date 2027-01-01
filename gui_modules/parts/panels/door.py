@@ -4,6 +4,7 @@ Door-layout committed structures remain owned by the existing authoritative
 host/controller seam during T4.
 """
 
+import logging
 import tkinter as tk
 from collections.abc import Mapping
 from tkinter import ttk, messagebox
@@ -74,7 +75,17 @@ def refresh_door_layout_status(host):
             text=f"配置有效：{len(cells)} 片門｜點選格子可選擇門片", fg="#30d158"
         )
     except Exception as exc:
-        host.door_layout_status_label.config(text=f"配置待修正：{exc}", fg="#ff9f0a")
+        # Engine retains its exact diagnostic; the operator receives an
+        # actionable Traditional Chinese status instead of the raw exception.
+        logging.getLogger(__name__).debug("Door layout status rejected: %s", exc)
+        detail = str(exc)
+        if detail.startswith("door layout column widths sum to "):
+            message = "門格總寬與盤體 W 不一致，請調整 W 或門格寬度；若要移除門片，請先使用刪除門格功能。"
+        elif detail.startswith("door layout column ") and " heights sum to " in detail:
+            message = "門格總高與盤體 H 不一致，請調整 H 或門格高度；若要移除門片，請先使用刪除門格功能。"
+        else:
+            message = "門格配置或資料不符合目前盤體尺寸，請檢查 W、H 與各門格設定。"
+        host.door_layout_status_label.config(text=f"配置待修正：{message}", fg="#ff9f0a")
 
 def rebuild_door_layout_ui(host):
     if not hasattr(host, "door_layout_columns_frame"):

@@ -2038,6 +2038,19 @@ headless paths. The existing GUI DoorLayoutController signatures remain
 compatibility forwarding adapters; Tk variables, operator selection and
 presentation effects stay in GUI. No new DXF/CUTTING authorization.
 
+For live authored grids the same public recompute receives optional
+`owner_sources={"cell_sources": ..., "physical_sources": ..., "inner_doors": ...}`.
+Width commit additionally accepts `total_height`, and height commit
+`total_width`, when supplying those original stores. The existing partition
+solver rejects an implicit dimension change that would eliminate a physical
+cell containing authored holes/markings, indicator/handle settings, workspace
+Feature/face data or saved inner-door identity. A truly empty remainder may
+still disappear. Explicit row/column deletion continues to use the original
+remap transaction; no guessed reattachment, automatic data deletion or new
+manufacturing qualification. Whole-grid live export and saved Feature
+projection reject nonempty cell-hole sources whose physical cell no longer
+exists; the caller must reconcile the original source rather than omit it.
+
 `manufacturing_api.plan_operator_door_grid_deletion(columns, *, total_width,
 total_height, operation, column_index, row_index=None)` preflights the surviving
 partition using the same Engine recomputation before the caller applies the
