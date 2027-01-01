@@ -180,10 +180,13 @@ def exercise_main(source, original, opened, old_dxfs, tmp_path, monkeypatch, cap
         assert controls.rear_button.instate(('!disabled',))
         assert set(workspace.available_parts)==PARTS-{'rear_flat_cover'}
         # Never silently discard an unconfirmed original-panel dimension edit.
+        caplog.clear()
         controls.fields['width'].set('638')
         controls.cover_button.invoke();controls.confirm_button.invoke();root.update()
         assert controller.committed_snapshot()==opening
-        assert controls.status.get()=='WIRE_PULL_REAR_COVER_PROJECT_SOURCE_REQUIRED'
+        assert '請先確認或取消' in controls.status.get() and '原板' in controls.status.get()
+        assert 'WIRE_PULL_' not in controls.status.get()
+        assert 'WIRE_PULL_REAR_COVER_PROJECT_SOURCE_REQUIRED' in caplog.text
         controls.cancel_button.invoke();root.update()
         controls.cover_button.invoke();controls.cover_thickness.set('2')
         controls.preview_button.invoke();root.update()
@@ -346,3 +349,63 @@ def test_project_read_refusal_is_chinese_and_keeps_original_project(
     assert fingerprints(p for p in (source, bad) if p.exists()) == originals
     assert bad.exists() == (reason != "missing")
     assert fingerprints(out.glob("*.dxf")) == old
+
+
+def test_rear_cover_confirm_rejects_unconfirmed_dimensions_in_chinese(tmp_path, caplog):
+    from types import SimpleNamespace
+    from gui_modules.application.wire_pull_source_controls import WirePullSourceControls
+    from phase6_project_controller import Phase6ProjectController
+    from test_issue3508_wire_pull_physical_face_selection_engine_api import _rear_project_source
+    import ezdxf
+
+    _, opening = _rear_project_source()
+    path = write_project(tmp_path / "opening.p6fold", {"schema": PROJECT_SCHEMA, "snapshot": opening})
+    ctl = WirePullSourceControls.__new__(WirePullSourceControls)
+    ctl.controller = Phase6ProjectController(read_project=read_project, write_project=write_project,
+                                              schema=PROJECT_SCHEMA, route_wire_pull=True)
+    ctl.controller.load_wire_pull_preview(path)
+    saved = ctl.controller.committed_snapshot()
+    proposal, _ = api.restore_wire_pull_project_snapshot(saved)
+    receipt = api.inspect_wire_pull_saved_export(path)
+    out = tmp_path / "original-dxf"
+    api.save_wire_pull_saved_project_dxf(path, out, expected_source_sha256=receipt.source_sha256)
+    assert len(tuple(out.glob("*.dxf"))) == 4
+    assert all(ezdxf.readfile(p).units == 4 and not ezdxf.readfile(p).audit().errors
+               for p in out.glob("*.dxf"))
+    before = fingerprints([path, *out.glob("*.dxf")])
+    ctl.designer = SimpleNamespace(_phase6_input_snapshot=deepcopy(saved))
+    ctl.designer._wire_pull_source_controls = ctl
+    ctl.host = SimpleNamespace(fold_designer_app=ctl.designer)
+    ctl._source_snapshot = deepcopy(saved)
+    ctl._source_epoch = ctl.controller.project_load_epoch
+    ctl._committed_proposal = proposal
+    ctl._draft_removed = tuple(proposal.removed)
+    ctl._source_opening_bounds = api.project_wire_pull_opening_controls(saved)[1]
+    ctl._dirty_fields = {"width"}
+    for name in ("_preview", "_flat_cover_fold_edit", "_pending_part_fold_edit",
+                 "_independent_pending", "_independent_detached_pending", "_right_strip_pending",
+                 "_strip_pending", "_corner_preview_active", "_head_tail_check_pending",
+                 "_folded_pair_pending", "_left_pair_pending", "_fixed_pair_check",
+                 "_left_seal_pending", "_hole_defaults_controls", "_mesh_selected_face"):
+        setattr(ctl, name, None)
+    interp = tk.Tcl()
+    ctl.status = tk.StringVar(interp)
+    ctl._assembly_face_mode = tk.StringVar(interp, value="opening")
+    ctl.cover_enabled = tk.BooleanVar(interp, value=True)
+    ctl.left_cover_enabled = tk.BooleanVar(interp, value=False)
+    ctl.right_cover_enabled = tk.BooleanVar(interp, value=False)
+    ctl.front_seal_enabled = tk.BooleanVar(interp, value=proposal.options.seal)
+    for name, bounds in zip(("rear", "right", "left", "head", "tail"), ctl._source_opening_bounds):
+        setattr(ctl, name + "_opening_enabled", tk.BooleanVar(interp, value=bounds is not None))
+        setattr(ctl, name + "_opening_fields", {
+            str(i): tk.StringVar(interp, value=value)
+            for i, value in enumerate(bounds or ("",) * 4)
+        })
+    ctl.fields = {"width": tk.StringVar(interp, value="638")}
+    assert ctl._cover_transaction()
+    assert not ctl.confirm()
+    assert ctl.controller.committed_snapshot() == saved and ctl._preview is None
+    assert fingerprints([path, *out.glob("*.dxf")]) == before
+    assert "請先確認或取消" in ctl.status.get() and "原板" in ctl.status.get(), ctl.status.get()
+    assert "WIRE_PULL_" not in ctl.status.get()
+    assert "WIRE_PULL_REAR_COVER_PROJECT_SOURCE_REQUIRED" in caplog.text

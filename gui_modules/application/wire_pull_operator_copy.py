@@ -507,6 +507,12 @@ _FIXED_GROUP_INSTRUCTIONS = frozenset({
 })
 
 
+def rear_cover_transaction_error_text(error: Exception) -> str:
+    """Present the existing rear-cover source guard without changing it."""
+    _LOG.warning('Wire-pull rear cover source rejected: %s', error)
+    return '請先確認或取消目前原板變更，核對已儲存的開口與蓋板來源後再預覽。'
+
+
 def fixed_group_error_text(error: Exception | str) -> str:
     """Translate fixed-hole refusals at presentation only; keep diagnostic IDs."""
     detail = str(error)
@@ -577,6 +583,42 @@ def three_cover_source_error_text(error: Exception) -> str:
                   'WIRE_PULL_FIXED_GROUP_SOURCE_STALE'):
         return THREE_COVER_SOURCE_CHANGED
     return '三片蓋板來源無法確認，請檢查保存專案後再預覽。'
+
+
+def multiple_cover_operation_error_text(error: Exception, *, three: bool) -> str:
+    """Translate existing consent/collection refusals without changing validation."""
+    detail = str(error)
+    if detail in (
+        '請回到 3D 組合體確認雙蓋。',
+        '需先儲存封頭／封尾雙蓋配對孔 CHECK。',
+        '請回到 3D 組合體確認三蓋。',
+        '需先儲存三蓋配對孔 CHECK。',
+        '請在已確認的組合體 3D 選取蓋板，並先完成其他預覽。',
+        '請在 3D 點選實體蓋板外皮。',
+        '請選已裝開口 ID，輸入 U0,V0,U1,V1 與起始槽向 0/90°。',
+    ):
+        return detail
+    if three and detail in (
+        'WIRE_PULL_SAVED_SOURCE_CHANGED', 'WIRE_PULL_PROJECT_SOURCE_CHANGED',
+        'WIRE_PULL_FIXED_GROUP_SOURCE_STALE',
+    ):
+        return three_cover_source_error_text(error)
+    _LOG.warning('Wire-pull multiple cover operation rejected: %s', detail)
+    if detail in (
+        'WIRE_PULL_SAVED_SOURCE_CHANGED', 'WIRE_PULL_PROJECT_SOURCE_CHANGED',
+        'WIRE_PULL_FIXED_GROUP_SOURCE_STALE', 'WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_CHANGED',
+    ):
+        return '專案來源已變更，請重新開啟原專案，核對蓋板配對孔後再操作。'
+    if detail in ('WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_STALE',
+                  'WIRE_PULL_HOLE_DEFAULTS_UNSAVED_PREVIEW'):
+        return '目前有未確認的變更，請先確認或取消，再操作蓋板配對孔。'
+    if detail == 'WIRE_PULL_HEAD_TAIL_FLAT_COVER_SAVED_PROJECT_REQUIRED':
+        return '請先儲存專案，再操作蓋板配對孔。'
+    if detail.startswith('could not convert string to float:'):
+        return '配對孔座標的數字格式無效，請核對 U/V 座標後再記錄。'
+    if isinstance(error, OSError):
+        return '無法讀取專案檔，請核對檔案位置與存取權限後再試。'
+    return '蓋板配對孔操作未完成，請核對已存專案、所選蓋板及配對孔條件。'
 
 
 def withdrawal_error_text(error: Exception) -> str:

@@ -826,3 +826,147 @@ def test_r3_14_regular_part_export_still_delegates_to_existing_project_capabilit
     )
     assert export_selected_dxf_from_3d(owner) == "existing-export"
     assert calls == ["ordinary"]
+
+
+def test_r3_14_fixing_plate_source_export_real_failure_is_chinese_and_preserves_dxf(
+    monkeypatch, tmp_path,
+):
+    """Real source-flat writer through the original 3D export callback."""
+    import hashlib
+    from pathlib import Path
+    import ezdxf
+    from tkinter import filedialog, messagebox
+    from ae_engine import manufacturing_api as api
+    from gui_modules.application.fold_designer_composition_state import (
+        export_selected_dxf_from_3d,
+    )
+    from gui_modules import runtime_error_log
+
+    root = tmp_path / "source-output"
+    root.mkdir()
+    errors, successes, confirms = [], [], []
+    selection = SimpleNamespace(active_part="base_plate:fixing_plate:left")
+    owner = SimpleNamespace(app=SimpleNamespace(designer_workspace=selection))
+    target = root / "main.dxf"
+    chosen = [target]
+    log = tmp_path / "runtime.log"
+    monkeypatch.setattr(runtime_error_log, "default_runtime_log_path", lambda: log)
+    monkeypatch.setattr(messagebox, "askokcancel",
+                        lambda title, body: confirms.append(body) or True)
+    monkeypatch.setattr(filedialog, "asksaveasfilename", lambda **kw: str(chosen[0]))
+    monkeypatch.setattr(messagebox, "showerror",
+                        lambda title, body: errors.append((title, body)))
+    monkeypatch.setattr(messagebox, "showinfo",
+                        lambda title, body: successes.append((title, body)))
+
+    def fingerprint(path):
+        data = path.read_bytes()
+        return hashlib.sha256(data).hexdigest(), path.stat().st_mtime_ns
+
+    assert Path(export_selected_dxf_from_3d(owner)) == target
+    original = fingerprint(target)
+    direct = root / "direct.dxf"
+    api.save_operator_fixing_plate_source_flat_dxf(selection.active_part, direct)
+    def tags(path):
+        doc = ezdxf.readfile(path)
+        assert doc.units == 4 and not doc.audit().errors
+        return [(e.dxftype(), e.dxf.layer, tuple(sorted(
+            (k, str(v)) for k, v in e.dxfattribs().items()
+            if k not in ("handle", "owner")
+        )), tuple(e.get_points()) if e.dxftype() == "LWPOLYLINE" else ())
+                for e in doc.modelspace()]
+    assert tags(target) == tags(direct)
+
+    # Re-selecting an actual existing DXF must not overwrite it.
+    assert export_selected_dxf_from_3d(owner) is None
+    assert fingerprint(target) == original
+    # A real non-directory ancestor triggers an OS error, not a stubbed writer.
+    chosen[0] = target / "cannot-write.dxf"
+    assert export_selected_dxf_from_3d(owner) is None
+    assert fingerprint(target) == original
+    # Independently selectable tier preview is not a qualified source-flat sink.
+    selection.active_part = "base_plate:fixing_plate:nfb_layer:0:left"
+    chosen[0] = root / "tier.dxf"
+    assert export_selected_dxf_from_3d(owner) is None
+    assert not chosen[0].exists()
+    assert len(successes) == 1
+    assert len(confirms) == 4
+    assert all("不代表整箱正式製造放行" in text for text in confirms)
+    assert [p.name for p in sorted(root.iterdir())] == ["direct.dxf", "main.dxf"]
+    assert fingerprint(target) == original
+    assert len(errors) == 3
+    assert "另選" in errors[0][1] and "覆寫" in errors[0][1]
+    assert "資料夾" in errors[1][1]
+    assert "來源" in errors[2][1] and "固定片" in errors[2][1]
+    assert all("TIER_FIXING_PLATE_NEEDS_CURRENT_SOURCE_SNAPSHOT" not in body
+               and "[Errno" not in body for _, body in errors)
+    recorded = log.read_text(encoding="utf-8")
+    assert "FileExistsError" in recorded
+    assert "TIER_FIXING_PLATE_NEEDS_CURRENT_SOURCE_SNAPSHOT" in recorded
+
+
+@pytest.mark.requires_tk_display
+def test_r3_14_native_fixing_source_export_button(tmp_path, monkeypatch):
+    """Actual saved Receiving part selected in Main, original export button and real source DXF."""
+    import hashlib
+    from pathlib import Path
+    import tkinter as tk
+    from tkinter import ttk, filedialog, messagebox
+    from ae_engine import manufacturing_api as api
+    from gui_modules import runtime_error_log
+    import ezdxf
+    from gui import Phase6PrimaryApplication
+    errors=[]; successes=[]; confirms=[]
+    root=tk.Tk(); root.geometry("1400x900+0+0")
+    source=Path(__file__).parent / "fixtures" / "issue3414_r5_two_bay_top_frame.p6fold"
+    saved=tmp_path/"saved.p6fold"; saved.write_bytes(source.read_bytes())
+    saved_before=saved.read_bytes()
+    chosen=[tmp_path/"left.dxf"]
+    monkeypatch.setattr(messagebox,"showerror",lambda *a,**kw:errors.append(a))
+    monkeypatch.setattr(messagebox,"showwarning",lambda *a,**kw:errors.append(a))
+    monkeypatch.setattr(messagebox,"showinfo",lambda *a,**kw:successes.append(a))
+    monkeypatch.setattr(messagebox,"askokcancel",lambda *a,**kw:confirms.append(a) or True)
+    monkeypatch.setattr(messagebox,"askyesno",lambda *a,**kw:True)
+    monkeypatch.setattr(filedialog,"asksaveasfilename",lambda **kw:str(chosen[0]))
+    log=tmp_path/"runtime.log"
+    monkeypatch.setattr(runtime_error_log,"default_runtime_log_path",lambda:log)
+    def walk(w):
+        yield w
+        for child in w.winfo_children():
+            yield from walk(child)
+    def fp(p):
+        return hashlib.sha256(p.read_bytes()).hexdigest(),p.stat().st_mtime_ns
+    try:
+        host=Phase6PrimaryApplication(root)
+        host.load_phase6_project(saved,open_designer=True);root.update()
+        app=host.fold_designer_app
+        keys=tuple(app.designer_workspace.available_parts)
+        print("FIXING_KEYS",tuple(k for k in keys if k.startswith("base_plate:fixing_plate:")),flush=True)
+        key="base_plate:fixing_plate:left"
+        assert key in keys,keys
+        app.activate_part(key);root.update()
+        assert app.designer_workspace.active_part==key
+        assert not errors, errors
+        successes.clear(); confirms.clear()
+        buttons=[w for w in walk(root) if isinstance(w,(ttk.Button,tk.Button)) and str(w.cget("text"))=="輸出選取的 DXF 檔案"]
+        assert len(buttons)==1,[(str(w),str(w.cget("state"))) for w in buttons]
+        button=buttons[0]
+        assert str(button.cget("state"))!="disabled"
+        button.invoke();root.update()
+        print("FIRST_BUTTON",chosen[0].exists(),errors,successes,flush=True)
+        assert chosen[0].is_file() and not errors and len(successes)==1
+        first=chosen[0]; old=fp(first)
+        direct=tmp_path/"direct.dxf";api.save_operator_fixing_plate_source_flat_dxf(key,direct)
+        def tags(f):
+            d=ezdxf.readfile(f); assert d.units==4 and not d.audit().errors
+            return [(x.dxftype(),tuple(sorted((k,str(v)) for k,v in x.dxfattribs().items() if k not in ("handle","owner"))),tuple(x.get_points()) if x.dxftype()=="LWPOLYLINE" else ()) for x in d.modelspace()]
+        assert tags(first)==tags(direct)
+        button.invoke();root.update()
+        chosen[0]=first/"bad.dxf";button.invoke();root.update()
+        assert len(errors)==2 and "另選" in errors[0][1] and "覆寫" in errors[0][1] and "資料夾" in errors[1][1],errors
+        assert fp(first)==old and saved.read_bytes()==saved_before
+        assert "FileExistsError" in log.read_text(encoding="utf-8")
+        assert len(confirms)==3 and all("不代表整箱正式製造放行" in v[1] for v in confirms)
+        print("NATIVE_FIXING_SOURCE_REFUSALS",errors,flush=True)
+    finally:
+        root.destroy()

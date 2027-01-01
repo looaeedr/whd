@@ -15,7 +15,9 @@ from gui_modules.application.wire_pull_operator_copy import (
     head_tail_fastener_manufacturing_source_error_text,
     folded_pair_withdrawal_error_text, opposed_seal_error_text,
     strip_error_text, withdrawal_error_text, part_fold_error_text,
+    rear_cover_transaction_error_text,
     three_cover_source_error_text, side_anchor_error_text, manual_hole_error_text,
+    multiple_cover_operation_error_text,
     head_tail_cover_preview_text, head_tail_cover_error_text, rear_corner_error_text,
     head_tail_fastener_band_preview_text, head_tail_fastener_band_error_text,
     three_cover_preview_text, three_cover_preview_error_text, independent_cover_error_text,
@@ -3242,7 +3244,7 @@ class WirePullSourceControls:
             self.status.set('已確認雙蓋正式配對孔。請另存專案，再輸出單一合圖 DXF。')
             return True
         except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
-            self.status.set(str(exc))
+            self.status.set(multiple_cover_operation_error_text(exc, three=False))
             return False
 
     def confirm_three_independent_manufacturing(self):
@@ -3284,10 +3286,7 @@ class WirePullSourceControls:
             self.status.set('已確認三蓋正式配對孔。請另存專案，再輸出單一合圖 DXF。')
             return True
         except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
-            if str(exc) in ('WIRE_PULL_SAVED_SOURCE_CHANGED', 'WIRE_PULL_PROJECT_SOURCE_CHANGED', 'WIRE_PULL_FIXED_GROUP_SOURCE_STALE'):
-                self.status.set(three_cover_source_error_text(exc))
-                return False
-            self.status.set(str(exc))
+            self.status.set(multiple_cover_operation_error_text(exc, three=True))
             return False
 
     def record_three_independent_pair_row(self):
@@ -3314,10 +3313,7 @@ class WirePullSourceControls:
             self.status.set(f'已記錄 {key}（{len(self._three_pair_rows)}/3）；尚未寫入專案。')
             return True
         except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
-            if str(exc) in ('WIRE_PULL_SAVED_SOURCE_CHANGED', 'WIRE_PULL_PROJECT_SOURCE_CHANGED', 'WIRE_PULL_FIXED_GROUP_SOURCE_STALE'):
-                self.status.set(three_cover_source_error_text(exc))
-                return False
-            self.status.set(str(exc))
+            self.status.set(multiple_cover_operation_error_text(exc, three=True))
             return False
 
     def _independent_pair_fields(self):
@@ -4292,6 +4288,9 @@ class WirePullSourceControls:
             if (str(exc) == 'WIRE_PULL_ORDINARY_EDIT_SOURCE_REQUIRED'
                     or (fold_edit_active and str(exc) != 'WIRE_PULL_FIXED_GROUP_SOURCE_STALE')):
                 self.status.set(part_fold_error_text(exc))
+                return False
+            if str(exc) == 'WIRE_PULL_REAR_COVER_PROJECT_SOURCE_REQUIRED':
+                self.status.set(rear_cover_transaction_error_text(exc))
                 return False
             self.status.set(
                 fixed_group_error_text(exc)

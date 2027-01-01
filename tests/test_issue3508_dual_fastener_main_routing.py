@@ -500,3 +500,110 @@ def test_two_independent_cover_preview_and_stale_cancel_are_chinese(tmp_path, mo
                for status,phrase,logged in observed),observed
     assert all('來源已變更' in status and '重新' in status and 'WIRE_PULL_' not in status and logged
                for status,logged in stale),stale
+
+
+def test_multiple_cover_confirmation_source_and_input_refusals_are_chinese(
+        tmp_path, saved_dual_check, monkeypatch, caplog):
+    """Real persisted CHECK receipts, real controller/Tcl, no mocked guards."""
+    import tkinter as tk
+    import ezdxf
+    from types import SimpleNamespace
+    from gui_modules.application import wire_pull_source_controls as controls_module
+    from gui_modules.project_actions import _source_view_result
+    from phase6_project_controller import Phase6ProjectController
+    from tests.test_issue3509_three_cover_fixed_pair_project import HOST, OPENINGS, PLACEMENTS, PAIRS
+    from tests.test_issue3509_wire_pull_split_openings import _source
+
+    old_path, _, dual_path, dual = saved_dual_check
+    spec, proposal, _, _ = _source()
+    plain = api.build_wire_pull_project_snapshot(spec, proposal)
+    original = Path(write_project(tmp_path/'plain.p6fold', {'schema':PROJECT_SCHEMA,'snapshot':plain}))
+    folder = tmp_path/'formal'
+    api.save_wire_pull_saved_project_dxf(original, folder,
+        expected_source_sha256=api.inspect_wire_pull_saved_export(original).source_sha256)
+    def fingerprints():
+        return {p.name:(p.read_bytes(),p.stat().st_mtime_ns) for p in folder.glob('*.dxf')}
+    before = fingerprints()
+    assert len(before) == 4
+    assert all(ezdxf.readfile(p).units == 4 and not ezdxf.readfile(p).audit().errors
+               for p in folder.glob('*.dxf'))
+    split = api.edit_wire_pull_left_split_openings_source(plain, identity=HOST,
+        openings=OPENINGS, expected_snapshot=plain)
+    three = api.confirm_wire_pull_three_independent_covers_check_source(split,
+        expected_snapshot=split, identity=HOST, placements=PLACEMENTS)
+    paired = api.confirm_wire_pull_three_independent_cover_fixed_pairs_check_source(three,
+        expected_snapshot=three, identity=HOST, pair_rows=PAIRS)
+    three_path = Path(write_project(tmp_path/'three.p6fold', {'schema':PROJECT_SCHEMA,'snapshot':three}))
+    pairs_path = Path(write_project(tmp_path/'pairs.p6fold', {'schema':PROJECT_SCHEMA,'snapshot':paired}))
+
+    control = controls_module.WirePullSourceControls.__new__(controls_module.WirePullSourceControls)
+    controller = Phase6ProjectController(read_project=read_project,write_project=write_project,
+                                         schema=PROJECT_SCHEMA,route_wire_pull=True)
+    designer = SimpleNamespace(_phase6_3d_display_mode='assembly')
+    host = SimpleNamespace(project_controller=controller,fold_designer_app=designer,root=None)
+    control.controller=controller;control.designer=designer;control.host=host
+    designer._wire_pull_source_controls=control
+    tcl=tk.Tcl();control.status=tk.StringVar(tcl)
+    control._assembly_face_mode=tk.StringVar(tcl,value='cover')
+    control._dirty=False;control._dirty_fields=set()
+    control._preview=control._pending_part_fold_edit=None
+    control._three_pair_rows={};control._three_pair_receipt=None
+    observed=[]
+    def load(path):
+        _,routed=controller.load(path)
+        result,_=_source_view_result(host,routed)
+        snapshot,_,_=controller.load_wire_pull_preview(path,snapshot=routed)
+        designer._phase6_input_snapshot=snapshot;designer._phase6_committed_source_result=result
+        control._source_snapshot=snapshot;control._source_epoch=controller.project_load_epoch
+        return snapshot
+    def record(expected, guidance):
+        observed.append((expected,guidance,control.status.get(),expected in caplog.text))
+    def no_dialog(*a,**kw):
+        pytest.fail('source refusal opened consent dialog')
+    for path, snapshot, confirm in (
+        (dual_path,dual,control.confirm_dual_fastener_manufacturing),
+        (pairs_path,paired,control.confirm_three_independent_manufacturing),
+    ):
+        assert load(path)==snapshot
+        raw=path.read_bytes()
+        monkeypatch.setattr(controls_module.messagebox,'askyesno',no_dialog)
+        caplog.clear();control._dirty=True
+        assert not confirm()
+        record('WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_STALE','確認或取消')
+        control._dirty=False;caplog.clear()
+        controller.set_project_path(None)
+        assert not confirm()
+        record('WIRE_PULL_HEAD_TAIL_FLAT_COVER_SAVED_PROJECT_REQUIRED','儲存專案')
+        controller.set_project_path(path)
+        caplog.clear()
+        # Valid, different persisted snapshot, not a fake exception.
+        path.write_bytes(original.read_bytes())
+        changed=path.read_bytes(),path.stat().st_mtime_ns
+        assert not confirm()
+        assert (path.read_bytes(),path.stat().st_mtime_ns)==changed
+        record('WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_CHANGED','來源已變更')
+        path.write_bytes(raw)
+        caplog.clear()
+        def change_during_consent(*a,**kw):
+            path.write_bytes(raw+b'\n')
+            return True
+        monkeypatch.setattr(controls_module.messagebox,'askyesno',change_during_consent)
+        assert not confirm()
+        record('WIRE_PULL_SAVED_SOURCE_CHANGED','來源已變更')
+        assert path.read_bytes()==raw+b'\n' and controller.committed_snapshot()==snapshot
+        assert fingerprints()==before
+        path.write_bytes(raw)
+    # Real selected saved v19 cover; only the text field has invalid syntax.
+    assert load(three_path)==three
+    key, bounds, rotation=PAIRS[0]
+    control._three_selected_cover=key
+    control.independent_fixed_id=tk.StringVar(tcl,value=key)
+    control.independent_fixed_bounds=tk.StringVar(tcl,value='abc,214,89,288')
+    control.independent_fixed_rotation=tk.StringVar(tcl,value=str(rotation))
+    caplog.clear()
+    assert not control.record_three_independent_pair_row()
+    record("could not convert string to float",'數字')
+    assert control._three_pair_rows=={} and control._three_pair_receipt is None
+    assert controller.committed_snapshot()==three and fingerprints()==before
+    assert all(guide in message and 'WIRE_PULL_' not in message and 'could not convert' not in message and logged
+               for raw,guide,message,logged in observed),observed
