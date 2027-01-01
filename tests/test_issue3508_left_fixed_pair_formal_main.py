@@ -55,7 +55,8 @@ def test_main_left_pair_explicit_slot_save_open_exports_formally(tmp_path,monkey
         assert control._left_pair_pending and c.committed_snapshot()==base, (control.status.get(), callbacks)
         control.left_pair_confirm_button.invoke();root.update()
         pair=c.committed_snapshot();record=pair['wire_pull_standard']['left_fixed_pair_check']
-        assert pair['wire_pull_standard']['version']==9 and 'CHECK' in control.status.get()
+        assert pair['wire_pull_standard']['version']==9
+        confirmed_status=control.status.get()
         feature=record['cover_feature']
         assert isinstance(feature,ProfileFeature) and feature.rotation_deg==90
         assert _feature_footprint(feature,0.,0.).bounds==pytest.approx((94.,138.,103.,151.))
@@ -65,6 +66,7 @@ def test_main_left_pair_explicit_slot_save_open_exports_formally(tmp_path,monkey
         d.project_file_menu.invoke(2);root.update()
         assert read_project(save_path)['snapshot']==pair
         control=open_(save_path);assert c.committed_snapshot()==pair
+        reopened_status=control.status.get(); reopened_banner=control._check_banner.winfo_manager()
         d.output_export_button.invoke();root.update()
         assert not errors and len(pickers)==1 and path.read_bytes()==source_bytes and not callbacks
         new=fp()
@@ -84,6 +86,10 @@ def test_main_left_pair_explicit_slot_save_open_exports_formally(tmp_path,monkey
             doc=ezdxf.readfile(target)
             assert doc.header['$INSUNITS']==4 and not doc.audit().errors
             assert api.verify_saved_part_render_data_dxf(by_key[key],target).ok
+        assert ('已確認左蓋配對孔' in confirmed_status and '未授權' not in confirmed_status
+                and '已還原左蓋配對孔' in reopened_status and not reopened_banner
+                and 'CHECK' not in confirmed_status and 'CHECK' not in reopened_status
+                and '僅供檢查' not in reopened_status), (confirmed_status,reopened_status,reopened_banner)
     finally:
         root.destroy()
 
@@ -136,5 +142,7 @@ def test_main_open_saved_v9_slot_uses_official_formal_export_button(tmp_path,mon
             assert doc.header['$INSUNITS']==4 and not doc.audit().errors
             assert api.verify_saved_part_render_data_dxf(by_key[key],path).ok
         assert messages and '正式 DXF 出圖完成' in messages[-1][0]
+        control=d._wire_pull_source_controls
+        assert '已還原左蓋配對孔' in control.status.get() and not control._check_banner.winfo_manager(), (control.status.get(),control._check_banner.cget('text'))
     finally:
         root.destroy()

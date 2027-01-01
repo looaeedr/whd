@@ -10,7 +10,7 @@ from tests.test_issue3508_wire_pull_part_fold_inputs import _source
 
 @pytest.mark.requires_tk_display
 @pytest.mark.skipif(sys.platform.startswith('linux') and not os.environ.get('DISPLAY'),reason='requires Tk display')
-def test_main_left_pair_check_transaction(tmp_path,monkeypatch):
+def test_main_left_pair_check_transaction(tmp_path,monkeypatch,caplog):
     import gui
     spec=WirePullBoxSpec(637,411,223,3);anchor=FeatureAnchor.ABSOLUTE_FINISHED_FACE
     hole=CircleFeature(8,anchor,Vec2(132.5,125.5))
@@ -26,7 +26,7 @@ def test_main_left_pair_check_transaction(tmp_path,monkeypatch):
     out=tmp_path/'old';out.mkdir();receipt=api.inspect_wire_pull_saved_export(original)
     api.save_wire_pull_saved_project_dxf(original,out,expected_source_sha256=receipt.source_sha256)
     def fp():return {p.name:(sha256(p.read_bytes()).hexdigest(),p.stat().st_mtime_ns) for p in out.iterdir()}
-    old=fp();errors=[];pickers=[];callbacks=[];root=tk.Tk()
+    old=fp();errors=[];pickers=[];callbacks=[];observed={};root=tk.Tk()
     root.report_callback_exception=lambda *_a:callbacks.append(_a[-1])
     monkeypatch.setattr(messagebox,'showerror',lambda *a,**k:errors.append(a))
     monkeypatch.setattr(messagebox,'showinfo',lambda *a,**k:None)
@@ -44,14 +44,16 @@ def test_main_left_pair_check_transaction(tmp_path,monkeypatch):
             for k,v in values.items():control.left_pair_fields[k].set(v)
         fill();control.left_pair_fields['host_u'].set('132.5');control.left_pair_fields['host_v'].set('125.5')
         control.left_pair_fields['cover_u'].set('108.5');control.left_pair_fields['cover_v'].set('124.5')
-        control.left_pair_preview_button.invoke();root.update();assert 'CONFLICT' in control.status.get() and c.committed_snapshot()==base
+        control.left_pair_preview_button.invoke();root.update();observed['conflict']=control.status.get()
+        assert c.committed_snapshot()==base and control._left_pair_pending is None
         fill();control.left_pair_preview_button.invoke();root.update();assert control._left_pair_pending and c.committed_snapshot()==base
         control.left_pair_fields['cover_u'].set('99.5');control.left_pair_confirm_button.invoke();root.update()
         assert '重新預覽' in control.status.get() and c.committed_snapshot()==base
         control.left_pair_cancel_button.invoke();root.update();fill()
         control.left_pair_preview_button.invoke();root.update();assert control._left_pair_pending
         path.write_bytes(raw+b' ');control.left_pair_confirm_button.invoke();root.update()
-        assert 'SOURCE_CHANGED' in control.status.get() and c.committed_snapshot()==base
+        observed['source']=control.status.get()
+        assert c.committed_snapshot()==base
         path.write_bytes(raw);control.left_pair_cancel_button.invoke();root.update()
         control.left_pair_preview_button.invoke();root.update();assert control._left_pair_pending
         control=open_(otherpath);assert c.committed_snapshot()==other and control._left_pair_pending is None
@@ -59,7 +61,8 @@ def test_main_left_pair_check_transaction(tmp_path,monkeypatch):
         control=open_(path);fill();control.left_pair_preview_button.invoke();root.update()
         assert control._left_pair_pending and c.committed_snapshot()==base and path.read_bytes()==raw
         control.left_pair_confirm_button.invoke();root.update();pair=c.committed_snapshot()
-        assert pair['wire_pull_standard']['version']==9 and 'CHECK' in control.status.get()
+        assert pair['wire_pull_standard']['version']==9
+        observed['confirm']=control.status.get()
         from shapely.geometry import Point
         geometry=d._phase6_committed_source_result.geometry
         assert not geometry.part('box_body').render_data.material.covers(Point(142.5,145.5))
@@ -69,8 +72,11 @@ def test_main_left_pair_check_transaction(tmp_path,monkeypatch):
         saved=tmp_path/'pair.p6fold';monkeypatch.setattr(filedialog,'asksaveasfilename',lambda **k:str(saved))
         d.project_file_menu.invoke(2);root.update();assert read_project(saved)['snapshot']==pair
         control=open_(saved);assert c.committed_snapshot()==pair
+        observed['reopen']=control.status.get()
+        assert api.inspect_wire_pull_saved_export(saved,expected_snapshot=pair).manufacturing_blocker=='WIRE_PULL_LEFT_PAIR_CHECK_ONLY'
         d.output_export_button.invoke();root.update()
-        assert errors and 'LEFT_PAIR_CHECK_ONLY' in errors[-1][1] and not pickers and fp()==old
+        assert errors and not pickers and fp()==old
+        observed['export']=errors[-1][1]
         savedraw=saved.read_bytes();control.left_pair_remove_button.invoke();root.update()
         assert control._left_pair_pending and c.committed_snapshot()==pair
         control.left_pair_cancel_button.invoke();root.update();assert c.committed_snapshot()==pair
@@ -83,4 +89,10 @@ def test_main_left_pair_check_transaction(tmp_path,monkeypatch):
         control.left_cover_enabled.set(False);control.confirm_button.invoke();root.update()
         assert c.committed_snapshot()==bare and saved.read_bytes()==savedraw
         assert fp()==old and path.read_bytes()==raw and not callbacks
+        assert ('衝突' in observed['conflict'] and '來源已變更' in observed['source']
+                and all('僅供檢查' in observed[k] for k in ('confirm','reopen','export'))
+                and all('WIRE_PULL_' not in text and 'CHECK' not in text for text in observed.values())), observed
+        assert 'WIRE_PULL_LEFT_PAIR_MATERIAL_OR_MARKING_CONFLICT' in caplog.text
+        assert 'WIRE_PULL_SAVED_SOURCE_CHANGED' in caplog.text or 'WIRE_PULL_LEFT_PAIR_SOURCE_CHANGED' in caplog.text
+        assert 'WIRE_PULL_LEFT_PAIR_CHECK_ONLY' in caplog.text
     finally:root.destroy()
