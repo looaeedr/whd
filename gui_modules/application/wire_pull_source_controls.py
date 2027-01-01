@@ -19,6 +19,7 @@ from gui_modules.application.wire_pull_operator_copy import (
     head_tail_cover_preview_text, head_tail_cover_error_text, rear_corner_error_text,
     head_tail_fastener_band_preview_text, head_tail_fastener_band_error_text,
     three_cover_preview_text, three_cover_preview_error_text, independent_cover_error_text,
+    left_pair_error_text, left_pair_saved_warning_text,
 )
 
 
@@ -2130,9 +2131,14 @@ class WirePullSourceControls:
             for widget in (self.preview_button,self.confirm_button,self.cancel_button,
                            self.cover_button,self.left_cover_button,self.right_cover_button):
                 widget.state(('!disabled',))
-            self._check_banner.configure(text='左蓋配對孔 CHECK：僅供檢視，未授權正式 DXF 出圖。')
-            self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
-            self.status.set('左蓋配對孔 CHECK：僅供檢視，未授權正式 DXF 出圖。')
+            warning = left_pair_saved_warning_text(self._committed_result.diagnostics.warnings)
+            if warning is not None:
+                self._check_banner.configure(text=warning)
+                self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
+                self.status.set(warning)
+            else:
+                self._check_banner.grid_remove()
+                self.status.set('已還原左蓋配對孔；正式出圖時仍須核對已存來源。')
         else:
             self._check_banner.grid_remove()
             for widget in (self.preview_button,self.confirm_button,self.cancel_button,
@@ -2369,9 +2375,9 @@ class WirePullSourceControls:
             self._left_pair_pending=(deepcopy(source),candidate,inputs,remove,epoch,path,digest)
             self._preview=(proposal,candidate,result)
             self._display(proposal,result)
-            self._check_banner.configure(text='左蓋配對孔 CHECK：僅供檢視，未授權正式 DXF 出圖。')
+            self._check_banner.configure(text='左蓋配對孔預覽：尚未確認，不可正式出圖。')
             self._check_banner.grid(row=2, column=0, columnspan=5, sticky='w')
-            self.status.set('撤配對預覽；未確認。' if remove else '左蓋配對孔 CHECK 預覽；未確認，不能出圖。')
+            self.status.set('撤配對預覽；未確認。' if remove else '左蓋配對孔預覽；未確認，不能出圖。')
             return True
         except (OSError,ValueError,TypeError,OverflowError,KeyError) as exc:
             if (remove and version == 34
@@ -2380,7 +2386,7 @@ class WirePullSourceControls:
                 self.status.set('請先存檔，再預覽撤回配對孔。')
             else:
                 self.status.set(folded_pair_withdrawal_error_text(exc)
-                                if remove and version in (34, 35) else str(exc))
+                                if remove and version in (34, 35) else left_pair_error_text(exc))
             return False
 
     def _folded_pair_withdrawal_needs_save(self):
@@ -2462,11 +2468,17 @@ class WirePullSourceControls:
                 )
                 self.status.set('已撤回正式確認，原配對孔保留為檢查來源。')
             else:
-                self.status.set('已撤除配對。' if remove else '已確認左蓋配對孔 CHECK；未授權出圖。')
+                if remove:
+                    self.status.set('已撤除配對。')
+                else:
+                    warning = left_pair_saved_warning_text(result.diagnostics.warnings)
+                    self.status.set('已確認左蓋配對孔；' + (
+                        warning if warning is not None else '請儲存專案後再出圖。'
+                    ))
             return True
         except (OSError,ValueError,TypeError,OverflowError,KeyError) as exc:
             self.status.set(folded_pair_withdrawal_error_text(exc)
-                            if folded_withdrawal else str(exc))
+                            if folded_withdrawal else left_pair_error_text(exc))
             return False
 
     def cancel_left_pair(self):

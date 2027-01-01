@@ -71,6 +71,8 @@ def saved_export_error_text(error: Exception) -> str | None:
         "WIRE_PULL_SAVED_SOURCE_CHANGED": "專案來源已變更，請重新開啟專案並核對板件後再出圖。",
         "WIRE_PULL_INDEPENDENT_COVER_SOURCE_CHANGED": "獨立蓋板的已存來源已變更，請重新開啟原專案，核對並重新確認蓋板後再出圖。",
         "WIRE_PULL_REAR_COVER_JOINT_UNVERIFIED": "後蓋與箱身的配對孔尚未確認，請先確認後蓋配對孔並儲存專案，再輸出正式 DXF。",
+        "WIRE_PULL_LEFT_PAIR_CHECK_ONLY": "左蓋圓孔配對僅供檢查，不可正式出圖；請保留檢查專案，或撤除原配對後再出圖。",
+        "WIRE_PULL_LEFT_PAIR_FORMAL_SLOT_REQUIRED": "左蓋配對孔尚未符合正式長條孔出圖條件；請核對配對孔型、位置及已存來源。",
         "WIRE_PULL_FOLDED_COVER_CHECK_ONLY": "折邊蓋目前只供檢查，不可正式出圖；請確認符合正式配對條件，或先撤除檢查蓋板。",
         "WIRE_PULL_HEAD_REAR_CORNER_CHECK_ONLY": "封頭截角目前只供檢查，不可正式出圖；請先撤除截角試算後再出圖。",
         "WIRE_PULL_HEAD_TAIL_FASTENER_BAND_CHECK_ONLY": "封頭／封尾固定帶配對目前只供檢查，不可正式出圖；請完成該面正式配對驗證並儲存專案。",
@@ -87,6 +89,50 @@ def saved_export_error_text(error: Exception) -> str | None:
         _LOG.warning("Wire-pull saved export rejected: %s", detail)
     return guidance
 
+
+
+def left_pair_error_text(error: Exception) -> str:
+    """Translate left-cover pair operation refusals, never the Engine decision."""
+    detail = str(error)
+    _LOG.warning("Wire-pull left cover pair rejected: %s", detail)
+    if detail in (
+        '請先確認或取消目前變更。',
+        '請先保存左蓋專案。',
+        '請先預覽配對變更。',
+        '配對輸入已變更；請重新預覽。',
+        '請明示兩側孔型、尺寸、各自 U/V 與配對識別；長條孔須選方向。',
+    ):
+        return detail
+    messages = {
+        'WIRE_PULL_LEFT_PAIR_MATERIAL_OR_MARKING_CONFLICT': '配對孔與既有孔、板料邊界或打標衝突，請調整兩側孔位後重新預覽。',
+        'WIRE_PULL_LEFT_PAIR_GROUP_CONFLICT': '配對孔識別與既有孔組衝突，請輸入其他識別後重新預覽。',
+        'WIRE_PULL_LEFT_PAIR_NOT_COAXIAL': '箱身與左蓋的配對孔未對準，請核對兩側 U/V 位置後重新預覽。',
+        'WIRE_PULL_LEFT_PAIR_CONTACT_INSUFFICIENT': '箱身與左蓋的配對孔接觸面不足，請調整孔位後重新預覽。',
+        'WIRE_PULL_LEFT_PAIR_SINGLE_COVER_SOURCE_REQUIRED': '目前專案不適用單一左蓋配對孔，請確認左蓋來源。',
+        'WIRE_PULL_HOLE_DEFAULTS_UNSAVED_PREVIEW': '孔位距離仍在預覽，請先確認或取消。',
+    }
+    if detail in (
+        'WIRE_PULL_SAVED_SOURCE_CHANGED',
+        'WIRE_PULL_LEFT_PAIR_SOURCE_CHANGED',
+        'WIRE_PULL_FIXED_GROUP_SOURCE_STALE',
+        'WIRE_PULL_LEFT_PAIR_RECORD_CHANGED',
+        'WIRE_PULL_LEFT_PAIR_WORLD_CHANGED',
+    ):
+        return '左蓋配對孔的專案來源已變更，請重新開啟原專案並重新預覽。'
+    if isinstance(error, FileNotFoundError):
+        return '找不到左蓋專案，請重新開啟原專案後再預覽。'
+    return messages.get(detail, '左蓋配對孔操作未完成，請核對專案來源、孔型及位置後重新預覽。')
+
+
+def left_pair_saved_warning_text(warnings) -> str | None:
+    """Display the existing Engine diagnostics; do not qualify manufacturing here."""
+    if not warnings:
+        return None
+    for code in ('WIRE_PULL_LEFT_PAIR_FORMAL_SLOT_REQUIRED', 'WIRE_PULL_LEFT_PAIR_CHECK_ONLY'):
+        if code in warnings:
+            return saved_export_error_text(ValueError(code))
+    _LOG.warning("Wire-pull left cover pair diagnostics: %s", warnings)
+    return '左蓋配對孔尚有待核對的出圖條件，請重新確認專案及配對孔。'
 
 
 def head_tail_cover_preview_text(warning_code: str) -> str:

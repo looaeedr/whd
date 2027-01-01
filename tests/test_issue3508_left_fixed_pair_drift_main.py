@@ -10,7 +10,7 @@ from tests.test_issue3508_wire_pull_part_fold_inputs import _source
 
 @pytest.mark.requires_tk_display
 @pytest.mark.skipif(sys.platform.startswith('linux') and not os.environ.get('DISPLAY'),reason='requires Tk display')
-def test_main_pair_rejects_file_change_during_engine_replay(tmp_path,monkeypatch):
+def test_main_pair_rejects_file_change_during_engine_replay(tmp_path,monkeypatch,caplog):
     import gui
     base=api.edit_wire_pull_left_flat_cover_source(_source(),enabled=True,cover_thickness_mm=4)
     path=write_project(tmp_path/'base.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':base});raw=path.read_bytes()
@@ -38,7 +38,9 @@ def test_main_pair_rejects_file_change_during_engine_replay(tmp_path,monkeypatch
             result=real(*args,**kwargs);path.write_bytes(raw+b' ');return result
         monkeypatch.setattr(api,'confirm_wire_pull_left_fixed_pair_source',drift)
         control.left_pair_confirm_button.invoke();root.update()
-        assert 'SOURCE_CHANGED' in control.status.get() and c.committed_snapshot()==base and not callbacks
+        assert '來源已變更' in control.status.get() and 'WIRE_PULL_' not in control.status.get(), control.status.get()
+        assert 'WIRE_PULL_LEFT_PAIR_SOURCE_CHANGED' in caplog.text
+        assert c.committed_snapshot()==base and not callbacks
         path.write_bytes(raw);monkeypatch.setattr(api,'confirm_wire_pull_left_fixed_pair_source',real)
         control.left_pair_cancel_button.invoke();root.update()
         control.left_pair_preview_button.invoke();root.update();assert control._left_pair_pending
