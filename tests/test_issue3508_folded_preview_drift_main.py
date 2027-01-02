@@ -78,7 +78,7 @@ def test_main_fold_preview_rejects_changed_inputs_and_project_switch(tmp_path,mo
 
 @pytest.mark.requires_tk_display
 @pytest.mark.skipif(sys.platform.startswith('linux') and not os.environ.get('DISPLAY'), reason='requires Tk display')
-def test_saved_width_main(tmp_path,monkeypatch):
+def test_saved_width_main(tmp_path,monkeypatch,caplog):
     import gui
     spec=WirePullBoxSpec(710,411,223,4)
     raw=api.set_wire_pull_left_opening(api.propose_wire_pull_holes(spec),flat_bounds=(65,20,125,70))
@@ -114,14 +114,26 @@ def test_saved_width_main(tmp_path,monkeypatch):
         preview()
         ui.cancel_button.invoke(); root.update()
         assert float(ui.fields["width"].get())==710 and ui._fold_width_pending is None
-        preview()
-        drift=intact+b"\n"
-        source.write_bytes(drift)
-        ui.confirm_button.invoke(); root.update()
-        assert "專案來源已變更" in ui.status.get()
-        assert c.committed_snapshot()==v8 and source.read_bytes()==drift
-        ui.cancel_button.invoke(); root.update()
-        source.write_bytes(intact)
+        for drift, guidance in ((b"{invalid", "無法讀取"), (None, "找不到"), (intact+b"\n", "專案來源已變更")):
+            preview()
+            caplog.clear()
+            if drift is None:
+                source.unlink()
+            else:
+                source.write_bytes(drift)
+            ui.confirm_button.invoke(); root.update()
+            assert ui._fold_width_pending is None and ui._preview is None
+            assert guidance in ui.status.get() and not callbacks
+            assert "Wire-pull folded-cover width rejected" in caplog.text
+            assert float(ui.fields["width"].get())==710
+            assert d._phase6_committed_source_dimensions[0]==710
+            assert c.committed_snapshot()==v8 and source.exists()==(drift is not None)
+            if drift is not None:
+                assert source.read_bytes()==drift
+            source.write_bytes(intact)
+            ui.confirm_button.invoke(); root.update()
+            assert c.committed_snapshot()==v8 and ui._fold_width_pending is None
+            assert "請先預覽箱寬" in ui.status.get()
         preview()
         ui.confirm_button.invoke(); root.update()
         assert not callbacks
@@ -140,3 +152,92 @@ def test_saved_width_main(tmp_path,monkeypatch):
         assert errors and not callbacks
     finally:
         root.destroy()
+
+
+def test_fold_width_invalid_saved_source_drops_actual_controller_preview(tmp_path, caplog):
+    """Use the real source/width transaction; only the native render sink is omitted."""
+    from copy import deepcopy
+    from types import SimpleNamespace
+    from phase6_project_controller import Phase6ProjectController
+    from gui_modules.application.wire_pull_source_controls import WirePullSourceControls
+    import ezdxf
+
+    spec = WirePullBoxSpec(710,411,223,4)
+    proposal = api.set_wire_pull_left_opening(
+        api.propose_wire_pull_holes(spec), flat_bounds=(65,20,125,70))
+    bare = api.build_wire_pull_project_snapshot(spec,proposal)
+    saved = api.confirm_wire_pull_operator_folded_cover_check(
+        bare, face="left", edge="u_min", axis="X", angle=-90,
+        relation="OVERLAY", fold_length=27, core_length=180, span=100, thickness=5)
+    source = write_project(tmp_path/"folded.p6fold", {"schema":PROJECT_SCHEMA,"snapshot":saved})
+    original = source.read_bytes()
+    bare_path = write_project(tmp_path/"bare.p6fold", {"schema":PROJECT_SCHEMA,"snapshot":bare})
+    out = tmp_path/"formal"; out.mkdir()
+    receipt = api.inspect_wire_pull_saved_export(bare_path)
+    api.save_wire_pull_saved_project_dxf(bare_path,out,expected_source_sha256=receipt.source_sha256)
+    files = sorted(out.glob("*.dxf"))
+    assert len(files)==4
+    def fp():
+        return {p.name:(sha256(p.read_bytes()).hexdigest(),p.stat().st_mtime_ns) for p in files}
+    old = fp()
+    for p in files:
+        doc=ezdxf.readfile(p); audit=doc.audit()
+        assert doc.units==4 and not audit.errors and not audit.fixes
+
+    ctl = WirePullSourceControls.__new__(WirePullSourceControls)
+    c = Phase6ProjectController(read_project=read_project,write_project=write_project,
+                                schema=PROJECT_SCHEMA,route_wire_pull=True)
+    snapshot,_,_ = c.load_wire_pull_preview(source)
+    assert snapshot==saved
+    d=SimpleNamespace(_phase6_input_snapshot=deepcopy(snapshot))
+    ctl.controller=c; ctl.designer=d; ctl.host=SimpleNamespace(fold_designer_app=d)
+    d._wire_pull_source_controls=ctl
+    ctl._source_snapshot=deepcopy(snapshot); ctl._source_epoch=c.project_load_epoch
+    ctl._dirty_fields={"width"}
+    for field in ("_pending_part_fold_edit","_fold_check_pending","_folded_pair_pending",
+                  "_left_pair_pending","_preview","_fold_width_pending","_hole_defaults_controls",
+                  "_flat_cover_fold_edit","_right_strip_pending"):
+        setattr(ctl,field,None)
+    interp=tk.Tcl(); ctl.fields={"width":tk.StringVar(interp,value="730")}
+    ctl.status=tk.StringVar(interp)
+    displayed=[]
+    ctl._display=lambda p,r,**kw:displayed.append((p.spec.width,r,kw))
+    def restore(s):
+        assert s==saved
+        ctl._fold_width_pending=None; ctl._preview=None
+        ctl._dirty_fields.clear(); ctl.fields["width"].set(str(s["wire_pull_standard"]["spec"]["width"]))
+    ctl.restore=restore
+    for bad,guidance in ((b"{invalid","無法讀取"), (b"\xff\xfe","無法讀取"),
+                         (b'{"schema":"other","snapshot":{}}',"無法讀取"),
+                         (None,"找不到"), (bare_path.read_bytes(),"專案來源已變更")):
+        ctl.fields["width"].set("730"); ctl._dirty_fields={"width"}
+        assert ctl._preview_fold_width()
+        assert displayed[-1][0]==730
+        caplog.clear()
+        if bad is None:source.unlink()
+        else:source.write_bytes(bad)
+        assert not ctl._confirm_fold_width()
+        assert ctl._fold_width_pending is None and ctl._preview is None
+        assert guidance in ctl.status.get()
+        assert "Wire-pull folded-cover width rejected" in caplog.text
+        assert displayed[-1][0]==710 and c.committed_snapshot()==saved and fp()==old
+        assert source.exists()==(bad is not None)
+        if bad is not None:assert source.read_bytes()==bad
+        source.write_bytes(original)
+        assert not ctl._confirm_fold_width() and "請先預覽箱寬" in ctl.status.get()
+        assert c.committed_snapshot()==saved and fp()==old
+    with pytest.raises(ValueError,match="WIRE_PULL_FOLDED_COVER_CHECK_ONLY"):
+        api.save_wire_pull_saved_project_dxf(source,out,
+            expected_source_sha256=sha256(original).hexdigest(),overwrite=True)
+    assert fp()==old
+    ctl.fields["width"].set("730"); ctl._dirty_fields={"width"}
+    assert ctl._preview_fold_width()
+    preceding=len(displayed)
+    new_snapshot,_,_=c.load_wire_pull_preview(bare_path)
+    d._phase6_input_snapshot=deepcopy(new_snapshot)
+    d._wire_pull_source_controls=object()
+    assert not ctl._confirm_fold_width()
+    assert ctl._fold_width_pending is None and ctl._preview is None
+    assert len(displayed)==preceding and c.committed_snapshot()==new_snapshot==bare
+    assert fp()==old
+    print("REAL_DXF_REOPEN",len(files),"mm/audit0/fixes0")

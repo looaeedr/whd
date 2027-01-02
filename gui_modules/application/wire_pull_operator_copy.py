@@ -643,6 +643,32 @@ def folded_cover_error_text(error: Exception) -> str:
     return _FOLD_CHECK_ERRORS.get(detail, '無法變更折邊蓋，請檢查開口、接合與尺寸後重新預覽。')
 
 
+def folded_cover_width_error_text(error: Exception, *, confirm=False) -> str:
+    """Keep source/read details in the diagnostic log, never in the status field."""
+    detail = str(error)
+    _LOG.warning("Wire-pull folded-cover width rejected: %s", detail)
+    if isinstance(error, FileNotFoundError):
+        return '找不到已儲存的專案檔案；請核對位置，重新開啟原專案後再預覽箱寬。'
+    if (isinstance(error, (JSONDecodeError, UnicodeDecodeError, OSError))
+            or detail.startswith('不支援的 Phase6 專案格式')
+            or detail in ('Phase6 專案必須是 JSON 物件', 'Phase6 專案缺少 snapshot')):
+        return '已儲存的專案檔案無法讀取；請核對原檔或備份，重新開啟後再預覽箱寬。'
+    if detail in ('WIRE_PULL_FIXED_GROUP_SOURCE_STALE', 'WIRE_PULL_SAVED_SOURCE_CHANGED'):
+        return '專案來源已變更，請重新開啟專案，再變更箱寬。'
+    if detail in (
+        '目前不能編輯箱寬。', '請先存檔，再變更箱寬。',
+        '專案來源已變更，請重新開啟專案，再變更箱寬。',
+        '請先取消其他設定變更，再編輯箱寬。', '請先預覽箱寬。',
+        '箱寬預覽已變更，請重新預覽。', '箱寬設定已變更，請重新預覽。',
+    ):
+        return detail
+    if detail.startswith('WIRE_PULL_'):
+        return '箱寬無法變更；請核對開口、孔位及折邊蓋尺寸。'
+    if confirm:
+        return '無法確認箱寬；請重新預覽。'
+    return '無法預覽箱寬；請輸入有效尺寸。'
+
+
 def folded_pair_withdrawal_error_text(error: Exception) -> str:
     detail = str(error)
     if detail in ('請先確認或取消目前變更。', '請先預覽配對變更。'):

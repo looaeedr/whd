@@ -12,6 +12,7 @@ from tkinter import messagebox, ttk
 from ae_engine import manufacturing_api as api
 from gui_modules.application.wire_pull_operator_copy import (
     DUAL_FASTENER_CHECK_GUIDANCE, fixed_group_error_text, folded_cover_error_text,
+    folded_cover_width_error_text,
     head_tail_fastener_manufacturing_source_error_text,
     folded_pair_withdrawal_error_text, opposed_seal_error_text, single_cover_seal_error_text,
     strip_error_text, withdrawal_error_text, part_fold_error_text,
@@ -4169,22 +4170,47 @@ class WirePullSourceControls:
             else:
                 bridge._phase6_show_assembly(self.designer)
 
-    def _fold_width_source(self):
+    def _invalidate_fold_width_preview(self):
+        pending = self._fold_width_pending
+        if pending is None:
+            return
+        self._fold_width_pending = None
+        if self._preview is None or self._preview[1] != pending[2]:
+            return
+        self._preview = None
+        # Only restore the view we own. A switched project must not receive any
+        # state from the old controls, even when its dimensions happen to match.
+        if (self.host.fold_designer_app is self.designer
+                and getattr(self.designer, '_wire_pull_source_controls', None) is self
+                and self.controller.project_load_epoch == self._source_epoch
+                and not self.controller.has_draft
+                and self.controller.committed_snapshot() == self._source_snapshot
+                and getattr(self.designer, '_phase6_input_snapshot', None) == self._source_snapshot):
+            self.cancel()
+
+    def _fold_width_source(self, expected=None):
         from hashlib import sha256
         from pathlib import Path
         from phase6_project_file import read_project
 
-        self._require_current_source()
-        source = self.controller.committed_snapshot()
-        if source.get('wire_pull_standard', {}).get('version') != 8 or self.controller.has_draft:
-            raise ValueError('目前不能編輯箱寬。')
-        if not self.controller.project_path:
-            raise ValueError('請先存檔，再變更箱寬。')
-        path = Path(self.controller.project_path).absolute()
-        raw = path.read_bytes()
-        if read_project(path)['snapshot'] != source or path.read_bytes() != raw:
-            raise ValueError('專案來源已變更，請重新開啟專案，再變更箱寬。')
-        return path, sha256(raw).hexdigest(), self.controller.project_load_epoch, source
+        try:
+            self._require_current_source()
+            source = self.controller.committed_snapshot()
+            if source.get('wire_pull_standard', {}).get('version') != 8 or self.controller.has_draft:
+                raise ValueError('目前不能編輯箱寬。')
+            if not self.controller.project_path:
+                raise ValueError('請先存檔，再變更箱寬。')
+            path = Path(self.controller.project_path).absolute()
+            raw = path.read_bytes()
+            if read_project(path)['snapshot'] != source or path.read_bytes() != raw:
+                raise ValueError('專案來源已變更，請重新開啟專案，再變更箱寬。')
+            origin = path, sha256(raw).hexdigest(), self.controller.project_load_epoch, source
+            if expected is not None and origin != expected:
+                raise ValueError('專案來源已變更，請重新開啟專案，再變更箱寬。')
+            return origin
+        except (OSError, ValueError, TypeError, OverflowError, KeyError):
+            self._invalidate_fold_width_preview()
+            raise
 
     def _preview_fold_width(self):
         try:
@@ -4197,18 +4223,14 @@ class WirePullSourceControls:
             width = float(self.fields['width'].get())
             candidate = api.resize_wire_pull_folded_cover_check_width(origin[3], width=width)
             proposal, result = self._fold_preview_result(candidate)
-            if self._fold_width_source() != origin:
-                raise ValueError('專案來源已變更，請重新開啟專案，再變更箱寬。')
+            self._fold_width_source(origin)
             self._fold_width_pending = (origin, width, candidate)
             self._preview = (proposal, candidate, result)
             self._display(proposal, result)
             self.status.set('箱寬預覽，尚未確認。折邊蓋仍僅供檢查。')
             return True
         except (OSError, ValueError, TypeError, OverflowError, KeyError) as exc:
-            if str(exc).startswith('WIRE_PULL_'):
-                self.status.set('箱寬無法變更；請核對開口、孔位及折邊蓋尺寸。')
-            else:
-                self.status.set(str(exc) if str(exc).endswith('。') else '無法預覽箱寬；請輸入有效尺寸。')
+            self.status.set(folded_cover_width_error_text(exc))
             return False
 
     def _confirm_fold_width(self):
@@ -4218,14 +4240,15 @@ class WirePullSourceControls:
             origin, width, candidate = self._fold_width_pending
             if self._preview is None or self._preview[1] != candidate:
                 raise ValueError('箱寬預覽已變更，請重新預覽。')
-            if self._fold_width_source() != origin:
-                raise ValueError('專案來源已變更，請重新開啟專案，再變更箱寬。')
+            self._fold_width_source(origin)
             if float(self.fields['width'].get()) != width or self._dirty_fields - {'width'}:
                 raise ValueError('箱寬設定已變更，請重新預覽。')
             again = api.resize_wire_pull_folded_cover_check_width(origin[3], width=width)
             proposal, result = self._fold_preview_result(again)
-            if again != candidate or self._fold_width_source() != origin:
+            if again != candidate:
+                self._invalidate_fold_width_preview()
                 raise ValueError('專案來源已變更，請重新開啟專案，再變更箱寬。')
+            self._fold_width_source(origin)
             self.controller.confirm_designer(again)
             self.designer._phase6_input_snapshot.clear()
             self.designer._phase6_input_snapshot.update(deepcopy(again))
@@ -4234,7 +4257,7 @@ class WirePullSourceControls:
             self.status.set('已確認箱寬。折邊蓋仍僅供檢查，不能正式出圖。')
             return True
         except (OSError, ValueError, TypeError, OverflowError, KeyError) as exc:
-            self.status.set(str(exc) if str(exc).endswith('。') else '無法確認箱寬；請重新預覽。')
+            self.status.set(folded_cover_width_error_text(exc, confirm=True))
             return False
 
     def preview(self):
