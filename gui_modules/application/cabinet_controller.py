@@ -5,6 +5,7 @@ It does not own project schema, workspace physical identity, manufacturing
 geometry, or committed settings.
 """
 from copy import deepcopy
+import logging
 import tkinter as tk
 from tkinter import messagebox
 
@@ -480,7 +481,23 @@ def get_float_values(self):
     )
     if len(accepted) != len(other):
         invalid = next(key for key in other if key not in accepted)
-        raise ValueError(f"請輸入有效的數字格式：{invalid}")
+        # These captions describe the existing input widgets, not the
+        # physical validation rules. Keep the canonical field ID in logs.
+        labels = {
+            "zl1": "箱身 zl1", "zl2": "箱身 zl2",
+            "zr1": "箱身 zr1", "zr2": "箱身 zr2", "z_comp": "箱身補償",
+            "yl1": "封頭尾 yl1", "yr1": "封頭尾 yr1",
+            "ytop1": "封頭尾 y上1", "ybottom1": "封頭尾 y下1",
+            "door_gap_w": "門間隙W", "door_gap_h": "門間隙H",
+            "door_fold_l": "門左折", "door_fold_r": "門右折",
+            "door_fold_t": "門上折", "door_fold_b": "門下折",
+            "base_plate_shrink_top": "底板上縮",
+            "base_plate_shrink_bottom": "底板下縮",
+            "base_plate_shrink_left": "底板左縮",
+            "base_plate_shrink_right": "底板右縮", "base_plate_bend": "底板折邊",
+        }
+        logging.getLogger(__name__).warning("Invalid operator numeric field: %s", invalid)
+        raise ValueError(f"請輸入有效的數字格式：{labels.get(invalid, '進階設定')}")
     return {**physical, **accepted}
 
 

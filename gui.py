@@ -160,6 +160,7 @@ from gui_modules.editors.hole_editor import (
     HoleEditorTransientActions as _HoleEditorTransientActions,
     open_hole_editor as _open_hole_editor_impl,
     open_part_hole_editor as _open_part_hole_editor_impl,
+    hole_editor_source_error_text as _hole_editor_source_error_text,
 )
 from gui_modules.editors.hole_editor_composition import HoleEditorCompositionDependencies as _HoleEditorCompositionDependencies, open_unified_hole_editor as _open_unified_hole_editor_impl
 from gui_modules.editors.hole_editor_render import HoleEditorCanvasRenderer as _HoleEditorCanvasRenderer
@@ -1890,7 +1891,7 @@ class Phase6ApplicationHost:
                 baseline_scene=baseline_scene, baseline_status=baseline_status,
             )
         except Exception as exc:
-            messagebox.showerror("開孔失敗", str(exc))
+            messagebox.showerror("開孔失敗", _hole_editor_source_error_text(exc))
             return
         # Do not change the selected Door until Engine identity and physical
         # geometry have both been accepted for this editing session.

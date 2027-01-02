@@ -1949,11 +1949,35 @@ def supports_saved_scoped_donor_to_vault_target(snapshot, receipt, part_key, *, 
             and _supports_saved_receipted_copy_to_vault_endcap(snapshot, receipt, part_key, version_id=version_id))
 
 
+def _supports_scoped_donor_to_vault_version(snapshot, receipt, part_key, version_id):
+    """Use the existing durable quantity owner, not an inferred root alias."""
+    from .manufacturing_legacy_export_guard import has_submitted_nfb_in_current_snapshot
+    from .operator_quantity_marking_owner import resolve_quantity_physical_marking_owner
+    from .operator_selected_marking_receipt import SelectedPhysicalMarkingReceipt
+
+    if (version_id is None or part_key not in ("head", "tail", "door", "base_plate")
+            or not isinstance(receipt, SelectedPhysicalMarkingReceipt)
+            or receipt.part_key != part_key or receipt.output_capability != "verified_normal"
+            or not receipt.owner_id):
+        return False
+    try:
+        if (has_submitted_nfb_in_current_snapshot(snapshot)
+                or version_id not in {key for key, _ in list_ordinary_marking_copy_versions(snapshot, part_key)}):
+            return False
+        owner = resolve_quantity_physical_marking_owner(
+            snapshot, part_key, version_id=version_id,
+        )
+        return owner.root_owner_id == receipt.owner_id
+    except (ValueError, TypeError, KeyError):
+        return False
+
+
 def supports_saved_scoped_donor_to_ordinary_target(snapshot, receipt, part_key, *, version_id=None):
-    """Normal Vault stock or an explicitly selected Receiving split-body piece."""
+    """Verified normal Vault stock/version or an explicit Receiving split piece."""
     from .cabinet_types.policy import canonical_family_name
     return (supports_saved_scoped_donor_to_vault_target(snapshot, receipt, part_key,
                                                       version_id=version_id)
+            or _supports_scoped_donor_to_vault_version(snapshot, receipt, part_key, version_id)
             or (version_id is None and canonical_family_name(snapshot) == "受電箱"
                 and supports_saved_box_body_piece_copy_target(receipt)
                 and receipt.part_key == part_key))
@@ -1971,11 +1995,16 @@ def _open_scoped_donor_ordinary_target(target, *, vault_only=False):
                          else "MANUAL_COPY_SCOPED_ORDINARY_TARGET_REQUIRED")
     path, current = _open_ordinary_saved_copy_target(
         **{**target, "resolve_saved_geometry": resolve_saved_ordinary_copy_geometry})
-    if (not supports(target["target_live_snapshot"], current, key)
+    version_id = target.get("target_version_id")
+    if (not supports(target["target_live_snapshot"], current, key, version_id=version_id)
             or opened.owner_id != current.owner_id or opened.source_sha256 != current.source_sha256
             or opened.allowed_tools != current.allowed_tools):
         raise ValueError("MANUAL_COPY_TARGET_EDITOR_SESSION_STALE")
     binding = (path, target["target_project_sha256"], current.part_key, current.owner_id, current.source_sha256)
+    # Quantity versions intentionally share a root stock owner and may have
+    # identical geometry. Bind the selected version to BOTH donor token kinds.
+    if version_id is not None:
+        binding += ("quantity-version", version_id)
     return path, current, binding
 
 
@@ -2304,6 +2333,59 @@ def list_external_scoped_body_piece_copy_candidates(*, source, target):
     return tuple(row for row, _ in rows)
 
 
+def _same_project_ordinary_split_literal_rows(source, path, saved, current, binding, live_snapshot):
+    """A sole-Bay ordinary root piece can donate to a different scoped bottom."""
+    from .cabinet_types.policy import canonical_family_name
+    from .manufacturing_contracts import freeze_manufacturing_value
+    from .operator_saved_endcap_copy_inputs import resolve_saved_ordinary_copy_geometry
+    from .receiving_layout import normalize_receiving_layout
+    from .receiving_box_body_piece_owner import OCCUPANCY
+
+    scope = _ordinary_split_scope(saved)
+    if (scope is None or scope != _ordinary_split_scope(live_snapshot)
+            or tuple(current._selection.location) != (0, 0)
+            or canonical_family_name(live_snapshot) != "受電箱"
+            or live_snapshot.get("active_mode", "set_bay") != "set_bay"
+            or live_snapshot.get("receiving_quantity_box")):
+        return ()
+    for snapshot in (saved, live_snapshot):
+        bay = normalize_receiving_layout(snapshot["receiving_layout"])["sets"][0]["bays"][0]
+        # An explicit scoped incarnation must use its own validated occupant.
+        if bay.get(OCCUPANCY):
+            return ()
+    rows = []
+    for part in _BOX_BODY_COPY_PIECES:
+        try:
+            _, receipt, marks = _open_external_scoped_box_piece(
+                **source, source_part_key=part,
+            )
+            geometry = _resolve_bound_saved_marking_geometry(
+                live_snapshot, part, resolve_saved_ordinary_copy_geometry,
+            )
+            live_receipt, live_marks = _read_copy_source_owner(
+                live_snapshot, geometry, part, None,
+            )
+            if (not receipt.owner_id or receipt.owner_id == current.owner_id
+                    or receipt.part_key != part or live_receipt.part_key != part
+                    or receipt.output_capability != "verified_normal"
+                    or live_receipt.output_capability != receipt.output_capability
+                    or live_receipt.owner_id != receipt.owner_id
+                    or live_receipt.source_sha256 != receipt.source_sha256
+                    or freeze_manufacturing_value(live_marks) != freeze_manufacturing_value(marks)):
+                continue
+        except (ValueError, TypeError, KeyError):
+            continue
+        for mark in marks:
+            token = _external_bound_literal_key(
+                mark, path, source["source_project_sha256"], part, receipt.owner_id,
+                receipt.source_sha256, binding, source_location=(0, 0, *scope),
+            )
+            option = _external_literal_option(mark, token, current)
+            if option is not None:
+                rows.append(((receipt.owner_id, 0, 0, part, *option), mark))
+    return tuple(rows)
+
+
 def _external_receipted_literal_rows(source, path, saved, current, binding, *, live_snapshot=None):
     """Use the same saved derived/custom stock reader for a scoped literal target."""
     from .cabinet_types.policy import canonical_family_name
@@ -2336,6 +2418,9 @@ def _external_receipted_literal_rows(source, path, saved, current, binding, *, l
         rows.extend(_external_scoped_body_literal_rows(
             path, saved, source["source_project_sha256"], current, binding,
             live_snapshot=live_snapshot,
+        ))
+        rows.extend(_same_project_ordinary_split_literal_rows(
+            source, path, saved, current, binding, live_snapshot,
         ))
     if len({row[4] for row, _ in rows}) != len(rows):
         raise ValueError("MANUAL_COPY_SOURCE_GROUP_AMBIGUOUS")

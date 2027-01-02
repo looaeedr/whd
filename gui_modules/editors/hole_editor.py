@@ -872,6 +872,21 @@ def _indicator_door_context(host, values):
     }
 
 
+def hole_editor_source_error_text(error):
+    """Present known physical source refusals, retaining Engine diagnostics."""
+    detail = str(error)
+    messages = {
+        "DOOR_LAYOUT_CELL_ID_INVALID": "所選門片已不存在或身分無效，請重新選取目前門格後再開孔。",
+        "DOOR_LAYOUT_CELL_ID_UNAVAILABLE": "所選門片已不存在或身分無效，請重新選取目前門格後再開孔。",
+        "DOOR_LAYOUT_CELL_SOURCE_INVALID": "所選門片已不存在或身分無效，請重新選取目前門格後再開孔。",
+        "NFB_COMMITTED_CSV_REAL_BASE_PART_MISSING": "已確認 NFB 設定缺少對應的實體底板，請恢復原底板並核對欄位後再開孔。",
+    }
+    if detail in messages:
+        logging.getLogger(__name__).warning("Physical Hole Editor source rejected: %s", detail)
+        return messages[detail]
+    return detail
+
+
 def open_part_hole_editor(host, part_key):
     """Route one physical-part editor while preserving existing authority seams."""
     app = getattr(host, 'fold_designer_app', None)
@@ -885,7 +900,7 @@ def open_part_hole_editor(host, part_key):
             has_fold_designer=app is not None,
         )
     except (ValueError, TypeError) as exc:
-        messagebox.showerror("開孔失敗", str(exc))
+        messagebox.showerror("開孔失敗", hole_editor_source_error_text(exc))
         return None
     # Do not mutate active physical part until Engine has accepted its identity.
     host.workspace_controller.set_active_part(route.part_key)
@@ -896,7 +911,7 @@ def open_part_hole_editor(host, part_key):
             try:
                 approved = open_workspace_sheet_editor(host, route.part_key, verified_only=True)
             except ValueError as exc:
-                messagebox.showerror("開孔失敗", str(exc))
+                messagebox.showerror("開孔失敗", hole_editor_source_error_text(exc))
                 return None
             if approved is not None:
                 return approved
@@ -906,7 +921,7 @@ def open_part_hole_editor(host, part_key):
             try:
                 approved = open_workspace_sheet_editor(host, route.part_key, verified_only=True)
             except ValueError as exc:
-                messagebox.showerror("開孔失敗", str(exc))
+                messagebox.showerror("開孔失敗", hole_editor_source_error_text(exc))
                 return None
             if approved is not None:
                 return approved
@@ -920,7 +935,7 @@ def open_part_hole_editor(host, part_key):
         try:
             return open_workspace_sheet_editor(host, route.part_key)
         except ValueError as exc:
-            messagebox.showerror("開孔失敗", str(exc))
+            messagebox.showerror("開孔失敗", hole_editor_source_error_text(exc))
             return None
     if route.kind == "box_body_face":
         face = host.box_body_face_selected_var.get() or 'back'
@@ -936,7 +951,7 @@ def open_part_hole_editor(host, part_key):
                 raise ValueError("未連接內門門板編輯器")
             return open_inner_door_hole_editor(app, part_key, from_part_preview=True)
         except ValueError as exc:
-            messagebox.showerror("開孔失敗", str(exc))
+            messagebox.showerror("開孔失敗", hole_editor_source_error_text(exc))
             return None
     if route.kind == "selected_door_cell":
         cell = host.get_selected_door_layout_cell()

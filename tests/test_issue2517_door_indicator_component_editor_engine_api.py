@@ -251,3 +251,59 @@ def test_both_gui_editor_entrances_have_no_group_slicing_or_secondary_spec():
         assert "resolve_operator_indicator_editor_components(" in text
         assert '["groups"][:' not in text
         assert "_indicator_door_part_spec(" not in text
+
+
+def test_main_indicator_editor_invalid_numeric_fields_use_operator_captions(monkeypatch, caplog):
+    """Real Tcl input -> original Main callback -> public Engine number gate."""
+    import tkinter as tk
+    from tests.test_issue2517_main_gui_numeric_source_public_engine import FIELDS, _source
+
+    interp = tk.Tcl()
+    raw = _source()
+    raw.update(w="800", h="1000", d="350", fw="25", t="2",
+               door_gap_w="3.5", door_gap_h="3.5")
+    host = object.__new__(gui.Phase6ApplicationHost)
+    for field, attr in FIELDS.items():
+        setattr(host, attr, tk.StringVar(master=interp, value=raw[field]))
+    state = {"mode": "indicator_box", "layers": 1, "groups": [2],
+             "offset_x": 0.0, "offset_y": 0.0, "is_box_dist": False}
+    host.door_layout_indicator_states = {"0:0": deepcopy(state)}
+    host.door_layout_indicator_box_features = {"0:0": []}
+    host.door_layout_indicator_door_features = {"0:0": []}
+    errors = []
+    editors = []
+    monkeypatch.setattr(gui.messagebox, "showerror", lambda *args: errors.append(args))
+    host._open_unified_hole_editor = lambda *a, **kw: editors.append((a, kw))
+    captions = {
+        "door_gap_w": "門間隙W", "door_gap_h": "門間隙H",
+        "zl1": "箱身 zl1", "zl2": "箱身 zl2",
+        "zr1": "箱身 zr1", "zr2": "箱身 zr2", "z_comp": "箱身補償",
+        "yl1": "封頭尾 yl1", "yr1": "封頭尾 yr1",
+        "ytop1": "封頭尾 y上1", "ybottom1": "封頭尾 y下1",
+        "door_fold_l": "門左折", "door_fold_r": "門右折",
+        "door_fold_t": "門上折", "door_fold_b": "門下折",
+        "base_plate_shrink_top": "底板上縮",
+        "base_plate_shrink_bottom": "底板下縮",
+        "base_plate_shrink_left": "底板左縮",
+        "base_plate_shrink_right": "底板右縮", "base_plate_bend": "底板折邊",
+    }
+    for field, caption in captions.items():
+        var = getattr(host, FIELDS[field])
+        var.set("not-a-number")
+        host.open_door_indicator_component_editor("0:0", "indicator_box")
+        assert errors[-1] == ("開孔失敗", f"請輸入有效的數字格式：{caption}")
+        assert f"Invalid operator numeric field: {field}" in caplog.text
+        assert var.get() == "not-a-number"
+        assert not editors
+        var.set(raw[field])
+    assert len(errors) == len(captions)
+    assert host.door_layout_indicator_states == {"0:0": state}
+    assert host.door_layout_indicator_box_features == {"0:0": []}
+    assert host.door_layout_indicator_door_features == {"0:0": []}
+    # Valid physical geometry still uses the exact same Main/Engine path.
+    host.open_door_indicator_component_editor("0:0", "indicator_box")
+    assert len(editors) == 1 and len(errors) == len(captions)
+    direct = manufacturing_api.resolve_operator_indicator_editor_components(
+        state, host.get_float_values(), door_features=(),
+    ).components["indicator_box"]
+    assert editors[0][0][3:5] == (direct.width, direct.height)

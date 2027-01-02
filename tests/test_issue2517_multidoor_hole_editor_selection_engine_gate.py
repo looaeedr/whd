@@ -71,7 +71,7 @@ def _host():
     (2, 0), (0, 3), ("1", 0), (0, "1"), (None, 0),
 ])
 def test_invalid_raw_cell_selection_rejects_without_opening_or_mutating(
-    monkeypatch, column, row,
+    monkeypatch, column, row, caplog,
 ):
     host, selected, events = _host()
     errors = []
@@ -84,7 +84,8 @@ def test_invalid_raw_cell_selection_rejects_without_opening_or_mutating(
     assert selected.calls == []
     assert events == []
     assert len(errors) == 1
-    assert "DOOR_LAYOUT_CELL" in errors[0][1]
+    assert errors[0] == ("開孔失敗", "所選門片已不存在或身分無效，請重新選取目前門格後再開孔。")
+    assert "DOOR_LAYOUT_CELL" in caplog.text
 
 
 @pytest.mark.parametrize("column,row,key,physical", [
@@ -147,3 +148,31 @@ def test_editor_uses_existing_engine_cell_resolver_and_no_int_cast():
     assert "int(column_index)" not in source
     assert "int(row_index)" not in source
     assert "get_selected_door_layout_cell()" not in source
+
+
+@pytest.mark.requires_tk_display
+def test_native_stale_cell_selection_warns_chinese_without_switching(monkeypatch, caplog):
+    """Actual Main stale former remainder click after a real one-cell grid."""
+    import tkinter as tk
+    from tkinter import messagebox
+    from gui import Phase6PrimaryApplication
+
+    root=tk.Tk();root.geometry("1400x900+0+0");errors=[]
+    monkeypatch.setattr(messagebox,"showerror",lambda *a,**kw:errors.append(a))
+    try:
+        host=Phase6PrimaryApplication(root)
+        host.baseline_var.set("自訂")
+        host.w_var.set("400");host.h_var.set("600")
+        host.multi_door_enabled_var.set(True)
+        host.set_door_layout_columns([(400,[600])]);root.update()
+        assert {(c.column_index,c.row_index) for c in host.get_door_layout_cells()}=={(0,0)}
+        host.door_layout_selected_var.set("0:0")
+        old=host.get_door_layout_columns()
+        caplog.clear()
+        host.open_door_layout_cell_editor(1,0);root.update()
+        assert errors==[("開孔失敗","所選門片已不存在或身分無效，請重新選取目前門格後再開孔。")]
+        assert "DOOR_LAYOUT_CELL_ID_UNAVAILABLE" in caplog.text
+        assert host.door_layout_selected_var.get()=="0:0" and host.get_door_layout_columns()==old
+        assert not getattr(host,"last_unified_hole_editor",None)
+    finally:
+        root.destroy()

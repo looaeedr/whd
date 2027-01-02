@@ -641,3 +641,52 @@ def test_native_saved_indicator_reference_measure_move_cancel_confirm_public_eng
         print("PUBLIC_REFERENCE", {key:len(calls) for key,calls in public.items()}, "legacy0", "X440->441", "offset45->44", "cancel-confirm-save-reopen-DXF", len(doc.modelspace()))
     finally:
         root.destroy()
+
+
+@pytest.mark.requires_tk_display
+def test_native_indicator_editor_numeric_refusal_uses_current_operator_caption(tmp_path, monkeypatch, caplog):
+    """Open a real saved grid and exercise the current Main's numeric refusal."""
+    from gui import Phase6PrimaryApplication
+
+    root = tk.Tk()
+    root.geometry("1400x900+0+0")
+    try:
+        host = Phase6PrimaryApplication(root)
+        root.update()
+        source = _saved_two_cell_snapshot(host)
+        source_path = Path(write_project(
+            tmp_path / "source.p6fold", {"schema": PROJECT_SCHEMA, "snapshot": source},
+        ))
+        host.load_phase6_project(source_path, open_designer=False)
+        root.update()
+        before = _fingerprint(source_path)
+        states_before = deepcopy(host.door_layout_indicator_states)
+        box_before = deepcopy(host.door_layout_indicator_box_features)
+        door_before = deepcopy(host.door_layout_indicator_door_features)
+        errors = []
+        opened = []
+        monkeypatch.setattr(messagebox, "showerror", lambda *args, **kw: errors.append(args))
+        monkeypatch.setattr(host, "_open_unified_hole_editor",
+                            lambda *args, **kw: opened.append(args))
+        previous = host.door_gap_w_var.get()
+        host.door_gap_w_var.set("not-a-number")
+        host.open_door_indicator_component_editor("0:0", "indicator_box")
+        assert errors[-1] == ("開孔失敗", "請輸入有效的數字格式：門間隙W")
+        assert "Invalid operator numeric field: door_gap_w" in caplog.text
+        assert host.door_gap_w_var.get() == "not-a-number"
+        assert opened == []
+        assert _fingerprint(source_path) == before
+        assert host.door_layout_indicator_states == states_before
+        assert host.door_layout_indicator_box_features == box_before
+        assert host.door_layout_indicator_door_features == door_before
+        host.door_gap_w_var.set(previous)
+        host.open_door_indicator_component_editor("0:0", "indicator_box")
+        assert len(opened) == 1
+        direct = api.resolve_operator_indicator_editor_components(
+            states_before["0:0"], host.get_float_values(),
+            door_features=door_before.get("0:0", ()),
+        ).components["indicator_box"]
+        assert opened[0][3:5] == (direct.width, direct.height)
+        assert _fingerprint(source_path) == before
+    finally:
+        root.destroy()
