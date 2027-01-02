@@ -1235,6 +1235,10 @@ _THIRTY_SHARD_DEDICATED_SUITES = (
 # without touching the authoritative 18-lane map or splitting the file.
 _THIRTY_SHARD_CAPACITY_TRANSFERS = (
     (11, 25, ("tests/test_issue3508_dual_fastener_composed_main_native.py",)),
+    # Product 53265730510 and 53283192527: lane 0 reached 2100s.
+    # The whole L-formal Main file measured 579s and 591s; lane 29
+    # completed in 734s, 751s and 515s. Preserve both whole-file suites.
+    (0, 29, ("tests/test_issue3509_l_formal_main.py",)),
 )
 
 
