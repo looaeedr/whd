@@ -1559,7 +1559,7 @@ def test_same_existing_editor_and_export_ordinary_signed_endcap(tmp_path, monkey
         root.destroy()
 
 
-def test_vault_two_saved_physical_owners_export_distinct_ink(tmp_path, monkeypatch):
+def test_vault_two_saved_physical_owners_export_distinct_ink(tmp_path, monkeypatch, caplog):
     import ezdxf
     from tkinter import messagebox
     from gui import Phase6PrimaryApplication
@@ -1686,7 +1686,10 @@ def test_vault_two_saved_physical_owners_export_distinct_ink(tmp_path, monkeypat
         monkeypatch.setattr(api, "stage_quantity_operator_export", stage_then_change)
         monkeypatch.setattr(messagebox, "askyesno", lambda *args, **kwargs: True)
         export_selected_dxf(host)
-        assert armed and any("OWNER_MARKING_PERSISTED_RECORD_REQUIRED" in text for _, text in failures)
+        assert armed and failures, failures
+        assert 'OWNER_MARKING_PERSISTED_RECORD_REQUIRED' not in str(failures), failures
+        assert '已保存' in str(failures) and '重新' in str(failures), failures
+        assert 'OWNER_MARKING_PERSISTED_RECORD_REQUIRED' in caplog.text
         assert {p.name: p.read_bytes() for p in out.glob("*.dxf")} == prior_files
     finally:
         root.destroy()

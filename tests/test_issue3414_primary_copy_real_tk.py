@@ -1801,3 +1801,12 @@ def test_primary_same_project_body_donor_to_selected_bay2_side_frame(tmp_path, m
         assert _bytes(tmp_path/"before")==protected and path.read_bytes()==original
     finally:
         root.destroy()
+
+
+@pytest.mark.requires_tk_display
+def test_primary_saved_two_owner_export_source_refusal_is_localized(tmp_path, monkeypatch, caplog):
+    """Canonical Main owner for the original staged two-owner DXF source test."""
+    from tests.test_issue3414_root_owner_native_modal import (
+        test_vault_two_saved_physical_owners_export_distinct_ink as exercise,
+    )
+    exercise(tmp_path, monkeypatch, caplog)
