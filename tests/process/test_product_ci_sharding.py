@@ -351,7 +351,13 @@ def test_eighteen_shard_workflow_keeps_complete_exact_selectors_and_artifact_gat
     moves = {path: (old, 18 + offset)
              for offset, (old, paths) in enumerate(regression._THIRTY_SHARD_DEDICATED_SUITES)
              for path in paths}
-    assert len(moves) == 17
+    transfers = {path: (old, destination)
+                 for old, destination, paths in regression._THIRTY_SHARD_CAPACITY_TRANSFERS
+                 for path in paths}
+    assert transfers == {"tests/test_issue3508_dual_fastener_composed_main_native.py": (11, 25)}
+    assert not (set(moves) & set(transfers))
+    moves.update(transfers)
+    assert len(moves) == 18
     # Repeated lane 8 timeouts and lane 7's measured 2090s require
     # moving these whole-file selectors into their reserved capacity.
     assert moves["tests/test_issue3508_head_fastener_v18_main.py"] == (8, 24)

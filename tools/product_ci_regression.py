@@ -1229,6 +1229,14 @@ _THIRTY_SHARD_DEDICATED_SUITES = (
     (17, ("tests/test_issue3508_opposed_side_covers_main.py",)),  # 699.5s
 )
 
+# Product 53265730510 and 53276423938: lane 11 reached the unchanged
+# 2100s limit. This complete two-test file measured 492s and 524s;
+# lane 25 completed in 517s and 560s. Reuse that measured spare capacity
+# without touching the authoritative 18-lane map or splitting the file.
+_THIRTY_SHARD_CAPACITY_TRANSFERS = (
+    (11, 25, ("tests/test_issue3508_dual_fastener_composed_main_native.py",)),
+)
+
 
 def _expanded_duration_profiled_paths(index: int) -> tuple[str, ...]:
     suites = _THIRTY_SHARD_DEDICATED_SUITES
@@ -1240,15 +1248,31 @@ def _expanded_duration_profiled_paths(index: int) -> tuple[str, ...]:
                    or _ACCEPTANCE_OWNERS.get(path) != old
                    for path, old in relocated.items())):
         raise ValueError("30-shard whole-file capacity assignment invalid")
+    transfers = _THIRTY_SHARD_CAPACITY_TRANSFERS
+    extra = {path: (old, destination)
+             for old, destination, paths in transfers for path in paths}
+    if (len(extra) != sum(len(paths) for _, _, paths in transfers)
+            or set(extra) & set(relocated)
+            or any(not paths or not 0 <= old < 18 or not 18 <= destination < 30
+                   for old, destination, paths in transfers)
+            or any("::" in path or PYTEST_PATHS.count(path) != 1
+                   or _ACCEPTANCE_OWNERS.get(path) != old
+                   for path, (old, _) in extra.items())):
+        raise ValueError("30-shard measured whole-file transfer invalid")
     if index < 18:
         original = _duration_profiled_paths(index)
-        assigned = tuple(path for path in original if path not in relocated)
+        assigned = tuple(path for path in original if path not in relocated and path not in extra)
     else:
         old, moved = suites[index - 18]
-        original = _duration_profiled_paths(old)
-        if any(original.count(path) != 1 for path in moved):
-            raise ValueError("30-shard source selector ownership changed")
-        assigned = tuple(path for path in original if path in moved)
+        sources = ((old, moved),) + tuple((source, paths) for source, destination, paths in transfers
+                                          if destination == index)
+        selected = set()
+        for source, paths in sources:
+            original = _duration_profiled_paths(source)
+            if any(original.count(path) != 1 for path in paths):
+                raise ValueError("30-shard source selector ownership changed")
+            selected.update(paths)
+        assigned = tuple(path for path in PYTEST_PATHS if path in selected)
     if not assigned:
         raise ValueError("30-shard capacity assignment has empty lane")
     return assigned
