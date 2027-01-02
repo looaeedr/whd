@@ -1,6 +1,7 @@
 """Traditional Chinese operator messages for wire-pull workflows."""
 import logging
 import os
+from json import JSONDecodeError
 
 _LOG = logging.getLogger(__name__)
 
@@ -63,16 +64,20 @@ def side_anchor_error_text(error: Exception, *, coordinate_space='UV') -> str:
     return f'壁虎孔預覽未完成，請核對來源、孔組及 {coordinate_label} 座標。'
 
 
-def saved_export_error_text(error: Exception, *, project_path=None) -> str | None:
-    """Translate verified saved-export refusals only at the UI boundary."""
+def saved_export_error_text(error: Exception, *, project_path=None) -> str:
+    """Keep saved-export diagnostics in logs and show only operator guidance."""
     detail = str(error)
+    _LOG.warning("Wire-pull saved export rejected: %s", detail)
     if (isinstance(error, FileNotFoundError) and error.filename is not None
             and project_path is not None
             and os.path.normcase(os.path.abspath(os.fsdecode(error.filename)))
                 == os.path.normcase(os.path.abspath(os.fsdecode(project_path)))):
-        _LOG.warning("Wire-pull saved export rejected: %s", detail)
         return "找不到已儲存的專案檔案，不可正式出圖；請確認檔案位置，重新開啟原專案後再出圖。"
+    if isinstance(error, (JSONDecodeError, UnicodeDecodeError)):
+        return "已儲存的專案檔格式或內容無法讀取，不可正式出圖；請核對原檔或備份，再重新開啟專案。"
     messages = {
+        "WIRE_PULL_SAVED_PROJECT_REQUIRED": "專案檔格式不符，不可正式出圖；請重新開啟有效的拉線箱專案。",
+        "WIRE_PULL_PRIMARY_SAVED_SOURCE_REQUIRED": "缺少已確認的拉線箱專案來源，請重新開啟專案。",
         "WIRE_PULL_PRIMARY_SAVED_PROJECT_REQUIRED": "請先儲存拉線箱專案，再執行正式出圖。",
         "WIRE_PULL_FIXED_GROUP_SOURCE_STALE": "板件與孔組來源已變更，請重新開啟原專案並確認後再出圖。",
         "WIRE_PULL_PRIMARY_UNSAVED_EDIT": "請先確認或取消目前預覽或變更，儲存專案後再出圖。",
@@ -97,10 +102,11 @@ def saved_export_error_text(error: Exception, *, project_path=None) -> str | Non
         "WIRE_PULL_LEFT_THREE_INDEPENDENT_COVER_FIXED_PAIRS_CHECK_ONLY": "三片獨立蓋板的配對孔目前只供檢查，不可正式出圖；請保留檢查專案，勿將試配當成正式加工。",
         "WIRE_PULL_HEAD_TAIL_FLAT_COVER_CHECK_ONLY": "封頭／封尾外貼平蓋目前只供檢查，不可正式出圖；請核對蓋板及配對孔的正式出圖條件。",
     }
-    guidance = messages.get(detail)
-    if guidance is not None:
-        _LOG.warning("Wire-pull saved export rejected: %s", detail)
-    return guidance
+    if detail in messages:
+        return messages[detail]
+    if isinstance(error, OSError):
+        return "無法讀寫專案或正式圖檔，請核對檔案位置、存取權限及輸出資料夾後再試。"
+    return "無法完成正式出圖，請核對已儲存專案、板件來源及輸出位置；必要時查看診斷紀錄。"
 
 
 

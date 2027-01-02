@@ -1184,10 +1184,9 @@ def _export_primary_wire_pull_saved_dxf(self, designer, source):
             )
         elif selective_source:
             messagebox.showerror("正式 DXF 出圖來源不可用", withdrawal_error_text(exc), parent=parent)
-        elif (saved_guidance := saved_export_error_text(exc, project_path=project_path)) is not None:
-            messagebox.showerror("正式 DXF 出圖來源不可用", saved_guidance, parent=parent)
         else:
-            messagebox.showerror("正式 DXF 出圖來源不可用", str(exc), parent=parent)
+            messagebox.showerror("正式 DXF 出圖來源不可用",
+                                 saved_export_error_text(exc, project_path=project_path), parent=parent)
         return None
 
     epoch = controller.project_load_epoch
@@ -1255,11 +1254,8 @@ def _export_primary_wire_pull_saved_dxf(self, designer, source):
     except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
         detail = (opposed_seal_error_text(exc) if opposed_seal_source else
                   strip_error_text(exc) if version == 26 else
-                  withdrawal_error_text(exc) if selective_source else str(exc))
-        if not (opposed_seal_source or version == 26 or selective_source):
-            saved_guidance = saved_export_error_text(exc, project_path=project_path)
-            if saved_guidance is not None:
-                detail = saved_guidance
+                  withdrawal_error_text(exc) if selective_source else
+                  saved_export_error_text(exc, project_path=project_path))
         messagebox.showerror("正式 DXF 出圖失敗", detail, parent=parent)
         return None
 
