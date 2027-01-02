@@ -390,6 +390,7 @@ from gui_modules.project_actions import (
     save_phase6_project as _save_phase6_project_impl,
     open_phase6_project as _open_phase6_project_impl,
     load_phase6_project as _load_phase6_project_impl,
+    project_load_error_text,
 )
 
 
@@ -2293,7 +2294,7 @@ def main(argv=None):
                 ) or runtime_log_path
                 messagebox.showerror(
                     "專案開啟失敗",
-                    f"無法開啟 Phase6 專案：\n{exc}\n\n錯誤紀錄：{logged_path}",
+                    f"{project_load_error_text(exc)}\n\n錯誤紀錄：{logged_path}",
                     parent=root,
                 )
         root.after_idle(open_project_after_startup)
