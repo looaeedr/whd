@@ -1630,6 +1630,16 @@ def test_primary_vault_quantity_version_donor_to_selected_receiving_base_plate(t
 @pytest.mark.requires_tk_display
 def test_primary_scoped_donor_to_existing_receiving_top_frame(tmp_path, monkeypatch):
     """Actual saved scoped source chooser, placement, confirm, Save/Open and DXF."""
+    _exercise_saved_donor_to_existing_receiving_top_frame(tmp_path, monkeypatch)
+
+
+@pytest.mark.requires_tk_display
+def test_primary_versioned_vault_donor_to_existing_receiving_top_frame(tmp_path, monkeypatch):
+    """Actual explicit Vault quantity selector through the same existing editor."""
+    _exercise_saved_donor_to_existing_receiving_top_frame(tmp_path, monkeypatch, versioned=True)
+
+
+def _exercise_saved_donor_to_existing_receiving_top_frame(tmp_path, monkeypatch, *, versioned=False):
     import tkinter as tk
     from tkinter import filedialog, simpledialog
     from gui import Phase6PrimaryApplication
@@ -1640,7 +1650,11 @@ def test_primary_scoped_donor_to_existing_receiving_top_frame(tmp_path, monkeypa
     from tests.test_issue3415_primary_marking_menu_roundtrip import _actual_editor_confirm
     import ezdxf
 
-    source, _, _, mark = _saved_scoped_body_donor_fixture(tmp_path,"line","box_body:left_side")
+    if versioned:
+        from tests.test_issue3414_ordinary_endcap_copy_candidate import _saved_vault_two_version_copy_target
+        source, _, first, second, mark = _saved_vault_two_version_copy_target(tmp_path, "door")
+    else:
+        source, _, _, mark = _saved_scoped_body_donor_fixture(tmp_path,"line","box_body:left_side")
     source_bytes=source.read_bytes()
     errors=_dialogs(monkeypatch)
     root=tk.Tk()
@@ -1682,15 +1696,27 @@ def test_primary_scoped_donor_to_existing_receiving_top_frame(tmp_path, monkeypa
         assert opened.output_capability=="verified_normal"
         selected=[]
         def choose(title,prompt,**kw):
-            assert title=="選擇來源板件"
-            row,=[line for line in prompt.splitlines() if "第1套／第1連箱身左側片" in line and "直線" in line]
+            if title=="選擇來源孔型版本" and versioned:
+                row,=[line for line in prompt.splitlines() if first in line and "2 件" in line]
+            else:
+                assert title=="選擇來源板件"
+                row,=[line for line in prompt.splitlines()
+                      if (line.endswith(". 門板") if versioned else "第1套／第1連箱身左側片" in line and "直線" in line)]
             selected.append(row)
             return int(row.split(".",1)[0])
+        def choose_label(title,prompt,**kw):
+            assert versioned and title=="選擇來源板件"
+            selected.append("門板")
+            return "門板"
         monkeypatch.setattr(filedialog,"askopenfilename",lambda **kw:str(source))
         monkeypatch.setattr(simpledialog,"askinteger",choose)
+        if versioned:
+            monkeypatch.setattr(simpledialog,"askstring",choose_label)
         state.manual_mark_copy_button.invoke()
         root.update()
         assert selected and "點選目標" in state.manual_mark_status.cget("text")
+        if versioned:
+            assert len(selected)==2 and first in selected[1] and second not in selected[1]
         point=opened.context.render_data.material.representative_point()
         x,y=state.canvas_view.transform.world_to_canvas(Vec2(point.x,point.y))
         host.last_hole_editor_canvas.event_generate("<Button-1>",x=round(x),y=round(y))

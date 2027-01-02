@@ -1026,14 +1026,20 @@ def select_saved_upper_top_frame_marking_copy_part(snapshot):
     return TOP_FRAME_KEY
 
 
-def _saved_copy_selection_key(mark, source_file, receipt, digest):
+def _saved_copy_selection_key(mark, source_file, receipt, digest, *, source_version_id=None):
     """Bind catalog/derived-sheet selections to the exact file revision, occupant and stock.
 
     Equal geometry or re-authored identical ink on a replacement occupant
-    must never make the old selection valid. Ordinary donors retain their
-    existing selection contract.
+    must never make the old selection valid. Explicit quantity versions
+    also require their own identity even when stock and ink are identical.
+    Unversioned ordinary donors retain their existing selection contract.
     """
     key = _ordinary_saved_copy_key(mark)
+    if source_version_id is not None and key is not None:
+        payload = json.dumps((source_file, digest, receipt.part_key, receipt.owner_id,
+                              receipt.source_sha256, source_version_id, key),
+                             separators=(",", ":"))
+        return "quantity-copy:" + sha256(payload.encode("utf-8")).hexdigest()
     from .receiving_saved_c_divider_source import is_c_divider_source_guard_key
     from .receiving_upper_inner_panel_owner import UPPER_PANEL_KEY
     from .receiving_upper_inner_side_frame_marking import is_upper_side_frame_marking_key
@@ -1306,6 +1312,20 @@ def _verify_ordinary_saved_copy_sources(*, source_group_id, source, target):
                 source["source_snapshot"], source_receipt, key,
                 version_id=source.get("source_version_id")):
             raise ValueError("MANUAL_COPY_BOX_BODY_ORDINARY_SOURCE_REQUIRED")
+    elif (source_error is not None and not custom_target and not receipted_box_target
+          and key in _EXTERNAL_SCOPED_ORDINARY_VAULT_KEYS
+          and source.get("source_version_id") is not None):
+        # Existing derived targets may use an explicitly selected Vault quantity
+        # donor. Reuse the same saved stock/version authority as other physical
+        # targets; the independently reopened derived receipt below is unchanged.
+        if source.get("source_owner_receipt") is not None:
+            raise ValueError("MANUAL_COPY_PHYSICAL_OWNER_UNRESOLVED")
+        source_file, source_receipt, source_marks = _open_external_scoped_box_piece(
+            source_snapshot=source["source_snapshot"],
+            source_project_path=source["source_project_path"],
+            source_project_sha256=source["source_project_sha256"],
+            source_part_key=key, source_version_id=source["source_version_id"],
+        )
     else:
         source_file, source_receipt, source_marks = (
             _open_receipted_ordinary_copy_source(source, source_error, custom_target=custom_target)
@@ -1333,7 +1353,8 @@ def _verify_ordinary_saved_copy_sources(*, source_group_id, source, target):
         raise ValueError("MANUAL_COPY_EXPLICIT_GROUP_ID_REQUIRED")
     matches = [mark for mark in source_marks
                if _saved_copy_selection_key(mark, source_file, source_receipt,
-                                            source["source_project_sha256"]) == source_group_id]
+                                            source["source_project_sha256"],
+                                            source_version_id=source.get("source_version_id")) == source_group_id]
     if len(matches) != 1:
         raise ValueError("MANUAL_COPY_SOURCE_GROUP_AMBIGUOUS")
     if is_custom_part(target["target_part_key"]) and is_manual_round_mark(matches[0]):
@@ -1433,7 +1454,8 @@ def list_saved_endcap_marking_copy_candidates(source):
     for mark in marks:
         if not _saved_copy_part_accepts_mark(receipt.part_key, mark):
             continue
-        key = _saved_copy_selection_key(mark, path, receipt, source["source_project_sha256"])
+        key = _saved_copy_selection_key(mark, path, receipt, source["source_project_sha256"],
+                                        source_version_id=source.get("source_version_id"))
         if key is None:
             continue
         if is_manual_straight_mark(mark):
