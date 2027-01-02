@@ -4094,3 +4094,136 @@ def test_same_project_scoped_body_copy_to_selected_side_frame_keeps_donor_unsele
     with pytest.raises(ValueError,match="SIDE_FRAME_MARKING_EXPORT_SCOPE_UNSUPPORTED"):
         api.plan_selected_side_frame_marking_export(bad,{"door":True})
     assert path.read_bytes()==original
+
+
+def test_saved_ordinary_identical_ink_is_bound_to_explicit_source_version(tmp_path):
+    """Identical, independently persisted ink never authorizes another version."""
+    from hashlib import sha256
+    from phase6_designer_workspace import Phase6DesignerWorkspace
+    from ae_engine.receiving_quantity_versions import normalize_quantity_snapshot
+
+    _, snapshot, first, second, mark = _saved_vault_two_version_copy_target(tmp_path, "door")
+    geometry = api.resolve_saved_ordinary_copy_geometry(snapshot, "door")
+    opening = api.open_quantity_physical_marking(snapshot, geometry, "door")
+    assert opening.owner.version_id == second
+    workspace = Phase6DesignerWorkspace.from_snapshot(snapshot)
+    assert workspace.commit_quantity_owner_marking(
+        snapshot, opening, (mark,), version_id=second, geometry=geometry,
+    )
+    state = workspace.snapshot()
+    both = normalize_quantity_snapshot({**snapshot, **state, "workspace": state})
+    path = _raw_write(tmp_path / "two-version-identical-ink.p6fold", both)
+    both = read_project(path)["snapshot"]
+    original = path.read_bytes()
+    digest = sha256(original).hexdigest()
+    for version in (first, second):
+        assert api.read_quantity_physical_marking(both, "door", version_id=version)["features"] == (mark,)
+    source = dict(source_snapshot=both, source_project_path=path,
+                  source_project_sha256=digest, source_part_key="door",
+                  resolve_saved_geometry=api.resolve_saved_ordinary_copy_geometry)
+    a, = api.list_saved_endcap_marking_copy_candidates({**source, "source_version_id": first})
+    b, = api.list_saved_endcap_marking_copy_candidates({**source, "source_version_id": second})
+    assert a[1:] == b[1:] and a[0] != b[0]
+
+    target_geometry = api.resolve_saved_ordinary_copy_geometry(both, "head")
+    target_opening = api.open_quantity_physical_marking(both, target_geometry, "head")
+    assert target_opening.owner.version_id == second
+    target = dict(target_snapshot=both, target_project_path=path,
+                  target_project_sha256=digest, target_part_key="head",
+                  target_version_id=second, target_live_snapshot=both,
+                  target_live_geometry=target_geometry, target_opened_receipt=target_opening.stock,
+                  resolve_saved_geometry=api.resolve_saved_ordinary_copy_geometry)
+    for version, valid, stale in ((first, a[0], b[0]), (second, b[0], a[0])):
+        ports = dict(source={**source, "source_version_id": version}, target=target)
+        selected, receipt = api.verify_saved_endcap_marking_copy(**ports, source_group_id=valid)
+        assert selected == mark and receipt.owner_id == target_opening.stock.owner_id
+        with pytest.raises(ValueError, match="MANUAL_COPY_SOURCE_GROUP"):
+            api.verify_saved_endcap_marking_copy(**ports, source_group_id=stale)
+        point = receipt.context.render_data.material.representative_point()
+        with pytest.raises(ValueError, match="MANUAL_COPY_SOURCE_GROUP"):
+            api.place_saved_endcap_marking_copy(**ports, source_group_id=stale,
+                target_features=(), target_position=Vec2(point.x, point.y))
+
+    point = target_opening.stock.context.render_data.material.representative_point()
+    clone = api.place_saved_endcap_marking_copy(
+        source={**source, "source_version_id": first}, target=target, source_group_id=a[0],
+        target_features=(), target_position=Vec2(point.x, point.y),
+    )
+    workspace = Phase6DesignerWorkspace.from_snapshot(both)
+    assert workspace.commit_quantity_owner_marking(
+        both, target_opening, (clone,), version_id=second, geometry=target_geometry,
+    )
+    state = workspace.snapshot()
+    final = normalize_quantity_snapshot({**both, **state, "workspace": state})
+    final = read_project(_raw_write(tmp_path / "copied.p6fold", final))["snapshot"]
+    for version in (first, second):
+        assert api.read_quantity_physical_marking(final, "door", version_id=version)["features"] == (mark,)
+    assert api.read_quantity_physical_marking(final, "head", version_id=first) is None
+    assert api.read_quantity_physical_marking(final, "head", version_id=second)["features"] == (clone,)
+    assert path.read_bytes() == original
+
+
+def test_saved_vault_quantity_version_to_verified_receiving_top_frame(tmp_path):
+    """A verified saved explicit Vault quantity source uses the same existing derived owner."""
+    from copy import deepcopy
+    from dataclasses import replace
+    from hashlib import sha256
+    from pathlib import Path
+    import ezdxf
+    from ae_engine.operator_root_marking_store import apply_workspace_owner_marking_commit
+    from ae_engine.receiving_upper_inner_top_frame_owner import TOP_FRAME_KEY, resolve_saved_upper_top_frame_stock
+    from phase6_project_file import PROJECT_SCHEMA, write_project
+    from tests.test_issue3414_saved_c_divider_marking import _raw
+
+    p, saved, first, second, mark = _saved_vault_two_version_copy_target(tmp_path, "door")
+    q = tmp_path / "receiving-target.p6fold"
+    q.write_bytes((Path(__file__).parent / "fixtures/issue3414_r5_single_bay_top_frame.p6fold").read_bytes())
+    target_saved = read_project(q)["snapshot"]
+    def fp(path):
+        path = Path(path)
+        return sha256(path.read_bytes()).hexdigest(), path.stat().st_mtime_ns
+    def resolve(snapshot):
+        owner = api.open_receiving_upper_top_frame_owner_receipt(snapshot, TOP_FRAME_KEY, set_index=0, bay_index=0)
+        g = api.selected_normal_marking_inventory(TOP_FRAME_KEY, resolve_saved_upper_top_frame_stock(snapshot, TOP_FRAME_KEY, expected_owner=owner))
+        return g, api.open_selected_ordinary_marking_modal_source(snapshot, g, TOP_FRAME_KEY)
+    live = deepcopy(target_saved)
+    g, opened = resolve(live)
+    assert opened.output_capability == "verified_normal" and opened.marking_only and opened.owner_id
+    source = dict(source_snapshot=saved, source_project_path=p, source_project_sha256=fp(p)[0],
+                  source_part_key="door", source_version_id=first, resolve_saved_geometry=api.resolve_saved_ordinary_copy_geometry)
+    target = dict(target_snapshot=target_saved, target_project_path=q, target_project_sha256=fp(q)[0],
+                  target_part_key=TOP_FRAME_KEY, target_live_snapshot=live, target_live_geometry=g,
+                  target_opened_receipt=opened, resolve_saved_geometry=api.resolve_saved_ordinary_copy_geometry)
+    row, = api.list_saved_endcap_marking_copy_candidates(source)
+    ports = dict(source=source, target=target, source_group_id=row[0])
+    selected, receipt = api.verify_saved_endcap_marking_copy(**ports)
+    assert selected == mark and receipt.owner_id == opened.owner_id
+    before = api.save_selected_resolved_manufacturing_dxf(target_saved,g,{"door":True},tmp_path/"before")[TOP_FRAME_KEY]
+    protected = {path:fp(path) for path in (p,q,before)}
+    for changes in ({"source_version_id":second}, {"source_version_id":"missing"},
+                    {"source_version_id":None}, {"source_project_sha256":"0"*64}):
+        with pytest.raises(ValueError):
+            api.verify_saved_endcap_marking_copy(**{**ports, "source":{**source,**changes}})
+    for changes in ({"target_opened_receipt":None}, {"target_opened_receipt":replace(opened,owner_id="wrong")},
+                    {"target_opened_receipt":replace(opened,source_sha256="0"*64)}, {"target_version_id":first}):
+        with pytest.raises(ValueError):
+            api.verify_saved_endcap_marking_copy(**{**ports,"target":{**target,**changes}})
+    with pytest.raises(api.ManualCopyPlacementRejected):
+        api.place_saved_endcap_marking_copy(**ports,target_features=(),target_position=Vec2(-1e6,-1e6))
+    point=opened.context.render_data.material.representative_point()
+    clone=api.place_saved_endcap_marking_copy(**ports,target_features=(),target_position=Vec2(point.x,point.y))
+    draft=api.open_workspace_owner_marking_draft(live,opened)
+    update=api.prepare_workspace_owner_marking_commit(live,draft,opened,(clone,))
+    marked={**live,api.ROOT_MARKING_STORE_KEY:apply_workspace_owner_marking_commit(live,update,opened)}
+    final=read_project(write_project(tmp_path/"copied.p6fold",{"schema":PROJECT_SCHEMA,"snapshot":marked}))["snapshot"]
+    fg,fr=resolve(final)
+    assert fr.owner_id==opened.owner_id
+    assert api.read_workspace_marking_owner_record(final,opened.owner_id)["features"]==(clone,)
+    actual=tmp_path/"copied.dxf"
+    api.save_confirmed_workspace_owner_marking_dxf(TOP_FRAME_KEY,actual,read_current=lambda:(final,fg))
+    old,new=ezdxf.readfile(before),ezdxf.readfile(actual)
+    assert old.units==new.units==4 and not old.audit().errors and not new.audit().errors
+    layers={e.dxf.layer for e in old.modelspace()}|{e.dxf.layer for e in new.modelspace()}
+    assert _raw(before,layers-{"MARKING"})==_raw(actual,layers-{"MARKING"})
+    assert len(_raw(actual,{"MARKING"}))==len(_raw(before,{"MARKING"}))+1
+    assert live==target_saved and {path:fp(path) for path in protected}==protected
