@@ -22,7 +22,7 @@ def test_selected_endcap_retains_only_actual_committed_nfb_base():
     assert api.selected_endcap_marking_request_part_keys(ordinary, parts, 'head') == ('box_body', 'head')
 
 
-def test_native_head_missing_real_base_stays_blocked(tmp_path, monkeypatch):
+def test_native_head_missing_real_base_stays_blocked(tmp_path, monkeypatch, caplog):
     import tkinter as tk
     from tkinter import messagebox
     from gui import Phase6PrimaryApplication
@@ -48,6 +48,7 @@ def test_native_head_missing_real_base_stays_blocked(tmp_path, monkeypatch):
         designer.activate_part('head')
         root.update()
         assert host.open_part_hole_editor('head') is None
-        assert any('NFB_COMMITTED_CSV_REAL_BASE_PART_MISSING' in str(error) for error in errors), errors
+        assert errors[-1] == ("開孔失敗", "已確認 NFB 設定缺少對應的實體底板，請恢復原底板並核對欄位後再開孔。")
+        assert "NFB_COMMITTED_CSV_REAL_BASE_PART_MISSING" in caplog.text
     finally:
         root.destroy()

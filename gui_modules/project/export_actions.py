@@ -1443,6 +1443,18 @@ def _export_saved_tail_v_2d_review(host, designer, runtime, guard):
     return result
 
 
+def _receiving_export_geometry_guidance(error):
+    """Translate the existing Bay resolve rejection without changing geometry."""
+    detail = str(error)
+    code = detail.removeprefix("canonical resolved export: ")
+    if not code.startswith("RECEIVING_BAY_RESOLVE_SOURCE_DIAGNOSTIC:"):
+        return None
+    logging.getLogger(__name__).warning("Receiving Bay export rejected: %s", detail)
+    if "inverse CROSS leaves real 3D collision unrelieved:" in code:
+        return "受電箱板件折後仍有實體干涉，請核對該連的截角與折彎設定後再出圖；本次不覆寫既有圖檔。"
+    return "受電箱所選連的實體幾何未通過驗證，請核對原專案、欄位及板件後再出圖；本次不覆寫既有圖檔。"
+
+
 def _selected_marking_export_guidance(error):
     """Present known existing owner refusals without changing the Engine decision."""
     detail = str(error)
@@ -1851,7 +1863,8 @@ def export_selected_dxf(self, *, tail_trial=False):
                     logging.getLogger(__name__).warning("%s", error)
                     error = "受電箱選取的板件與欄位不符。請重新開啟專案，確認欄位與板件後再出圖。"
                 operator_errors.append(
-                    _selected_marking_export_guidance(error)
+                    _receiving_export_geometry_guidance(error)
+                    or _selected_marking_export_guidance(error)
                     or _selected_export_integrity_guidance(error) or error
                 )
             messagebox.showerror("輸出失敗", "\n".join(operator_errors))
