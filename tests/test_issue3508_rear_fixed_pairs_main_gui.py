@@ -338,7 +338,7 @@ def _original_rear_export_warning_dxfs(tmp_path_factory):
     return out
 
 
-@pytest.mark.parametrize("timing", ["before_picker", "after_picker", "unverified", "unsaved", "switch_picker", "new_unsaved", "stale_controls"])
+@pytest.mark.parametrize("timing", ["before_picker", "after_picker", "unverified", "unsaved", "switch_picker", "new_unsaved", "stale_controls", "broken_json", "invalid_utf8", "wrong_schema"])
 def test_saved_rear_export_refusal_operator_chinese_and_original_dxfs(
     tmp_path, monkeypatch, caplog, timing, _original_rear_export_warning_dxfs,
 ):
@@ -418,6 +418,13 @@ def test_saved_rear_export_refusal_operator_chinese_and_original_dxfs(
     monkeypatch.setattr(messagebox, "askyesno", lambda **kw: pytest.fail("stale source must not ask overwrite"))
     if timing == "before_picker":
         path.write_bytes(FIXTURE.read_bytes())
+    elif timing in ("broken_json", "invalid_utf8", "wrong_schema"):
+        # Previously opened valid source was externally damaged/replaced.
+        # The actual read-and-restore Engine boundary must refuse before
+        # displaying the folder chooser and preserve all prior DXFs.
+        damaged = {"broken_json": b'{"schema":', "invalid_utf8": b'\xff',
+                   "wrong_schema": b'{"schema":"wrong","snapshot":{}}'}[timing]
+        path.write_bytes(damaged)
     assert export_actions.export_selected_dxf(host) is None
     assert len(errors) == 1 and "WIRE_PULL_" not in errors[0][1]
     if timing == "unverified":
@@ -434,6 +441,13 @@ def test_saved_rear_export_refusal_operator_chinese_and_original_dxfs(
     elif timing == "stale_controls":
         assert "來源已變更" in errors[0][1] and "重新開啟" in errors[0][1]
         assert "WIRE_PULL_FIXED_GROUP_SOURCE_STALE" in caplog.text
+    elif timing in ("broken_json", "invalid_utf8", "wrong_schema"):
+        assert "專案檔" in errors[0][1] and "重新開啟" in errors[0][1], errors
+        assert "Expecting" not in errors[0][1] and "codec" not in errors[0][1]
+        code = {"broken_json": "Expecting value", "invalid_utf8": "codec",
+                "wrong_schema": "WIRE_PULL_SAVED_PROJECT_REQUIRED"}[timing]
+        assert code in caplog.text
+        assert path.read_bytes() == damaged
     elif timing == "switch_picker":
         assert "專案已切換" in errors[0][1] and "重新" in errors[0][1]
         assert "WIRE_PULL_PRIMARY_PROJECT_SWITCHED" in caplog.text
@@ -575,5 +589,59 @@ def test_main_new_wire_pull_export_requires_save_in_chinese(
         assert api.inspect_wire_pull_saved_export(target).manufacturing_blocker is None
         _assert_main_formal_four_dxfs(root, designer, monkeypatch, tmp_path / 'formal')
         assert not errors and not exceptions and _read_verified_v3_dxfs(previous) == old_dxf
+    finally:
+        root.destroy()
+
+
+@pytest.mark.requires_tk_display
+@pytest.mark.skipif(not os.environ.get("DISPLAY") and os.name != "nt", reason="requires a live Tk display")
+def test_main_saved_wire_pull_damaged_file_refuses_in_chinese(tmp_path, monkeypatch, caplog):
+    """Real Main Open, saved writer, corrupt on-disk file, and recovery by Open."""
+    from gui import Phase6PrimaryApplication
+    source = tmp_path / "confirmed.p6fold"
+    original = V3_FIXTURE.read_bytes()
+    source.write_bytes(original)
+    root = tk.Tk()
+    root.geometry("1400x900+0+0")
+    errors, callback_errors, chooser = [], [], []
+    root.report_callback_exception = lambda *args: callback_errors.append(args)
+    monkeypatch.setattr(messagebox,"showerror",lambda title,body,**kw:errors.append((title,body)))
+    monkeypatch.setattr(messagebox,"showinfo",lambda *a,**kw:None)
+    monkeypatch.setattr(messagebox,"askyesno",lambda **kw:pytest.fail("invalid source must not overwrite"))
+    try:
+        host=Phase6PrimaryApplication(root)
+        root.update()
+        designer=host.fold_designer_app
+        controller=host.project_controller
+        _open_main_project(designer,root,monkeypatch,source)
+        saved=controller.committed_snapshot()
+        before=tmp_path/"before"
+        monkeypatch.setattr(filedialog,"askdirectory",lambda **kw:chooser.append(kw) or str(before))
+        designer.output_export_button.invoke()
+        root.update()
+        assert len(chooser)==1 and not errors and not callback_errors
+        protected=_read_verified_v3_dxfs(before)
+        for damaged,code in ((b'{"schema":',"Expecting value"),(b'\xff',"codec"),
+                             (b'{"schema":"wrong","snapshot":{}}',"WIRE_PULL_SAVED_PROJECT_REQUIRED")):
+            source.write_bytes(damaged)
+            designer.output_export_button.invoke()
+            root.update()
+            title,body=errors.pop()
+            assert title=="正式 DXF 出圖來源不可用"
+            assert "專案檔" in body and "重新開啟" in body
+            assert code not in body and code in caplog.text
+            assert not errors and not callback_errors and len(chooser)==1
+            assert controller.committed_snapshot()==saved and source.read_bytes()==damaged
+            assert _read_verified_v3_dxfs(before)==protected
+        source.write_bytes(original)
+        _open_main_project(designer,root,monkeypatch,source)
+        after=tmp_path/"reopened"
+        monkeypatch.setattr(filedialog,"askdirectory",lambda **kw:chooser.append(kw) or str(after))
+        designer.output_export_button.invoke()
+        root.update()
+        assert len(chooser)==2 and not errors and not callback_errors
+        _read_verified_v3_dxfs(after)
+        assert _read_verified_v3_dxfs(before)==protected
+        assert controller.committed_snapshot()==saved and source.read_bytes()==original
     finally:
         root.destroy()
