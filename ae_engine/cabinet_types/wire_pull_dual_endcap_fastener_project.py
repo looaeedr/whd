@@ -65,3 +65,20 @@ def withdraw(snapshot, *, expected_snapshot):
     _require_current(snapshot, expected_snapshot)
     base, _ = validate(snapshot)
     return base
+
+
+def replay_hole_defaults(snapshot, *, defaults, anchor_faces):
+    """Keep the original two band requests CHECK-only during default edits."""
+    from .wire_pull_project import propose_wire_pull_hole_defaults
+
+    base, bands, digest = _base_and_bands(snapshot)
+    resolve_snapshot(base, source_sha256=digest, bands=bands)
+    proposal, edited = propose_wire_pull_hole_defaults(
+        base, expected_snapshot=base, defaults=defaults, anchor_faces=anchor_faces,
+    )
+    result = confirm(edited, expected_snapshot=edited, bands=bands)
+    old_row, new_row = snapshot[KEY][RECORD], result[KEY][RECORD]
+    if any(_encode(old_row[key]) != _encode(new_row[key]) for key in _FIELDS
+           if key not in ("base_sha256", "record_sha256")):
+        raise ValueError(_PREFIX + "SOURCE_CHANGED")
+    return proposal, result

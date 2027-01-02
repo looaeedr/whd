@@ -293,3 +293,50 @@ def test_shared_rear_corner_controller_refusals_use_chinese_and_keep_physical_so
         doc=ezdxf.readfile(p);assert doc.units==4 and not doc.audit().errors
     assert all(label in msg and phrase in msg and 'WIRE_PULL_' not in msg and logged
                for msg,label,phrase,logged in observed), observed
+
+
+@pytest.mark.parametrize("part,version", [("head",10), ("tail",36)])
+def test_saved_corner_hole_defaults_preserve_validated_check(tmp_path, part, version):
+    confirm = getattr(api, f"confirm_wire_pull_{part}_rear_corner_check")
+    withdraw = getattr(api, f"withdraw_wire_pull_{part}_rear_corner_check")
+    view = getattr(api, f"project_wire_pull_{part}_rear_corner_check_view")
+    base = _source()
+    saved, _, old_view = confirm(base, amount_t=.75)
+    path = write_project(tmp_path / "old.p6fold", {"schema": PROJECT_SCHEMA, "snapshot": saved})
+    original = path.read_bytes(), path.stat().st_mtime_ns
+    source = read_project(path)["snapshot"]
+    defaults = dict(source["wire_pull_standard"]["options"]["defaults"], anchor_near=110.)
+    faces = (("lid","outer"),)
+    proposal, edited = api.propose_wire_pull_hole_defaults(source, expected_snapshot=source,
+        defaults=defaults, anchor_faces=faces)
+    independent, new_base = api.propose_wire_pull_hole_defaults(base, expected_snapshot=base,
+        defaults=defaults, anchor_faces=faces)
+    expected, _, expected_view = confirm(new_base, amount_t=.75)
+    assert edited == expected and proposal == independent
+    assert edited["wire_pull_standard"]["version"] == version
+    assert withdraw(edited) == new_base
+    target = write_project(tmp_path / "new.p6fold", {"schema": PROJECT_SCHEMA, "snapshot": edited})
+    reopened = read_project(target)["snapshot"]
+    replay, new_view, _, amount = view(reopened)
+    assert replay == proposal and amount == .75
+    assert new_view.diagnostics.warnings == old_view.diagnostics.warnings
+    assert new_view.geometry == expected_view.geometry
+    assert new_view.geometry.part(part).render_data.material.equals(old_view.geometry.part(part).render_data.material)
+    assert _marks(new_view.geometry.part("tail")) == _marks(old_view.geometry.part("tail"))
+    assert len([m for m in proposal.members if m.kind=="anchor" and m.part_key=="lid"]) == 4
+    blocker = f"WIRE_PULL_{part.upper()}_REAR_CORNER_CHECK_ONLY"
+    with pytest.raises(ValueError, match=blocker):
+        api.inspect_wire_pull_saved_export(target)
+    with pytest.raises(ValueError, match=blocker):
+        api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=reopened))
+    broken = deepcopy(source)
+    broken["wire_pull_standard"][f"{part}_rear_corner_check"]["base_sha256"] = "0"*64
+    with pytest.raises(ValueError, match="SOURCE_CHANGED"):
+        api.propose_wire_pull_hole_defaults(broken, expected_snapshot=broken, defaults=defaults)
+    bad_amount = deepcopy(source)
+    bad_amount["wire_pull_standard"][f"{part}_rear_corner_check"]["amount_t"] = .25
+    with pytest.raises(ValueError, match="ADDS_MATERIAL"):
+        api.propose_wire_pull_hole_defaults(bad_amount, expected_snapshot=bad_amount, defaults=defaults)
+    with pytest.raises(ValueError, match="SOURCE_CHANGED"):
+        api.propose_wire_pull_hole_defaults(source, expected_snapshot=edited, defaults=defaults)
+    assert (path.read_bytes(),path.stat().st_mtime_ns) == original

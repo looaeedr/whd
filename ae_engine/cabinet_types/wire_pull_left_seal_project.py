@@ -138,3 +138,27 @@ def withdraw(snapshot, *, expected_snapshot, side='left'):
         raise ValueError(prefix+'SOURCE_CHANGED')
     _base(_decode(snapshot),side)
     return validate(snapshot)[0]
+
+
+def replay_hole_defaults(snapshot, *, defaults, anchor_faces):
+    """Retain the authenticated explicit/dormant or automatic seal placement."""
+    from .wire_pull_project import propose_wire_pull_hole_defaults
+
+    side = _saved_side(snapshot)
+    _, key, _ = _contract(side)
+    base, _, _, _ = validate(snapshot)
+    row = snapshot[KEY][key]
+    proposal, edited = propose_wire_pull_hole_defaults(
+        base, expected_snapshot=base, defaults=defaults, anchor_faces=anchor_faces)
+    args = dict(expected_snapshot=edited, identity=('box_body', side),
+                enabled=row['enabled'], side=side)
+    placement = row.get(_DEFAULT_PLACEMENT)
+    if placement is None:
+        _, _, view = _solve(edited, positions=row['positions'], **args)
+    else:
+        _, _, automatic = _solve_default(
+            edited, saved_positions=row['positions'], **placement, **args)
+        view = automatic.check
+    candidate, _ = _configure_row(
+        edited, row['enabled'], row['positions'], placement, view, side)
+    return proposal, candidate

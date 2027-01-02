@@ -139,3 +139,30 @@ def withdraw(snapshot, *, expected_snapshot):
     if snapshot != expected_snapshot:
         raise ValueError(CHANGED)
     return validate(snapshot)[0]
+
+
+def _replay_hole_defaults_with_views(snapshot, *, defaults, anchor_faces):
+    from .wire_pull_project import propose_wire_pull_hole_defaults
+
+    base, (_, previous, _) = validate(snapshot)
+    row = snapshot[KEY][RECORD]
+    proposal, edited = propose_wire_pull_hole_defaults(
+        base, expected_snapshot=base, defaults=defaults, anchor_faces=anchor_faces,
+    )
+    candidate, (_, current, _) = confirm(
+        edited, expected_snapshot=edited, identity=HOST, seam_u=row['seam_u'],
+        strip_thickness_mm=row['strip_thickness_mm'], screw_rows=row['screws'],
+        cover_thickness_mm=row.get('cover_thickness_mm'),
+        cover_thickness_by_id_mm=row.get('cover_thickness_by_id_mm'),
+    )
+    if (current.geometry.joints != previous.geometry.joints
+            or current.geometry.parts[-3:] != previous.geometry.parts[-3:]):
+        raise ValueError(CHANGED)
+    return proposal, candidate, previous.geometry, current.geometry
+
+
+def replay_hole_defaults(snapshot, *, defaults, anchor_faces):
+    proposal, candidate, _, _ = _replay_hole_defaults_with_views(
+        snapshot, defaults=defaults, anchor_faces=anchor_faces,
+    )
+    return proposal, candidate

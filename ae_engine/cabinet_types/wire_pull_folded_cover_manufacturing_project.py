@@ -129,3 +129,21 @@ def project_workspace(snapshot):
 def withdraw(snapshot, *, expected_snapshot):
     _require_current(snapshot, expected_snapshot)
     return validate(_decode(_encode(snapshot)))[0]
+
+
+def replay_hole_defaults(snapshot, *, defaults, anchor_faces):
+    """Revalidate an already confirmed pair without authorizing a new one."""
+    from .wire_pull_project import propose_wire_pull_hole_defaults
+
+    checked, _ = validate(snapshot)
+    proposal, edited = propose_wire_pull_hole_defaults(
+        checked, expected_snapshot=checked, defaults=defaults, anchor_faces=anchor_faces,
+    )
+    row = deepcopy(snapshot[KEY][RECORD])
+    row['check_source_sha256'] = _digest(edited)
+    row['pair_record_sha256'] = edited[KEY][CHECK_RECORD]['record_sha256']
+    row['record_sha256'] = _digest({k: v for k, v in row.items() if k != 'record_sha256'})
+    result = deepcopy(edited)
+    result[KEY].update(version=VERSION, **{RECORD: row})
+    validate(result)
+    return proposal, result

@@ -198,7 +198,9 @@ class WirePullHoleDefaultsControls:
             self.designer._phase6_input_snapshot.update(deepcopy(candidate))
             self.designer._phase6_committed_source_result = result
             self.source.restore(candidate)
-            self.source._display(replay, result, confirmed=True)
+            display_dimensions = (dimensions if candidate["wire_pull_standard"]["version"] in (19, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 35)
+                                  else None)
+            self.source._display(replay, result, confirmed=True, display_dimensions=display_dimensions)
             self.restore(replay, candidate)
             self.status.set("已確認距離設定。使用主畫面的儲存專案保存變更。")
             return True
@@ -217,7 +219,8 @@ class WirePullHoleDefaultsControls:
     def cancel(self):
         snapshot = self.controller.committed_snapshot()
         try:
-            proposal, _ = api.restore_wire_pull_project_snapshot(snapshot)
+            from gui_modules.project_actions import _source_workspace_view
+            proposal, _, _ = _source_workspace_view(snapshot)
         except (ValueError, TypeError, KeyError, OverflowError):
             self.restore(None, None)
             self.status.set("來源已變更，請重新開啟專案。")

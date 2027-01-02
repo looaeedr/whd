@@ -153,7 +153,8 @@ def test_ci_workflow_skips_apt_only_with_both_real_xvfb_binaries():
     assert "if: failure()" in workflow
     assert "name: Publish shard JUnit for mandatory full acceptance\n        if: always()" in workflow
     assert "name: Canonical Product Regression" in workflow
-    assert "--merge-junit junit/shard-17.xml" in workflow
+    for index in range(30):
+        assert f"--merge-junit junit/shard-{index}.xml" in workflow
 
 
 def test_product_pr_trigger_covers_worker_gui_manufacturing_and_test_authority():
@@ -177,16 +178,17 @@ def test_product_pr_trigger_covers_worker_gui_manufacturing_and_test_authority()
     assert paths.index("tests/**") < paths.index("!tests/knowledge/**")
     assert "group: whd-product-regression-pr-" in source
     assert "cancel-in-progress: true" in source
-    # Scheduling order may change, but all 18 canonical shard IDs must exist
+    # Scheduling order may change, but all 30 canonical shard IDs must exist
     # exactly once. Do not silently drop or duplicate a logical shard.
     matrices = [line.strip() for line in source.splitlines()
                 if line.strip().startswith("shard: [")]
     assert len(matrices) == 1
     shard_values = matrices[0].removeprefix("shard: [").removesuffix("]")
     shard_ids = [int(value.strip()) for value in shard_values.split(",")]
-    assert sorted(shard_ids) == list(range(18))
+    assert sorted(shard_ids) == list(range(30))
     assert "name: Canonical Product Regression" in source
-    assert "--merge-junit junit/shard-17.xml" in source
+    for index in range(30):
+        assert f"--merge-junit junit/shard-{index}.xml" in source
 
 
 def test_cadcraft_pr_cache_and_cancellation_keep_manual_evidence_independent():

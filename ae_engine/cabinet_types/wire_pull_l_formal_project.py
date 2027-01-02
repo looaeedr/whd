@@ -156,3 +156,45 @@ def flat_workspace_view(snapshot):
     result = ManufacturingResolveResult(_resolved_geometry(physical), ManufacturingDiagnosticsResult(),
         ManufacturingMutationResult(), ManufacturingEffects(), ManufacturingCacheReceipt())
     return proposal, result, bounds, dimensions, source[KEY][flatcheck.RECORD]['seat_mm']
+
+
+def replay_hole_defaults(snapshot, *, defaults, anchor_faces):
+    """Replay a confirmed derived profile without issuing new pair consent."""
+    flat = snapshot[KEY]['version'] == FLAT_VERSION
+    record = FLAT_RECORD if flat else RECORD
+    version = FLAT_VERSION if flat else VERSION
+    source, v25, prior = _validate(snapshot, flat=flat)
+    row = deepcopy(snapshot[KEY][record])
+    body_rows = row['body_screw_rows']
+
+    def qualification(checked, view):
+        try:
+            common._validated_export_rows(
+                checked, view, body_rows, l_profile=view.strips[0].x_profile,
+                primary_style='flat' if flat else 'l',
+            )
+        except ValueError as exc:
+            return str(exc)
+        return None
+
+    previous_blocker = qualification(v25, prior)
+    proposal, edited, old_check, new_check = lcheck._replay_hole_defaults_with_views(
+        source, defaults=defaults, anchor_faces=anchor_faces,
+    )
+    edited_v25, current = _view(edited, body_rows, flat=flat)
+
+    def body_ops(view, baseline):
+        existing = baseline.body.render_data.scene.primitives
+        return tuple(op for op in view.body.render_data.scene.primitives if op not in existing)
+
+    if (not parent._same_detached_geometry(prior, current)
+            or body_ops(prior, old_check) != body_ops(current, new_check)):
+        raise ValueError('WIRE_PULL_MIXED_PRIMARY_FORMAL_PHYSICAL_SOURCE_CHANGED')
+    if qualification(edited_v25, current) != previous_blocker:
+        raise ValueError('WIRE_PULL_MIXED_PRIMARY_FORMAL_DEFAULTS_QUALIFICATION_CHANGED')
+    row['parent_sha256'] = _digest(edited)
+    row['physical_sha256'] = common._physical_digest(current, edited_v25)
+    row['record_sha256'] = _digest({key: value for key, value in row.items() if key != 'record_sha256'})
+    result = deepcopy(edited)
+    result[KEY].update(version=version, **{record: row})
+    return proposal, result

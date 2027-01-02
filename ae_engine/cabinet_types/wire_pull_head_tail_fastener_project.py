@@ -192,3 +192,23 @@ def withdraw_cover(snapshot, *, expected_snapshot, identity):
     return edit_cover(
         base, expected_snapshot=base, identity=identity, enabled=False,
     )
+
+def replay_hole_defaults(snapshot, *, defaults, anchor_faces):
+    """Replay the existing CHECK inputs through the same overlay/band owners."""
+    from .wire_pull_project import propose_wire_pull_hole_defaults
+
+    base, _, _, old_check = validate(snapshot)
+    proposal, edited = propose_wire_pull_hole_defaults(
+        base, expected_snapshot=base, defaults=defaults, anchor_faces=anchor_faces,
+    )
+    row = snapshot[KEY][RECORD]
+    result = confirm(
+        edited, expected_snapshot=edited, identity=old_check.identity,
+        band_id=row["band_id"], band_polygon_uv=row["band_polygon_uv"],
+        centerline_uv=row["centerline_uv"], overlay_joint=old_check.joint,
+    )
+    new = result[KEY][RECORD]
+    if any(_encode(new[key]) != _encode(row[key]) for key in _FIELDS
+           if key not in ("base_sha256", "record_sha256")):
+        raise ValueError("WIRE_PULL_HEAD_TAIL_FASTENER_BAND_SOURCE_CHANGED")
+    return proposal, result

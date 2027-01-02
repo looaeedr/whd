@@ -185,3 +185,88 @@ def test_folded_pair_formal_confirmation_reopens_one_dxf_without_unlocking_check
         reopened, expected_snapshot=reopened) == check
     assert stamp(check_path) == check_stamp and stamp(result) == result_stamp
     assert not (tmp_path/'forged.p6fold').exists() and not (tmp_path/'split').exists()
+
+
+def _anchored_folded_sources(folder):
+    from dataclasses import replace
+
+    spec = WirePullBoxSpec(710, 411, 223, 4)
+    mark = CircleFeature(2., FeatureAnchor.ABSOLUTE_FINISHED_FACE, Vec2(165,62), layer='MARKING')
+    proposal = api.propose_wire_pull_holes(
+        spec, replace(api.wire_pull_default_hole_options(), anchor=True), manual=(('box_body',(mark,)),))
+    base = api.build_wire_pull_project_snapshot(spec, api.set_wire_pull_left_opening(proposal, flat_bounds=(65,20,125,70)))
+    fold = api.confirm_wire_pull_operator_folded_cover_check(
+        base, face='left', edge='u_min', axis='X', angle=-90, relation='OVERLAY',
+        fold_length=27, core_length=180, span=100, thickness=5)
+    fold_path = write_project(folder/'fold-input.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': fold})
+    _, view, _ = api.project_wire_pull_folded_cover_check_view(fold)
+    joint = next(j for j in view.geometry.joints if j.subject_part == 'left-folded-cover')
+    args = dict(identity=('box_body','left'), group_id='explicit-formal-test', overlay_joint=joint)
+    check = api.confirm_wire_pull_left_folded_cover_fixed_pair_check_source(
+        fold_path, expected_source_sha256=sha256(fold_path.read_bytes()).hexdigest(),
+        host_feature=CircleFeature(5.3,FeatureAnchor.ABSOLUTE_FINISHED_FACE,Vec2(150,80)),
+        cover_feature=api.build_wire_pull_left_pair_cover_slot_feature(u=152,v=80,width_mm=9,length_mm=13,rotation_deg=90), **args)
+    check_path = write_project(folder/'pair-input.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': check})
+    formal = api.confirm_wire_pull_left_folded_cover_manufacturing_source(
+        check_path, expected_source_sha256=sha256(check_path.read_bytes()).hexdigest(),
+        manufacturing_confirmed=True, **args)
+    return fold, check, formal
+
+
+def test_folded_cover_default_edit_keeps_existing_pair_and_formal_scope(tmp_path):
+    import ezdxf
+    import pytest
+    from ae_engine.cabinet_types.wire_pull_folded_cover_project import _digest
+    from gui_modules.project_actions import _source_view_result
+
+    sources = _anchored_folded_sources(tmp_path)
+    for v, old in zip((8,34,35),sources):
+        before = write_project(tmp_path/f'before-{v}.p6fold', {'schema':PROJECT_SCHEMA,'snapshot':old})
+        raw = before.read_bytes()
+        old = read_project(before)['snapshot']
+        defaults = dict(old['wire_pull_standard']['options']['defaults'], anchor_near=110.)
+        assert api.supports_wire_pull_hole_defaults_source(old)
+        proposal, new = api.propose_wire_pull_hole_defaults(
+            old, expected_snapshot=old, defaults=defaults, anchor_faces=(('lid','outer'),))
+        row = new['wire_pull_standard']
+        assert row['version'] == v and row['options']['defaults']['anchor_near'] == 110.
+        assert [(m.part_key,m.face_id) for m in proposal.members if m.kind=='anchor'] == [('lid','outer')]*4
+        for key in ('spec','manual','overrides','additions','removed','sizes'):
+            assert row[key] == old['wire_pull_standard'][key]
+        for record, hash_keys in (
+            ('folded_cover_check', {'base_sha256'}),
+            ('folded_cover_fixed_pair_check', {'base_sha256','record_sha256'}),
+            ('left_folded_cover_manufacturing', {'check_source_sha256','pair_record_sha256','record_sha256'}),
+        ):
+            if record in row:
+                assert {k:t for k,t in row[record].items() if k not in hash_keys} == {k:t for k,t in old['wire_pull_standard'][record].items() if k not in hash_keys}
+        after = write_project(tmp_path/f'after-{v}.p6fold', {'schema':PROJECT_SCHEMA,'snapshot':new})
+        assert read_project(after)['snapshot'] == new
+        view0,b0 = _source_view_result(None,old)
+        view1,b1 = _source_view_result(None,new)
+        assert b0 == b1 and view0.geometry.joints == view1.geometry.joints
+        assert view0.diagnostics.warnings == view1.diagnostics.warnings
+        assert {p.part_key for p in view0.geometry.parts if p.render_data.scene.primitives != view1.geometry.part(p.part_key).render_data.scene.primitives} == {'box_body','lid'}
+        if v == 35:
+            for path in (before,after):
+                receipt=api.inspect_wire_pull_saved_export(path)
+                assert receipt.composed_output and receipt.manufacturing_blocker is None
+                output=tmp_path/(path.stem+'.dxf')
+                result=api.save_wire_pull_saved_project_composed_dxf(path,output,expected_source_sha256=receipt.source_sha256)
+                assert len(result.sheets)==5
+                doc=ezdxf.readfile(output)
+                assert doc.units==4 and not doc.audit().errors
+        else:
+            output=tmp_path/f'blocked-{v}.dxf'
+            with pytest.raises(ValueError,match='CHECK_ONLY'):
+                api.save_wire_pull_saved_project_composed_dxf(after,output,expected_source_sha256=sha256(after.read_bytes()).hexdigest())
+            assert not output.exists()
+        assert before.read_bytes()==raw
+    with pytest.raises(ValueError,match='SOURCE_CHANGED'):
+        api.propose_wire_pull_hole_defaults(sources[-1],expected_snapshot={},defaults=defaults)
+    forged=deepcopy(sources[-1])
+    record=forged['wire_pull_standard']['left_folded_cover_manufacturing']
+    record['pair_record_sha256']='0'*64
+    record['record_sha256']=_digest({k:v for k,v in record.items() if k!='record_sha256'})
+    with pytest.raises(ValueError,match='CHECK_SOURCE_CHANGED'):
+        api.propose_wire_pull_hole_defaults(forged,expected_snapshot=forged,defaults=defaults)

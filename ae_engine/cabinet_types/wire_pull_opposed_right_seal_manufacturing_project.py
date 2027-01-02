@@ -121,3 +121,21 @@ def project_workspace(snapshot):
     _, bounds = project_wire_pull_opening_controls(base)
     proposal, _, geometry, _ = _qualify(base, preview)
     return check_owner._workspace(proposal, geometry, bounds)
+
+
+def replay_hole_defaults(snapshot, *, defaults, anchor_faces):
+    """Rebind old consent only after proving the same physical seal pair."""
+    checked = _confirmed_check(snapshot)
+    base, row, prior = check_owner.validate(checked)
+    if not row['enabled']:
+        raise ValueError(_PREFIX + 'ENABLED_SEAL_REQUIRED')
+    _qualify(base, prior)
+    proposal, edited_check, edited_base, current = check_owner._replay_validated_hole_defaults(
+        base, row, prior, defaults=defaults, anchor_faces=anchor_faces)
+    _qualify(edited_base, current)
+    consent = deepcopy(_decode(snapshot)[KEY][RECORD])
+    consent['confirmed_check_sha256'] = _digest(edited_check)
+    consent['record_sha256'] = _digest({k: v for k, v in consent.items() if k != 'record_sha256'})
+    result = deepcopy(edited_check)
+    result[KEY].update(version=VERSION, **{RECORD: consent})
+    return proposal, result

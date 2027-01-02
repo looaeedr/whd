@@ -84,3 +84,60 @@ def test_wrong_runtime_left_joint_refused_before_publication(tmp_path, monkeypat
     with pytest.raises(ValueError,match='WIRE_PULL_SAVED_PHYSICAL_IDENTITY_CHANGED'):
         api.save_wire_pull_saved_project_dxf(path,out,expected_source_sha256=receipt.source_sha256,overwrite=True)
     assert fingerprint()==before
+
+
+def test_saved_rear_left_hole_defaults_replay_existing_pair_and_overlay(tmp_path):
+    from copy import deepcopy
+    from collections import Counter
+    from ezdxf.lldxf.tagwriter import TagCollector
+    fixture=Path(__file__).parent/'fixtures'/'issue3508_wire_pull_rear_fixed_pairs_v3.p6fold'
+    base=read_project(fixture)['snapshot']
+    source=api.edit_wire_pull_left_flat_cover_source(base,enabled=True,cover_thickness_mm=4)
+    def save(name,snapshot):
+        p=write_project(tmp_path/(name+'.p6fold'),{'schema':PROJECT_SCHEMA,'snapshot':snapshot})
+        assert read_project(p)['snapshot']==snapshot
+        return p
+    path=save('original',source)
+    data=path.read_bytes()
+    saved=read_project(path)['snapshot']
+    defaults=dict(saved['wire_pull_standard']['options']['defaults'],anchor_near=110.)
+    faces=(('lid','outer'),)
+    proposal,candidate=api.propose_wire_pull_hole_defaults(saved,expected_snapshot=saved,
+        defaults=defaults,anchor_faces=faces)
+    _,edited_base=api.propose_wire_pull_hole_defaults(base,expected_snapshot=base,
+        defaults=defaults,anchor_faces=faces)
+    expected=api.edit_wire_pull_left_flat_cover_source(edited_base,enabled=True,cover_thickness_mm=4)
+    assert candidate==expected and candidate['wire_pull_standard']['version']==7
+    assert proposal==api.restore_wire_pull_project_snapshot(candidate)[0]
+    assert api.edit_wire_pull_left_flat_cover_source(candidate,enabled=False)==edited_base
+    row=candidate['wire_pull_standard']; prior=saved['wire_pull_standard']
+    for key in ('rear_fixed_holes','left_flat_cover','rear_flat_cover','manual','spec'):
+        assert row[key]==prior[key]
+    assert len([m for m in proposal.members if m.kind=='anchor' and m.part_key=='lid'])==4
+    target=save('edited',candidate)
+    def output(p,snapshot,folder):
+        r=api.inspect_wire_pull_saved_export(p,expected_snapshot=snapshot)
+        assert r.manufacturing_blocker is None and len(r.part_keys)==6
+        paths=api.save_wire_pull_saved_project_dxf(p,tmp_path/folder,expected_source_sha256=r.source_sha256)
+        result={}
+        for part,file in paths.items():
+            doc=ezdxf.readfile(file);assert doc.units==4 and not doc.audit().errors
+            result[part]=doc
+        return result
+    old,new=output(path,saved,'old'),output(target,candidate,'new')
+    assert old.keys()==new.keys()
+    def tags(doc,skip):
+        return Counter(repr([(t.code,t.value) for t in TagCollector.dxftags(e) if t.code not in (5,330)])
+            for e in doc.modelspace() if not (skip and e.dxftype()=='CIRCLE' and e.dxf.layer=='CUTTING' and e.dxf.radius==8.))
+    for part in old:
+        assert tags(old[part],part in ('box_body','lid'))==tags(new[part],part in ('box_body','lid'))
+    def anchors(doc):
+        return sum(e.dxf.layer=='CUTTING' and e.dxf.radius==8. for e in doc.modelspace().query('CIRCLE'))
+    assert anchors(old['box_body'])-anchors(new['box_body'])==4
+    assert anchors(new['lid'])-anchors(old['lid'])==4
+    bad=deepcopy(saved);bad['wire_pull_standard']['rear_fixed_holes']['joint_id']='wrong'
+    with pytest.raises(ValueError):
+        api.propose_wire_pull_hole_defaults(bad,expected_snapshot=bad,defaults=defaults)
+    with pytest.raises(ValueError,match='SOURCE_CHANGED'):
+        api.propose_wire_pull_hole_defaults(saved,expected_snapshot=candidate,defaults=defaults)
+    assert path.read_bytes()==data

@@ -388,3 +388,67 @@ def test_saved_shared_parent_fold_preserves_physical_source_and_original_admissi
 def test_saved_single_seam_fold_callbacks_keep_original_owner(tmp_path,version):
     from tests.test_issue3509_left_mixed_strip_project import _assert_saved_mixed_fold_callbacks
     _assert_saved_mixed_fold_callbacks(tmp_path,version)
+
+
+@pytest.mark.parametrize('kind', ['qualified-u','check-u','explicit-l'])
+def test_saved_left_shared_strip_defaults_replay_same_profile_and_qualification(tmp_path, kind):
+    import ezdxf
+    from collections import Counter
+    from ezdxf.lldxf.tagwriter import TagCollector
+    base = make(25.,3.)
+    dia = 5.1 if kind == 'check-u' else 5.3
+    screws = (StripScrewPlacement('a',0,117.,180.,9.,13.,0,dia),
+              StripScrewPlacement('b',1,143.,180.,9.,13.,90,dia))
+    inputs = dict(identity=('box_body','left'),seam_u=130.,strip_thickness_mm=2.,
+                  cover_thickness_mm=2.,screws=screws)
+    if kind == 'explicit-l':
+        inputs['profile']=(Segment(12.,-90.,phase6_key='left_leg'),
+                           Segment(48.,core='W',phase6_key='seat'))
+    old, original_view = api.confirm_wire_pull_left_shared_opening_strip_check(
+        base,expected_snapshot=base,**inputs)
+    path = write_project(tmp_path/'old.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':old})
+    data = path.read_bytes(), path.stat().st_mtime_ns
+    source = read_project(path)['snapshot']
+    defaults = dict(source['wire_pull_standard']['options']['defaults'],anchor_near=110.)
+    faces = (('lid','outer'),)
+    proposal,candidate = api.propose_wire_pull_hole_defaults(source,expected_snapshot=source,
+        defaults=defaults,anchor_faces=faces)
+    _, edited_base = api.propose_wire_pull_hole_defaults(base,expected_snapshot=base,
+        defaults=defaults,anchor_faces=faces)
+    expected,_ = api.confirm_wire_pull_left_shared_opening_strip_check(
+        edited_base,expected_snapshot=edited_base,**inputs)
+    assert candidate==expected
+    assert api.withdraw_wire_pull_left_shared_opening_strip_check(candidate)==edited_base
+    target=write_project(tmp_path/'new.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':candidate})
+    reopened=read_project(target)['snapshot']
+    edited_view=api.project_wire_pull_left_shared_opening_strip_check_view(reopened)
+    assert edited_view.strip.world_triangles==original_view.strip.world_triangles
+    assert tuple(c.world_triangles for c in edited_view.covers)==tuple(c.world_triangles for c in original_view.covers)
+    assert edited_view.screw_pairs==original_view.screw_pairs and edited_view.end_contacts==original_view.end_contacts
+    assert len([m for m in proposal.members if m.kind=='anchor' and m.part_key=='lid'])==4
+    if kind=='qualified-u':
+        docs=[]
+        for p,name in ((path,'old.dxf'),(target,'new.dxf')):
+            receipt=api.inspect_wire_pull_saved_export(p)
+            assert receipt.manufacturing_blocker is None and len(receipt.part_keys)==7 and receipt.composed_output
+            dest=tmp_path/name
+            api.save_wire_pull_saved_project_composed_dxf(p,dest,expected_source_sha256=receipt.source_sha256)
+            doc=ezdxf.readfile(dest); assert doc.units==4 and not doc.audit().errors
+            docs.append(doc)
+        def non_anchor(doc):
+            return Counter(repr([(t.code,t.value) for t in TagCollector.dxftags(e) if t.code not in (5,330)])
+                for e in doc.modelspace() if not (e.dxftype()=='CIRCLE' and e.dxf.layer=='CUTTING' and e.dxf.radius==8.))
+        assert non_anchor(docs[0])==non_anchor(docs[1])
+    else:
+        blocker = ('WIRE_PULL_SHARED_OPENING_STRIP_PROFILE_CHECK_ONLY' if kind=='explicit-l'
+                   else 'WIRE_PULL_SHARED_OPENING_STRIP_CHECK_ONLY')
+        for p in (path,target):
+            with pytest.raises(ValueError,match=blocker):
+                api.inspect_wire_pull_saved_export(p)
+    record = ('left_shared_opening_strip_profile_check' if kind=='explicit-l' else 'left_shared_opening_strip_check')
+    wrong=deepcopy(source); wrong['wire_pull_standard'][record]['base_sha256']='0'*64
+    with pytest.raises(ValueError,match='SOURCE_CHANGED|RECORD_CHANGED'):
+        api.propose_wire_pull_hole_defaults(wrong,expected_snapshot=wrong,defaults=defaults)
+    with pytest.raises(ValueError,match='SOURCE_CHANGED'):
+        api.propose_wire_pull_hole_defaults(source,expected_snapshot=candidate,defaults=defaults)
+    assert (path.read_bytes(),path.stat().st_mtime_ns)==data

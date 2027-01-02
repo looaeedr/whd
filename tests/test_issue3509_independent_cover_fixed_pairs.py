@@ -182,3 +182,71 @@ def _verify_dxf_rows(rows, check):
                                                   verify_all_marking_circles=True)
         assert result.ok, result.issues
         print(key, Path(path).name, 'DXF reopen PASS', flush=True)
+
+
+def _anchored_two_sources():
+    from dataclasses import replace
+
+    spec, original, _, _ = _source()
+    original = api.propose_wire_pull_holes(spec, replace(original.options, anchor=True), manual=original.manual)
+    base = api.build_wire_pull_project_snapshot(spec, api.set_wire_pull_left_split_openings(original, openings=WIDE_OPENINGS))
+    zero = _covers(base, WIDE)
+    one = _confirm(zero, 'slice-a', A)
+    both = _confirm(one, 'slice-b', B, first_rotation_deg=90)
+    remaining = api.withdraw_wire_pull_left_independent_cover_check_source(both, expected_snapshot=both, opening_id='slice-a')
+    return zero, one, both, remaining
+
+
+def test_two_cover_default_edit_preserves_saved_pairs_and_check_scope(tmp_path):
+    import ezdxf
+    from ae_engine.cabinet_types.wire_pull_independent_cover_project import KEY, RECORD
+    from ae_engine.cabinet_types.wire_pull_folded_cover_project import _digest
+    from gui_modules.project_actions import _source_view_result
+
+    sources = _anchored_two_sources()
+    for index, original in enumerate(sources):
+        old_path = write_project(tmp_path / f'before-{index}.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': original})
+        old = read_project(old_path)['snapshot']
+        old_bytes = old_path.read_bytes()
+        defaults = dict(old[KEY]['options']['defaults'], anchor_near=110.)
+        assert api.supports_wire_pull_hole_defaults_source(old)
+        proposal, candidate = api.propose_wire_pull_hole_defaults(
+            old, expected_snapshot=old, defaults=defaults, anchor_faces=(('lid','outer'),))
+        assert candidate[KEY]['version'] == 14
+        assert candidate[KEY]['options']['defaults']['anchor_near'] == 110.
+        assert [(m.part_key, m.face_id) for m in proposal.members if m.kind == 'anchor'] == [('lid','outer')]*4
+        for key in ('spec','manual','overrides','additions','removed','sizes'):
+            assert candidate[KEY][key] == old[KEY][key]
+        for key in ('placements','ordinary_fixed_pairs'):
+            assert candidate[KEY][RECORD].get(key) == old[KEY][RECORD].get(key)
+        new_path = write_project(tmp_path / f'after-{index}.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': candidate})
+        assert read_project(new_path)['snapshot'] == candidate
+        v0,b0 = _source_view_result(None,old)
+        v1,b1 = _source_view_result(None,candidate)
+        assert b0 == b1 and v0.geometry.joints == v1.geometry.joints
+        assert v0.diagnostics.warnings == v1.diagnostics.warnings
+        assert {p.part_key for p in v0.geometry.parts if p.render_data.scene.primitives != v1.geometry.part(p.part_key).render_data.scene.primitives} == {'box_body','lid'}
+        if index == 2:
+            for path in (old_path,new_path):
+                receipt = api.inspect_wire_pull_saved_export(path)
+                assert receipt.composed_output and receipt.manufacturing_blocker is None
+                output = tmp_path / (path.stem + '.dxf')
+                result = api.save_wire_pull_saved_project_composed_dxf(path,output,expected_source_sha256=receipt.source_sha256)
+                assert len(result.sheets) == 6
+                doc = ezdxf.readfile(output)
+                assert doc.units == 4 and not doc.audit().errors
+        else:
+            output = tmp_path / f'blocked-{index}.dxf'
+            with pytest.raises(ValueError, match='CHECK_ONLY'):
+                api.save_wire_pull_saved_project_composed_dxf(new_path,output,expected_source_sha256=sha256(new_path.read_bytes()).hexdigest())
+            assert not output.exists()
+        assert old_path.read_bytes() == old_bytes
+    old = sources[2]
+    with pytest.raises(ValueError, match='SOURCE_CHANGED'):
+        api.propose_wire_pull_hole_defaults(old,expected_snapshot={},defaults=defaults)
+    forged = deepcopy(old)
+    row = forged[KEY][RECORD]
+    row['base_sha256'] = '0'*64
+    row['record_sha256'] = _digest({k:v for k,v in row.items() if k!='record_sha256'})
+    with pytest.raises(ValueError, match='SOURCE_CHANGED'):
+        api.propose_wire_pull_hole_defaults(forged,expected_snapshot=forged,defaults=defaults)

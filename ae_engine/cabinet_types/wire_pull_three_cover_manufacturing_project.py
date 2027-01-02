@@ -122,3 +122,48 @@ def confirm_withdrawal(snapshot, *, expected_snapshot, opening_id, withdrawal_co
     from .wire_pull_saved_export import _saved_three_independent_cover_rows
     _saved_three_independent_cover_rows(result)
     return result
+
+
+def _require_same_pairs(before, after, blocker):
+    if (before.opening_ids != after.opening_ids
+            or before.fixed_pairs != after.fixed_pairs
+            or before.geometry.joints != after.geometry.joints):
+        raise ValueError(blocker)
+
+
+def replay_hole_defaults(snapshot, *, defaults, anchor_faces):
+    """Revalidate only existing signed-off pair and withdrawal sources."""
+    from .wire_pull_project import propose_wire_pull_hole_defaults
+    from .wire_pull_saved_export import _saved_three_independent_cover_rows
+
+    _saved_three_independent_cover_rows(snapshot)
+    if snapshot[KEY]["version"] == WITHDRAWAL_VERSION:
+        _, _, before = validate_withdrawal(snapshot)
+        original = deepcopy(snapshot)
+        row = original[KEY].pop(WITHDRAWAL_RECORD)
+        original[KEY]["version"] = VERSION
+        proposal, edited = propose_wire_pull_hole_defaults(
+            original, expected_snapshot=original, defaults=defaults, anchor_faces=anchor_faces,
+        )
+        row["formal_source_sha256"] = _digest(edited)
+        row["record_sha256"] = _digest({k: v for k, v in row.items() if k != "record_sha256"})
+        result = deepcopy(edited)
+        result[KEY]["version"] = WITHDRAWAL_VERSION
+        result[KEY][WITHDRAWAL_RECORD] = row
+        _, _, after = validate_withdrawal(result)
+        _require_same_pairs(before, after, WITHDRAWAL_CHANGED)
+    else:
+        checked, _, before = validate(snapshot)
+        proposal, edited = propose_wire_pull_hole_defaults(
+            checked, expected_snapshot=checked, defaults=defaults, anchor_faces=anchor_faces,
+        )
+        row = deepcopy(snapshot[KEY][RECORD])
+        row["confirmed_check_sha256"] = _digest(edited)
+        row["record_sha256"] = _digest({k: v for k, v in row.items() if k != "record_sha256"})
+        result = deepcopy(edited)
+        result[KEY]["version"] = VERSION
+        result[KEY][RECORD] = row
+        _, _, after = validate(result)
+        _require_same_pairs(before, after, CHANGED)
+    _saved_three_independent_cover_rows(result)
+    return proposal, result

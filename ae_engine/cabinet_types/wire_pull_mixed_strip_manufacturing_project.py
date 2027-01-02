@@ -348,3 +348,39 @@ def resolve_l_pairs(snapshot, *, expected_snapshot, body_screw_rows):
     _layout(strips, body_screw_rows, primary_id='left_mixed_l_strip_primary')
     return resolve_l_primary(source, expected_snapshot=source, identity=HOST,
                              profile=profile, body_screw_rows=body_screw_rows)
+
+
+def replay_hole_defaults(snapshot, *, defaults, anchor_faces):
+    """Keep the authenticated consent and same physical pair set."""
+    source, prior = validate(snapshot)
+    row = deepcopy(snapshot[KEY][RECORD])
+    body_rows = row['body_screw_rows']
+
+    def qualification(checked, view):
+        try:
+            _validated_export_rows(checked, view, body_rows)
+        except ValueError as exc:
+            return str(exc)
+        return None
+
+    previous_blocker = qualification(source, prior)
+    proposal, edited, old_check, new_check = check._replay_hole_defaults_with_views(
+        source, defaults=defaults, anchor_faces=anchor_faces,
+    )
+    current = _solve(edited, body_rows)
+
+    def added_body_ops(view, baseline):
+        existing = baseline.body.render_data.scene.primitives
+        return tuple(op for op in view.body.render_data.scene.primitives if op not in existing)
+
+    if (not check._same_detached_geometry(prior, current)
+            or added_body_ops(prior, old_check) != added_body_ops(current, new_check)):
+        raise ValueError('WIRE_PULL_MIXED_FORMAL_PHYSICAL_SOURCE_CHANGED')
+    if qualification(edited, current) != previous_blocker:
+        raise ValueError('WIRE_PULL_MIXED_FORMAL_DEFAULTS_QUALIFICATION_CHANGED')
+    row['confirmed_check_sha256'] = _digest(edited)
+    row['physical_sha256'] = _physical_digest(current, edited)
+    row['record_sha256'] = _digest({key: value for key, value in row.items() if key != 'record_sha256'})
+    candidate = deepcopy(edited)
+    candidate[KEY].update(version=VERSION, **{RECORD: row})
+    return proposal, candidate

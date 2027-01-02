@@ -163,7 +163,13 @@ def _ci_focus_plan(selectors: tuple[str, ...]) -> tuple[int, str]:
         raise ValueError("CI_PR_FOCUS_SELECTORS_INVALID")
     digest = sha256(json.dumps(selectors, ensure_ascii=False,
                                separators=(",", ":")).encode("utf-8")).hexdigest()
-    return min(len(selectors), 6), digest
+    # Product PR #3757 selected 29 whole test files. Six round-robin
+    # lanes saturated the existing 45-minute runner limit (two canceled).
+    # Wide diffs get additional independent lanes, still six concurrent
+    # runners in the workflow. For up to 36 selectors this assigns at most
+    # two whole files per lane; retain the six-lane small-diff behavior.
+    count = min(len(selectors), max(6, min(18, (len(selectors) + 1) // 2)))
+    return count, digest
 
 
 def _ci_focus_partition(selectors, index, count, digest):

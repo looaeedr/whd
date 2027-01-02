@@ -233,3 +233,24 @@ def test_focus_lane_cli_recomputes_original_selection_and_refuses_wrong_digest(m
     assert quick_test.main(["--ci-pr","--focus-lane","0"])==2
     assert quick_test.main(["--test",files[0],"--focus-lane","0","--focus-count",str(count),
                             "--focus-sha256",digest])==2
+
+
+
+def test_observed_wide_focused_timeout_keeps_all_whole_selectors():
+    """PR 3757 had 29 files, including slow native Main; never drop coverage."""
+    selectors = tuple(f"tests/test_group_{i}.py" for i in range(29))
+    count, digest = quick_test._ci_focus_plan(selectors)
+    assert count == 15
+    lanes = tuple(quick_test._ci_focus_partition(selectors, i, count, digest)
+                  for i in range(count))
+    assert all(1 <= len(lane) <= 2 for lane in lanes)
+    assert sorted(x for lane in lanes for x in lane) == sorted(selectors)
+    assert sum(map(len, lanes)) == len(selectors)
+    # The original six runners remain the concurrency limit; broad exact
+    # feedback simply runs additional independent waves without longer jobs.
+    from pathlib import Path
+    workflow = Path(__file__).resolve().parents[2] / ".github/workflows/whd-product-regression.yml"
+    text = workflow.read_text("utf-8")
+    block = text.split("  focused-preflight:", 1)[1].split("  canonical-collection:", 1)[0]
+    assert "max-parallel: 6" in block and "timeout-minutes: 45" in block
+    assert quick_test._ci_focus_plan(tuple(f"tests/test_group_{i}.py" for i in range(60)))[0] == 18

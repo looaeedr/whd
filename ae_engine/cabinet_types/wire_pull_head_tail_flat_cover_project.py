@@ -303,3 +303,37 @@ def edit(snapshot, *, expected_snapshot, identity, enabled):
     if enabled:
         return confirm(snapshot, expected_snapshot=expected_snapshot, identity=identity)
     return withdraw(snapshot, expected_snapshot=expected_snapshot, identity=identity)
+
+def replay_hole_defaults(snapshot, *, defaults, anchor_faces):
+    """Rebuild the authenticated single overlay without granting manufacturing."""
+    from .wire_pull_project import propose_wire_pull_hole_defaults
+
+    base, _, prior = validate(snapshot)
+    proposal, edited = propose_wire_pull_hole_defaults(
+        base, expected_snapshot=base, defaults=defaults, anchor_faces=anchor_faces,
+    )
+    result = confirm(edited, expected_snapshot=edited, identity=prior.identity)
+    old_row, row = snapshot[KEY][RECORD], result[KEY][RECORD]
+    if any(_encode(row[key]) != _encode(old_row[key]) for key in _FIELDS
+           if key not in ("base_sha256", "record_sha256")):
+        raise ValueError("WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_CHANGED")
+    return proposal, result
+
+
+def replay_dual_hole_defaults(snapshot, *, defaults, anchor_faces):
+    """Replay both existing overlay owners, retaining their exact saved intent."""
+    from .wire_pull_project import propose_wire_pull_hole_defaults
+
+    base, _, _ = _dual_validate(snapshot)
+    proposal, edited = propose_wire_pull_hole_defaults(
+        base, expected_snapshot=base, defaults=defaults, anchor_faces=anchor_faces,
+    )
+    rows = []
+    for old_row in snapshot[KEY][DUAL_RECORD]["covers"]:
+        single = confirm(edited, expected_snapshot=edited, identity=tuple(old_row["identity"]))
+        row = single[KEY][RECORD]
+        if any(_encode(row[key]) != _encode(old_row[key]) for key in _FIELDS
+               if key not in ("base_sha256", "record_sha256")):
+            raise ValueError("WIRE_PULL_HEAD_TAIL_FLAT_COVER_SOURCE_CHANGED")
+        rows.append(row)
+    return proposal, _dual_pack(edited, rows)

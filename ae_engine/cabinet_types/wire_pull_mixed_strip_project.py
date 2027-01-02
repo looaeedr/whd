@@ -222,3 +222,34 @@ def _project_workspace(base, check):
         ManufacturingMutationResult(), ManufacturingEffects(), ManufacturingCacheReceipt(),
     )
     return proposal, result, bounds, (*(high-low for low, high in envelope), proposal.spec.thickness)
+
+
+def _same_detached_geometry(prior, current):
+    return all(getattr(prior, key) == getattr(current, key) for key in (
+        'opening_uv', 'primary_axis', 'span_intervals_uv', 'strips', 'covers',
+        'cover_seats', 'host_contacts', 'junction_contacts', 'screw_pairs',
+    ))
+
+
+def _replay_hole_defaults_with_views(snapshot, *, defaults, anchor_faces):
+    from .wire_pull_project import propose_wire_pull_hole_defaults
+
+    base, prior = validate(snapshot)
+    row = snapshot[KEY][RECORD]
+    proposal, edited = propose_wire_pull_hole_defaults(
+        base, expected_snapshot=base, defaults=defaults, anchor_faces=anchor_faces,
+    )
+    candidate, current = confirm(
+        edited, expected_snapshot=edited, identity=_IDENTITY,
+        **{key: row[key] for key in _OPERANDS},
+    )
+    if not _same_detached_geometry(prior, current):
+        raise ValueError(_PREFIX + 'PHYSICAL_IDENTITY_CHANGED')
+    return proposal, candidate, prior, current
+
+
+def replay_hole_defaults(snapshot, *, defaults, anchor_faces):
+    proposal, candidate, _, _ = _replay_hole_defaults_with_views(
+        snapshot, defaults=defaults, anchor_faces=anchor_faces,
+    )
+    return proposal, candidate

@@ -229,17 +229,17 @@ def test_measured_rebalance_keeps_all_exact_selectors_unchanged_and_whole():
     # Product run 52739255573: lane 8 timed out at 99% and lane 9 had
     # only 121s of budget. Relocate two whole measured suites; no split.
     for selector, owner in (
-        ("tests/test_issue3509_left_mixed_strip_main.py", 2),
+        ("tests/test_issue3509_left_mixed_strip_main.py", 8),
         ("tests/test_issue3509_left_mixed_strip_project.py", 3),
         # Run 52764249321: three original lanes timed out; move complete files.
         ("tests/test_issue3509_right_full_pairs_withdrawal_main.py", 4),
-        ("tests/test_issue3508_left_cover_seal_pairs_check.py", 15),
+        ("tests/test_issue3508_left_cover_seal_pairs_check.py", 14),
         ("tests/test_issue3509_left_shared_opening_strip_project.py", 10),
         ("tests/test_issue3508_primary_part_dimensions_and_angles.py", 13),
         # Run 52818190962: exact lane 13 timeout at 99%, lane 3 above
         # 1989s. Measured complete suites move to lanes with headroom.
         ("tests/test_issue3508_head_tail_flat_cover_check_main.py", 8),
-        ("tests/test_issue3508_manual_hole_editor_source.py", 11),
+        ("tests/test_issue3508_manual_hole_editor_source.py", 5),
         ("tests/test_issue3508_opposed_right_seal_composed.py", 15),
         ("tests/test_issue3508_left_fixed_pair_main.py", 5),
         # Run 52859566892 lane 4 timeout at 99%, reallocate two complete suites.
@@ -254,7 +254,7 @@ def test_measured_rebalance_keeps_all_exact_selectors_unchanged_and_whole():
         ("tests/test_issue3509_flat_withdraw_main.py", 5),
         ("tests/test_issue3508_wire_pull_part_fold_inputs.py", 15),
         # Run 52873026050: lane 10 timeout; measured headroom on lane 6.
-        ("tests/test_issue3508_rear_fixed_pairs_project_persistence.py", 6),
+        ("tests/test_issue3508_rear_fixed_pairs_project_persistence.py", 2),
         # Run 52963208512: exact lane 13 at 99% exit 124, move four
         # measured complete files to lanes 2/12 with confirmed headroom.
         ("tests/test_issue3509_three_cover_check_main.py", 12),
@@ -264,10 +264,22 @@ def test_measured_rebalance_keeps_all_exact_selectors_unchanged_and_whole():
         # Run 52980616392: lane 7 timed out at 99%; whole suite to lane 17.
         ("tests/test_issue3508_opposed_side_covers_main.py", 17),
         # Run 53059999891: lane 17 timed out; smaller whole-file moves.
-        ("tests/test_issue3508_left_fixed_pair_formal_main.py", 7),
+        ("tests/test_issue3508_left_fixed_pair_formal_main.py", 17),
         ("tests/test_issue3508_rear_left_export.py", 4),
         ("tests/test_issue3414_selected_side_frame_marking.py", 4),
         ("tests/test_issue3508_head_tail_fastener_detached_cut.py", 4),
+        ("tests/test_issue3508_rear_fixed_pairs_main_gui.py", 1),
+        ("tests/test_issue3509_wire_pull_fixed_pairs_main.py", 3),
+        ("tests/test_issue3509_mixed_saved_v26_main.py", 9),
+        ("tests/test_issue3508_dual_fastener_main_native.py", 4),
+        ("tests/test_issue3508_primary_source_workspace.py", 12),
+        ("tests/test_issue3508_opposed_right_seal_check.py", 5),
+        ("tests/test_issue3508_folded_preview_drift_main.py", 7),
+        ("tests/test_issue3509_right_strip_saved_source.py", 7),
+        ("tests/test_issue3509_three_cover_selective_main.py", 12),
+        ("tests/test_issue3509_three_cover_formal_composed.py", 11),
+        ("tests/test_issue3508_dual_fastener_main_routing.py", 5),
+        ("tests/test_issue3508_rear_cover_seal_main.py", 2),
     ):
         assert one.count(selector) == 1
         assert [i for i in range(18) if selector in shard_paths(i, 18)] == [owner]
@@ -281,19 +293,18 @@ def test_invalid_shard_fails_closed(index, count):
 
 
 
-def test_eighteen_shard_workflow_keeps_complete_exact_selectors_and_artifact_gate():
+def test_eighteen_shard_workflow_keeps_complete_exact_selectors_and_artifact_gate(tmp_path, monkeypatch):
     # The matrix, execution count and receipt merge must agree. If
     # any JUnit artifact is missing, final acceptance must fail closed.
     workflow = (Path(__file__).resolve().parents[2]
                 / ".github/workflows/whd-product-regression.yml").read_text(encoding="utf-8")
-    # The physical runner launch order may change while the 18 logical
-    # owners and all canonical artifact inputs remain complete.
-    priority = (14, 0, 6, 10, 8, 16, 13, 3, 11, 5, 9, 15, 17,
-                12, 2, 4, 7, 1)
-    assert sorted(priority) == list(range(18))
-    assert sum(index in (14, 15, 16, 17) for index in priority[:13]) >= 2
+    # New capacity preserves the existing exact 18-lane selector contract.
+    priority = (21, 26, 28, 19, 25, 24, 22, 18, 23, 29, 20, 27, 16, 14,
+                0, 6, 10, 8, 13, 3, 11, 5, 9, 15, 17, 12, 2, 4, 7, 1)
+    assert sorted(priority) == list(range(30))
+    assert set(priority[:12]) == set(range(18, 30))
     assert "shard: [" + ", ".join(map(str, priority)) + "]" in workflow
-    assert workflow.count("--shard-count 18") == 2
+    assert workflow.count("--shard-count 30") == 2
     # Collection runs alongside the shards without skipping final case proof.
     assert "needs: [prepare, focused-preflight, test-shard, canonical-collection]" in workflow
     assert workflow.count("needs: [prepare, focused-preflight]") == 2
@@ -303,9 +314,9 @@ def test_eighteen_shard_workflow_keeps_complete_exact_selectors_and_artifact_gat
     assert "--collection-file collection/canonical-collection.txt" in workflow
     assert 'test "$(cat collection/canonical-collection-head.txt)" = ' in workflow
     assert 'test "$COLLECTION_RESULT" = success' in workflow
-    assert "for shard in " + " ".join(str(i) for i in range(18)) + "; do" in workflow
+    assert "for shard in " + " ".join(str(i) for i in range(30)) + "; do" in workflow
     assert "name: whd-ci-shard-" in workflow
-    for i in range(18):
+    for i in range(30):
         assert f"test -s junit/shard-{i}.xml" in workflow
         assert f"--merge-junit junit/shard-{i}.xml" in workflow
 
@@ -332,6 +343,41 @@ def test_eighteen_shard_workflow_keeps_complete_exact_selectors_and_artifact_gat
     seen = Counter(selector for shard in shards for selector in shard)
     assert set(seen) == expected
     assert all(times == 1 for times in seen.values())
+    expanded = [shard_paths(i, 30) for i in range(30)]
+    assert all(expanded)
+    assert Counter(selector for shard in expanded for selector in shard) == seen
+    old_owners = {selector: i for i, shard in enumerate(shards) for selector in shard}
+    new_owners = {selector: i for i, shard in enumerate(expanded) for selector in shard}
+    moves = {path: (old, 18 + offset)
+             for offset, (old, paths) in enumerate(regression._THIRTY_SHARD_DEDICATED_SUITES)
+             for path in paths}
+    assert len(moves) == 17
+    # Repeated lane 8 timeouts and lane 7's measured 2090s require
+    # moving these whole-file selectors into their reserved capacity.
+    assert moves["tests/test_issue3508_head_fastener_v18_main.py"] == (8, 24)
+    assert moves["tests/test_issue3508_folded_preview_drift_main.py"] == (7, 23)
+    assert moves["tests/test_issue3509_right_strip_saved_source.py"] == (7, 23)
+    assert moves["tests/test_issue3509_three_cover_selective_preview.py"] == (7, 23)
+    assert {selector: (owner, new_owners[selector])
+            for selector, owner in old_owners.items() if owner != new_owners[selector]} == moves
+    assert all(path.endswith(".py") and "::" not in path for path in moves)
+
+    # Run 53190994115: expanded full shards accidentally inherited the
+    # generic 900s budget. Exercise the actual runner call, not a duplicate
+    # timeout formula. Only the child pytest process is simulated here.
+    observed = []
+    monkeypatch.setattr(regression, "_tracked_invariants", lambda: {})
+    monkeypatch.setattr(regression, "_source_authority_scan", lambda: None)
+    monkeypatch.setattr(regression, "_run_bridge_guard", lambda: None)
+
+    def expire(command, *, cwd, timeout):
+        observed.append(timeout)
+        raise subprocess.TimeoutExpired(command, timeout)
+
+    monkeypatch.setattr(regression.subprocess, "call", expire)
+    for count in (1, 3, 18, 30):
+        assert regression.run(index=0, count=count, junit_out=tmp_path / "report.xml") == 124
+    assert observed == [900, 900, 2100, 2100]
 
 
 def _workflow_phase_script(workflow, name):
@@ -391,14 +437,14 @@ def test_final_canonical_verifier_uses_stdlib_and_bounded_named_artifacts():
     assert "pip-canonical" not in final
     assert "pip install" not in final
     assert "Verify standard-library-only canonical receipt verifier" in final
-    assert 'for shard in ' + ' '.join(str(i) for i in range(18)) + '; do' in final
+    assert 'for shard in ' + ' '.join(str(i) for i in range(30)) + '; do' in final
     assert 'if [ "${#pids[@]}" -eq 4 ]; then' in final
     assert 'if ! wait "$pid"; then failed=true; fi' in final
     assert 'CI_JUNIT_DOWNLOAD_BATCH_FAILED' in final
     assert 'CI_JUNIT_DOWNLOAD_FAILED shard=' in final
     assert 'timeout 120s gh run download "${GITHUB_RUN_ID}"' in final
     assert '--name "whd-ci-shard-${shard}"' in final
-    assert '--merge-junit junit/shard-17.xml' in final
+    assert '--merge-junit junit/shard-29.xml' in final
     root = Path(__file__).resolve().parents[2]
     subprocess.run(
         [sys.executable, "-S", "-c",
@@ -411,19 +457,20 @@ def test_final_canonical_verifier_uses_stdlib_and_bounded_named_artifacts():
 
 
 def test_eighteen_shard_final_junit_requires_every_file_and_all_green():
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        paths = [root / f"shard-{i}.xml" for i in range(18)]
-        for i, path in enumerate(paths):
-            _report(path, [f"case_{i}"])
-        output = root / "combined.xml"
-        with pytest.raises(ValueError, match="mandatory"):
-            _merge_shard_junit(paths[:-1], 18, output)
-        _merge_shard_junit(paths[::-1], 18, output)
-        assert len(ET.parse(output).getroot().findall(".//testcase")) == 18
-        _report(paths[17], ["case_17"], failing=True)
-        with pytest.raises(ValueError, match="non-green"):
-            _merge_shard_junit(paths, 18, output)
+    for count in (18, 30):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            paths = [root / f"shard-{i}.xml" for i in range(count)]
+            for i, path in enumerate(paths):
+                _report(path, [f"case_{i}"])
+            output = root / "combined.xml"
+            with pytest.raises(ValueError, match="mandatory"):
+                _merge_shard_junit(paths[:-1], count, output)
+            _merge_shard_junit(paths[::-1], count, output)
+            assert len(ET.parse(output).getroot().findall(".//testcase")) == count
+            _report(paths[-1], [f"case_{count - 1}"], failing=True)
+            with pytest.raises(ValueError, match="non-green"):
+                _merge_shard_junit(paths, count, output)
 
 
 

@@ -198,3 +198,77 @@ def test_main_saved_right_corner_check_fresh_open_save_as_reopen(tmp_path, monke
         assert fixture.read_bytes() == original[0]
     finally:
         root.destroy()
+
+
+def test_main_saved_right_corner_check_defaults_keep_review_only(tmp_path, monkeypatch):
+    """Edit the common defaults through the actual saved v38 owner; never export CHECK."""
+    import shutil
+    import pytest
+    from gui import Phase6PrimaryApplication
+
+    fixture = Path(__file__).parent / 'fixtures' / 'issue3509_right_shared_corners_v38.p6fold'
+    source = tmp_path / 'source.p6fold'
+    shutil.copyfile(fixture, source)
+    original = source.read_bytes(), source.stat().st_mtime_ns
+    dest = tmp_path / 'edited.p6fold'
+    active, errors, callbacks, choices = [source], [], [], []
+    monkeypatch.setattr(filedialog, 'askopenfilename', lambda **kw: str(active[0]))
+    monkeypatch.setattr(filedialog, 'askdirectory', lambda **kw: pytest.fail('CHECK opened folder chooser'))
+    monkeypatch.setattr(messagebox, 'showerror', lambda _, msg, **kw: errors.append(msg))
+    monkeypatch.setattr(messagebox, 'showinfo', lambda *a, **kw: None)
+    monkeypatch.setattr(messagebox, 'showwarning', lambda *a, **kw: None)
+    monkeypatch.setattr(messagebox, 'askyesno', lambda *a, **kw: True)
+    monkeypatch.setattr(messagebox, 'askyesnocancel', lambda *a, **kw: False)
+    def picker(**kw):
+        assert 'DXF' not in kw.get('title', '')
+        choices.append(dest)
+        return str(dest)
+    monkeypatch.setattr(filedialog, 'asksaveasfilename', picker)
+    root = tk.Tk(); root.geometry('1600x1050+0+0')
+    root.report_callback_exception = lambda *a: callbacks.append(str(a[-1]))
+    try:
+        host = Phase6PrimaryApplication(root); root.update()
+        app, controller = host.fold_designer_app, host.project_controller
+        def opened():
+            app.project_file_menu.invoke(0); root.update()
+            assert controller.project_path == str(active[0])
+            if not app.parameter_settings_window.winfo_viewable():
+                app.parameter_lock_button.invoke(); root.update()
+            c = app._wire_pull_source_controls._hole_defaults_controls
+            assert c.entries['anchor_near'].instate(['!disabled'])
+            assert not callbacks and not errors
+            return c
+        c = opened()
+        src = controller.committed_snapshot()
+        before = app._phase6_committed_source_result.geometry
+        def preview():
+            c.fields['anchor_near'].set('110')
+            c.anchor_face_vars['rear'].set(False); c.anchor_face_vars['lid'].set(True)
+            assert c.preview_button.invoke() == 1, c.status.get()
+            root.update()
+        preview()
+        assert controller.committed_snapshot() == src
+        assert c.cancel_button.invoke() == 1, c.status.get()
+        root.update()
+        assert app._phase6_committed_source_result.geometry == before
+        preview()
+        assert c.confirm_button.invoke() == 1, c.status.get()
+        root.update()
+        edited = controller.committed_snapshot()
+        row = edited['wire_pull_standard']
+        assert row['version'] == 38 and row['options']['defaults']['anchor_near'] == 110.
+        for k in ('bounds_by_cover', 'max_pitch_mm'):
+            assert row['right_shared_corners_check'][k] == src['wire_pull_standard']['right_shared_corners_check'][k]
+        assert app._phase6_committed_source_result.diagnostics.warnings == ('WIRE_PULL_RIGHT_SHARED_CORNERS_CHECK_ONLY',)
+        app.project_file_menu.invoke(2); root.update()
+        assert choices == [dest] and read_project(dest)['snapshot'] == edited
+        active[:] = [dest]
+        opened()
+        assert controller.committed_snapshot() == edited
+        assert len(app._phase6_committed_source_result.geometry.parts) == 9
+        app.output_export_button.invoke(); root.update()
+        assert errors and '四角配對僅供檢查' in errors[-1] and choices == [dest]
+        assert not callbacks
+        assert (source.read_bytes(), source.stat().st_mtime_ns) == original
+    finally:
+        root.destroy()

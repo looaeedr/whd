@@ -273,3 +273,80 @@ def test_primary_main_independent_cover_fixed_pairs(tmp_path, monkeypatch, caplo
         assert _dxf_files(output) == old_dxf and not errors, errors
     finally:
         root.destroy()
+
+
+def test_main_two_cover_default_edit_keeps_partial_and_formal_scope(tmp_path, monkeypatch, caplog):
+    import ezdxf
+    import pytest
+    from gui import Phase6PrimaryApplication
+    from test_issue3509_independent_cover_fixed_pairs import _anchored_two_sources
+
+    _, partial, formal, _ = _anchored_two_sources()
+    active = [None]
+    saved = [None]
+    output = tmp_path / 'edited.dxf'
+    choices, errors = [], []
+    monkeypatch.setattr(filedialog, 'askopenfilename', lambda **_: str(active[0]))
+    def choose(**kw):
+        path = output if 'DXF' in kw.get('title','') else saved[0]
+        choices.append(path)
+        return str(path)
+    monkeypatch.setattr(filedialog, 'asksaveasfilename', choose)
+    monkeypatch.setattr(filedialog, 'askdirectory', lambda **_: pytest.fail('Unexpected directory chooser'))
+    monkeypatch.setattr(messagebox, 'showerror', lambda _, msg, **kw: errors.append(msg))
+    monkeypatch.setattr(messagebox, 'showwarning', lambda *_, **kw: None)
+    monkeypatch.setattr(messagebox, 'showinfo', lambda *_, **kw: None)
+    monkeypatch.setattr(messagebox, 'askyesno', lambda *_, **kw: pytest.fail('Unexpected new manufacturing consent'))
+    root = tk.Tk()
+    root.geometry('1600x1000+0+0')
+    root.report_callback_exception = lambda *a: errors.append(str(a[-1]))
+    try:
+        app = Phase6PrimaryApplication(root)
+        root.update()
+        designer = app.fold_designer_app
+        for index, source in enumerate((partial, formal)):
+            path = write_project(tmp_path/f'original-{index}.p6fold',{'schema':PROJECT_SCHEMA,'snapshot':source})
+            old_bytes = path.read_bytes()
+            active[0] = path
+            saved[0] = tmp_path/f'edited-{index}.p6fold'
+            designer.project_file_menu.invoke(0)
+            root.update()
+            controls = designer._wire_pull_source_controls._hole_defaults_controls
+            assert controls.preview_button.instate(('!disabled',))
+            controls.fields['anchor_near'].set('110')
+            for key,value in controls.anchor_face_vars.items():
+                value.set(key=='lid')
+            assert controls.preview(), controls.status.get()
+            assert app.project_controller.committed_snapshot() == source
+            if index == 0:
+                assert controls.cancel(), controls.status.get()
+                assert app.project_controller.committed_snapshot() == source
+                controls.fields['anchor_near'].set('110')
+                for key,value in controls.anchor_face_vars.items():
+                    value.set(key=='lid')
+                assert controls.preview(), controls.status.get()
+            assert controls.confirm(), controls.status.get()
+            candidate=app.project_controller.committed_snapshot()
+            assert candidate['wire_pull_standard']['version']==14
+            assert candidate['wire_pull_standard']['options']['defaults']['anchor_near']==110.
+            designer.project_file_menu.invoke(2)
+            root.update()
+            assert read_project(saved[0])['snapshot']==candidate
+            active[0]=saved[0]
+            designer.project_file_menu.invoke(0)
+            root.update()
+            assert app.project_controller.committed_snapshot()==candidate
+            designer.output_export_button.invoke()
+            root.update()
+            if index==0:
+                assert len(errors)==1 and errors.pop()=="左側獨立蓋板目前只供檢查，不可正式出圖；請核對蓋板及其配對孔的正式出圖條件。"
+                assert "WIRE_PULL_LEFT_INDEPENDENT_COVERS_CHECK_ONLY" in caplog.text
+                assert not output.exists() and choices==[saved[0]]
+            else:
+                doc=ezdxf.readfile(output)
+                assert doc.units==4 and not doc.audit().errors
+                assert choices[-1]==output
+            assert not errors,errors
+            assert path.read_bytes()==old_bytes
+    finally:
+        root.destroy()

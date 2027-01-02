@@ -100,3 +100,94 @@ def test_main_keeps_dual_check_until_consented_and_saved(tmp_path, monkeypatch, 
         assert checked_path.read_bytes() == checked_bytes and old_path.read_bytes() == old
     finally:
         root.destroy()
+
+
+@pytest.mark.requires_tk_display
+def test_main_dual_endcap_defaults_keeps_existing_check_and_formal_scope(tmp_path, monkeypatch, saved_dual_check):
+    from ae_engine import manufacturing_api as api
+    from phase6_project_file import PROJECT_SCHEMA, write_project
+    from gui import Phase6PrimaryApplication
+    from tests.test_issue3508_head_tail_flat_cover_check_main import _assembly_dimension_title
+
+    old_path, old_bytes, checked_path, checked = saved_dual_check
+    checked_bytes = checked_path.read_bytes()
+    formal = api.confirm_wire_pull_dual_endcap_fastener_manufacturing_source(
+        checked, expected_snapshot=checked, identities=(('head', 'outer'), ('tail', 'outer')),
+        manufacturing_confirmed=True,
+    )
+    formal_path = write_project(tmp_path / 'prior-formal.p6fold', {'schema': PROJECT_SCHEMA, 'snapshot': formal})
+    formal_bytes = formal_path.read_bytes()
+    active = [checked_path]
+    output = tmp_path / 'edited-composed.dxf'
+    saved = [tmp_path / 'edited-check.p6fold']
+    errors, callbacks, choices = [], [], []
+    monkeypatch.setattr(filedialog, 'askopenfilename', lambda **_: str(active[0]))
+    monkeypatch.setattr(filedialog, 'askdirectory', lambda **_: pytest.fail('No folder chooser'))
+    def choose_save(**kw):
+        path = output if 'DXF' in kw.get('title', '') else saved[0]
+        choices.append(path)
+        return str(path)
+    monkeypatch.setattr(filedialog, 'asksaveasfilename', choose_save)
+    monkeypatch.setattr(messagebox, 'showerror', lambda _, msg, **kw: errors.append(msg))
+    monkeypatch.setattr(messagebox, 'showwarning', lambda *_, **kw: None)
+    monkeypatch.setattr(messagebox, 'showinfo', lambda *_, **kw: None)
+    monkeypatch.setattr(messagebox, 'askyesno', lambda *_, **kw: pytest.fail('No new manufacturing consent'))
+    root = tk.Tk()
+    root.geometry('1600x1050+0+0')
+    root.report_callback_exception = lambda *a: callbacks.append(str(a[-1]))
+    try:
+        host = Phase6PrimaryApplication(root)
+        root.update()
+        designer = host.fold_designer_app
+        for prior, path in ((checked, checked_path), (formal, formal_path)):
+            version = prior['wire_pull_standard']['version']
+            active[0] = path
+            saved[0] = tmp_path / f'edited-{version}.p6fold'
+            designer.project_file_menu.invoke(0)
+            root.update()
+            controls = designer._wire_pull_source_controls
+            defaults = controls._hole_defaults_controls
+            assert host.project_controller.committed_snapshot() == prior
+            assert defaults.preview_button.instate(('!disabled',))
+            defaults.fields['anchor_near'].set('110')
+            for key, variable in defaults.anchor_face_vars.items():
+                variable.set(key == 'lid')
+            assert defaults.preview(), defaults.status.get()
+            assert host.project_controller.committed_snapshot() == prior
+            assert len(designer._phase6_preview_source_result.geometry.parts) == 6
+            if version == 23:
+                assert designer._phase6_preview_source_result.diagnostics.warnings == ('WIRE_PULL_DUAL_ENDCAP_FASTENER_CUT_CHECK_ONLY',)
+                assert defaults.cancel(), defaults.status.get()
+                assert defaults.preview_button.instate(('!disabled',))
+                assert host.project_controller.committed_snapshot() == prior
+                defaults.fields['anchor_near'].set('110')
+                for key, variable in defaults.anchor_face_vars.items():
+                    variable.set(key == 'lid')
+                assert defaults.preview(), defaults.status.get()
+            assert defaults.confirm(), defaults.status.get()
+            candidate = host.project_controller.committed_snapshot()
+            assert '637 × 417 × 223 mm' in _assembly_dimension_title(designer)
+            assert candidate['wire_pull_standard']['version'] == version
+            assert candidate['wire_pull_standard']['options']['defaults']['anchor_near'] == 110.
+            designer.project_file_menu.invoke(2)
+            root.update()
+            assert read_project(saved[0])['snapshot'] == candidate
+            active[0] = saved[0]
+            designer.project_file_menu.invoke(0)
+            root.update()
+            assert host.project_controller.committed_snapshot() == candidate
+            assert '637 × 417 × 223 mm' in _assembly_dimension_title(designer)
+            designer.output_export_button.invoke()
+            root.update()
+            if version == 23:
+                assert len(errors) == 1 and '確認雙蓋正式配對孔' in errors.pop()
+                assert not output.exists() and output not in choices
+            else:
+                doc = ezdxf.readfile(output)
+                assert doc.units == 4 and not doc.audit().errors
+            assert not callbacks and not errors, (callbacks, errors)
+        assert old_path.read_bytes() == old_bytes
+        assert checked_path.read_bytes() == checked_bytes
+        assert formal_path.read_bytes() == formal_bytes
+    finally:
+        root.destroy()

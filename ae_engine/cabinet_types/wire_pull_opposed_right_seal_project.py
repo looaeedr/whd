@@ -49,6 +49,10 @@ def configure(snapshot, *, expected_snapshot, identity, enabled, rail_offset_mm=
         raise ValueError('WIRE_PULL_OPPOSED_RIGHT_SEAL_SETTINGS_REQUIRED')
     view = preview_opposed_right_default(base, expected_snapshot=base, identity=identity,
         rail_offset_mm=rail_offset_mm, opposite_diagonal=opposite_diagonal)
+    return _with_view(base, identity, enabled, view)
+
+
+def _with_view(base, identity, enabled, view):
     row = {'base_sha256':_digest(base), 'identity':list(identity), 'enabled':enabled,
            'rail_offset_mm':view.rail_offset_mm, 'opposite_diagonal':view.opposite_diagonal,
            'positions':[list(p) for p in view.positions]}
@@ -91,3 +95,27 @@ def withdraw(snapshot, *, expected_snapshot):
     if expected_snapshot is None or _encode(snapshot) != _encode(expected_snapshot):
         raise ValueError('WIRE_PULL_OPPOSED_RIGHT_SEAL_SOURCE_CHANGED')
     return validate(snapshot)[0]
+
+
+def _replay_validated_hole_defaults(base, row, prior, *, defaults, anchor_faces):
+    from .wire_pull_project import propose_wire_pull_hole_defaults
+
+    proposal, edited = propose_wire_pull_hole_defaults(
+        base, expected_snapshot=base, defaults=defaults, anchor_faces=anchor_faces)
+    identity = tuple(row['identity'])
+    view = preview_opposed_right_default(
+        edited, expected_snapshot=edited, identity=identity,
+        rail_offset_mm=row['rail_offset_mm'], opposite_diagonal=row['opposite_diagonal'])
+    if (row['positions'] != [list(p) for p in view.positions]
+            or prior.check.pairs != view.check.pairs
+            or prior.check.geometry.joints != view.check.geometry.joints):
+        raise ValueError('WIRE_PULL_OPPOSED_RIGHT_SEAL_SOURCE_CHANGED')
+    candidate = _with_view(edited, identity, row['enabled'], view)
+    return proposal, candidate, edited, view
+
+
+def replay_hole_defaults(snapshot, *, defaults, anchor_faces):
+    base, row, prior = validate(snapshot)
+    proposal, candidate, _, _ = _replay_validated_hole_defaults(
+        base, row, prior, defaults=defaults, anchor_faces=anchor_faces)
+    return proposal, candidate
