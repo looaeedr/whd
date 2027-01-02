@@ -1459,6 +1459,7 @@ def _selected_marking_export_guidance(error):
         "ROOT_MARKING_OWNER_STALE": "所選實體板件身分已變更。請重新選擇原打標板件及欄位後再出圖。",
         "ROOT_MARKING_STORE_RECORD_INVALID": "已保存的實體打標資料無效，請重新開啟原專案並確認打標來源；本次不覆寫既有圖檔。",
         "ROOT_MARKING_STORE_SCHEMA_INVALID": "已保存的實體打標資料格式無效，請重新開啟原專案並確認打標來源；本次不覆寫既有圖檔。",
+        "OWNER_MARKING_PERSISTED_RECORD_REQUIRED": "已保存的實體打標資料不完整，請重新開啟原專案並確認打標來源；本次不覆寫既有圖檔。",
         "C_DIVIDER_MARKING_SOURCE_CHANGED": "中隔板的已保存打標來源已變更。請重新開啟原專案並確認板件後再出圖；本次不覆寫既有圖檔。",
         "C_DIVIDER_MARKING_SCOPE_UNSUPPORTED": "目前選取的中隔板打標不支援此批次出圖方式。請重新核對欄位與出圖選取。",
     }
