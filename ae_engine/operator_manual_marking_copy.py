@@ -1942,6 +1942,8 @@ def _verified_scoped_donor_rows(path, saved, file_sha, current, target_binding):
                 # A stale or invalid physical donor is never an available source.
                 continue
             for mark in donor.saved_marks:
+                if not _scoped_donor_target_accepts_mark(current, mark):
+                    continue
                 key = _external_scoped_owner_literal_key(
                     mark, path, donor, seal, file_sha, target_binding,
                 )
@@ -1994,14 +1996,34 @@ def _supports_scoped_donor_to_vault_version(snapshot, receipt, part_key, version
 
 
 def supports_saved_scoped_donor_to_ordinary_target(snapshot, receipt, part_key, *, version_id=None):
-    """Verified normal Vault stock/version or an explicit Receiving split piece."""
+    """Existing normal stock/version or independently owned Receiving target."""
     from .cabinet_types.policy import canonical_family_name
+    from .custom_part_catalog import is_custom_part
+    from .operator_selected_marking_receipt import SelectedPhysicalMarkingReceipt
     return (supports_saved_scoped_donor_to_vault_target(snapshot, receipt, part_key,
                                                       version_id=version_id)
             or _supports_scoped_donor_to_vault_version(snapshot, receipt, part_key, version_id)
             or (version_id is None and canonical_family_name(snapshot) == "受電箱"
-                and supports_saved_box_body_piece_copy_target(receipt)
-                and receipt.part_key == part_key))
+                and isinstance(receipt, SelectedPhysicalMarkingReceipt)
+                and receipt.part_key == part_key
+                and (supports_saved_box_body_piece_copy_target(receipt)
+                     or (_is_box_body_copy_receipted_target(part_key)
+                         and not is_custom_part(part_key)
+                         and receipt.marking_only and bool(receipt.owner_id)
+                         and receipt.output_capability == "verified_normal"))))
+
+
+def _scoped_donor_target_accepts_mark(receipt, mark):
+    # Preserve ordinary copy target restrictions even if that editor can
+    # author a circle itself. This is not new manufacturing admission.
+    from .receiving_upper_inner_panel_owner import UPPER_PANEL_KEY
+    from .operator_selected_marking_receipt import SelectedPhysicalMarkingReceipt
+    if not isinstance(receipt, SelectedPhysicalMarkingReceipt):
+        return True  # existing scoped bottom-plate editor
+    key = receipt.part_key
+    return (_saved_copy_part_accepts_mark(key, mark)
+            and not (is_manual_round_mark(mark)
+                     and (key == UPPER_PANEL_KEY or _is_upper_side_frame_copy_target(key))))
 
 
 def _open_scoped_donor_ordinary_target(target, *, vault_only=False):
@@ -2211,6 +2233,8 @@ def _saved_scoped_body_donor_to_ordinary_rows(*, source, target, vault_only=Fals
                 target, current, part, occupancy, (donor.set_id, donor.bay_id))):
             continue
         for mark in donor.saved_marks:
+            if not _scoped_donor_target_accepts_mark(current, mark):
+                continue
             token = _scoped_body_copy_selection_key(
                 path, source["source_project_sha256"], si, bi, part, donor.owner_id,
                 donor.source_sha256, mark, binding)
@@ -2288,7 +2312,8 @@ def _verify_scoped_donor_to_ordinary_copy(*, source_group_id, source, target):
     ) == source_group_id]
     if len(matches) != 1:
         raise ValueError("MANUAL_COPY_SOURCE_GROUP_AMBIGUOUS")
-    if ("circle" if is_manual_round_mark(matches[0]) else "line") not in current.allowed_tools:
+    if (not _scoped_donor_target_accepts_mark(current, matches[0])
+            or ("circle" if is_manual_round_mark(matches[0]) else "line") not in current.allowed_tools):
         raise ValueError("PHYSICAL_SHEET_MARKING_TOOL_UNSUPPORTED")
     _file_identity(path, source["source_project_sha256"], "SOURCE")
     _file_identity(target_path, target["target_project_sha256"], "TARGET")

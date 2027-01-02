@@ -1625,3 +1625,104 @@ def test_primary_external_scoped_body_copy_to_selected_vault_quantity_version(tm
 def test_primary_vault_quantity_version_donor_to_selected_receiving_base_plate(tmp_path, monkeypatch):
     from tests.test_issue3414_scoped_marking_proto import test_external_box_piece_source_picker_scoped_receiving_save_reopen
     test_external_box_piece_source_picker_scoped_receiving_save_reopen(tmp_path, monkeypatch, "quantity-head")
+
+
+@pytest.mark.requires_tk_display
+def test_primary_scoped_donor_to_existing_receiving_top_frame(tmp_path, monkeypatch):
+    """Actual saved scoped source chooser, placement, confirm, Save/Open and DXF."""
+    import tkinter as tk
+    from tkinter import filedialog, simpledialog
+    from gui import Phase6PrimaryApplication
+    from gui_modules.application.physical_part_hole_editor import current_workspace_marking_source
+    from tests.test_issue3414_top_frame_marking import KEY, _dialogs, _button, _check
+    from tests.test_issue3414_saved_c_divider_marking import _raw, _bytes
+    from tests.test_issue3414_ordinary_endcap_copy_candidate import _saved_scoped_body_donor_fixture
+    from tests.test_issue3415_primary_marking_menu_roundtrip import _actual_editor_confirm
+    import ezdxf
+
+    source, _, _, mark = _saved_scoped_body_donor_fixture(tmp_path,"line","box_body:left_side")
+    source_bytes=source.read_bytes()
+    errors=_dialogs(monkeypatch)
+    root=tk.Tk()
+    root.geometry("1400x900+0+0")
+    try:
+        host=Phase6PrimaryApplication(root)
+        initial=write_project(tmp_path/"initial.p6fold",{"schema":PROJECT_SCHEMA,"snapshot":
+            api.fresh_receiving_mode("set_bay",{"w":800,"h":1600,"d":350},thickness=2)})
+        def load(path):
+            host.load_phase6_project(path,open_designer=True)
+            root.update()
+            assert not errors,errors
+        def save(name):
+            path=tmp_path/(name+".p6fold")
+            monkeypatch.setattr(filedialog,"asksaveasfilename",lambda **kw:str(path))
+            assert host.save_phase6_project_as() and path.is_file()
+            return path
+        def current():
+            app=host.fold_designer_app
+            return current_workspace_marking_source(app,host=host),app._phase6_resolve_manufacturing_geometry()
+        load(initial)
+        target=save("target")
+        load(target)
+        target_bytes=target.read_bytes()
+        s,g=current()
+        before=api.save_selected_resolved_manufacturing_dxf(s,g,{"door":True},tmp_path/"before",read_current_owner_source=current)
+        _check(before[KEY],0)
+        old=_bytes(tmp_path/"before")
+        host.fold_designer_app.activate_part(KEY)
+        root.update()
+        host.open_part_hole_editor(KEY)
+        root.update()
+        _button(host.last_unified_hole_editor,"打標").invoke()
+        root.update()
+        window=host.last_unified_hole_editor
+        cb=window._manual_marking_place
+        state=dict(zip(cb.__code__.co_freevars,(c.cell_contents for c in cb.__closure__)))["s"]
+        opened=state.manual_marking_draft
+        assert opened.output_capability=="verified_normal"
+        selected=[]
+        def choose(title,prompt,**kw):
+            assert title=="選擇來源板件"
+            row,=[line for line in prompt.splitlines() if "第1套／第1連箱身左側片" in line and "直線" in line]
+            selected.append(row)
+            return int(row.split(".",1)[0])
+        monkeypatch.setattr(filedialog,"askopenfilename",lambda **kw:str(source))
+        monkeypatch.setattr(simpledialog,"askinteger",choose)
+        state.manual_mark_copy_button.invoke()
+        root.update()
+        assert selected and "點選目標" in state.manual_mark_status.cget("text")
+        point=opened.context.render_data.material.representative_point()
+        x,y=state.canvas_view.transform.world_to_canvas(Vec2(point.x,point.y))
+        host.last_hole_editor_canvas.event_generate("<Button-1>",x=round(x),y=round(y))
+        root.update()
+        clone,=tuple(f for f in state.live_context.feature_list if api.is_manual_mark(f))
+        assert clone!=mark
+        source.write_bytes(source_bytes+b"\n")
+        _actual_editor_confirm(window)
+        root.update()
+        assert window.winfo_exists() and ("跨板打標無法確認","來源專案儲存後已變更。請重新選擇來源專案。") in errors
+        assert target.read_bytes()==target_bytes and _bytes(tmp_path/"before")==old
+        source.write_bytes(source_bytes)
+        errors.clear()
+        _actual_editor_confirm(window)
+        root.update()
+        assert not window.winfo_exists() and not errors,errors
+        final=save("final")
+        load(final)
+        final_snapshot=read_project(final)["snapshot"]
+        assert api.read_workspace_marking_owner_record(final_snapshot,opened.owner_id)["features"]==(clone,)
+        s,g=current()
+        after=api.save_selected_resolved_manufacturing_dxf(s,g,{"door":True},tmp_path/"after",read_current_owner_source=current)
+        _check(after[KEY],1)
+        assert set(before)==set(after)
+        for part in before:
+            for path in (before[part],after[part]):
+                doc=ezdxf.readfile(path)
+                assert doc.units==4 and not doc.audit().errors
+            assert _raw(before[part],{"CUTTING","BEND","BLIND_HOLE"})==_raw(after[part],{"CUTTING","BEND","BLIND_HOLE"})
+            assert len(_raw(after[part],{"MARKING"}))==len(_raw(before[part],{"MARKING"}))+(part==KEY)
+            if part!=KEY:
+                assert _raw(before[part],{"MARKING"})==_raw(after[part],{"MARKING"})
+        assert source.read_bytes()==source_bytes and _bytes(tmp_path/"before")==old
+    finally:
+        root.destroy()
