@@ -1999,6 +1999,25 @@ def _install_manual_marking_actions(s):
     if original_confirm_features is not None:
         s.on_confirm_features = confirm_with_copy_sources
 
+    def pick_external_quantity_version(snapshot, simpledialog):
+        # Authority and version identity come from Engine; this helper only
+        # presents the explicit choice to either selected Receiving editor.
+        versions=tuple(dict.fromkeys(option for part in ("head", "tail", "door", "base_plate")
+            for option in api.list_ordinary_marking_copy_versions(snapshot, part)))
+        if not versions:
+            return None, ""
+        choice=simpledialog.askinteger("選擇來源孔型版本",
+            "選擇來源板件所在的版本：\n"+"\n".join(
+                f"{i}. {identity}（{pieces} 件）" for i,(identity,pieces) in enumerate(versions,1))
+            +f"\n{len(versions)+1}. 普通／自訂板件（不選版本）",
+            parent=s.editor,minvalue=1,maxvalue=len(versions)+1)
+        if choice is None:
+            return None
+        if choice>len(versions):
+            return None, ""
+        identity,pieces=versions[choice-1]
+        return identity,f"來源版本：{identity}（{pieces} 件）\n"
+
     def pick_external_scoped_source(binding, sha256, Path, filedialog, simpledialog, read_project):
         source_project = filedialog.askopenfilename(
             parent=s.editor, title="選擇已儲存實體板件來源專案 .p6fold",
@@ -2015,10 +2034,18 @@ def _install_manual_marking_actions(s):
                       target_snapshot=binding["saved_snapshot"],
                       target_live_snapshot=live_copy_target(binding["project_path"])[1],
                       opened_target=s.manual_marking_draft)
-        pieces = api.list_external_box_piece_scoped_copy_candidates(source=source, target=target)
-        scoped_sources = api.list_external_scoped_marking_copy_candidates(source=source, target=target)
-        scoped_body_sources = api.list_external_scoped_body_piece_copy_candidates(source=source, target=target)
-        receipted_sources = api.list_external_receipted_marking_copy_candidates(source=source, target=target)
+        version_choice=pick_external_quantity_version(source["source_snapshot"], simpledialog)
+        if version_choice is None:
+            return None
+        source_version_id,version_label=version_choice
+        pieces = api.list_external_box_piece_scoped_copy_candidates(source=source, target=target,
+                                                                    source_version_id=source_version_id)
+        if source_version_id is None:
+            scoped_sources = api.list_external_scoped_marking_copy_candidates(source=source, target=target)
+            scoped_body_sources = api.list_external_scoped_body_piece_copy_candidates(source=source, target=target)
+            receipted_sources = api.list_external_receipted_marking_copy_candidates(source=source, target=target)
+        else:
+            scoped_sources = scoped_body_sources = receipted_sources = ()
         if not (pieces or scoped_sources or scoped_body_sources or receipted_sources):
             raise ValueError("MANUAL_COPY_SOURCE_GROUP_MISSING")
         piece_labels = {"box_body:left_side": "箱身左側片", "box_body:back": "箱身後片",
@@ -2045,12 +2072,14 @@ def _install_manual_marking_actions(s):
         labels = [f"{i}. {label} {'圓徑' if kind == 'circle' else '直線'} {size:.2f} mm，X={x:.2f}, Y={y:.2f}"
                   for i, (label, _, kind, x, y, size) in enumerate(options, 1)]
         picked = simpledialog.askinteger("選擇來源實體板件打標" if receipted_sources else
-                                         "選擇箱身實體打標／普通金庫型板件／受電箱底板", "\n".join(labels),
+                                         "選擇箱身實體打標／普通金庫型板件／受電箱底板", version_label+"\n".join(labels),
                                          minvalue=1, maxvalue=len(labels), parent=s.editor)
         if picked is None:
             return None
         _, selected, *_ = options[picked - 1]
         receipt = dict(source=source, target=target, **selected)
+        if source_version_id is not None:
+            receipt["source_version_id"]=source_version_id
         mark, _ = api.verify_external_box_piece_scoped_copy(**verified_copy_args(receipt))
         anchor = "圓心" if api.is_manual_round_mark(mark) else "中點"
         return receipt, f"打標複製：點選目標{anchor}（Esc 取消）"
@@ -2167,11 +2196,18 @@ def _install_manual_marking_actions(s):
                         "source_project_path":source_path,
                         "source_project_sha256":sha256(source_path.read_bytes()).hexdigest(),
                         "source_snapshot":read_project(source_path)["snapshot"]}}
+                    source_snapshot=binding["external_source"]["source_snapshot"]
+                    version_choice=pick_external_quantity_version(source_snapshot, simpledialog)
+                    if version_choice is None:
+                        return False
+                    identity,version_label=version_choice
+                    if identity is not None:
+                        binding["external_source"]["source_version_id"]=identity
                     rows=api.list_saved_scoped_body_piece_copy_candidates(**verified_copy_args(binding))
                     if not rows:
                         raise ValueError("MANUAL_COPY_SOURCE_GROUP_MISSING")
-                    choice=simpledialog.askinteger("選擇其他專案來源板件","\n".join(describe_rows(
-                        rows, binding["external_source"]["source_snapshot"])),
+                    choice=simpledialog.askinteger("選擇其他專案來源板件",version_label+"\n".join(describe_rows(
+                        rows, source_snapshot)),
                         parent=s.editor,minvalue=1,maxvalue=len(rows))
                     if choice is None:
                         return False

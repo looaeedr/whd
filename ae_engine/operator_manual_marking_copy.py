@@ -1825,7 +1825,21 @@ def _open_external_box_piece_scoped_target(*, target_project_path, target_projec
 _EXTERNAL_SCOPED_ORDINARY_VAULT_KEYS = ("head", "tail", "door", "base_plate")
 
 
-def _open_external_scoped_box_piece(*, source_snapshot, source_project_path, source_project_sha256, source_part_key):
+def _require_external_vault_donor_version(saved, version_id):
+    from .cabinet_types.policy import canonical_family_name
+    if (not isinstance(version_id, str) or canonical_family_name(saved) != "金庫型"
+            or not any(version_id in {vid for vid, _ in list_ordinary_marking_copy_versions(saved, part)}
+                       for part in _EXTERNAL_SCOPED_ORDINARY_VAULT_KEYS)):
+        raise ValueError("MANUAL_COPY_EXPLICIT_QUANTITY_VERSION_REQUIRED")
+
+
+def _bind_external_donor_version(binding, version_id):
+    # Identical stock and authored ink can belong to different durable versions.
+    return binding if version_id is None else (*binding, "quantity-source-version", version_id)
+
+
+def _open_external_scoped_box_piece(*, source_snapshot, source_project_path, source_project_sha256,
+                                    source_part_key, source_version_id=None):
     """Keep the original split-body route and admit only verified ordinary Vault stock."""
     from .operator_saved_endcap_copy_inputs import resolve_saved_ordinary_copy_geometry
     from .cabinet_types.policy import canonical_family_name
@@ -1835,14 +1849,21 @@ def _open_external_scoped_box_piece(*, source_snapshot, source_project_path, sou
         raise ValueError("MANUAL_COPY_EXPLICIT_BOX_BODY_PHYSICAL_SOURCE_REQUIRED")
     if ordinary and canonical_family_name(source_snapshot) != "金庫型":
         raise ValueError("MANUAL_COPY_SCOPED_VAULT_PHYSICAL_SOURCE_REQUIRED")
+    if source_version_id is not None:
+        _require_external_vault_donor_version(source_snapshot, source_version_id)
+        if not ordinary:
+            raise ValueError("MANUAL_COPY_SCOPED_VAULT_PHYSICAL_SOURCE_REQUIRED")
     result = _open_ordinary_saved_copy_source(
         source_snapshot=source_snapshot, source_project_path=source_project_path,
         source_project_sha256=source_project_sha256, source_part_key=source_part_key,
-        resolve_saved_geometry=resolve_saved_ordinary_copy_geometry,
+        resolve_saved_geometry=resolve_saved_ordinary_copy_geometry, source_version_id=source_version_id,
     )
-    if ordinary and not _supports_saved_receipted_copy_to_vault_endcap(
-            source_snapshot, result[1], source_part_key):
-        raise ValueError("MANUAL_COPY_SCOPED_VAULT_PHYSICAL_SOURCE_REQUIRED")
+    if ordinary:
+        supported = (_supports_saved_receipted_copy_to_vault_endcap(source_snapshot, result[1], source_part_key)
+                     if source_version_id is None else
+                     _supports_scoped_donor_to_vault_version(source_snapshot, result[1], source_part_key, source_version_id))
+        if not supported:
+            raise ValueError("MANUAL_COPY_SCOPED_VAULT_PHYSICAL_SOURCE_REQUIRED")
     return result
 
 
@@ -2274,16 +2295,22 @@ def _verify_scoped_donor_to_ordinary_copy(*, source_group_id, source, target):
     return matches[0], current
 
 
-def list_external_box_piece_scoped_copy_candidates(*, source, target):
+def list_external_box_piece_scoped_copy_candidates(*, source, target, source_version_id=None):
     """Read verified external split-body or ordinary Vault literal strokes for the selected Bay."""
     target_path, current, target_seal = _open_external_box_piece_scoped_target(**target)
     target_binding = (target_path, target["target_project_sha256"], current.owner_id, target_seal,
                       tuple(current._selection.location))
-    path, _ = _read_external_scoped_owner_source(source, target_path)
+    path, saved = _read_external_scoped_owner_source(source, target_path)
+    if source_version_id is not None:
+        _require_external_vault_donor_version(saved, source_version_id)
+        target_binding = _bind_external_donor_version(target_binding, source_version_id)
+    pieces = (_EXTERNAL_SCOPED_ORDINARY_VAULT_KEYS if source_version_id is not None else
+              (*_BOX_BODY_COPY_PIECES, *_EXTERNAL_SCOPED_ORDINARY_VAULT_KEYS))
     rows = []
-    for piece in (*_BOX_BODY_COPY_PIECES, *_EXTERNAL_SCOPED_ORDINARY_VAULT_KEYS):
+    for piece in pieces:
         try:
-            _, receipt, marks = _open_external_scoped_box_piece(**source, source_part_key=piece)
+            _, receipt, marks = _open_external_scoped_box_piece(**source, source_part_key=piece,
+                                                                source_version_id=source_version_id)
         except ValueError:
             continue
         if receipt.owner_id == current.owner_id:
@@ -2471,7 +2498,7 @@ def list_same_project_receipted_marking_copy_candidates(*, source, target):
 def verify_external_box_piece_scoped_copy(*, source, target, source_group_id,
                                           source_part_key=None, source_owner_id=None,
                                           source_scoped_part_key=None, source_receipted_part_key=None,
-                                          same_project_receipted=False):
+                                          same_project_receipted=False, source_version_id=None):
     """Recheck an exact donor, explicit selected Bay, and literal selection without writes."""
     target_path, current, target_seal = _open_external_box_piece_scoped_target(**target)
     target_binding = (target_path, target["target_project_sha256"], current.owner_id, target_seal,
@@ -2484,6 +2511,10 @@ def verify_external_box_piece_scoped_copy(*, source, target, source_group_id,
             or (source_receipted_part_key is not None
                 and (source_owner_id is None or source_scoped_part_key is not None))):
         raise ValueError("MANUAL_COPY_EXPLICIT_PHYSICAL_SOURCE_REQUIRED")
+    if source_version_id is not None:
+        if source_part_key not in _EXTERNAL_SCOPED_ORDINARY_VAULT_KEYS or source_owner_id is not None:
+            raise ValueError("MANUAL_COPY_EXPLICIT_QUANTITY_VERSION_REQUIRED")
+        target_binding = _bind_external_donor_version(target_binding, source_version_id)
     if source_receipted_part_key is not None:
         if same_project_receipted:
             path, saved = _same_project_receipted_source(source, target, target_path)
@@ -2519,7 +2550,8 @@ def verify_external_box_piece_scoped_copy(*, source, target, source_group_id,
             mark, path, donor, seal, source["source_project_sha256"], target_binding,
         ) == source_group_id]
     else:
-        path, receipt, marks = _open_external_scoped_box_piece(**source, source_part_key=source_part_key)
+        path, receipt, marks = _open_external_scoped_box_piece(**source, source_part_key=source_part_key,
+                                                               source_version_id=source_version_id)
         if Path(path).samefile(target_path):
             raise ValueError("MANUAL_COPY_SAME_PHYSICAL_PROJECT")
         if receipt.owner_id == current.owner_id:
@@ -2701,13 +2733,19 @@ def _scoped_body_piece_copy_rows(*, project_path,project_sha256,saved_snapshot,
     binding = (current.set_id,current.bay_id,current.part_key,current.owner_id,current.source_sha256)
     donor_path, donor_file_sha = path, project_sha256
     external = external_source is not None
+    source_version_id = None
     if external:
-        if not isinstance(external_source, Mapping) or set(external_source) != {
-                "source_project_path", "source_project_sha256", "source_snapshot"}:
+        source_fields = {"source_project_path", "source_project_sha256", "source_snapshot"}
+        if (not isinstance(external_source, Mapping)
+                or set(external_source) not in (source_fields, source_fields | {"source_version_id"})):
             raise ValueError("MANUAL_COPY_SOURCE_PROJECT_REQUIRED")
         donor_path, saved = _read_external_scoped_owner_source(external_source, path)
         donor_file_sha = external_source["source_project_sha256"]
         binding = (path, project_sha256, *binding)
+        if "source_version_id" in external_source:
+            source_version_id = external_source["source_version_id"]
+            _require_external_vault_donor_version(saved, source_version_id)
+            binding = _bind_external_donor_version(binding, source_version_id)
     rows=[]
     def append(si,bi,part,owner,seal,marks):
         if owner==current.owner_id:
@@ -2748,8 +2786,9 @@ def _scoped_body_piece_copy_rows(*, project_path,project_sha256,saved_snapshot,
                     # The selected split-body receipt already owns group tools
                     # and the shared placement validator, including every member.
                     append(None, None, part, receipt.owner_id, receipt.source_sha256, (mark,))
-        for si, bi, part, receipt, marks in _external_custom_marking_donors(external_source, saved):
-            append(si, bi, part, receipt.owner_id, receipt.source_sha256, marks)
+        if source_version_id is None:
+            for si, bi, part, receipt, marks in _external_custom_marking_donors(external_source, saved):
+                append(si, bi, part, receipt.owner_id, receipt.source_sha256, marks)
         return finish()
     if external and (canonical_family_name(saved) != "受電箱"
                      or saved.get("active_mode", "set_bay") != "set_bay"

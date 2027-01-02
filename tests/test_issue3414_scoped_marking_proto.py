@@ -835,6 +835,10 @@ def test_external_box_piece_source_picker_scoped_receiving_save_reopen(tmp_path,
     donor_path = Path(__file__).parent / "fixtures" / "issue3414_saved_box_body_piece_marking_donor.p6fold"
     if source_piece == "box_body:right_side":
         donor_path = _three_marked_box_donor(tmp_path)
+    elif source_piece == "quantity-head":
+        from tests.test_issue3414_ordinary_endcap_copy_candidate import _saved_vault_two_version_copy_target
+        donor_path, donor_snapshot, version_first, version_second, original_mark = _saved_vault_two_version_copy_target(tmp_path,"head")
+        assert api.read_quantity_physical_marking(donor_snapshot,"head",version_id=version_second) is None
     elif source_piece in ("head", "door"):
         from tests.test_issue3414_door_to_custom_target import make_saved_vault_endcap_donor
         donor, _ = make_saved_vault_endcap_donor(tmp_path, source_piece)
@@ -889,9 +893,15 @@ def test_external_box_piece_source_picker_scoped_receiving_save_reopen(tmp_path,
                     row, = prompt.splitlines()
                     assert "第1套／第1連" in row and "5.00 mm" in row
                 return int(row.split(".",1)[0])
+            if title == "選擇來源孔型版本":
+                assert source_piece=="quantity-head" and f"{version_first}（2 件）" in prompt and f"{version_second}（3 件）" in prompt
+                row,=[line for line in prompt.splitlines() if f"{version_first}（2 件）" in line]
+                return int(row.split(".",1)[0])
             if title == "選擇箱身實體打標／普通金庫型板件／受電箱底板":
+                if source_piece=="quantity-head":
+                    assert f"來源版本：{version_first}（2 件）" in prompt and version_second not in prompt
                 label = {"box_body:left_side": "箱身左側片", "box_body:back": "箱身後片", "box_body:right_side": "箱身右側片",
-                         "head": "金庫型封頭", "door": "金庫型門板", "scoped-base-plate": "第1套／第1連底板",
+                         "head": "金庫型封頭", "quantity-head": "金庫型封頭", "door": "金庫型門板", "scoped-base-plate": "第1套／第1連底板",
                          "scoped-body-piece": "第1套／第1連箱身左側片"}[source_piece]
                 row = next(row for row in prompt.splitlines() if label in row)
                 return int(row.split(".", 1)[0])
@@ -923,7 +933,7 @@ def test_external_box_piece_source_picker_scoped_receiving_save_reopen(tmp_path,
         donor_copy.write_bytes(donor_bytes); errors.clear()
         _actual_editor_confirm(editor);root.update()
         assert not editor.winfo_exists() and not errors,errors
-        assert len(opened_files)==2 and len(choices)==4
+        assert len(opened_files)==2 and len(choices)==(6 if source_piece=="quantity-head" else 4)
         final_path=tmp_path/"confirmed.p6fold";monkeypatch.setattr(filedialog,"asksaveasfilename",lambda **kw:str(final_path));app.project_file_menu.invoke(2);root.update()
         assert final_path.is_file() and not errors
         final=read_project(final_path)["snapshot"]
