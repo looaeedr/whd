@@ -1212,8 +1212,16 @@ _THIRTY_SHARD_DEDICATED_SUITES = (
          "tests/test_issue3508_left_fixed_pair_check.py")),  # 544.9+497.5s
     (4, ("tests/test_issue3509_right_full_pairs_withdrawal_main.py",)),  # 1506.6s
     (5, ("tests/test_issue3508_rear_cover_seal_project.py",)),  # 785.8s
-    (7, ("tests/test_issue3509_wire_pull_saved_diagnostics_main.py",)),  # 718.7s
-    (8, ("tests/test_issue3509_left_mixed_strip_main.py",)),  # 790.7s
+    # Product 53211972495: lane 7 completed at 2090.11s; transfer
+    # three intact suites with measured calls totaling at least 348s.
+    (7, ("tests/test_issue3509_wire_pull_saved_diagnostics_main.py",
+         "tests/test_issue3508_folded_preview_drift_main.py",
+         "tests/test_issue3509_right_strip_saved_source.py",
+         "tests/test_issue3509_three_cover_selective_preview.py")),
+    # Lane 8 timed out twice; the successful prior exact suite measured
+    # 185.50s + 153.80s for just two cases of this complete head file.
+    (8, ("tests/test_issue3509_left_mixed_strip_main.py",
+         "tests/test_issue3508_head_fastener_v18_main.py")),
     (9, ("tests/test_issue3509_mixed_saved_v26_main.py",)),  # 849.8s
     (12, ("tests/test_issue3509_l_formal_candidate.py",)),  # 817.1s partial
     (14, ("tests/test_issue3508_left_cover_seal_pairs_check.py",)),  # 562.1s

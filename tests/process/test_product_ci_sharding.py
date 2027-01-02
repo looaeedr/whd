@@ -351,7 +351,13 @@ def test_eighteen_shard_workflow_keeps_complete_exact_selectors_and_artifact_gat
     moves = {path: (old, 18 + offset)
              for offset, (old, paths) in enumerate(regression._THIRTY_SHARD_DEDICATED_SUITES)
              for path in paths}
-    assert len(moves) == 13
+    assert len(moves) == 17
+    # Repeated lane 8 timeouts and lane 7's measured 2090s require
+    # moving these whole-file selectors into their reserved capacity.
+    assert moves["tests/test_issue3508_head_fastener_v18_main.py"] == (8, 24)
+    assert moves["tests/test_issue3508_folded_preview_drift_main.py"] == (7, 23)
+    assert moves["tests/test_issue3509_right_strip_saved_source.py"] == (7, 23)
+    assert moves["tests/test_issue3509_three_cover_selective_preview.py"] == (7, 23)
     assert {selector: (owner, new_owners[selector])
             for selector, owner in old_owners.items() if owner != new_owners[selector]} == moves
     assert all(path.endswith(".py") and "::" not in path for path in moves)
