@@ -274,3 +274,35 @@ def test_named_publish_unsupported_link_preserves_approved_original(tmp_path, mo
     assert not moves
     assert (target.read_bytes(), target.stat().st_mtime_ns) == expected
     assert not tuple(tmp_path.glob(".whd-export-backup-*"))
+
+
+@pytest.mark.parametrize("failure", ("removed_directory", "file_instead_of_directory"))
+def test_selected_export_unavailable_destination_refuses_in_chinese(tmp_path, monkeypatch, caplog, failure):
+    """Real destination failure before staging; no callback exception or old file change."""
+    saved=_project_source(tmp_path)
+    host,_workspace=_host(saved)
+    chosen=tmp_path/"selected.dxf"
+    chosen.mkdir()
+    original=chosen/"P1.dxf"
+    _real_dxf(original,110.)
+    prior=original.read_bytes(),original.stat().st_mtime_ns
+    # A real filesystem change, not an injected error. The old drawing is
+    # retained at the moved location instead of deleting any user content.
+    retained=tmp_path/"retained"
+    chosen.rename(retained)
+    existing=retained/"P1.dxf"
+    if failure=="file_instead_of_directory":
+        _real_dxf(chosen,135.)
+        other=chosen.read_bytes(),chosen.stat().st_mtime_ns
+    events=_run_actual_gui(monkeypatch,host,chosen)
+    assert events and len(events)==1 and events[0][0]=="error"
+    assert "輸出資料夾" in events[0][1] and "暫存" in events[0][1]
+    assert "No such file" not in events[0][1] and "Not a directory" not in events[0][1]
+    assert "Selected DXF stage directory unavailable" in caplog.text
+    assert (existing.read_bytes(),existing.stat().st_mtime_ns)==prior
+    assert not ezdxf.readfile(existing).audit().errors
+    if failure=="file_instead_of_directory":
+        assert (chosen.read_bytes(),chosen.stat().st_mtime_ns)==other
+        assert not ezdxf.readfile(chosen).audit().errors
+    else:
+        assert not chosen.exists()

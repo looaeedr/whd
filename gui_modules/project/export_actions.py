@@ -1807,7 +1807,16 @@ def export_selected_dxf(self, *, tail_trial=False):
     # isolated staging directory first. Any validation/serialization failure
     # leaves the operator-selected destination untouched.
     skipped_unconfigured_base = False
-    with tempfile.TemporaryDirectory(prefix=".whd-export-stage-", dir=folder) as stage_folder:
+    try:
+        stage_context = tempfile.TemporaryDirectory(prefix=".whd-export-stage-", dir=folder)
+    except OSError as exc:
+        logging.getLogger(__name__).warning("Selected DXF stage directory unavailable: %s", exc, exc_info=True)
+        messagebox.showerror(
+            "輸出失敗",
+            "無法在所選輸出資料夾建立暫存檔案。請確認資料夾仍存在且可寫入，再重新出圖；本次不覆寫既有圖檔。",
+        )
+        return
+    with stage_context as stage_folder:
         if saved_endcap is not None:
             try:
                 read_current_vault_saved_endcap()

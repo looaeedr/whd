@@ -690,3 +690,66 @@ def test_native_indicator_editor_numeric_refusal_uses_current_operator_caption(t
         assert _fingerprint(source_path) == before
     finally:
         root.destroy()
+
+
+@pytest.mark.requires_tk_display
+def test_main_selected_export_destination_removed_refuses_and_recovers(tmp_path, monkeypatch, caplog):
+    """Real Main door output; folder disappears after picker; retry to valid folder."""
+    from gui import Phase6PrimaryApplication
+    from collections import Counter
+    from ezdxf.lldxf.tagwriter import TagCollector
+    source=tmp_path/"ordinary.p6fold"
+    source.write_bytes((Path(__file__).parent/"fixtures/vault_overlay_w400_t2_fw25.p6fold").read_bytes())
+    original=source.read_bytes()
+    root=tk.Tk()
+    root.geometry("1400x900+0+0")
+    callback_errors=[]
+    root.report_callback_exception=lambda *args:callback_errors.append(args)
+    chosen=tmp_path/"chosen"
+    chosen.mkdir()
+    errors,infos,warnings=_install_dialog_captures(monkeypatch,chosen)
+    try:
+        host=Phase6PrimaryApplication(root)
+        host.load_phase6_project(source,open_designer=True)
+        root.update()
+        designer=host.fold_designer_app
+        for key,check in designer.output_export_checks.items():
+            selected=key=="door"
+            if selected != ("selected" in check.state()):
+                check.invoke()
+        root.update()
+        designer.output_export_button.invoke()
+        root.update()
+        assert not errors and not callback_errors and infos,(errors,callback_errors)
+        files={p.name:p for p in chosen.glob("*.dxf")}
+        assert files
+        def signature(path):
+            doc=ezdxf.readfile(path)
+            assert doc.units==4 and not doc.audit().errors
+            return Counter(tuple((t.code,t.value) for t in TagCollector.dxftags(e) if t.code not in (5,330)) for e in doc.modelspace())
+        protected={n:(p.read_bytes(),p.stat().st_mtime_ns,signature(p)) for n,p in files.items()}
+        retained=tmp_path/"retained"
+        infos.clear()
+        def disappeared(**kw):
+            chosen.rename(retained)
+            return str(chosen)
+        monkeypatch.setattr(export_actions.filedialog,"askdirectory",disappeared)
+        monkeypatch.setattr(export_actions.messagebox,"askyesno",lambda *a,**kw:pytest.fail("missing folder must not request overwrite"))
+        designer.output_export_button.invoke()
+        root.update()
+        assert not callback_errors and not infos and len(errors)==1,(errors,callback_errors)
+        assert "輸出資料夾" in errors[0][1] and "暫存" in errors[0][1]
+        assert "Selected DXF stage directory unavailable" in caplog.text
+        assert not chosen.exists()
+        assert {n:(p.read_bytes(),p.stat().st_mtime_ns,signature(p)) for n,p in ((p.name,p) for p in retained.glob("*.dxf"))}==protected
+        errors.clear()
+        retry=tmp_path/"retry"
+        retry.mkdir()
+        monkeypatch.setattr(export_actions.filedialog,"askdirectory",lambda **kw:str(retry))
+        designer.output_export_button.invoke()
+        root.update()
+        assert not errors and not callback_errors and infos
+        assert {p.name:signature(p) for p in retry.glob("*.dxf")}=={n:v[2] for n,v in protected.items()}
+        assert source.read_bytes()==original
+    finally:
+        root.destroy()
