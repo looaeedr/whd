@@ -2226,9 +2226,20 @@ def _iter_verified_saved_scoped_body_donors(saved, *, live_snapshot=None):
 def _saved_scoped_body_donor_to_ordinary_rows(*, source, target, vault_only=False):
     """Existing verified scoped physical piece -> independent ordinary stock."""
     target_path, current, binding = _open_scoped_donor_ordinary_target(target, vault_only=vault_only)
-    path, saved = _read_external_scoped_owner_source(source, target_path)
+    path, raw = _file_identity(source["source_project_path"], source["source_project_sha256"], "SOURCE")
+    saved = _bound_project_snapshot(raw, source["source_snapshot"], "SOURCE")
+    donor_live = None
+    if Path(path).samefile(target_path):
+        # Only the existing explicitly selected, independently owned normal
+        # side-frame route is reachable here. Preserve the same-file refusal
+        # for ordinary split/other targets and the external-only Vault route.
+        if (vault_only or not supports_saved_upper_side_frame_copy_target(current)
+                or target.get("target_version_id") is not None
+                or source["source_project_sha256"] != target["target_project_sha256"]):
+            raise ValueError("MANUAL_COPY_SAME_PHYSICAL_PROJECT")
+        donor_live = target["target_live_snapshot"]
     rows = []
-    for si, bi, part, occupancy, donor in _iter_verified_saved_scoped_body_donors(saved):
+    for si, bi, part, occupancy, donor in _iter_verified_saved_scoped_body_donors(saved, live_snapshot=donor_live):
         if (donor.owner_id == current.owner_id or _scoped_body_donor_may_alias_ordinary_target(
                 target, current, part, occupancy, (donor.set_id, donor.bay_id))):
             continue

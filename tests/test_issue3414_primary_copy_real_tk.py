@@ -1726,3 +1726,78 @@ def test_primary_scoped_donor_to_existing_receiving_top_frame(tmp_path, monkeypa
         assert source.read_bytes()==source_bytes and _bytes(tmp_path/"before")==old
     finally:
         root.destroy()
+
+
+@pytest.mark.requires_tk_display
+def test_primary_same_project_body_donor_to_selected_bay2_side_frame(tmp_path, monkeypatch):
+    """Same-file chooser with actual explicit Bay2 side frame and original door DXF."""
+    from tkinter import simpledialog
+    from gui import Phase6PrimaryApplication
+    from tests.test_issue3414_upper_side_frame_marking import _dialogs
+    from tests.test_issue3414_selected_side_frame_marking import (
+        _entity_signature,_main_export,_open_marking,_save_as,_select_main_bay,
+    )
+    from tests.test_issue3414_ordinary_endcap_copy_candidate import _saved_normal_two_bay_body_donor_for_side_frame
+    from tests.test_issue3414_saved_c_divider_marking import _raw,_bytes
+    from ae_engine.receiving_upper_inner_side_frame_owner import KEYS
+
+    path,saved,donor,mark=_saved_normal_two_bay_body_donor_for_side_frame(tmp_path/"same.p6fold")
+    original=path.read_bytes()
+    key=KEYS["left"]
+    errors=_dialogs(monkeypatch)
+    root=tk.Tk()
+    root.geometry("1400x900+0+0")
+    try:
+        host=Phase6PrimaryApplication(root)
+        host.load_phase6_project(path,open_designer=True)
+        root.update()
+        assert not errors,errors
+        _select_main_bay(host,root,1)
+        target_owner=api.open_receiving_upper_side_frame_owner_receipt(saved,key,set_index=0,bay_index=1)
+        before=_main_export(host,root,monkeypatch,tmp_path/"before")
+        assert before and not errors,errors
+        protected=_bytes(tmp_path/"before")
+        window,state=_open_marking(host,root,key,errors)
+        assert state.manual_marking_draft.owner_id==target_owner.owner_id
+        assert state.manual_marking_draft.output_capability=="verified_normal"
+        choose=[]
+        def source_choice(title,prompt,**kw):
+            assert title=="選擇來源板件"
+            row,=[line for line in prompt.splitlines() if "第1套／第1連箱身左側片" in line and "直線" in line]
+            choose.append(row)
+            return int(row.split(".",1)[0])
+        monkeypatch.setattr(filedialog,"askopenfilename",lambda **kw:str(path))
+        monkeypatch.setattr(simpledialog,"askinteger",source_choice)
+        state.manual_mark_copy_button.invoke()
+        root.update()
+        assert choose and "點選目標" in state.manual_mark_status.cget("text"),state.manual_mark_status.cget("text")
+        point=state.manual_marking_draft.context.render_data.material.representative_point()
+        x,y=state.canvas_view.transform.world_to_canvas(Vec2(point.x,point.y))
+        host.last_hole_editor_canvas.event_generate("<Button-1>",x=round(x),y=round(y))
+        root.update()
+        copied,=tuple(f for f in state.live_context.feature_list if api.is_manual_mark(f))
+        assert copied!=mark
+        _actual_editor_confirm(window)
+        root.update()
+        assert not errors and not window.winfo_exists(),errors
+        final,fs=_save_as(host,monkeypatch,tmp_path,"copied")
+        host.load_phase6_project(final,open_designer=True)
+        root.update()
+        assert api.read_workspace_marking_owner_record(fs,target_owner.owner_id)["features"]==(copied,)
+        assert api.read_workspace_marking_owner_record(fs,donor.owner_id)==api.read_workspace_marking_owner_record(saved,donor.owner_id)
+        _select_main_bay(host,root,1)
+        after=_main_export(host,root,monkeypatch,tmp_path/"after")
+        assert not errors and set(before)==set(after),errors
+        target_name,=[n for n in before if f"__{target_owner.bay_id.replace(':','_')}__inner_door_upper_left_frame.dxf" in n]
+        for n in before:
+            for p in (before[n],after[n]):
+                doc=ezdxf.readfile(p)
+                assert doc.units==4 and not doc.audit().errors
+            if n==target_name:
+                assert _raw(before[n],{"CUTTING","BEND","BLIND_HOLE"})==_raw(after[n],{"CUTTING","BEND","BLIND_HOLE"})
+                assert len(_raw(after[n],{"MARKING"}))==len(_raw(before[n],{"MARKING"}))+1
+            else:
+                assert _entity_signature(before[n])==_entity_signature(after[n]),n
+        assert _bytes(tmp_path/"before")==protected and path.read_bytes()==original
+    finally:
+        root.destroy()
