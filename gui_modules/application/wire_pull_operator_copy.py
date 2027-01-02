@@ -73,6 +73,8 @@ def saved_export_error_text(error: Exception, *, project_path=None) -> str | Non
         _LOG.warning("Wire-pull saved export rejected: %s", detail)
         return "找不到已儲存的專案檔案，不可正式出圖；請確認檔案位置，重新開啟原專案後再出圖。"
     messages = {
+        "WIRE_PULL_PRIMARY_SAVED_PROJECT_REQUIRED": "請先儲存拉線箱專案，再執行正式出圖。",
+        "WIRE_PULL_FIXED_GROUP_SOURCE_STALE": "板件與孔組來源已變更，請重新開啟原專案並確認後再出圖。",
         "WIRE_PULL_PRIMARY_UNSAVED_EDIT": "請先確認或取消目前預覽或變更，儲存專案後再出圖。",
         "WIRE_PULL_PRIMARY_PROJECT_SWITCHED": "目前專案已切換，請回到要出圖的專案，重新確認後再出圖。",
         "WIRE_PULL_SAVED_SOURCE_CHANGED": "專案來源已變更，請重新開啟專案並核對板件後再出圖。",

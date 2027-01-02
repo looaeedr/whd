@@ -338,7 +338,7 @@ def _original_rear_export_warning_dxfs(tmp_path_factory):
     return out
 
 
-@pytest.mark.parametrize("timing", ["before_picker", "after_picker", "unverified", "unsaved", "switch_picker"])
+@pytest.mark.parametrize("timing", ["before_picker", "after_picker", "unverified", "unsaved", "switch_picker", "new_unsaved", "stale_controls"])
 def test_saved_rear_export_refusal_operator_chinese_and_original_dxfs(
     tmp_path, monkeypatch, caplog, timing, _original_rear_export_warning_dxfs,
 ):
@@ -359,7 +359,15 @@ def test_saved_rear_export_refusal_operator_chinese_and_original_dxfs(
         path.write_bytes(FIXTURE.read_bytes())
     controller = Phase6ProjectController(read_project=read_project, write_project=write_project,
                                          schema=PROJECT_SCHEMA, route_wire_pull=True)
-    snapshot, _, _ = controller.load_wire_pull_preview(path)
+    if timing == "new_unsaved":
+        # Same new-family source and unsaved project session as the native selector.
+        spec = api.WirePullBoxSpec(637, 411, 223, 3)
+        proposal = api.propose_wire_pull_holes(spec, api.wire_pull_new_project_hole_options())
+        source = api.build_wire_pull_project_snapshot(spec, proposal)
+        snapshot, _, _ = controller.load_wire_pull_preview(None, snapshot=source)
+        assert controller.project_path is None
+    else:
+        snapshot, _, _ = controller.load_wire_pull_preview(path)
     result = api.resolve_manufacturing_request(api.ManufacturingResolveRequest(input_snapshot=snapshot))
     designer = SimpleNamespace(_phase6_committed_source_result=result,
                                _phase6_input_snapshot=deepcopy(snapshot))
@@ -388,6 +396,11 @@ def test_saved_rear_export_refusal_operator_chinese_and_original_dxfs(
         controls.fields["width"].set("700")
         assert controls._dirty and controls._dirty_fields == {"width"}
         assert controls._confirmed_face is None and selected == [None]
+    if timing == "stale_controls":
+        # Actual controller reload advances its source epoch; prior controls
+        # must be rejected rather than silently bound to the new source.
+        controller.load_wire_pull_preview(path)
+        assert controller.project_load_epoch != controls._source_epoch
     def pick(**kw):
         chooser.append(kw)
         if timing == "after_picker":
@@ -414,6 +427,13 @@ def test_saved_rear_export_refusal_operator_chinese_and_original_dxfs(
         assert "確認或取消" in errors[0][1] and "儲存" in errors[0][1]
         assert "WIRE_PULL_PRIMARY_UNSAVED_EDIT" in caplog.text
         assert controls._dirty and controls.fields["width"].get() == "700"
+    elif timing == "new_unsaved":
+        assert "儲存" in errors[0][1] and "出圖" in errors[0][1]
+        assert "WIRE_PULL_PRIMARY_SAVED_PROJECT_REQUIRED" in caplog.text
+        assert controller.project_path is None
+    elif timing == "stale_controls":
+        assert "來源已變更" in errors[0][1] and "重新開啟" in errors[0][1]
+        assert "WIRE_PULL_FIXED_GROUP_SOURCE_STALE" in caplog.text
     elif timing == "switch_picker":
         assert "專案已切換" in errors[0][1] and "重新" in errors[0][1]
         assert "WIRE_PULL_PRIMARY_PROJECT_SWITCHED" in caplog.text
@@ -503,5 +523,57 @@ def test_main_saved_unpaired_rear_defaults_reset_confirm_open_stays_check(tmp_pa
         assert not callback_errors and fingerprints()==old_fps and source_path.read_bytes()==source_bytes
         for p in old_dir.glob('*.dxf'):
             d=ezdxf.readfile(p); a=d.audit(); assert d.units==4 and not a.errors and not a.fixes
+    finally:
+        root.destroy()
+
+
+@pytest.mark.requires_tk_display
+@pytest.mark.skipif(not os.environ.get("DISPLAY") and os.name != "nt", reason="requires a live Tk display")
+def test_main_new_wire_pull_export_requires_save_in_chinese(
+    tmp_path, monkeypatch, caplog, _original_rear_export_warning_dxfs,
+):
+    from gui import Phase6PrimaryApplication
+    from tests.test_issue3508_primary_source_workspace import _menu_choice
+    from tests.test_issue3508_rear_opening_gui import _assert_main_formal_four_dxfs
+    import shutil
+    previous = tmp_path / "previous"
+    shutil.copytree(_original_rear_export_warning_dxfs, previous)
+    old_dxf = _read_verified_v3_dxfs(previous)
+    root = tk.Tk()
+    root.geometry("1400x900+0+0")
+    errors, exceptions, pickers = [], [], []
+    root.report_callback_exception = lambda *args: exceptions.append(args)
+    monkeypatch.setattr(messagebox, "showerror", lambda title, body, **kw: errors.append((title, body)))
+    try:
+        host = Phase6PrimaryApplication(root)
+        root.update()
+        designer = host.fold_designer_app
+        menu = designer.baseline_model_combo._phase6_menu
+        _menu_choice(menu, '拉線箱')
+        root.update()
+        controller = host.project_controller
+        assert not errors and not exceptions, (errors, exceptions)
+        assert controller.project_path is None
+        snapshot = controller.committed_snapshot()
+        assert snapshot['wire_pull_standard']['version'] == 1
+        with monkeypatch.context() as dialogs:
+            dialogs.setattr(filedialog, "askdirectory", lambda **kw: pickers.append(kw) or str(previous))
+            dialogs.setattr(messagebox, "askyesno", lambda **kw: pytest.fail("new unsaved source may not overwrite"))
+            designer.output_export_button.invoke()
+            root.update()
+        assert not pickers and not exceptions
+        assert len(errors) == 1 and '儲存' in errors[0][1] and '出圖' in errors[0][1]
+        assert 'WIRE_PULL_' not in errors[0][1]
+        assert 'WIRE_PULL_PRIMARY_SAVED_PROJECT_REQUIRED' in caplog.text
+        assert controller.committed_snapshot() == snapshot and controller.project_path is None
+        assert _read_verified_v3_dxfs(previous) == old_dxf
+        errors.clear()
+        target = tmp_path / 'new-wire-pull.p6fold'
+        _save_as_main_project(designer, root, monkeypatch, target)
+        _open_main_project(designer, root, monkeypatch, target)
+        assert controller.committed_snapshot() == snapshot
+        assert api.inspect_wire_pull_saved_export(target).manufacturing_blocker is None
+        _assert_main_formal_four_dxfs(root, designer, monkeypatch, tmp_path / 'formal')
+        assert not errors and not exceptions and _read_verified_v3_dxfs(previous) == old_dxf
     finally:
         root.destroy()
