@@ -920,6 +920,11 @@ def test_primary_custom_donor_to_explicit_receiving_body_piece(tmp_path, monkeyp
     _run_primary_vault_donor_to_explicit_receiving_body_piece(tmp_path, monkeypatch, "custom")
 
 
+@pytest.mark.requires_tk_display
+def test_primary_vault_quantity_version_donor_to_explicit_receiving_body_piece(tmp_path, monkeypatch):
+    _run_primary_vault_donor_to_explicit_receiving_body_piece(tmp_path, monkeypatch, "quantity_head")
+
+
 def _run_primary_vault_donor_to_explicit_receiving_body_piece(tmp_path, monkeypatch, tool):
     """Actual Main selected Bay, ordinary donor chooser, stale/Cancel, original writer."""
     from tkinter import simpledialog
@@ -932,7 +937,11 @@ def _run_primary_vault_donor_to_explicit_receiving_body_piece(tmp_path, monkeypa
     from tests.test_issue3414_box_body_piece_marking_export import _raw
     import fold_designer_bridge as bridge
 
-    if tool == "ordinary_receiving":
+    if tool == "quantity_head":
+        from tests.test_issue3414_ordinary_endcap_copy_candidate import _saved_vault_two_version_copy_target
+        donor_path, source, first, second, mark = _saved_vault_two_version_copy_target(tmp_path, "head")
+        assert api.read_quantity_physical_marking(source, "head", version_id=second) is None
+    elif tool == "ordinary_receiving":
         donor_path = tmp_path / "ordinary-receiving-source.p6fold"
         donor_path.write_bytes((Path(__file__).parent / "fixtures/issue3414_saved_box_body_piece_marking_donor.p6fold").read_bytes())
         source = read_project(donor_path)["snapshot"]
@@ -1005,7 +1014,13 @@ def _run_primary_vault_donor_to_explicit_receiving_body_piece(tmp_path, monkeypa
             if title=="選擇來源板件":
                 assert "選擇其他已儲存" in prompt
                 return kw["maxvalue"]
+            if title=="選擇來源孔型版本":
+                assert tool=="quantity_head" and f"{first}（2 件）" in prompt and f"{second}（3 件）" in prompt
+                row, = [line for line in prompt.splitlines() if f"{first}（2 件）" in line]
+                return int(row.split(".",1)[0])
             assert title=="選擇其他專案來源板件"
+            if tool=="quantity_head":
+                assert f"來源版本：{first}（2 件）" in prompt and second not in prompt
             if tool == "ordinary_receiving":
                 rows=[line for line in prompt.splitlines() if "第1套／第1連箱身左側片" in line]
                 assert len(rows)==1 and "金庫型" not in rows[0]
@@ -1604,3 +1619,9 @@ def test_primary_external_scoped_body_copy_to_selected_vault_quantity_version(tm
         assert all(fp(p) == value for p, value in protected.items())
     finally:
         root.destroy()
+
+
+@pytest.mark.requires_tk_display
+def test_primary_vault_quantity_version_donor_to_selected_receiving_base_plate(tmp_path, monkeypatch):
+    from tests.test_issue3414_scoped_marking_proto import test_external_box_piece_source_picker_scoped_receiving_save_reopen
+    test_external_box_piece_source_picker_scoped_receiving_save_reopen(tmp_path, monkeypatch, "quantity-head")
