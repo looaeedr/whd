@@ -465,3 +465,57 @@ def test_primary_rejected_workspace_publication_preserves_quantity_owner(tmp_pat
         assert fixture.read_bytes() == original
     finally:
         root.destroy()
+
+
+@pytest.mark.requires_tk_display
+def test_primary_argv_damaged_project_warning_uses_existing_load_boundary(tmp_path, monkeypatch):
+    import gui as main_gui
+    from gui_modules.runtime_error_log import install_tk_exception_logging, write_runtime_exception
+
+    invalid = tmp_path / 'damaged.p6fold'
+    invalid.write_bytes(b'{"broken":')
+    original = invalid.read_bytes()
+    actual_log = tmp_path / 'runtime.log'
+    dialogs = []
+    # Keep the native Main/Tk lifecycle and real Engine project reader; only
+    # redirect the Windows association side effect, log and modal dialog.
+    monkeypatch.setattr(main_gui, 'register_windows_file_association', lambda **_: None)
+    monkeypatch.setattr(main_gui, 'install_tk_exception_logging',
+                        lambda root, **kw: install_tk_exception_logging(root, log_path=actual_log, **kw))
+    monkeypatch.setattr(main_gui, 'write_runtime_exception',
+                        lambda context, error, **kw: write_runtime_exception(context, error, log_path=actual_log, **kw))
+
+    def capture(title, text, *, parent):
+        dialogs.append((title, text))
+        parent.after_idle(parent.quit)
+
+    monkeypatch.setattr(main_gui.messagebox, 'showerror', capture)
+    # A missing dialog must fail rather than hanging the native regression.
+    original_install = main_gui.install_tk_exception_logging
+    def watchdog(root, **kw):
+        root.after(45000, root.quit)
+        return original_install(root, **kw)
+    monkeypatch.setattr(main_gui, 'install_tk_exception_logging', watchdog)
+    host = main_gui.main([str(invalid)])
+    try:
+        assert len(dialogs) == 1, dialogs
+        title, text = dialogs[0]
+        assert title == '專案開啟失敗'
+        assert '格式損毀' in text and '有效的存檔或備份' in text
+        assert 'Expecting value' not in text and str(actual_log) in text
+        diagnostic = actual_log.read_text(encoding='utf-8')
+        assert 'context=project_load' in diagnostic and 'JSONDecodeError' in diagnostic
+        assert 'Expecting value' in diagnostic
+        assert invalid.read_bytes() == original
+        assert host.project_controller.project_path is None
+        # The same live Main can still open an actual valid original project.
+        valid = FIXTURES / 'vault_overlay_w400_t2_fw25.p6fold'
+        valid_bytes = valid.read_bytes()
+        monkeypatch.setattr(main_gui.filedialog, 'askopenfilename', lambda **_: str(valid))
+        host.fold_designer_app.project_file_menu.invoke(0)
+        host.root.update()
+        assert len(dialogs) == 1
+        assert Path(host.project_controller.project_path) == valid
+        assert valid.read_bytes() == valid_bytes
+    finally:
+        host.root.destroy()
