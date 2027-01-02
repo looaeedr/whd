@@ -1320,12 +1320,22 @@ def _verify_ordinary_saved_copy_sources(*, source_group_id, source, target):
         # targets; the independently reopened derived receipt below is unchanged.
         if source.get("source_owner_receipt") is not None:
             raise ValueError("MANUAL_COPY_PHYSICAL_OWNER_UNRESOLVED")
-        source_file, source_receipt, source_marks = _open_external_scoped_box_piece(
-            source_snapshot=source["source_snapshot"],
-            source_project_path=source["source_project_path"],
-            source_project_sha256=source["source_project_sha256"],
-            source_part_key=key, source_version_id=source["source_version_id"],
-        )
+        try:
+            source_file, source_receipt, source_marks = _open_external_scoped_box_piece(
+                source_snapshot=source["source_snapshot"],
+                source_project_path=source["source_project_path"],
+                source_project_sha256=source["source_project_sha256"],
+                source_part_key=key, source_version_id=source["source_version_id"],
+            )
+        except ValueError as exc:
+            # Preserve the existing destination-specific qualification refusal
+            # for ineligible version donors, but propagate source integrity errors.
+            if str(exc) in (
+                "MANUAL_COPY_EXPLICIT_QUANTITY_VERSION_REQUIRED",
+                "MANUAL_COPY_SCOPED_VAULT_PHYSICAL_SOURCE_REQUIRED",
+            ):
+                raise ValueError(source_error) from exc
+            raise
     else:
         source_file, source_receipt, source_marks = (
             _open_receipted_ordinary_copy_source(source, source_error, custom_target=custom_target)
