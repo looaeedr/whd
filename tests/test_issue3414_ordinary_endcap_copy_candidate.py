@@ -4007,3 +4007,90 @@ def test_saved_scoped_donors_to_existing_receiving_derived_owner(tmp_path, kind)
     assert _raw(before,layers-{"MARKING"})==_raw(actual,layers-{"MARKING"})
     assert len(_raw(actual,{"MARKING"}))==len(_raw(before,{"MARKING"}))+1
     assert live==target_saved and {path:fp(path) for path in protected}==protected
+
+
+def _saved_normal_two_bay_body_donor_for_side_frame(path):
+    """Use real saved split stock and independent normal Bay identities."""
+    from pathlib import Path
+    from phase6_project_file import PROJECT_SCHEMA, write_project
+    base = read_project(Path(__file__).parent / "fixtures/issue3414_r5_single_bay_top_frame.p6fold")["snapshot"]
+    saved = _resize(base, 2)
+    key = "box_body:left_side"
+    opening = api.open_receiving_body_piece_marking_draft(saved, key, set_index=0, bay_index=0)
+    point = opening.receipt.context.render_data.material.representative_point()
+    mark = api.create_physical_sheet_mark(opening.receipt, (), tool="line",
+        midpoint=Vec2(point.x, point.y), length=5., angle_deg=0.)
+    saved = api.prepare_receiving_body_piece_marking_commit(saved, opening, (mark,), set_index=0, bay_index=0)
+    path = write_project(path, {"schema": PROJECT_SCHEMA, "snapshot": saved})
+    saved = read_project(path)["snapshot"]
+    donor = api.open_receiving_body_piece_marking_draft(saved, key, set_index=0, bay_index=0)
+    assert donor.owner_id and donor.saved_marks == (mark,)
+    return path, saved, donor, mark
+
+
+def test_same_project_scoped_body_copy_to_selected_side_frame_keeps_donor_unselected(tmp_path):
+    """No NFB scope changes; saved/live donor and explicit other Bay target."""
+    from copy import deepcopy
+    from hashlib import sha256
+    from phase6_project_file import PROJECT_SCHEMA,write_project
+    from ae_engine.receiving_upper_inner_side_frame_owner import KEYS
+    from ae_engine.receiving_upper_inner_side_frame_marking import select_saved_selected_side_frame_marking_owner
+    from dataclasses import replace
+
+    path, saved, donor, mark = _saved_normal_two_bay_body_donor_for_side_frame(tmp_path/"same.p6fold")
+    original = path.read_bytes()
+    digest = sha256(original).hexdigest()
+    live = api.project_receiving_bay_legacy_aliases(saved,set_index=0,bay_index=1)
+    key = KEYS["left"]
+    owner = select_saved_selected_side_frame_marking_owner(live, part_key=key)
+    opened,draft = api.open_selected_side_frame_marking_draft(live, owner)
+    stock = api.resolve_saved_upper_side_frame_stock_for_bay(live,key,expected_owner=owner,set_index=0,bay_index=1)
+    geometry = api.selected_normal_marking_inventory(key,stock)
+    assert donor.receipt.output_capability == opened.output_capability == "verified_normal"
+    assert donor.bay_id != owner.bay_id and donor.owner_id != opened.owner_id
+    source = dict(source_snapshot=saved,source_project_path=path,source_project_sha256=digest,
+        source_part_key=donor.part_key,source_scoped_owner_id=donor.owner_id,
+        resolve_saved_geometry=api.resolve_saved_ordinary_copy_geometry)
+    target = dict(target_snapshot=saved,target_project_path=path,target_project_sha256=digest,
+        target_part_key=key,target_live_snapshot=live,target_live_geometry=geometry,
+        target_opened_receipt=opened,resolve_saved_geometry=api.resolve_saved_ordinary_copy_geometry)
+    row, = api.list_saved_scoped_body_donor_to_ordinary_copy_candidates(source=source,target=target)
+    assert row[:4] == (donor.owner_id,0,0,donor.part_key)
+    ports=dict(source_group_id=row[4],source=source,target=target)
+    assert api.verify_saved_endcap_marking_copy(**ports)[0] == mark
+    assert not api.list_saved_scoped_body_donor_to_vault_copy_candidates(source=source,target=target)
+    # Retain the current target but actually remove the source stroke in the
+    # live workspace. A saved file alone cannot authorize a same-file copy.
+    live_donor=api.open_receiving_body_piece_marking_draft(live,donor.part_key,set_index=0,bay_index=0)
+    drift=api.prepare_receiving_body_piece_marking_commit(live,live_donor,(),set_index=0,bay_index=0)
+    changed={**target,"target_live_snapshot":drift}
+    assert not api.list_saved_scoped_body_donor_to_ordinary_copy_candidates(source=source,target=changed)
+    with pytest.raises(ValueError):
+        api.verify_saved_endcap_marking_copy(**{**ports,"target":changed})
+    for change in ({"target_live_snapshot":api.project_receiving_bay_legacy_aliases(saved,set_index=0,bay_index=0)},
+                   {"target_opened_receipt":replace(opened,owner_id="wrong")},
+                   {"target_opened_receipt":replace(opened,source_sha256="0"*64)}):
+        with pytest.raises(ValueError):
+            api.verify_saved_endcap_marking_copy(**{**ports,"target":{**target,**change}})
+    with pytest.raises(ValueError):
+        api.verify_saved_endcap_marking_copy(**{**ports,"source":{**source,"source_project_sha256":"0"*64}})
+    point=opened.context.render_data.material.representative_point()
+    with pytest.raises(api.ManualCopyPlacementRejected):
+        api.place_saved_endcap_marking_copy(**ports,target_features=(),target_position=Vec2(-1e6,-1e6))
+    clone=api.place_saved_endcap_marking_copy(**ports,target_features=(),target_position=Vec2(point.x,point.y))
+    update=api.prepare_selected_side_frame_marking_commit(live,draft,opened,(clone,),owner)
+    changed={**live,api.ROOT_MARKING_STORE_KEY:api.apply_selected_side_frame_marking_commit(live,update,opened,owner)}
+    final=read_project(write_project(tmp_path/"copied.p6fold",{"schema":PROJECT_SCHEMA,"snapshot":changed}))["snapshot"]
+    assert api.read_workspace_marking_owner_record(final,owner.owner_id)["features"]==(clone,)
+    assert api.read_workspace_marking_owner_record(final,donor.owner_id)==api.read_workspace_marking_owner_record(saved,donor.owner_id)
+    w=api.plan_selected_side_frame_marking_export(final,{"door":True})
+    assert w.owner==owner and w.features==(clone,)
+    with pytest.raises(ValueError,match="SIDE_FRAME_MARKING_EXPORT_SCOPE_UNSUPPORTED"):
+        api.plan_selected_side_frame_marking_export(final,{"door":True,"box_body":True})
+    # Unknown owner is not a known unselected body piece. Preserve the old refusal.
+    bad=deepcopy(final)
+    bad[api.ROOT_MARKING_STORE_KEY]["records"]["root-owner:"+"f"*32]=deepcopy(
+        bad[api.ROOT_MARKING_STORE_KEY]["records"][donor.owner_id])
+    with pytest.raises(ValueError,match="SIDE_FRAME_MARKING_EXPORT_SCOPE_UNSUPPORTED"):
+        api.plan_selected_side_frame_marking_export(bad,{"door":True})
+    assert path.read_bytes()==original

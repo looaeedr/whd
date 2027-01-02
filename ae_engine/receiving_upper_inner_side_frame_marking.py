@@ -391,7 +391,24 @@ def plan_selected_side_frame_marking_export(snapshot, flags, *, group_mode=None)
     if not side_records:
         return None
     normalized_flags = normalize_operator_selected_export_flags(flags)
-    if (group_mode is not None or len(records) != len(side_records)
+    from .receiving_box_body_piece_owner import (
+        active_scoped_body_piece_occupants, _require_independent_owner,
+    )
+    from .box_body_structure_state import (
+        normalize_box_body_structure_state, read_box_body_piece_marking_owner,
+    )
+    # A separately identified, unselected scoped body owner is not part
+    # of the existing door-only output. Keep its ledger intact; unknown,
+    # aliased, detached or selected owners still fail the original guard.
+    unselected_body_owners = set()
+    for part, owner in active_scoped_body_piece_occupants(snapshot):
+        if owner in records and not receiving_export_part_selected(part, normalized_flags):
+            structure = normalize_box_body_structure_state(snapshot.get(
+                "box_body_structure", (snapshot.get("workspace") or {}).get("box_body_structure")))
+            _require_independent_owner(snapshot, structure, owner,
+                read_box_body_piece_marking_owner(structure, part))
+            unselected_body_owners.add(owner)
+    if (group_mode is not None or set(records) - set(side_records) - unselected_body_owners
             or not normalized_flags.get('door')
             or any(enabled for key, enabled in normalized_flags.items() if key != 'door')):
         raise ValueError('SIDE_FRAME_MARKING_EXPORT_SCOPE_UNSUPPORTED')
